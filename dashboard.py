@@ -13,7 +13,7 @@ import torch.nn.functional as F
 import pygame
 from collections import defaultdict
 
-from src.world_model import WorldModel
+from src.world_model import WorldModel, GraphWorldModel
 from src.neural_net import ActionNetwork
 from src.environments.racetrack import RacetrackEnv, TRACKS
 from src.environments.dodge import DodgeEnv
@@ -82,8 +82,13 @@ SIMS = {
 }
 
 
-def ckpt_path(sim_key: str, level: int) -> str:
-    return f"checkpoints/{sim_key}_level{level}.pt"
+WM_ARCHITECTURES = ["v0_attention", "v1_graph"]
+
+
+def ckpt_path(sim_key: str, level: int, arch: str = "v0_attention") -> str:
+    if arch == "v0_attention":
+        return f"checkpoints/{sim_key}_level{level}.pt"
+    return f"checkpoints/{sim_key}_level{level}_{arch}.pt"
 
 
 class Dashboard:
@@ -102,6 +107,7 @@ class Dashboard:
         self.running = True
         self.current_sim = "racing"
         self.current_level = 1
+        self.current_arch = "v1_graph"  # default to new architecture
         self.training_active = False
         self.demo_speed = 1
 
@@ -135,13 +141,22 @@ class Dashboard:
         self.ckpt_info = {}
         for sim_key, sim in SIMS.items():
             for level in sim["levels"]:
-                path = ckpt_path(sim_key, level)
-                if os.path.exists(path):
-                    try:
-                        ckpt = torch.load(path, weights_only=False, map_location="cpu")
-                        self.ckpt_info[(sim_key, level)] = ckpt.get("episode", 0)
-                    except Exception:
-                        pass
+                for arch in WM_ARCHITECTURES:
+                    path = ckpt_path(sim_key, level, arch)
+                    if os.path.exists(path):
+                        try:
+                            ckpt = torch.load(path, weights_only=False, map_location="cpu")
+                            self.ckpt_info[(sim_key, level, arch)] = ckpt.get("episode", 0)
+                        except Exception:
+                            pass
+
+    def _make_world_model(self, arch: str, obs_dim: int):
+        if arch == "v1_graph":
+            return GraphWorldModel(num_nodes=32, node_dim=32, obs_dim=obs_dim)
+        else:
+            return WorldModel(
+                num_concept_slots=16, concept_dim=32, memory_len=8, obs_dim=obs_dim,
+            )
 
     def _enter_observe(self, sim_key: str, level: int):
         self.current_sim = sim_key
@@ -149,10 +164,7 @@ class Dashboard:
         sim = SIMS[sim_key]
         self.env = sim["make_env"](level)
 
-        self.world_model = WorldModel(
-            num_concept_slots=16, concept_dim=32, memory_len=8,
-            obs_dim=self.env.obs_size(),
-        )
+        self.world_model = self._make_world_model(self.current_arch, self.env.obs_size())
         self.action_net = ActionNetwork(
             input_size=self.world_model.output_size(),
             num_actions=self.env.num_actions(), hidden_size=128,
@@ -162,7 +174,7 @@ class Dashboard:
             env=self.env, lr=3e-4, batch_size=5, ppo_epochs=4,
         )
 
-        path = ckpt_path(sim_key, level)
+        path = ckpt_path(sim_key, level, self.current_arch)
         self.total_eps = 0
         self.train_history = defaultdict(list)
         self.wm_source = "fresh"
@@ -187,11 +199,11 @@ class Dashboard:
         self.mode = "observe"
 
     def _available_sources(self) -> list:
-        """Return list of available checkpoint sources: [(sim_key, level), ...]"""
+        """Return list of available checkpoint sources for current arch."""
         sources = []
         for sim_key, sim in SIMS.items():
             for level in sim["levels"]:
-                path = ckpt_path(sim_key, level)
+                path = ckpt_path(sim_key, level, self.current_arch)
                 if os.path.exists(path):
                     sources.append((sim_key, level))
         return sources
@@ -200,21 +212,18 @@ class Dashboard:
         if source == "fresh":
             return "Fresh (random)"
         sim_key, level = source
-        eps = self.ckpt_info.get((sim_key, level), 0)
+        eps = self.ckpt_info.get((sim_key, level, self.current_arch), 0)
         name = SIMS[sim_key]["name"]
         return f"{name} L{level} ({eps}ep)"
 
     def _swap_world_model(self, source):
         """Load world model weights from a different checkpoint."""
         if source == "fresh":
-            self.world_model = WorldModel(
-                num_concept_slots=16, concept_dim=32, memory_len=8,
-                obs_dim=self.env.obs_size(),
-            )
+            self.world_model = self._make_world_model(self.current_arch, self.env.obs_size())
             self.wm_source = "fresh"
         else:
             sim_key, level = source
-            path = ckpt_path(sim_key, level)
+            path = ckpt_path(sim_key, level, self.current_arch)
             try:
                 ckpt = torch.load(path, weights_only=False, map_location="cpu")
                 self.world_model.load_state_dict(ckpt["world_model"])
@@ -222,7 +231,6 @@ class Dashboard:
             except Exception as e:
                 print(f"Failed to load WM from {path}: {e}")
                 return
-        # Rebuild trainer with new world model
         self.trainer = Trainer(
             world_model=self.world_model, action_net=self.action_net,
             env=self.env, lr=3e-4, batch_size=5, ppo_epochs=4,
@@ -239,12 +247,11 @@ class Dashboard:
             self.an_source = "fresh"
         else:
             sim_key, level = source
-            path = ckpt_path(sim_key, level)
+            path = ckpt_path(sim_key, level, self.current_arch)
             try:
                 ckpt = torch.load(path, weights_only=False, map_location="cpu")
                 self.action_net.load_state_dict(ckpt["action_net"])
                 self.an_source = source
-                # Reset value head when loading from a different domain
                 if sim_key != self.current_sim:
                     nn.init.xavier_uniform_(self.action_net.value_head.weight)
                     nn.init.zeros_(self.action_net.value_head.bias)
@@ -277,13 +284,15 @@ class Dashboard:
         if self.world_model is None:
             return
         os.makedirs("checkpoints", exist_ok=True)
+        path = ckpt_path(self.current_sim, self.current_level, self.current_arch)
         torch.save({
             "world_model": self.world_model.state_dict(),
             "action_net": self.action_net.state_dict(),
             "episode": self.total_eps,
             "history": dict(self.train_history),
-        }, ckpt_path(self.current_sim, self.current_level))
-        self.ckpt_info[(self.current_sim, self.current_level)] = self.total_eps
+            "arch": self.current_arch,
+        }, path)
+        self.ckpt_info[(self.current_sim, self.current_level, self.current_arch)] = self.total_eps
 
     def _step_demo(self):
         if self.ep_done:
@@ -375,6 +384,13 @@ class Dashboard:
             self._cycle_source("an", 1)
 
     def _menu_click(self, pos):
+        # Architecture toggle
+        if SW - 320 <= pos[0] <= SW - 20 and SH - 60 <= pos[1] <= SH - 20:
+            idx = WM_ARCHITECTURES.index(self.current_arch)
+            self.current_arch = WM_ARCHITECTURES[(idx + 1) % len(WM_ARCHITECTURES)]
+            self._refresh_ckpt_info()
+            return
+
         # 2 columns, 3 rows grid layout
         y_start = 220
         col_w = 580
@@ -434,7 +450,7 @@ class Dashboard:
             for li, (level, level_name) in enumerate(sim["levels"].items()):
                 bx = base_x + 10 + li * 140
                 by = base_y + 20
-                trained = self.ckpt_info.get((sim_key, level), 0)
+                trained = self.ckpt_info.get((sim_key, level, self.current_arch), 0)
 
                 pygame.draw.rect(self.screen, PANEL, (bx, by, 130, 60), 0, 6)
                 border_color = sim["color"] if trained > 0 else DIM
@@ -446,6 +462,13 @@ class Dashboard:
                 else:
                     self._text("Untrained", bx + 8, by + 22, GRAY, self.font_sm)
                 self._text("Click", bx + 8, by + 42, DIM, self.font_sm)
+
+        # Architecture selector
+        arch_label = "v0 Attention" if self.current_arch == "v0_attention" else "v1 Graph"
+        arch_color = ACCENT if self.current_arch == "v0_attention" else GREEN
+        self._panel(SW - 320, SH - 60, 300, 40)
+        self._text(f"Architecture: {arch_label}", SW - 310, SH - 52, arch_color, self.font)
+        self._text("(click to switch)", SW - 310 + 220, SH - 48, DIM, self.font_sm)
 
         self._text("ESC: quit | Click a level to observe and train", 100, SH - 30, DIM, self.font_sm)
 
@@ -495,11 +518,21 @@ class Dashboard:
 
         diag = self.world_model.get_diagnostics()
         self._text("World Model", 25, 625, YELLOW, self.font_sm)
-        wm = [
-            ("Concept Norm", f"{diag['concept_norm_mean']:.3f}"),
-            ("Relation Density", f"{diag['relation_density']:.3f}"),
-            ("Memory Usage", f"{diag['memory_utilization']:.0%}"),
-        ]
+        if hasattr(self.world_model, 'num_nodes'):
+            # Graph world model
+            wm = [
+                ("Active Nodes", f"{diag.get('active_nodes', 0)}/{self.world_model.num_nodes}"),
+                ("Concept Sim", f"{diag.get('concept_similarity', 0):.3f}"),
+                ("Edge Density", f"{diag.get('relation_density', 0):.3f}"),
+                ("Stability", f"{diag.get('avg_stability', 0):.3f}"),
+                ("Utilization", f"{diag.get('utilization_spread', 0):.3f}"),
+            ]
+        else:
+            wm = [
+                ("Concept Norm", f"{diag['concept_norm_mean']:.3f}"),
+                ("Relation Density", f"{diag['relation_density']:.3f}"),
+                ("Memory Usage", f"{diag['memory_utilization']:.0%}"),
+            ]
         for i, (k, v) in enumerate(wm):
             self._text(f"{k}:", 25, 645 + i * 18, GRAY, self.font_sm)
             self._text(v, 170, 645 + i * 18, YELLOW, self.font_sm)
@@ -553,10 +586,15 @@ class Dashboard:
             self._text("MATCHED COMPONENTS", 335, 595, DIM, self.font_sm)
 
         # Architecture details
+        arch_name = "v1 Graph" if self.current_arch == "v1_graph" else "v0 Attention"
+        if hasattr(self.world_model, 'num_nodes'):
+            wm_desc = f"WM: {self.world_model.num_nodes} nodes x {self.world_model.node_dim}d (Graph)"
+        else:
+            wm_desc = f"WM: {self.world_model.num_concept_slots} slots x {self.world_model.concept_dim}d (Attn)"
         arch = [
-            f"WM: {self.world_model.num_concept_slots} slots x {self.world_model.concept_dim}d = {self.world_model.output_size()}d out",
+            f"Arch: {arch_name} | Output: {self.world_model.output_size()}d",
+            wm_desc,
             f"AN: {sum(p.numel() for p in self.action_net.parameters()):,} params",
-            f"Encoder: {sum(p.numel() for p in self.world_model.parameters()):,} params",
             f"Obs: {self.env.obs_size()}d | Actions: {self.env.num_actions()} | PPO batch={self.trainer.batch_size}",
         ]
         for i, line in enumerate(arch):

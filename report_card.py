@@ -2,8 +2,10 @@
 Model Report Card — evaluate and display current performance across all sims/levels.
 
 Usage:
-    python3 report_card.py              # run evals and print report
-    python3 report_card.py --episodes 20  # more eval episodes for accuracy
+    python3 report_card.py                        # eval default arch (v1_graph)
+    python3 report_card.py --arch v0_attention     # eval v0
+    python3 report_card.py --arch all              # eval both and compare
+    python3 report_card.py --episodes 20           # more eval episodes
 """
 
 import argparse
@@ -11,7 +13,7 @@ import os
 import torch
 from collections import defaultdict
 
-from src.world_model import WorldModel
+from src.world_model import WorldModel, GraphWorldModel
 from src.neural_net import ActionNetwork
 from src.environments.racetrack import RacetrackEnv
 from src.environments.dodge import DodgeEnv
@@ -106,26 +108,31 @@ if PatternMatchEnv:
     }
 
 
-def ckpt_path(sim_key: str, level: int) -> str:
-    return f"checkpoints/{sim_key}_level{level}.pt"
+def ckpt_path(sim_key: str, level: int, arch: str = "v0_attention") -> str:
+    if arch == "v0_attention":
+        return f"checkpoints/{sim_key}_level{level}.pt"
+    return f"checkpoints/{sim_key}_level{level}_{arch}.pt"
 
 
-def evaluate(sim_key: str, level: int, num_episodes: int = 10) -> dict:
+def make_world_model(arch: str, obs_dim: int):
+    if arch == "v1_graph":
+        return GraphWorldModel(num_nodes=32, node_dim=32, obs_dim=obs_dim)
+    return WorldModel(num_concept_slots=16, concept_dim=32, memory_len=8, obs_dim=obs_dim)
+
+
+def evaluate(sim_key: str, level: int, num_episodes: int = 10, arch: str = "v0_attention") -> dict:
     """Run eval episodes and return aggregated metrics."""
     sim = SIMS[sim_key]
     level_name, make_env = sim["levels"][level]
     env = make_env()
 
-    wm = WorldModel(
-        num_concept_slots=16, concept_dim=32, memory_len=8,
-        obs_dim=env.obs_size(),
-    )
+    wm = make_world_model(arch, env.obs_size())
     an = ActionNetwork(
         input_size=wm.output_size(),
         num_actions=env.num_actions(), hidden_size=128,
     )
 
-    path = ckpt_path(sim_key, level)
+    path = ckpt_path(sim_key, level, arch)
     trained_eps = 0
     if os.path.exists(path):
         try:
@@ -260,11 +267,13 @@ def grade_performance(sim_key: str, level: int, avg_reward: float, key_metric: f
     return "?"
 
 
-def print_report(results: dict, eval_episodes: int):
+def print_report(results: dict, eval_episodes: int, arch: str = ""):
     """Print a formatted report card."""
     print()
     print("=" * 78)
     print("  CONTINUAL LEARNER — MODEL REPORT CARD")
+    if arch:
+        print(f"  Architecture: {arch}")
     print("=" * 78)
     print()
 
@@ -343,21 +352,27 @@ def print_report(results: dict, eval_episodes: int):
 def main():
     parser = argparse.ArgumentParser(description="Model Report Card")
     parser.add_argument("--episodes", type=int, default=10, help="Eval episodes per config")
+    parser.add_argument("--arch", type=str, default="all",
+                        choices=["v0_attention", "v1_graph", "all"],
+                        help="Which architecture to evaluate")
     args = parser.parse_args()
 
-    results = {}
-    for sim_key, sim in SIMS.items():
-        for level in sim["levels"]:
-            level_name = sim["levels"][level][0]
-            path = ckpt_path(sim_key, level)
-            tag = f"{sim['name']} L{level} ({level_name})"
-            if os.path.exists(path):
-                print(f"  Evaluating {tag}...")
-                results[(sim_key, level)] = evaluate(sim_key, level, args.episodes)
-            else:
-                results[(sim_key, level)] = {"status": "NO CKPT"}
+    archs = ["v0_attention", "v1_graph"] if args.arch == "all" else [args.arch]
 
-    print_report(results, args.episodes)
+    for arch in archs:
+        results = {}
+        for sim_key, sim in SIMS.items():
+            for level in sim["levels"]:
+                level_name = sim["levels"][level][0]
+                path = ckpt_path(sim_key, level, arch)
+                tag = f"{sim['name']} L{level} ({level_name})"
+                if os.path.exists(path):
+                    print(f"  [{arch}] Evaluating {tag}...")
+                    results[(sim_key, level)] = evaluate(sim_key, level, args.episodes, arch)
+                else:
+                    results[(sim_key, level)] = {"status": "NO CKPT"}
+
+        print_report(results, args.episodes, arch)
 
 
 if __name__ == "__main__":

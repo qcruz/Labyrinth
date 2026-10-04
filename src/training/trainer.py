@@ -52,10 +52,12 @@ class Trainer:
         self.batch_size = batch_size
         self.ppo_epochs = ppo_epochs
 
-        # Include both action net and world model attention params in optimizer
-        self.optimizer = torch.optim.Adam(
-            list(action_net.parameters()) + list(world_model.parameters()), lr=lr
-        )
+        # Include action net params + any trainable world model params (encoder, attention)
+        all_params = list(action_net.parameters())
+        wm_params = list(world_model.parameters())
+        if wm_params:
+            all_params += wm_params
+        self.optimizer = torch.optim.Adam(all_params, lr=lr)
         self.episode_count = 0
         self.history: dict[str, list] = defaultdict(list)
 
