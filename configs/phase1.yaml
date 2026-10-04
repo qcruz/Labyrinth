@@ -1,0 +1,19 @@
+# Phase 1 — Foundation config
+
+world_model:
+  num_concept_slots: 16
+  concept_dim: 32
+  memory_len: 8
+
+training:
+  episodes: 500
+  lr: 0.001
+  gamma: 0.99
+  epsilon_start: 1.0
+  epsilon_end: 0.05
+  epsilon_decay_episodes: 500
+
+action_net:
+  hidden_size: 128
+
+environment: racetrack
