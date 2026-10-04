@@ -3,187 +3,214 @@
 Working document for exploring architectural improvements to the world model.
 Updated as experiments reveal what works and what doesn't.
 
-## Current Problem (v1 Graph)
+## Core Architecture Vision (v2 — Token Graph)
 
-The world model stores 32 flat concept nodes. All nodes are peers — no hierarchy,
-no structure, no typed relationships. The action network sees all nodes equally
-and must learn from scratch which ones matter for each task.
+### The World Model is a Dictionary
 
-This fails on math because:
-- The network must COMPUTE answers, not RECOGNIZE patterns
-- There's no way to store factual knowledge (7+3=10) that persists and compounds
-- Nodes don't form meaningful subgraphs the action net can selectively activate
-- No mechanism for the action net to "query" the world model for specific info
+The world model is a co-occurrence graph over discrete tokens. Every unique
+token ever observed gets a permanent node. The only thing that changes over
+time is connection weights between nodes.
 
-## Vision: Hierarchical Knowledge Graph
-
-The world model should develop structured knowledge that the action network
-can selectively pull from based on context.
-
-### Concept Hierarchy (emergent, not hardcoded)
-
-Through exposure to math problems, the world model should self-organize into
-something resembling:
+A fully pre-taught world model converges toward a fixed structure: all
+possible tokens as nodes, with edge weights reflecting how often and how
+closely tokens appear together. It is NOT a neural network that processes
+information — it is a knowledge store that the action network reads from.
 
 ```
-[math] ─── strength: high, stability: high
-  ├── [addition] ─── activated by op_type==add
-  │     ├── [small_sums] ─── 1+1=2, 2+3=5, etc. (consolidated)
-  │     ├── [carry_patterns] ─── 7+8=15, 9+6=15, etc.
-  │     └── [identity] ─── x+0=x
-  ├── [subtraction]
-  │     ├── [complements] ─── 10-3=7, 10-7=3
-  │     └── [negative_results] ─── when op2 > op1
-  └── [multiplication]
-        ├── [times_tables] ─── compressed lookup
-        └── [scaling_patterns] ─── x*2 ≈ x+x
+Pre-teaching: "7 + 3 = 10", "7 + 5 = 12", "3 + 3 = 6", ...
+
+After many examples, the graph contains:
+  '7' ←→ '+' (strong: often adjacent)
+  '7' ←→ '3' (moderate: often in same expression)
+  '+' ←→ '=' (strong: always 2 apart in addition)
+  '7' ←→ '10' (moderate: 7+3=10)
+  '7' ←→ '12' (moderate: 7+5=12)
+  '7' ←→ '14' (strong: 7+7=14, 7*2=14)
+  '7' ←→ 'seven' (strong: same contexts)
+  '7' ←→ 'VII' (strong: same contexts)
 ```
 
-The key insight: individual fact nodes (7+3=10) may exist early in training,
-but over time should CONSOLIDATE into pattern nodes (small sums cluster,
-carry patterns cluster) that represent compressed knowledge.
+### The Action Network is the Brain
 
-### How the Action Network Uses This
+The action network learns to navigate the world model graph to solve tasks.
+It doesn't see the entire graph — it starts from input tokens, follows
+connections, pulls data, and assembles answers.
 
-Current: action net sees flat 2176-dim vector, must learn everything from position.
+Training process:
+1. Action net receives input tokens (e.g., '7', '+', '3')
+2. These tokens map to specific world model node IDs (stable, permanent)
+3. Action net selects which connected nodes to pull from
+4. If pulling from a node helps solve the task → reinforce that path
+5. If it doesn't help → don't reinforce, try different nodes
+6. Over time, the action net builds reliable retrieval strategies
 
-Goal: action net ACTIVATES relevant subgraphs based on input context.
+Key property: node IDs are stable. If the action net learns that node 1255
+('+') is useful for addition problems, that reference stays valid even as
+the world model grows. New nodes added later are reachable through existing
+connections, so the action net gains access to new knowledge automatically.
+
+### The Experimental Protocol
+
+This is how we validate the architecture:
+
+1. **Pre-teach world model**: Feed it token sequences (math examples,
+   text, etc.). No action net involvement. The graph builds up.
+2. **Train action net**: Train it to use the pre-taught world model to
+   solve tasks. Measure accuracy on a test set.
+3. **Expand world model**: Feed MORE token sequences to the world model.
+   Do NOT retrain the action net.
+4. **Re-test action net**: Run the same action net on the same test set.
+   If accuracy IMPROVES, the architecture is working — the action net
+   can benefit from world model knowledge it wasn't trained on.
+5. **Interleaved training**: Alternate between world model updates and
+   action net training. The action net learns to adapt to an evolving
+   world model. Frequent world model updates with continued action net
+   training is the target workflow.
+
+### How the Action Net Uses the Graph
+
+The action net performs graph traversal, not a fixed forward pass.
 
 ```
 Input: "7 + 3 = ?" with options [10, 8, 13, 5, 12]
-  ↓
-Input activates [math] → [addition] → [small_sums]
-  ↓
-Action net receives AMPLIFIED signal from relevant nodes,
-DAMPENED signal from irrelevant nodes (multiplication facts, spatial concepts)
-  ↓
-Triangulation: multiple activated nodes all point toward "10"
-  ↓
-Action net maps that convergent signal to option index 0
+
+Step 1: Input tokens activate their nodes
+  '7' → node 42
+  '+' → node 1255
+  '3' → node 18
+
+Step 2: Action net follows connections from activated nodes
+  node 42 ('7') has strong edges to: node 1255 ('+'), node 85 ('='),
+    node 55 ('10'), node 60 ('12'), node 70 ('14'), ...
+  node 1255 ('+') has strong edges to: node 85 ('='), all number nodes
+  node 18 ('3') has strong edges to: node 55 ('10'), node 33 ('6'), ...
+
+Step 3: Triangulation — nodes reachable from BOTH '7' and '3' via '+'
+  node 55 ('10') is strongly connected to both '7' and '3' in addition context
+  This signal is stronger than node 60 ('12') which connects to '7' but not '3'
+
+Step 4: Action net maps the retrieved token '10' to the matching option index
+  Options [10, 8, 13, 5, 12] → '10' matches index 0 → output action 0
 ```
 
-### Architectural Ideas to Explore
+The action net learns this traversal strategy through PPO. It doesn't need
+to understand math — it needs to learn that following strong mutual
+connections from input tokens leads to correct answers.
 
-#### 1. Input-Gated Attention
-Instead of the action net seeing all nodes equally, the INPUT determines which
-nodes get amplified. The observation is used as a query against node content,
-and only high-similarity nodes pass their full content through.
+### World Model Implementation
 
 ```python
-# Pseudocode
-query = encode(observation)
-relevance = cosine_similarity(query, all_nodes)  # which nodes match this input?
-gated_output = node_content * softmax(relevance * temperature)
-# Action net sees gated_output — relevant nodes are loud, others are quiet
+class TokenGraphWorldModel:
+    # Vocabulary: token_string → node_id (grows unbounded)
+    vocab: dict[str, int]
+
+    # Node data (indexed by node_id)
+    node_embedding: Tensor  # fixed-dim embedding per token
+    node_frequency: Tensor  # total observation count
+    node_recency: Tensor    # last observed timestamp
+
+    # Edges (sparse)
+    edge_weight: dict[(int,int), float]  # co-occurrence strength
+    edge_distance: dict[(int,int), float]  # avg sequence distance
+
+    def observe_sequence(self, tokens: list[str]):
+        """Feed a sequence of tokens. Build/strengthen nodes and edges."""
+        for i, token in enumerate(tokens):
+            node_id = self.get_or_create(token)
+            self.node_frequency[node_id] += 1
+            self.node_recency[node_id] = self.timestamp
+
+            # Connect to nearby tokens in the sequence
+            for j in range(max(0, i - window), min(len(tokens), i + window)):
+                if i != j:
+                    other_id = self.get_or_create(tokens[j])
+                    distance = abs(i - j)
+                    weight = 1.0 / distance  # closer = stronger
+                    self.strengthen_edge(node_id, other_id, weight)
+
+    def get_subgraph(self, token_ids: list[int], hops: int = 2) -> Tensor:
+        """Retrieve the local subgraph around the given tokens.
+        Returns a fixed-size tensor the action net can read."""
+        activated = set(token_ids)
+        # Spread activation: follow top edges for N hops
+        for _ in range(hops):
+            for node in list(activated):
+                neighbors = self.top_k_neighbors(node, k=8)
+                activated.update(neighbors)
+        # Flatten activated subgraph to fixed-size tensor
+        return self.flatten_subgraph(activated, max_nodes=K)
 ```
 
-This means the action net on a math problem mainly sees math-related nodes,
-while on a dodge problem it mainly sees spatial nodes. The world model does
-the RETRIEVAL; the action net does the DECISION.
+### Fixed Output Size with Growing Graph
 
-#### 2. Hierarchical Node Structure
-Allow nodes to have parent-child relationships. When a parent activates,
-its children are primed. When children consistently co-activate, they
-strengthen their shared parent.
+The graph grows unbounded, but the action net needs fixed input size.
+Solution: the state tensor is always a fixed-size WINDOW into the graph.
 
-Could implement as: each node has a `parent_idx` field. Edge types include
-"is_child_of" in addition to "co_activates_with". The graph traversal
-during observe() follows parent→child links to prime related nodes.
+For each input, we:
+1. Look up input token node IDs
+2. Spread activation outward N hops, collecting the top-K most relevant nodes
+3. Flatten those K nodes' embeddings + their mutual edge weights + metadata
+4. This produces a fixed-size tensor regardless of total graph size
 
-#### 3. Fact Encoding and Consolidation
-For domains like math, the world model needs to store FACTS, not just
-pattern vectors. A fact is a structured relationship: (operand, operation, operand, result).
+The action net's learned weights reference specific POSITIONS in this window
+(e.g., "the node at position 3 in the activated subgraph"), but the world
+model determines WHICH nodes fill those positions based on the input.
 
-Early training: many specific fact nodes (7+3=10, 8+2=10, 5+5=10)
-Later training: consolidation into pattern nodes ("things that sum to 10")
-This mirrors how human memory works — episodic → semantic.
+## Previous Architectures (for comparison)
 
-Consolidation triggers:
-- N nodes with high mutual similarity → merge into one + metadata
-- Node with very high fire_count → promote to "stable knowledge"
-- Node with low fire_count + low recency → candidate for recycling
+### v0 — Attention (baseline)
+16 concept slots (nn.Parameters) + relation matrix + working memory.
+Self-attention over concept slots. Trained via backprop.
+Output: 896 dims. Concept similarity: 1.000 (no specialization).
 
-#### 4. Multi-Scale Memory
-- Fast memory: last few observations (current working context)
-- Medium memory: recently active nodes (this episode's context)
-- Slow memory: stable nodes (persistent knowledge across episodes)
+### v1 — Hebbian Graph (current)
+32 concept nodes with Hebbian learning + competitive allocation.
+No backprop through the graph, only the input encoder.
+Output: 2176 dims. Concept similarity: 0.01-0.04 (good specialization).
 
-The action net should see all three scales with different weights.
-Fast memory answers "what's happening now?"
-Slow memory answers "what do I know about situations like this?"
+### v2 — Token Graph (next)
+Unbounded token nodes with co-occurrence edges.
+No backprop, no parameters. Pure data structure.
+Output: fixed window into activated subgraph.
 
-#### 5. Predictive Nodes
-Some nodes should predict WHAT COMES NEXT rather than encoding what IS.
-When a prediction matches reality, that node gains confidence.
-When it doesn't, the prediction error drives learning.
+## World Model Maintenance
 
-For math: a predictive node might learn "when I see addition of small numbers,
-the answer is usually between op1 and op1+20" — this narrows the search space
-for the action net.
+### Edge Decay and Normalization
+- Edges that haven't been reinforced recently decay slowly
+- Total edge weight per node is normalized to prevent hubs from dominating
+- Very weak edges get pruned periodically to save memory
 
-## World Model Maintenance / Cleanup
+### Node Equivalence Discovery
+Over time, tokens appearing in identical contexts should merge or link:
+- '7' and 'seven' always neighbor the same tokens → strong mutual edge
+- This emerges naturally from co-occurrence, no explicit rule needed
+- The action net treats them as interchangeable because their neighborhoods match
 
-### Node Lifecycle
-1. BIRTH: competitive allocation creates node from novel input
-2. GROWTH: repeated activation refines content, builds edges
-3. MATURITY: high stability, many edges, frequently useful
-4. CONSOLIDATION: similar mature nodes merge (compress knowledge)
-5. DECAY: unused nodes gradually lose activation priority
-6. RECYCLING: dead nodes reallocated to new patterns
-
-### Maintenance Operations (run periodically, not every step)
-- **Merge**: two nodes with cosine_sim > 0.9 and both stable → combine
-  content (average), sum fire counts, union edges
-- **Split**: one node with high fire_count but low stability (encodes
-  too many different things) → split into 2 specialized nodes
-- **Prune edges**: edges with strength < threshold and low cofire → remove
-- **Rebalance**: if utilization is skewed (few nodes doing all the work),
-  redistribute by splitting overloaded nodes
-
-### Confidence / Relevance / Persistence Metadata
-Each node should track:
-- **Confidence**: how consistently this node's activation correlates with
-  positive outcomes (reward). High confidence = reliable knowledge.
-- **Relevance**: how often this node is part of the top-K activated set.
-  Computed as exponential moving average of activation frequency.
-- **Persistence**: how long this node has existed without major content
-  changes. High persistence = settled, foundational knowledge.
-- **Utility**: does activating this node correlate with better action net
-  performance? Track reward-weighted activation history.
+### Confidence Metadata
+Each node tracks:
+- **Frequency**: total times observed (higher = more established)
+- **Recency**: when last observed (for decay)
+- **Connectivity**: number of edges (isolated nodes are unreliable)
+- **Stability**: how much edge weights have changed recently
 
 ## Experiments to Run
 
-### Immediate
-- [ ] Add input-gated attention to v1 graph (idea #1 above)
-- [ ] Test on math with improved observation encoding
-- [ ] Build text prediction sim to test sequential pattern storage
-- [ ] Compare node utilization patterns across domains
+### Immediate (v2 proof of concept)
+- [ ] Build TokenGraphWorldModel
+- [ ] Build token-native math environment (character-level: "7+3=10")
+- [ ] Pre-teach world model with arithmetic examples
+- [ ] Train action net, measure accuracy
+- [ ] Expand world model, re-test action net (the key experiment)
+- [ ] Build text prediction environment
 
 ### Medium-term
-- [ ] Implement node consolidation (merge similar stable nodes)
-- [ ] Add hierarchical edges (parent-child relationships)
-- [ ] Test cross-domain transfer with gated attention
-- [ ] Build a "world model inspector" visualization
+- [ ] Interleaved training (frequent WM updates + AN training)
+- [ ] Cross-domain pre-teaching (math + text + spatial tokens)
+- [ ] Scale testing (10K, 100K, 1M token pre-teaching examples)
+- [ ] Compare v0 vs v1 vs v2 on same tasks
 
 ### Long-term
-- [ ] Predictive nodes with error-driven learning
-- [ ] Multi-scale memory (fast/medium/slow)
-- [ ] Autonomous maintenance system
-- [ ] Architecture search: compare flat vs hierarchical vs predictive
-
-## Simulation Gaps
-
-### Text Prediction (not yet built)
-The agent sees a sequence of characters/tokens and must predict the next one.
-Tests: sequential pattern storage, language-like structure learning,
-long-range dependencies.
-
-Would stress-test:
-- Working memory (recent token context)
-- Node specialization (letter bigrams, common words, syntax patterns)
-- Hierarchical structure (characters → words → phrases)
-
-### Multi-Step Reasoning (not yet built)
-Present a chain of logical steps. Agent must follow the chain to reach
-a conclusion. Tests whether the world model can store and traverse
-inference paths.
+- [ ] World model inspector (visualize the token graph)
+- [ ] Autonomous maintenance (edge pruning, node equivalence)
+- [ ] Multi-modal tokens (spatial observations tokenized alongside text)
+- [ ] Meta-learning: action net learns to learn from new world model structure
