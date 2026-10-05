@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src.world_model.token_graph_world_model import TokenGraphWorldModel
 from src.neural_net import ActionNetwork
 from src.environments.token_math import TokenMathEnv, generate_arithmetic_examples
+from src.data_generators import starter_library, generate_random_stream
 
 
 def evaluate(wm: TokenGraphWorldModel, an: ActionNetwork, env: TokenMathEnv,
@@ -80,6 +81,7 @@ def train_action_net(
     gamma: float = 0.99,
     gae_lambda: float = 0.95,
     clip_epsilon: float = 0.2,
+    entropy_coeff: float = 0.05,
     print_every: int = 20,
     use_compact: bool = True,
 ) -> list[dict]:
@@ -169,7 +171,7 @@ def train_action_net(
             s2 = torch.clamp(ratio, 1 - clip_epsilon, 1 + clip_epsilon) * adv_t
             policy_loss = -torch.min(s1, s2).mean()
             value_loss = F.smooth_l1_loss(vals, ret_t)
-            loss = policy_loss + 0.5 * value_loss - 0.01 * entropy
+            loss = policy_loss + 0.5 * value_loss - entropy_coeff * entropy
 
             optimizer.zero_grad()
             loss.backward()
@@ -188,6 +190,128 @@ def train_action_net(
     return history
 
 
+def evaluate_generalization(wm: TokenGraphWorldModel, an: ActionNetwork,
+                            use_compact: bool = True,
+                            num_problems: int = 200) -> dict:
+    """
+    Test whether the AN generalizes or just memorizes.
+
+    Creates a controlled test set with problems the AN hasn't seen during
+    training, using operand ranges that were in the WM's pre-teaching but
+    not in the AN's training environment.
+
+    Returns metrics broken down by category.
+    """
+    results = {}
+
+    # Category 1: In-distribution (should do well if learning at all)
+    # Same range as training: operands 0-10
+    in_dist_correct = 0
+    in_dist_total = 0
+    for _ in range(num_problems):
+        a = random.randint(0, 10)
+        b = random.randint(0, 10)
+        answer = a + b
+        # Generate distractors
+        options = [answer]
+        while len(options) < 5:
+            d = answer + random.choice([-5, -3, -2, -1, 1, 2, 3, 5])
+            if d not in options:
+                options.append(d)
+        random.shuffle(options)
+        correct_idx = options.index(answer)
+
+        tokens = [str(a), "+", str(b), "=", "?"]
+        wm.reset_memory()
+        wm.observe_tokens(tokens)
+
+        if use_compact:
+            option_tokens = [[str(o)] for o in options]
+            context = tokens[:3]
+            state = wm.get_compact_state_tensor(option_tokens, context_tokens=context)
+        else:
+            state = wm.get_state_tensor()
+
+        action = an.select_action(state, epsilon=0.0)
+        if action == correct_idx:
+            in_dist_correct += 1
+        in_dist_total += 1
+
+    results["in_distribution"] = in_dist_correct / in_dist_total
+
+    # Category 2: Out-of-distribution operands (WM knows these from
+    # pre-teaching, but AN never trained on them)
+    # Operands 15-30, which are in expanded WM but not training env (0-10)
+    ood_correct = 0
+    ood_total = 0
+    for _ in range(num_problems):
+        a = random.randint(15, 30)
+        b = random.randint(15, 30)
+        answer = a + b
+        options = [answer]
+        while len(options) < 5:
+            d = answer + random.choice([-5, -3, -2, -1, 1, 2, 3, 5])
+            if d not in options:
+                options.append(d)
+        random.shuffle(options)
+        correct_idx = options.index(answer)
+
+        tokens = [str(a), "+", str(b), "=", "?"]
+        wm.reset_memory()
+        wm.observe_tokens(tokens)
+
+        if use_compact:
+            option_tokens = [[str(o)] for o in options]
+            context = tokens[:3]
+            state = wm.get_compact_state_tensor(option_tokens, context_tokens=context)
+        else:
+            state = wm.get_state_tensor()
+
+        action = an.select_action(state, epsilon=0.0)
+        if action == correct_idx:
+            ood_correct += 1
+        ood_total += 1
+
+    results["out_of_distribution"] = ood_correct / ood_total
+
+    # Category 3: Novel compositions — operands the WM has seen
+    # individually but maybe not in this specific combination
+    # Use uncommon pairs like 17+19
+    novel_correct = 0
+    novel_total = 0
+    for _ in range(num_problems):
+        a = random.choice([13, 17, 19, 23, 29])
+        b = random.choice([11, 14, 16, 18, 22])
+        answer = a + b
+        options = [answer]
+        while len(options) < 5:
+            d = answer + random.choice([-5, -3, -2, -1, 1, 2, 3, 5])
+            if d not in options:
+                options.append(d)
+        random.shuffle(options)
+        correct_idx = options.index(answer)
+
+        tokens = [str(a), "+", str(b), "=", "?"]
+        wm.reset_memory()
+        wm.observe_tokens(tokens)
+
+        if use_compact:
+            option_tokens = [[str(o)] for o in options]
+            context = tokens[:3]
+            state = wm.get_compact_state_tensor(option_tokens, context_tokens=context)
+        else:
+            state = wm.get_state_tensor()
+
+        action = an.select_action(state, epsilon=0.0)
+        if action == correct_idx:
+            novel_correct += 1
+        novel_total += 1
+
+    results["novel_compositions"] = novel_correct / novel_total
+
+    return results
+
+
 def run_protocol(args):
     """Execute the full 5-step experimental protocol."""
     print("=" * 70)
@@ -200,7 +324,6 @@ def run_protocol(args):
     env = TokenMathEnv(difficulty=args.difficulty)
 
     # ── Step 1: Pre-teach World Model ──
-    print(f"\n  Step 1: Pre-teaching world model with {args.pre_teach} examples...")
     wm = TokenGraphWorldModel(
         node_dim=32,
         max_window_nodes=args.window_nodes,
@@ -208,11 +331,16 @@ def run_protocol(args):
         hops=args.hops,
     )
 
-    pre_teach_data = generate_arithmetic_examples(
-        args.pre_teach,
-        max_val=args.max_val,
-        ops=[0, 1] if args.difficulty <= 2 else [0, 1, 2],
-    )
+    if args.teaching_tier:
+        print(f"\n  Step 1: Pre-teaching with '{args.teaching_tier}' starter library...")
+        pre_teach_data = starter_library(args.teaching_tier, domain="math")
+    else:
+        print(f"\n  Step 1: Pre-teaching world model with {args.pre_teach} random examples...")
+        pre_teach_data = generate_arithmetic_examples(
+            args.pre_teach,
+            max_val=args.max_val,
+            ops=[0, 1] if args.difficulty <= 2 else [0, 1, 2],
+        )
     wm.pre_teach(pre_teach_data, verbose=True)
 
     diag = wm.get_diagnostics()
@@ -290,9 +418,28 @@ def run_protocol(args):
 
     print("=" * 70)
 
-    # ── Optional Step 5b: Interleaved training ──
+    # ── Step 6: Generalization test ──
+    print(f"\n  Step 6: Generalization testing...")
+    gen_results = evaluate_generalization(wm, an, use_compact=use_compact)
+    print(f"  {'Category':<25} {'Accuracy':>10}")
+    print(f"  {'─' * 37}")
+    print(f"  {'In-distribution (0-10)':<25} {gen_results['in_distribution']:>9.1%}")
+    print(f"  {'Out-of-dist (15-30)':<25} {gen_results['out_of_distribution']:>9.1%}")
+    print(f"  {'Novel compositions':<25} {gen_results['novel_compositions']:>9.1%}")
+
+    is_generalizing = gen_results["out_of_distribution"] > 0.25
+    is_memorizing = (gen_results["in_distribution"] > 0.4 and
+                     gen_results["out_of_distribution"] < 0.22)
+    if is_memorizing:
+        print("\n  WARNING: Likely memorizing — high in-dist but random out-of-dist")
+    elif is_generalizing:
+        print("\n  GOOD: Shows generalization to unseen operand ranges")
+    else:
+        print("\n  INCONCLUSIVE: Need more training or data")
+
+    # ── Optional Step 7: Interleaved training ──
     if args.interleaved > 0:
-        print(f"\n  Step 5b: Interleaved training ({args.interleaved} rounds)...")
+        print(f"\n  Step 7: Interleaved training ({args.interleaved} rounds)...")
         an.load_state_dict(an_state)  # reset to post-step-2 state
 
         for round_i in range(args.interleaved):
@@ -315,6 +462,19 @@ def run_protocol(args):
         final = evaluate(wm, an, env, num_episodes=args.eval, use_compact=use_compact)
         print(f"\n  INTERLEAVED FINAL: {final['accuracy']:.1%} accuracy")
         print(f"  vs Baseline: {final['accuracy'] - baseline['accuracy']:+.1%}")
+
+        # Re-test generalization after interleaved training
+        gen_after = evaluate_generalization(wm, an, use_compact=use_compact)
+        print(f"\n  Generalization after interleaved training:")
+        print(f"  {'Category':<25} {'Before':>10} {'After':>10} {'Delta':>10}")
+        print(f"  {'─' * 57}")
+        for cat in ["in_distribution", "out_of_distribution", "novel_compositions"]:
+            labels = {"in_distribution": "In-dist (0-10)",
+                      "out_of_distribution": "Out-of-dist (15-30)",
+                      "novel_compositions": "Novel compositions"}
+            before = gen_results[cat]
+            after = gen_after[cat]
+            print(f"  {labels[cat]:<25} {before:>9.1%} {after:>9.1%} {after - before:>+9.1%}")
 
     # Save checkpoint
     if args.save:
@@ -342,6 +502,9 @@ if __name__ == "__main__":
     parser.add_argument("--hops", type=int, default=2, help="Activation spread hops")
     parser.add_argument("--interleaved", type=int, default=0, help="Interleaved training rounds (0=skip)")
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
+    parser.add_argument("--teaching_tier", type=str, default=None,
+                        choices=["minimal", "standard", "comprehensive"],
+                        help="Use starter library instead of random examples")
     parser.add_argument("--full_tensor", action="store_true", help="Use full state tensor instead of compact")
     parser.add_argument("--save", action="store_true", help="Save checkpoint after protocol")
     args = parser.parse_args()
