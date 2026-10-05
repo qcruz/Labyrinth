@@ -108,8 +108,14 @@ Each domain should have its own starter library with known coverage characterist
 
 ### Data Generators
 Processes that continuously produce new training data for the WM:
-- **Math generator**: Randomly structured equivalences, expressions across operations, number bases, algebraic identities. Not just "7+3=10" but also "10-3=7", "10=7+3", "3+7=10" — same fact, different structures.
+- **Math generator (tiered complexity)**:
+  - *Tier 1 — Arithmetic*: Addition, subtraction, multiplication, division with commutative/inverse representations (DONE)
+  - *Tier 2 — Algebraic identities*: `a^2 - b^2 = (a+b)(a-b)`, `(a+b)^2 = a^2 + 2ab + b^2`, distributive property. Each instantiated with many concrete values.
+  - *Tier 3 — Properties and constraints*: Even/odd rules, divisibility, primes, factors, multiples as relational triples.
+  - *Tier 4 — Multi-step / adversarial*: Constraint satisfaction (`if x+3=10 then x=7`), equation solving (`solve 2x=14 answer 7`), near-miss adversarial equivalencies. The WM sees patterns across many instances; the AN learns to cross-apply.
+  - Each tier builds on the previous — the same graph accumulates arithmetic, algebra, and properties. Over time the AN should cross-apply patterns from lower tiers to solve higher-tier problems.
 - **Text/language generator**: Feed in articles, books, conversation transcripts. The WM should absorb vocabulary, grammar patterns, and factual associations.
+- **Facts generator**: Geography, science, taxonomy, temporal relational triples (DONE)
 - **Spatial/physics generator**: Tokenized descriptions of object interactions, trajectories, collisions — builds intuition about physical dynamics.
 - **Game state generator**: Board positions, move sequences, outcome labels from strategy games.
 
