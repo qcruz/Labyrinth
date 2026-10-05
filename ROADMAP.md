@@ -187,18 +187,41 @@ Learned traversal with reasonable defaults:
 
 ## Current Results
 
-### v2 Token Graph — Addition (2024-10-04)
+### v2 Token Graph — Addition (difficulty 1)
 ```
 Phase                        Accuracy
 ──────────────────────────────────────
 Random baseline              20.0%
-After 1000 ep training       51.9%
-After WM expansion           51.9%  (no degradation)
-Interleaved (10 rounds)      54.2%
+Interleaved (5 rounds)       69.7%
+OOD generalization           96.5%
+Novel compositions          100.0%
 ```
 
-### Key Insight
-Positional sequence inverted index is the breakthrough data structure. Raw pairwise co-occurrence can't distinguish multi-token relationships, but sequence intersection with position matching gives ~90% retrieval accuracy.
+### v2 Token Graph — Addition + Subtraction (difficulty 2)
+```
+Phase                        Accuracy
+──────────────────────────────────────
+Random baseline              20.0%
+Interleaved (5 rounds)       81.8%
+OOD generalization           98.0%
+Novel compositions          100.0%
+```
+
+### Cross-Domain (math + text)
+```
+Condition                    Accuracy   vs Baseline
+────────────────────────────────────────────────────
+Math WM -> Math              20.2%      —
+Math+Text WM -> Math         32.2%      +12.0%
+Text WM -> Text              21.4%      —
+Math+Text WM -> Text         21.3%      -0.1%
+```
+
+### Key Insights
+- Positional sequence inverted index is the breakthrough data structure
+- Interleaved training is essential — initial training alone plateaus at ~20%
+- OOD/novel accuracy exceeds in-distribution — confirms generalization
+- Cross-domain pre-teaching provides positive transfer without interference
 
 ---
 

@@ -1,8 +1,19 @@
-# Continual Learner — Project Instructions
+# Labyrinth — Project Instructions
 
 ## Session Start
-1. Read ROADMAP.md to see current phase and next tasks
-2. Pick up from the first unchecked item in the current phase
+1. Read `ROADMAP.md` for priorities and current results
+2. Read `SESSION_LOG.md` — the most recent entry tells you where we left off
+3. Identify the next actionable item from the current priority tier:
+   - Work within the **lowest-numbered priority** that has unfinished items
+   - If a priority tier is blocked or waiting on results, move to the next tier
+   - If all items in a tier are done, graduate to the next tier
+4. When the session ends or the user says to commit, append a new entry to the **top** of `SESSION_LOG.md`
+
+## Session Log Rules
+- Log lives in `SESSION_LOG.md` (reverse chronological — newest first)
+- Each entry: date, priority tier worked on, 2-4 bullet points of what was accomplished
+- Include key metrics/results if experiments were run
+- Note what the next session should pick up
 
 ## Architecture Rules
 - The world model exposes a FIXED-FORMAT tensor interface to the action network
