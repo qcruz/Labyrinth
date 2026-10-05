@@ -94,7 +94,40 @@ The system must work across fundamentally different domains. Each domain exercis
 
 ---
 
-## Priority 3 — Architecture Evolution
+## Priority 3 — Teaching Set Optimization
+
+The world model is only as good as the data it's taught. This priority focuses on building, curating, and continuously generating optimal training data across domains.
+
+### Starter Libraries
+Pre-built data sets that give the WM a solid foundation before any AN training begins. Different tiers for different testing needs:
+- **Minimal**: Small, curated sets for fast iteration and debugging (hundreds of sequences)
+- **Standard**: Broad coverage for general training runs (thousands of sequences)
+- **Comprehensive**: Deep coverage for scale testing and production use (tens of thousands+)
+
+Each domain should have its own starter library with known coverage characteristics (e.g., "all addition/subtraction pairs 0-50" or "1000 most common English sentence patterns").
+
+### Data Generators
+Processes that continuously produce new training data for the WM:
+- **Math generator**: Randomly structured equivalences, expressions across operations, number bases, algebraic identities. Not just "7+3=10" but also "10-3=7", "10=7+3", "3+7=10" — same fact, different structures.
+- **Text/language generator**: Feed in articles, books, conversation transcripts. The WM should absorb vocabulary, grammar patterns, and factual associations.
+- **Spatial/physics generator**: Tokenized descriptions of object interactions, trajectories, collisions — builds intuition about physical dynamics.
+- **Game state generator**: Board positions, move sequences, outcome labels from strategy games.
+
+### Crawlers
+Automated pipelines that fetch real-world data and tokenize it for the WM:
+- **News crawler**: Pull latest headlines/articles, tokenize, feed to WM. Tests whether the WM can absorb continuously changing information.
+- **Knowledge base crawler**: Structured facts from wikis, databases — "Paris is_capital_of France", "water boils_at 100C".
+- **Code crawler**: Tokenized source code patterns — function signatures, common idioms, error patterns.
+
+### Teaching Strategy
+- **Curriculum design**: Order matters. Start with simple, high-frequency patterns before introducing rare or complex ones. Measure how teaching order affects AN performance.
+- **Redundancy vs novelty**: How many times should the WM see "7+3=10" before moving on? Find the sweet spot between reinforcing knowledge and wasting compute on already-strong edges.
+- **Negative examples**: Does teaching "7+3≠11" alongside "7+3=10" help or hurt? Experiment with explicit counter-examples.
+- **Coverage metrics**: Track what the WM knows and what gaps remain. A teaching set is "complete" for a domain when AN accuracy plateaus regardless of additional pre-teaching.
+
+---
+
+## Priority 4 — Architecture Evolution
 
 ### Token Graph Improvements
 - **Role-aware edges**: Edges should encode whether tokens co-occur as peers or in specific roles (e.g., "operand", "result", "modifier"). This eliminates the need to filter input tokens from relevance scores.
@@ -115,7 +148,7 @@ Learned traversal with reasonable defaults:
 
 ---
 
-## Priority 4 — Tooling and Observability
+## Priority 5 — Tooling and Observability
 
 ### Dashboard Evolution
 - Integrate v2 (Token Graph) into the pygame dashboard alongside v0 and v1
@@ -133,7 +166,7 @@ Learned traversal with reasonable defaults:
 
 ---
 
-## Priority 5 — Scale and Robustness
+## Priority 6 — Scale and Robustness
 
 ### Performance
 - Profile and optimize hot paths (edge lookups, sequence intersection, embedding updates)
