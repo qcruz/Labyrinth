@@ -33,6 +33,8 @@ from src.environments.token_math import TokenMathEnv
 from src.environments.text_prediction import TextPredictionEnv
 from src.data_generators import starter_library
 from src.data_generators.text_generator import text_starter_library
+from src.data_generators.facts_generator import facts_starter_library
+from src.environments.facts_qa import FactsQAEnv
 
 
 def train_and_evaluate(wm, env, train_episodes=200, eval_episodes=10,
@@ -161,15 +163,17 @@ def run_experiment(args):
     # Load teaching sets
     math_data = starter_library("standard", domain="math")
     text_data = text_starter_library("standard")
-    combined_data = list(math_data) + list(text_data)
+    facts_data = facts_starter_library("standard")
+    combined_data = list(math_data) + list(text_data) + list(facts_data)
     random.shuffle(combined_data)
 
     print(f"\n  Teaching sets: math={len(math_data)}, text={len(text_data)}, "
-          f"combined={len(combined_data)}")
+          f"facts={len(facts_data)}, combined={len(combined_data)}")
 
     # Expansion data for interleaved training
     math_expand = starter_library("comprehensive", domain="math")
     text_expand = text_starter_library("comprehensive")
+    facts_expand = facts_starter_library("comprehensive")
 
     results = {}
 
@@ -213,28 +217,51 @@ def run_experiment(args):
                                        interleaved_data=math_expand + text_expand)
     print(f"      Accuracy: {results['D']:.1%}")
 
+    # ── Condition E: Facts-only WM → Facts task ──
+    print("\n  [E] Facts-only WM → Facts task...")
+    wm_e = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
+    wm_e.pre_teach(facts_data, verbose=False)
+    diag_e = wm_e.get_diagnostics()
+    print(f"      Graph: {diag_e['total_nodes']} nodes, {diag_e['total_edges']} edges")
+    results["E"] = train_and_evaluate(wm_e, FactsQAEnv(difficulty=1), args.train, args.eval,
+                                       interleaved_data=facts_expand)
+    print(f"      Accuracy: {results['E']:.1%}")
+
+    # ── Condition F: All-domain WM → Facts task ──
+    print("\n  [F] All-domain WM → Facts task...")
+    wm_f = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
+    wm_f.pre_teach(combined_data, verbose=False)
+    results["F"] = train_and_evaluate(wm_f, FactsQAEnv(difficulty=1), args.train, args.eval,
+                                       interleaved_data=math_expand + text_expand + facts_expand)
+    print(f"      Accuracy: {results['F']:.1%}")
+
     # ── Results ──
     print("\n" + "=" * 70)
     print("  RESULTS")
     print("=" * 70)
-    print(f"  {'Condition':<40} {'Accuracy':>10}")
-    print(f"  {'─' * 52}")
-    print(f"  {'[A] Math WM → Math task (baseline)':<40} {results['A']:>9.1%}")
-    print(f"  {'[B] Text WM → Text task (baseline)':<40} {results['B']:>9.1%}")
-    print(f"  {'[C] Math+Text WM → Math task':<40} {results['C']:>9.1%}")
-    print(f"  {'[D] Math+Text WM → Text task':<40} {results['D']:>9.1%}")
-    print(f"  {'─' * 52}")
+    print(f"  {'Condition':<45} {'Accuracy':>10}")
+    print(f"  {'─' * 57}")
+    print(f"  {'[A] Math WM → Math task (baseline)':<45} {results['A']:>9.1%}")
+    print(f"  {'[B] Text WM → Text task (baseline)':<45} {results['B']:>9.1%}")
+    print(f"  {'[C] Math+Text+Facts WM → Math task':<45} {results['C']:>9.1%}")
+    print(f"  {'[D] Math+Text+Facts WM → Text task':<45} {results['D']:>9.1%}")
+    print(f"  {'[E] Facts WM → Facts task (baseline)':<45} {results['E']:>9.1%}")
+    print(f"  {'[F] All-domain WM → Facts task':<45} {results['F']:>9.1%}")
+    print(f"  {'─' * 57}")
 
     math_delta = results["C"] - results["A"]
     text_delta = results["D"] - results["B"]
-    print(f"  Cross-domain effect on math: {math_delta:+.1%}")
-    print(f"  Cross-domain effect on text: {text_delta:+.1%}")
+    facts_delta = results["F"] - results["E"]
+    print(f"  Cross-domain effect on math:  {math_delta:+.1%}")
+    print(f"  Cross-domain effect on text:  {text_delta:+.1%}")
+    print(f"  Cross-domain effect on facts: {facts_delta:+.1%}")
 
-    if math_delta > 0.02 or text_delta > 0.02:
+    deltas = [math_delta, text_delta, facts_delta]
+    if any(d > 0.02 for d in deltas):
         print("\n  POSITIVE TRANSFER detected in at least one domain")
-    elif math_delta < -0.05 or text_delta < -0.05:
-        print("\n  NEGATIVE INTERFERENCE detected — domains hurt each other")
-    else:
+    if any(d < -0.05 for d in deltas):
+        print("  NEGATIVE INTERFERENCE detected in at least one domain")
+    if all(-0.05 <= d <= 0.02 for d in deltas):
         print("\n  NEUTRAL — domains coexist without significant interaction")
 
     print("=" * 70)
