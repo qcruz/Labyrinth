@@ -270,7 +270,7 @@ def run_experiment(args):
     print(f"  Wiki effect on text:  {text_delta:+.1%}")
     print(f"  Wiki effect on math:  {math_delta:+.1%}")
     print(f"  Wiki effect on facts: {facts_delta:+.1%}")
-    print(f"\n  Wikipedia articles: {num_articles}, sequences: {len(wiki_data)}")
+    print(f"\n  Wikipedia articles: {args.wiki_articles}, sequences: {len(wiki_data)}")
     print("=" * 70)
 
 
