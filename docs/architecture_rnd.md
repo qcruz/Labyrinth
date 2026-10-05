@@ -301,6 +301,31 @@ Key findings:
 - Note: This was without full interleaved training protocol — results would
   likely improve significantly with it.
 
+### 3-Domain Cross-Domain — Math + Text + Facts (2026-10-04)
+
+Added factual knowledge (geography, science, taxonomy, temporal) as third domain.
+300 training episodes per condition, interleaved data within each.
+
+```
+Condition                                  Accuracy   vs Baseline
+─────────────────────────────────────────────────────────────────
+[A] Math WM → Math task (baseline)           20.4%      —
+[B] Text WM → Text task (baseline)           21.5%      —
+[E] Facts WM → Facts task (baseline)         61.8%      —
+[C] All-domain WM → Math task                34.1%     +13.7%
+[D] All-domain WM → Text task                17.6%      -3.9%
+[F] All-domain WM → Facts task               41.4%     -20.4%
+```
+
+Key findings:
+- **Facts domain learns fast**: 61.8% baseline — relational triples
+  (entity-relation-entity) are a clean triangulation signal.
+- **Math still benefits from cross-domain**: +13.7%, consistent across runs.
+- **Small domains get diluted**: Facts had only 331 sequences vs 5660 from
+  math+text. Combined graph drowned out the facts signal (-20.4%).
+- **Proportional representation matters**: Teaching sets need balanced
+  domain sizes or the minority domain suffers interference.
+
 ### Lessons Learned
 
 1. **Pairwise co-occurrence is insufficient** for capturing multi-token
