@@ -343,6 +343,21 @@ Key findings:
    different scales. The simpler approach of sequence intersection + precision
    scoring works much better.
 
+5. **Cross-domain dilution is an open problem**. Small domains (facts: 331 seqs)
+   lose accuracy when combined with larger domains (math+text: 5660 seqs).
+   The triangulation signal itself stays perfect — the regression comes from
+   embedding components of the compact state tensor shifting geometry when
+   trained on more data. Attempted fixes that all regressed core math:
+   - Component attention (Q/K over semantic splits): too many parameters,
+     AN couldn't learn within training budget
+   - Component gating (sigmoid gates per split): even lightweight gates
+     disrupted the gradient landscape enough to prevent interleaved breakthrough
+   - L2 normalization of embeddings: destroyed magnitude information the AN
+     relies on for learning
+   The embedding magnitudes carry signal. Future approaches should either
+   make the AN more sample-efficient or address this at the data level
+   (more facts data, balanced batching, or curriculum ordering).
+
 ## Experiments to Run
 
 ### Immediate (v2 proof of concept)
