@@ -370,30 +370,34 @@ class TokenGraphWorldModel(nn.Module):
 
         # Positional intersection: find sequences where each context token
         # appears at the SAME position it has in the query pattern.
-        # This prevents "2+6=8" from matching the context ["2","+","8"]
-        # because "8" is at position 4 (result) not position 2 (operand).
-        context_seqs_positional: set[int] | None = None
-        context_seqs_unpositioned: set[int] | None = None
+        context_seqs: set[int] | None = None
+        context_positions = len(seed_ids)  # how many positions the context occupies
 
-        # Build positional context if we have position info
         for pos, seed_id in enumerate(seed_ids):
-            # Positional match
             pos_seqs = self._token_pos_sequences.get((seed_id, pos), set())
-            if context_seqs_positional is None:
-                context_seqs_positional = set(pos_seqs)
+            if context_seqs is None:
+                context_seqs = set(pos_seqs)
             else:
-                context_seqs_positional &= pos_seqs
+                context_seqs &= pos_seqs
 
-            # Unpositioned fallback
-            all_seqs = self._token_sequences.get(seed_id, set())
-            if context_seqs_unpositioned is None:
-                context_seqs_unpositioned = set(all_seqs)
-            else:
-                context_seqs_unpositioned &= all_seqs
+        if not context_seqs:
+            # Fallback to unpositioned intersection
+            for seed_id in seed_ids:
+                all_seqs = self._token_sequences.get(seed_id, set())
+                if context_seqs is None:
+                    context_seqs = set(all_seqs)
+                else:
+                    context_seqs &= all_seqs
 
-        # Use positional if available, fallback to unpositioned
-        context_seqs = context_seqs_positional or context_seqs_unpositioned or set()
+        if not context_seqs:
+            return [0.0] * len(query_tokens)
 
+        # For each query token, check how often it appears in matching
+        # sequences at a NON-CONTEXT position. This naturally handles the
+        # "input token as answer" case: if "3" appears as operand (pos 0 or 2),
+        # we only count sequences where "3" ALSO appears at a different
+        # position (e.g., pos 4 as the result). If it only appears at context
+        # positions, its score reflects that weaker signal.
         scores = []
         for token in query_tokens:
             if token not in self.vocab:
@@ -401,17 +405,35 @@ class TokenGraphWorldModel(nn.Module):
                 continue
 
             token_id = self.vocab[token]
-            token_seqs = self._token_sequences.get(token_id, set())
 
-            # How many of the context-matching sequences also contain this token?
-            overlap = len(context_seqs & token_seqs)
+            # Count sequences where this token appears at any position
+            # OUTSIDE the context positions
+            non_context_count = 0
+            any_count = 0
+            for seq_id in context_seqs:
+                # Check all positions beyond context
+                found_outside = False
+                found_anywhere = False
+                for pos in range(context_positions + 2):  # check a few positions beyond context
+                    if (token_id, pos) in self._token_pos_sequences:
+                        if seq_id in self._token_pos_sequences[(token_id, pos)]:
+                            found_anywhere = True
+                            if pos >= context_positions:
+                                found_outside = True
+                if found_outside:
+                    non_context_count += 1
+                if found_anywhere:
+                    any_count += 1
 
-            if len(context_seqs) > 0:
-                # Fraction of matching sequences that include this answer
-                precision = overlap / len(context_seqs)
-                score = precision
-            else:
-                score = 0.0
+            # Primary signal: appears at non-context positions (e.g., as the result)
+            # Secondary signal: appears anywhere (weaker, for tokens at context positions)
+            precision_outside = non_context_count / len(context_seqs)
+            precision_any = any_count / len(context_seqs)
+
+            # Blend: strong weight on non-context appearance, weak on any appearance
+            # This means "3" as both operand and answer gets a moderate score,
+            # while "10" as only the answer gets a strong score
+            score = 0.8 * precision_outside + 0.2 * precision_any
 
             scores.append(score)
         return scores
@@ -459,17 +481,10 @@ class TokenGraphWorldModel(nn.Module):
 
         # Option relevance scores (the triangulation signal)
         if option_tokens is not None:
-            # Filter: don't give high relevance to tokens that are inputs
-            input_set = set(context_tokens) if context_tokens else set()
             relevance = []
             for opt_toks in option_tokens:
-                # If this option is one of the input tokens, zero its score
-                # (it trivially appears in all matching sequences)
-                if any(t in input_set for t in opt_toks):
-                    relevance.append(0.0)
-                else:
-                    scores = self.query_token_relevance(opt_toks, context_tokens=context_tokens)
-                    relevance.append(max(scores) if scores else 0.0)
+                scores = self.query_token_relevance(opt_toks, context_tokens=context_tokens)
+                relevance.append(max(scores) if scores else 0.0)
             # Normalize relevance scores
             rel_tensor = torch.tensor(relevance, dtype=torch.float32)
             if rel_tensor.max() > 0:

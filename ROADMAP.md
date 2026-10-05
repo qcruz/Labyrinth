@@ -1,94 +1,177 @@
-# Continual Learner — Roadmap
+# Labyrinth — Project Operations
 
-A dual-architecture system for continual learning: a **World Model** that accumulates and compresses knowledge, and an **Action Network** trained to use it.
+A dual-architecture system for continual learning: a **World Model** (knowledge store) paired with an **Action Network** (decision maker). The world model accumulates knowledge from any domain as a token co-occurrence graph. The action network learns to use that knowledge to solve tasks.
 
 ---
 
-## Architecture Overview
+## Architecture
 
 ```
-┌─────────────────────────────────────────────────────┐
-│                   WORLD MODEL                       │
-│  ┌───────────┐ ┌──────────┐ ┌────────────────────┐ │
-│  │ Concept   │ │ Relation │ │ State Memory       │ │
-│  │ Registry  │ │ Graph    │ │ (episodic/working) │ │
-│  └───────────┘ └──────────┘ └────────────────────┘ │
-│  ┌───────────┐ ┌──────────┐ ┌────────────────────┐ │
-│  │ Verbal    │ │ Spatial  │ │ Temporal           │ │
-│  │ Context   │ │ Map      │ │ Sequence Buffer    │ │
-│  └───────────┘ └──────────┘ └────────────────────┘ │
-│                                                     │
-│  Fixed-format tensor interface (Action Net reads)   │
-└──────────────────────┬──────────────────────────────┘
-                       │ observation + world state
-                       ▼
-┌─────────────────────────────────────────────────────┐
-│                  ACTION NETWORK                     │
-│  Inputs: world model snapshot (fixed tensor format) │
-│  Outputs: action logits for current environment     │
-│  Training: backprop + evolutionary variations       │
-└─────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────┐
+│                     WORLD MODEL                          │
+│  Token co-occurrence graph (unbounded, no backprop)      │
+│                                                          │
+│  Nodes: every unique token ever observed                 │
+│  Edges: co-occurrence weights + positional distance      │
+│  Index: sequence inverted index for triangulation        │
+│                                                          │
+│  observe_sequence() → grow graph                         │
+│  get_compact_state_tensor() → fixed-size output          │
+│  query_token_relevance() → triangulation scores          │
+└────────────────────────┬─────────────────────────────────┘
+                         │ compact state + relevance
+                         ▼
+┌──────────────────────────────────────────────────────────┐
+│                    ACTION NETWORK                        │
+│  Actor-Critic MLP trained via PPO                        │
+│  Reads WM state → outputs action logits + value          │
+│  Must generalize, not memorize                           │
+└──────────────────────────────────────────────────────────┘
 ```
 
-**Key Design Constraint:** The world model's *interface* to the action network is fixed-format tensors, even as the internal knowledge grows. This lets the action network train on a stable input shape while the world model evolves underneath.
+Three WM implementations exist for comparison:
+- **v0** (Attention): concept slots + relation matrix + working memory (896d)
+- **v1** (Hebbian Graph): self-organizing 32-node graph (2176d)
+- **v2** (Token Graph): unbounded co-occurrence graph (73d compact)
 
 ---
 
-## Phases
+## Priority 1 — Core Architecture Integrity
 
-### Phase 1 — Foundation (current)
-- [x] Project structure and roadmap
-- [ ] World model v0: fixed-size state tensor with concept slots, relation matrix, working memory
-- [ ] Action network v0: small MLP that reads world model tensor → outputs actions
-- [ ] Environment v0: **2D racetrack** — cars navigate a simple oval, observations are raycasts
-- [ ] Training loop: run episodes, update world model with observations, backprop action net
-- [ ] Visualization: pygame or matplotlib render of car on track + world model heatmap
-- [ ] Baseline metrics: lap time, crash rate, world model utilization
+These are the foundation. Nothing else matters if these aren't right.
 
-### Phase 2 — Multi-Task & Compression
-- [ ] Environment v1: **Number math game** — agent sees digit sequences, must output answers
-- [ ] Environment v2: **Obstacle avoidance** — 2D agent dodging moving obstacles
-- [ ] World model v1: add concept consolidation (merge similar concepts, compress stale ones)
-- [ ] Cross-task transfer: train on racetrack, then math, measure if world model helps
-- [ ] World model metrics: compression ratio, retrieval accuracy, concept drift
+### World Model: No Filtering, Natural Weighting
+The WM must not ignore or filter any part of its input. Every token observed goes into the graph. The triangulation signal must emerge from the graph structure itself — not from heuristics that mask out "unhelpful" tokens. If an input operand also appears as an answer option, the graph's edge weights and sequence patterns should naturally produce correct relative scoring. Current workaround (filtering input tokens from relevance scores) must be replaced with structural solutions:
+- Edge weights that encode positional/role context (operand vs result)
+- Sequence-aware co-occurrence that distinguishes "7 as operand" from "7 as result"
+- Relevance normalization that doesn't require knowing which tokens are "inputs"
 
-### Phase 3 — Richer Modalities
-- [ ] Environment v3: **Word game** — Wordle-style or anagram challenges
-- [ ] Multi-modal ingestion: text encoder + visual encoder feeding into world model
-- [ ] Relation graph: explicit edges between concepts (causal, spatial, temporal)
-- [ ] Action net v1: attention mechanism over world model concept slots
+### Action Net: Generalization Over Memorization
+The action net must demonstrate it is reasoning with the WM, not acting as a lookup table. Validation:
+- **Held-out test sets**: Train on problems with operands 0-15, test on 16-25
+- **Shuffled WM**: Permute node IDs or add noise to embeddings — accuracy should degrade gracefully, not collapse
+- **Novel compositions**: If WM knows "7+3=10" and "10+5=15", can AN solve "7+8=?" by traversal?
+- **Cross-domain transfer**: Does math pre-teaching help (or hurt) performance on pattern matching?
 
-### Phase 4 — Complex Worlds
-- [ ] Environment v4: **Grid world RPG** — agent explores, collects items, solves puzzles
-- [ ] World model v2: hierarchical memory (short-term → long-term consolidation)
-- [ ] Episodic replay: world model replays past experiences for offline learning
-- [ ] Scaling experiments: how does performance change with world model capacity?
+### Experimental Protocol
+The 5-step validation remains the core loop:
+1. Pre-teach WM (no AN involvement)
+2. Train AN on tasks using the pre-taught WM
+3. Evaluate baseline accuracy
+4. Expand WM with more data (no AN retraining)
+5. Re-evaluate — improvement without retraining = architecture is working
 
-### Phase 5 — Toward Realistic Simulation
-- [ ] 3D environments (simple physics, Pybullet or custom)
-- [ ] Continuous action spaces
-- [ ] Multi-agent scenarios
-- [ ] World model v3: predictive capabilities (predict next state from action)
+Interleaved training (alternate WM expansion and AN training) is the target workflow.
 
 ---
 
-## Success Metrics (Two Fronts)
+## Priority 2 — Multi-Domain Training
 
-### World Model Quality
-- **Compression:** bits used per concept over time (should decrease as knowledge consolidates)
-- **Coverage:** fraction of environment dynamics captured
-- **Transfer:** does pre-populated world model improve new-task learning speed?
+The system must work across fundamentally different domains. Each domain exercises different aspects of the WM-AN interface.
 
-### Action Network Performance
-- **Task reward:** standard RL metrics per environment
-- **Learning speed:** episodes to threshold performance (should decrease with richer world model)
-- **Robustness:** performance when environment parameters shift
+### Current Environments
+| Domain | Type | Status | WM Version |
+|---|---|---|---|
+| Racing | Continuous control | Trained (v0, v1) | v0, v1 |
+| Dodge | Reactive avoidance | Trained (v0, v1) | v0, v1 |
+| Math Game | Multiple choice (tensor) | Trained (v0, v1) | v0, v1 |
+| Token Math | Multiple choice (tokens) | Trained (v2) | v2 |
+| Sequence Memory | Working memory recall | Built, untrained | v0, v1 |
+| Navigation | Grid exploration | Built, untrained | v0, v1 |
+| Pattern Match | Visual pattern ID | Built, untrained | v0, v1 |
+
+### Planned Environments
+- **Text prediction**: Given a partial sentence as tokens, predict the next token. Tests WM's language modeling capability.
+- **Self-adversarial games**: Two ANs competing (e.g., tag, territory control). Tests whether WM captures opponent modeling.
+- **Image classification**: Tokenize image patches, pre-teach WM with labeled examples, train AN to classify. Tests multi-modal tokenization.
+- **Physics sim**: Simple 2D physics (bouncing balls, pendulum). Tests whether WM captures dynamics from observation sequences.
+- **Strategy/planning**: Multi-step puzzles where the AN must plan ahead using WM knowledge (e.g., Sokoban-style).
+
+### Cross-Domain Experiments
+- Pre-teach WM on math AND text, train AN on math only — does text knowledge help or hurt?
+- Train AN on racing, swap in a math-trained WM — what happens?
+- Build a single WM trained on ALL domains, train domain-specific ANs — measure transfer
 
 ---
 
-## Technical Decisions
+## Priority 3 — Architecture Evolution
+
+### Token Graph Improvements
+- **Role-aware edges**: Edges should encode whether tokens co-occur as peers or in specific roles (e.g., "operand", "result", "modifier"). This eliminates the need to filter input tokens from relevance scores.
+- **Hierarchical tokens**: Composite tokens that represent recurring patterns ("7+3=10" as a single high-level token). Enables compression and faster retrieval.
+- **Confidence-weighted traversal**: High-confidence nodes (many observations, stable edges) need fewer hops. Young nodes need more exploration. Currently sketched but not implemented.
+- **Edge decay tuning**: Current decay rates are arbitrary. Need experiments to find optimal decay that preserves important knowledge while pruning noise.
+
+### Action Net Improvements
+- **Attention over WM output**: Instead of flat MLP, use attention to focus on relevant parts of the state tensor. The AN should learn which WM signals matter for each task.
+- **Modular heads**: Shared backbone with swappable task heads. Train backbone on all domains, specialize heads per task.
+- **Meta-learning**: AN learns to learn — adapts quickly to new WM structures without full retraining.
+
+### Hybrid Traversal
+Learned traversal with reasonable defaults:
+- High-confidence, highly-developed nodes: small number of hops
+- Young, sparsely-connected nodes: more hops for exploration
+- The AN learns to adjust traversal depth based on task demands
+
+---
+
+## Priority 4 — Tooling and Observability
+
+### Dashboard Evolution
+- Integrate v2 (Token Graph) into the pygame dashboard alongside v0 and v1
+- Graph visualization: render the token graph with node sizes by frequency, edge widths by weight
+- Live triangulation display: show which WM nodes activate for each input and how they connect to options
+
+### Report Card
+- Automated cross-architecture comparison (v0 vs v1 vs v2 on same tasks)
+- Generalization metrics (not just accuracy — held-out accuracy, transfer scores)
+- Training efficiency: episodes to threshold performance per architecture
+
+### Experiment Logging
+- Structured experiment logs (JSON) for reproducibility
+- Comparison plots across runs (accuracy curves, WM growth, training efficiency)
+
+---
+
+## Priority 5 — Scale and Robustness
+
+### Performance
+- Profile and optimize hot paths (edge lookups, sequence intersection, embedding updates)
+- Benchmark: pre-teaching throughput (sequences/sec), training throughput (episodes/sec)
+- Memory footprint tracking as WM grows (sequence index is the biggest concern at scale)
+
+### WM Maintenance
+- Edge pruning: remove weak, stale edges that add noise without signal
+- Node equivalence: detect and merge tokens that always appear in identical contexts
+- Sequence index compression: older sequences can be summarized rather than stored individually
+
+### Scale Testing
+- 10K, 100K, 1M pre-teaching examples — does accuracy keep improving?
+- Graph size vs retrieval quality — is there a point of diminishing returns?
+- Multi-session training: save/load WM and AN, continue training across sessions
+
+---
+
+## Current Results
+
+### v2 Token Graph — Addition (2024-10-04)
+```
+Phase                        Accuracy
+──────────────────────────────────────
+Random baseline              20.0%
+After 1000 ep training       51.9%
+After WM expansion           51.9%  (no degradation)
+Interleaved (10 rounds)      54.2%
+```
+
+### Key Insight
+Positional sequence inverted index is the breakthrough data structure. Raw pairwise co-occurrence can't distinguish multi-token relationships, but sequence intersection with position matching gives ~90% retrieval accuracy.
+
+---
+
+## Technical Stack
 - **Language:** Python 3.11+
-- **ML framework:** PyTorch
-- **Visualization:** Pygame for interactive environments, Matplotlib for metrics
-- **No external RL libraries** — we build from scratch to control the architecture
-- **Local only** — no cloud training, designed for laptop-scale experiments
+- **ML:** PyTorch (neural nets), NumPy (WM internals)
+- **Viz:** Pygame (interactive), Matplotlib (metrics)
+- **No external RL libraries** — built from scratch
+- **Repo:** github.com/qcruz/Labyrinth
