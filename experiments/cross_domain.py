@@ -42,7 +42,9 @@ def train_and_evaluate(wm, env, train_episodes=200, eval_episodes=10,
     """Train AN on env using WM, return accuracy. Optionally do interleaved training."""
     use_compact = True
     input_size = wm.compact_output_size(num_options=5)
-    an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(), hidden_size=128)
+    component_splits = wm.compact_component_splits()
+    an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(), hidden_size=128,
+                       component_splits=component_splits)
     optimizer = torch.optim.Adam(an.parameters(), lr=3e-4)
 
     batch_size = 5

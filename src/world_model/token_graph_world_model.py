@@ -497,6 +497,11 @@ class TokenGraphWorldModel(nn.Module):
         """Size of the compact state tensor."""
         return self.node_dim * 2 + 4 + num_options
 
+    def compact_component_splits(self, num_options: int = 5) -> list[int]:
+        """Return the semantic component sizes for the compact state tensor.
+        Used by ActionNetwork's component attention."""
+        return [self.node_dim, self.node_dim, 4, num_options]
+
     # ── Environment-compatible API ──
     # These methods match the WorldModel/GraphWorldModel interface
     # so the trainer and dashboard can use this model interchangeably.

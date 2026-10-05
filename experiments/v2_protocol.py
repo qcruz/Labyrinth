@@ -357,10 +357,12 @@ def run_protocol(args):
         input_size = wm.output_size()
         print(f"  Using full state tensor ({input_size} dims)")
 
+    component_splits = wm.compact_component_splits() if use_compact else None
     an = ActionNetwork(
         input_size=input_size,
         num_actions=env.num_actions(),
         hidden_size=128,
+        component_splits=component_splits,
     )
     train_history = train_action_net(wm, an, env, num_episodes=args.train,
                                      use_compact=use_compact)
