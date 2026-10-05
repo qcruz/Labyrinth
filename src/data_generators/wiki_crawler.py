@@ -16,6 +16,7 @@ Usage:
 """
 
 import json
+import os
 import re
 import ssl
 import time
@@ -31,6 +32,8 @@ _ssl_ctx.verify_mode = ssl.CERT_NONE
 
 
 API_URL = "https://en.wikipedia.org/w/api.php"
+CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__)))), "data", "wiki_cache")
 
 # Seed articles spanning multiple domains for diverse WM training
 SEED_ARTICLES = [
@@ -58,17 +61,44 @@ SEED_ARTICLES = [
 ]
 
 
-def fetch_article(title: str, max_chars: int = 10000) -> str | None:
+def _ensure_cache_dir() -> None:
+    """Create the wiki cache directory if it doesn't exist."""
+    os.makedirs(CACHE_DIR, exist_ok=True)
+
+
+def _cache_path(title: str) -> str:
+    """Return the cache file path for an article title."""
+    safe_name = re.sub(r'[^a-zA-Z0-9_-]', '_', title)
+    return os.path.join(CACHE_DIR, f"{safe_name}.txt")
+
+
+def fetch_article(title: str, max_chars: int = 10000,
+                  retries: int = 3, retry_delay: float = 2.0,
+                  use_cache: bool = True) -> str | None:
     """
     Fetch plaintext content of a Wikipedia article.
+
+    Checks local cache first. On fetch, saves to cache for future use.
+    Retries on failure with exponential backoff.
 
     Args:
         title: Article title (use underscores for spaces)
         max_chars: Maximum characters to retrieve
+        retries: Number of retry attempts on failure
+        retry_delay: Initial delay between retries (doubles each attempt)
+        use_cache: Whether to read/write from disk cache
 
     Returns:
-        Plaintext article content, or None if fetch failed.
+        Plaintext article content, or None if all attempts failed.
     """
+    # Check cache first
+    if use_cache:
+        _ensure_cache_dir()
+        cache_file = _cache_path(title)
+        if os.path.exists(cache_file):
+            with open(cache_file, "r", encoding="utf-8") as f:
+                return f.read()
+
     params = {
         "action": "query",
         "titles": title,
@@ -80,20 +110,30 @@ def fetch_article(title: str, max_chars: int = 10000) -> str | None:
     }
 
     url = f"{API_URL}?{urllib.parse.urlencode(params)}"
+    delay = retry_delay
 
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "LabyrinthWM/1.0"})
-        with urllib.request.urlopen(req, timeout=10, context=_ssl_ctx) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+    for attempt in range(retries):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "LabyrinthWM/1.0"})
+            with urllib.request.urlopen(req, timeout=15, context=_ssl_ctx) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
 
-        pages = data.get("query", {}).get("pages", {})
-        for page_id, page in pages.items():
-            if page_id == "-1":
-                return None
-            return page.get("extract", "")
+            pages = data.get("query", {}).get("pages", {})
+            for page_id, page in pages.items():
+                if page_id == "-1":
+                    return None
+                text = page.get("extract", "")
+                if text and use_cache:
+                    with open(cache_file, "w", encoding="utf-8") as f:
+                        f.write(text)
+                return text
 
-    except Exception:
-        return None
+        except Exception:
+            if attempt < retries - 1:
+                time.sleep(delay)
+                delay *= 2
+
+    return None
 
 
 def tokenize_text(text: str, window_size: int = 6, stride: int = 3) -> list[list[str]]:
@@ -263,3 +303,59 @@ def _get_article_links(title: str, limit: int = 5) -> list[str]:
 
     except Exception:
         return []
+
+
+# ── Pre-teaching library persistence ──
+
+LIBRARY_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__)))), "data", "wiki_library")
+
+
+def save_wiki_library(sequences: list[list[str]], name: str = "default") -> str:
+    """
+    Save tokenized sequences to disk as a reusable pre-teaching library.
+
+    Returns the path to the saved file.
+    """
+    os.makedirs(LIBRARY_DIR, exist_ok=True)
+    path = os.path.join(LIBRARY_DIR, f"{name}.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(sequences, f)
+    return path
+
+
+def load_wiki_library(name: str = "default") -> list[list[str]]:
+    """Load a previously saved wiki pre-teaching library."""
+    path = os.path.join(LIBRARY_DIR, f"{name}.json")
+    if not os.path.exists(path):
+        return []
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def build_wiki_library(num_articles: int = 48, name: str = "default",
+                       verbose: bool = True) -> list[list[str]]:
+    """
+    Fetch Wikipedia articles, tokenize, save as a reusable library.
+
+    If the library already exists on disk, loads and returns it.
+    Otherwise fetches fresh data and saves it.
+    """
+    existing = load_wiki_library(name)
+    if existing:
+        if verbose:
+            print(f"  Loaded existing wiki library '{name}': {len(existing)} sequences")
+        return existing
+
+    titles = SEED_ARTICLES[:num_articles]
+    if verbose:
+        print(f"  Building wiki library '{name}' from {len(titles)} articles...")
+
+    sequences = fetch_and_tokenize(titles, verbose=verbose, delay=0.5)
+
+    if sequences:
+        path = save_wiki_library(sequences, name)
+        if verbose:
+            print(f"  Saved {len(sequences)} sequences to {path}")
+
+    return sequences

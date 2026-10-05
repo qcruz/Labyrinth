@@ -34,10 +34,11 @@ from src.environments.facts_qa import FactsQAEnv
 from src.data_generators import starter_library
 from src.data_generators.text_generator import text_starter_library
 from src.data_generators.facts_generator import facts_starter_library
-from src.data_generators.wiki_crawler import fetch_and_tokenize, SEED_ARTICLES
+from src.data_generators.wiki_crawler import build_wiki_library
 
 
-def train_and_evaluate(wm, env, train_episodes=200, eval_episodes=10):
+def train_and_evaluate(wm, env, train_episodes=200, eval_episodes=10,
+                       interleaved_data=None, interleaved_rounds=3):
     """Train AN on env using WM, return accuracy."""
     input_size = wm.compact_output_size(num_options=5)
     an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(), hidden_size=128)
@@ -116,6 +117,18 @@ def train_and_evaluate(wm, env, train_episodes=200, eval_episodes=10):
             torch.nn.utils.clip_grad_norm_(an.parameters(), 0.5)
             optimizer.step()
 
+        # Interleaved: feed more data to WM periodically
+        if interleaved_data and interleaved_rounds > 0:
+            interval = max(updates // interleaved_rounds, 1)
+            if (update_i + 1) % interval == 0:
+                round_idx = (update_i + 1) // interval - 1
+                chunk_size = len(interleaved_data) // interleaved_rounds
+                start = round_idx * chunk_size
+                end = start + chunk_size
+                chunk = interleaved_data[start:end]
+                if chunk:
+                    wm.pre_teach(chunk, verbose=False)
+
     # Evaluate
     total_correct = 0
     total_problems = 0
@@ -146,16 +159,22 @@ def run_experiment(args):
     random.seed(args.seed)
     torch.manual_seed(args.seed)
 
-    # Fetch Wikipedia data
-    num_articles = min(args.wiki_articles, len(SEED_ARTICLES))
-    print(f"\n  Fetching {num_articles} Wikipedia articles...")
-    wiki_data = fetch_and_tokenize(SEED_ARTICLES[:num_articles], verbose=True)
+    # Fetch Wikipedia data (uses cache if available)
+    print(f"\n  Loading Wikipedia data ({args.wiki_articles} articles)...")
+    wiki_data = build_wiki_library(num_articles=args.wiki_articles,
+                                    name=f"seed_{args.wiki_articles}",
+                                    verbose=True)
     print(f"  Wikipedia data: {len(wiki_data)} sequences")
 
     # Load domain teaching sets
     text_data = text_starter_library("standard")
     math_data = starter_library("standard", domain="math")
     facts_data = facts_starter_library("standard")
+
+    # Expansion data for interleaved training
+    text_expand = text_starter_library("comprehensive")
+    math_expand = starter_library("comprehensive", domain="math")
+    facts_expand = facts_starter_library("comprehensive")
 
     print(f"  Text: {len(text_data)}, Math: {len(math_data)}, "
           f"Facts: {len(facts_data)}, Wiki: {len(wiki_data)}")
@@ -169,7 +188,8 @@ def run_experiment(args):
     diag = wm_a.get_diagnostics()
     print(f"      Graph: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
     results["A"] = train_and_evaluate(wm_a, TextPredictionEnv(difficulty=1),
-                                       args.train, args.eval)
+                                       args.train, args.eval,
+                                       interleaved_data=text_expand)
     print(f"      Accuracy: {results['A']:.1%}")
 
     print("\n  [B] Text + Wiki WM → Text task...")
@@ -180,7 +200,8 @@ def run_experiment(args):
     diag = wm_b.get_diagnostics()
     print(f"      Graph: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
     results["B"] = train_and_evaluate(wm_b, TextPredictionEnv(difficulty=1),
-                                       args.train, args.eval)
+                                       args.train, args.eval,
+                                       interleaved_data=text_expand + wiki_data)
     print(f"      Accuracy: {results['B']:.1%}")
 
     # ── Math domain ──
@@ -190,7 +211,8 @@ def run_experiment(args):
     diag = wm_c.get_diagnostics()
     print(f"      Graph: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
     results["C"] = train_and_evaluate(wm_c, TokenMathEnv(difficulty=1),
-                                       args.train, args.eval)
+                                       args.train, args.eval,
+                                       interleaved_data=math_expand)
     print(f"      Accuracy: {results['C']:.1%}")
 
     print("\n  [D] Math + Wiki WM → Math task...")
@@ -201,7 +223,8 @@ def run_experiment(args):
     diag = wm_d.get_diagnostics()
     print(f"      Graph: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
     results["D"] = train_and_evaluate(wm_d, TokenMathEnv(difficulty=1),
-                                       args.train, args.eval)
+                                       args.train, args.eval,
+                                       interleaved_data=math_expand + wiki_data)
     print(f"      Accuracy: {results['D']:.1%}")
 
     # ── Facts domain ──
@@ -211,7 +234,8 @@ def run_experiment(args):
     diag = wm_e.get_diagnostics()
     print(f"      Graph: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
     results["E"] = train_and_evaluate(wm_e, FactsQAEnv(difficulty=1),
-                                       args.train, args.eval)
+                                       args.train, args.eval,
+                                       interleaved_data=facts_expand)
     print(f"      Accuracy: {results['E']:.1%}")
 
     print("\n  [F] Facts + Wiki WM → Facts task...")
@@ -222,7 +246,8 @@ def run_experiment(args):
     diag = wm_f.get_diagnostics()
     print(f"      Graph: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
     results["F"] = train_and_evaluate(wm_f, FactsQAEnv(difficulty=1),
-                                       args.train, args.eval)
+                                       args.train, args.eval,
+                                       interleaved_data=facts_expand + wiki_data)
     print(f"      Accuracy: {results['F']:.1%}")
 
     # ── Results ──
