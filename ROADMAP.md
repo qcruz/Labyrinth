@@ -142,7 +142,7 @@ Automated pipelines that fetch real-world data and tokenize it for the WM:
 - **Edge decay tuning**: Current decay rates are arbitrary. Need experiments to find optimal decay that preserves important knowledge while pruning noise.
 
 ### Action Net Improvements
-- **Attention over WM output**: Instead of flat MLP, use attention to focus on relevant parts of the state tensor. The AN should learn which WM signals matter for each task.
+- **Domain focus (open problem)**: AN needs a way to weight relevance scores vs embeddings based on context. Component attention and gating both regressed core math — any added parameters disrupt learning at current training scale. May need more training budget or a non-parametric approach.
 - **Modular heads**: Shared backbone with swappable task heads. Train backbone on all domains, specialize heads per task.
 - **Meta-learning**: AN learns to learn — adapts quickly to new WM structures without full retraining.
 
@@ -188,6 +188,14 @@ Learned traversal with reasonable defaults:
 - 10K, 100K, 1M pre-teaching examples — does accuracy keep improving?
 - Graph size vs retrieval quality — is there a point of diminishing returns?
 - Multi-session training: save/load WM and AN, continue training across sessions
+
+### Frontier Model Integration
+Periodic review of how this architecture could integrate into or augment existing frontier LLMs:
+- **As external memory**: Could a token graph serve as a retrieval-augmented memory that an LLM queries during inference? The WM's triangulation could replace or supplement vector DB retrieval.
+- **As a fine-tuning signal**: Could WM edge patterns inform which knowledge an LLM should reinforce or update, enabling targeted continual learning without catastrophic forgetting?
+- **As a knowledge verifier**: The WM's deterministic triangulation could cross-check LLM outputs for factual consistency — if the WM's graph doesn't support a claim, flag it.
+- **Architecture hybrid**: Could the token co-occurrence graph replace or augment attention's key-value cache with a persistent, growing knowledge structure?
+- **Distillation target**: Train a small WM+AN system, then distill its retrieval strategies into a larger model's weights.
 
 ---
 
