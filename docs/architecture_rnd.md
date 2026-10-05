@@ -193,21 +193,69 @@ Each node tracks:
 - **Connectivity**: number of edges (isolated nodes are unreliable)
 - **Stability**: how much edge weights have changed recently
 
+## Experiment Results
+
+### v2 Proof of Concept — Addition (2024-10-04)
+
+Protocol: Pre-teach 3000 addition examples → Train AN 1000 episodes → Expand
+WM with 5000 more → Re-test AN → Interleaved training (10 rounds).
+
+```
+Phase                        Accuracy   Notes
+─────────────────────────────────────────────────────────
+Random baseline              20.0%      5 options
+After 1000 ep training       51.9%      AN learned triangulation signal
+After WM expansion           51.9%      No degradation (WM growth is safe)
+Interleaved (10 rounds)      54.2%      +2.3% from evolving WM + continued training
+```
+
+Key findings:
+- **Triangulation works**: The positional sequence inverted index gives ~90%
+  accuracy as a raw signal. The AN learns to use this to achieve 52%+ accuracy
+  (limited by edge cases where correct answer is also an input operand).
+- **WM expansion is safe**: Doubling the graph (64→125 nodes, 1775→5945 edges)
+  doesn't degrade AN performance at all.
+- **Interleaved training improves performance**: Alternating WM expansion and
+  AN training pushes accuracy above the initial training plateau.
+
+Critical implementation detail: The compact state tensor (73 dims) with
+per-option triangulation scores is essential. The full state tensor (6400+
+dims) provides too little signal-to-noise for the AN to learn from.
+
+### Lessons Learned
+
+1. **Pairwise co-occurrence is insufficient** for capturing multi-token
+   relationships. Raw edge weights can't distinguish "7+3=10" from "7+5=12"
+   because both create similar pairwise connections.
+
+2. **Positional sequence index is the key data structure**. By tracking which
+   sequences each (token, position) pair appears in, we can intersect to find
+   sequences matching a full input pattern. This gives near-perfect retrieval.
+
+3. **Input operand contamination**: When an answer option is also an input
+   token, it trivially matches all context sequences. Must filter these.
+
+4. **PMI normalization failed** because edge weights and frequencies operate on
+   different scales. The simpler approach of sequence intersection + precision
+   scoring works much better.
+
 ## Experiments to Run
 
 ### Immediate (v2 proof of concept)
-- [ ] Build TokenGraphWorldModel
-- [ ] Build token-native math environment (character-level: "7+3=10")
-- [ ] Pre-teach world model with arithmetic examples
-- [ ] Train action net, measure accuracy
-- [ ] Expand world model, re-test action net (the key experiment)
+- [x] Build TokenGraphWorldModel
+- [x] Build token-native math environment (character-level: "7+3=10")
+- [x] Pre-teach world model with arithmetic examples
+- [x] Train action net, measure accuracy
+- [x] Expand world model, re-test action net (the key experiment)
+- [x] Interleaved training (frequent WM updates + AN training)
 - [ ] Build text prediction environment
+- [ ] Test with subtraction and multiplication (multi-operation pre-teaching)
 
 ### Medium-term
-- [ ] Interleaved training (frequent WM updates + AN training)
 - [ ] Cross-domain pre-teaching (math + text + spatial tokens)
 - [ ] Scale testing (10K, 100K, 1M token pre-teaching examples)
 - [ ] Compare v0 vs v1 vs v2 on same tasks
+- [ ] Handle operand-as-answer edge case (e.g., 0+3=3)
 
 ### Long-term
 - [ ] World model inspector (visualize the token graph)
