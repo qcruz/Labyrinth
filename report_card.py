@@ -2,22 +2,33 @@
 Model Report Card — evaluate and display current performance across all sims/levels.
 
 Usage:
-    python3 report_card.py                        # eval default arch (v1_graph)
-    python3 report_card.py --arch v0_attention     # eval v0
-    python3 report_card.py --arch all              # eval both and compare
+    python3 report_card.py                        # eval all architectures
+    python3 report_card.py --arch v0_attention     # eval v0 only
+    python3 report_card.py --arch v2_token         # eval v2 token graph
     python3 report_card.py --episodes 20           # more eval episodes
+    python3 report_card.py --v2-train 500          # more v2 training budget
 """
 
 import argparse
 import os
+import random
 import torch
+import torch.nn.functional as F
 from collections import defaultdict
 
 from src.world_model import WorldModel, GraphWorldModel
+from src.world_model.token_graph_world_model import TokenGraphWorldModel
 from src.neural_net import ActionNetwork
 from src.environments.racetrack import RacetrackEnv
 from src.environments.dodge import DodgeEnv
 from src.environments.math_game import MathGameEnv
+from src.environments.token_math import TokenMathEnv
+from src.environments.text_prediction import TextPredictionEnv
+from src.environments.facts_qa import FactsQAEnv
+from src.data_generators import starter_library
+from src.data_generators.text_generator import text_starter_library
+from src.data_generators.facts_generator import facts_starter_library
+from src.data_generators.wiki_crawler import load_wiki_library
 
 # Try importing new envs (may not exist yet)
 try:
@@ -349,16 +360,255 @@ def print_report(results: dict, eval_episodes: int, arch: str = ""):
     print()
 
 
+# ── v2 Token Graph evaluation ──
+
+def v2_train_and_eval(wm, env, train_episodes=500, eval_episodes=10,
+                      interleaved_data=None, interleaved_rounds=5):
+    """Train AN on env using v2 WM with interleaved training, return accuracy."""
+    input_size = wm.compact_output_size(num_options=5)
+    an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(),
+                       hidden_size=128)
+    optimizer = torch.optim.Adam(an.parameters(), lr=3e-4)
+
+    batch_size = 5
+    updates = train_episodes // batch_size
+
+    for update_i in range(updates):
+        all_states, all_actions, all_log_probs = [], [], []
+        all_advantages, all_returns = [], []
+
+        for _ in range(batch_size):
+            obs = env.reset()
+            wm.reset_memory()
+            states, actions, log_probs_old, values, rewards = [], [], [], [], []
+            done = False
+
+            while not done:
+                tokens = env.get_problem_tokens()
+                wm.observe_tokens(tokens)
+                option_tokens = env.get_option_tokens()
+                context = tokens[:-1]
+                state = wm.get_compact_state_tensor(
+                    option_tokens, context_tokens=context)
+
+                with torch.no_grad():
+                    logits, value = an(state)
+                    probs = F.softmax(logits, dim=-1)
+                    dist = torch.distributions.Categorical(probs)
+                    action = dist.sample()
+                    log_prob = dist.log_prob(action)
+
+                states.append(state.clone())
+                actions.append(action.item())
+                log_probs_old.append(log_prob.item())
+                values.append(value.item())
+                obs, reward, done, info = env.step(action.item())
+                rewards.append(reward)
+
+            advantages, returns = [], []
+            gae, next_val = 0.0, 0.0
+            for t in reversed(range(len(rewards))):
+                delta = rewards[t] + 0.99 * next_val - values[t]
+                gae = delta + 0.99 * 0.95 * gae
+                advantages.insert(0, gae)
+                returns.insert(0, gae + values[t])
+                next_val = values[t]
+
+            all_states.extend(states)
+            all_actions.extend(actions)
+            all_log_probs.extend(log_probs_old)
+            all_advantages.extend(advantages)
+            all_returns.extend(returns)
+
+        states_t = torch.stack(all_states)
+        actions_t = torch.tensor(all_actions, dtype=torch.long)
+        old_lp_t = torch.tensor(all_log_probs)
+        adv_t = torch.tensor(all_advantages)
+        ret_t = torch.tensor(all_returns)
+        adv_t = (adv_t - adv_t.mean()) / (adv_t.std() + 1e-8)
+
+        for _ in range(4):
+            logits, vals = an(states_t)
+            probs = F.softmax(logits, dim=-1)
+            dist = torch.distributions.Categorical(probs)
+            new_lp = dist.log_prob(actions_t)
+            entropy = dist.entropy().mean()
+            ratio = torch.exp(new_lp - old_lp_t)
+            s1 = ratio * adv_t
+            s2 = torch.clamp(ratio, 0.8, 1.2) * adv_t
+            loss = (-torch.min(s1, s2).mean()
+                    + 0.5 * F.smooth_l1_loss(vals, ret_t)
+                    - 0.05 * entropy)
+            optimizer.zero_grad()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(an.parameters(), 0.5)
+            optimizer.step()
+
+        # Interleaved WM expansion
+        if interleaved_data and interleaved_rounds > 0:
+            interval = max(updates // interleaved_rounds, 1)
+            if (update_i + 1) % interval == 0:
+                round_idx = (update_i + 1) // interval - 1
+                chunk_size = len(interleaved_data) // interleaved_rounds
+                start = round_idx * chunk_size
+                chunk = interleaved_data[start:start + chunk_size]
+                if chunk:
+                    wm.pre_teach(chunk, verbose=False)
+
+    # Evaluate
+    total_correct = 0
+    total_problems = 0
+    for _ in range(eval_episodes):
+        obs = env.reset()
+        wm.reset_memory()
+        done = False
+        while not done:
+            tokens = env.get_problem_tokens()
+            wm.observe_tokens(tokens)
+            option_tokens = env.get_option_tokens()
+            context = tokens[:-1]
+            state = wm.get_compact_state_tensor(
+                option_tokens, context_tokens=context)
+            action = an.select_action(state, epsilon=0.0)
+            obs, reward, done, info = env.step(action)
+            total_problems += 1
+            if info.get("correct"):
+                total_correct += 1
+
+    return total_correct / max(total_problems, 1)
+
+
+def run_v2_report(train_episodes=500, eval_episodes=10):
+    """Run full v2 token graph report card across all token-native domains."""
+    results = {}
+
+    # ── Math ──
+    for diff, name in [(1, "Addition"), (2, "Add+Sub")]:
+        print(f"  [v2] Training Math {name} (diff {diff})...")
+        wm = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
+        data = starter_library("standard", domain="math")
+        expand = starter_library("comprehensive", domain="math")
+        wm.pre_teach(data, verbose=False)
+        diag = wm.get_diagnostics()
+        env = TokenMathEnv(difficulty=diff)
+        acc = v2_train_and_eval(wm, env, train_episodes, eval_episodes,
+                                interleaved_data=expand)
+        results[("math", diff)] = {
+            "name": f"Math {name}",
+            "accuracy": acc,
+            "grade": grade_accuracy(acc),
+            "nodes": diag["total_nodes"],
+            "edges": diag["total_edges"],
+        }
+        print(f"      {acc:.1%} ({results[('math', diff)]['grade']})")
+
+    # ── Facts ──
+    print(f"  [v2] Training Facts QA...")
+    wm = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
+    data = facts_starter_library("standard")
+    expand = facts_starter_library("comprehensive")
+    wm.pre_teach(data, verbose=False)
+    diag = wm.get_diagnostics()
+    env = FactsQAEnv(difficulty=1)
+    acc = v2_train_and_eval(wm, env, train_episodes, eval_episodes,
+                            interleaved_data=expand)
+    results[("facts", 1)] = {
+        "name": "Facts QA",
+        "accuracy": acc,
+        "grade": grade_accuracy(acc),
+        "nodes": diag["total_nodes"],
+        "edges": diag["total_edges"],
+    }
+    print(f"      {acc:.1%} ({results[('facts', 1)]['grade']})")
+
+    # ── Text (corpus mode with wiki) ──
+    wiki_data = load_wiki_library("seed_48")
+    if wiki_data:
+        print(f"  [v2] Training Text Prediction (wiki corpus)...")
+        wm = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
+        wm.pre_teach(wiki_data, verbose=False)
+        diag = wm.get_diagnostics()
+        env = TextPredictionEnv(corpus=wiki_data)
+        acc = v2_train_and_eval(wm, env, train_episodes, eval_episodes,
+                                interleaved_data=wiki_data[:500])
+        results[("text", 1)] = {
+            "name": "Text Prediction (Wiki)",
+            "accuracy": acc,
+            "grade": grade_accuracy(acc),
+            "nodes": diag["total_nodes"],
+            "edges": diag["total_edges"],
+        }
+        print(f"      {acc:.1%} ({results[('text', 1)]['grade']})")
+    else:
+        print("  [v2] Skipping Text (no wiki data cached)")
+
+    return results
+
+
+def grade_accuracy(acc: float) -> str:
+    if acc > 0.8:
+        return "A"
+    elif acc > 0.6:
+        return "B"
+    elif acc > 0.4:
+        return "C"
+    elif acc > 0.25:
+        return "D"
+    return "F"
+
+
+def print_v2_report(results: dict, train_episodes: int, eval_episodes: int):
+    """Print v2 token graph report card."""
+    print()
+    print("=" * 70)
+    print("  v2 TOKEN GRAPH — REPORT CARD")
+    print(f"  Train: {train_episodes} eps (interleaved)  |  Eval: {eval_episodes} eps")
+    print("=" * 70)
+    print(f"  {'Domain':<30} {'Accuracy':>10} {'Grade':>7} "
+          f"{'Nodes':>7} {'Edges':>8}")
+    print(f"  {'─' * 66}")
+
+    for key in sorted(results.keys()):
+        r = results[key]
+        print(f"  {r['name']:<30} {r['accuracy']:>9.1%} {r['grade']:>7} "
+              f"{r['nodes']:>7} {r['edges']:>8}")
+
+    print(f"  {'─' * 66}")
+
+    accs = [r["accuracy"] for r in results.values()]
+    if accs:
+        avg = sum(accs) / len(accs)
+        print(f"  {'Average':<30} {avg:>9.1%} {grade_accuracy(avg):>7}")
+
+    print("=" * 70)
+    print("  Grading: A>80% B>60% C>40% D>25% F<25%")
+    print("=" * 70)
+    print()
+
+
 def main():
     parser = argparse.ArgumentParser(description="Model Report Card")
-    parser.add_argument("--episodes", type=int, default=10, help="Eval episodes per config")
+    parser.add_argument("--episodes", type=int, default=10,
+                        help="Eval episodes per config")
     parser.add_argument("--arch", type=str, default="all",
-                        choices=["v0_attention", "v1_graph", "all"],
+                        choices=["v0_attention", "v1_graph", "v2_token", "all"],
                         help="Which architecture to evaluate")
+    parser.add_argument("--v2-train", type=int, default=1000,
+                        help="Training episodes for v2 (trains from scratch)")
+    parser.add_argument("--seed", type=int, default=42, help="Random seed")
     args = parser.parse_args()
 
-    archs = ["v0_attention", "v1_graph"] if args.arch == "all" else [args.arch]
+    random.seed(args.seed)
+    torch.manual_seed(args.seed)
 
+    if args.arch in ("v0_attention", "v1_graph"):
+        archs = [args.arch]
+    elif args.arch == "v2_token":
+        archs = []
+    else:
+        archs = ["v0_attention", "v1_graph"]
+
+    # v0/v1 checkpoint-based eval
     for arch in archs:
         results = {}
         for sim_key, sim in SIMS.items():
@@ -368,11 +618,17 @@ def main():
                 tag = f"{sim['name']} L{level} ({level_name})"
                 if os.path.exists(path):
                     print(f"  [{arch}] Evaluating {tag}...")
-                    results[(sim_key, level)] = evaluate(sim_key, level, args.episodes, arch)
+                    results[(sim_key, level)] = evaluate(
+                        sim_key, level, args.episodes, arch)
                 else:
                     results[(sim_key, level)] = {"status": "NO CKPT"}
 
         print_report(results, args.episodes, arch)
+
+    # v2 train-and-eval
+    if args.arch in ("v2_token", "all"):
+        v2_results = run_v2_report(args.v2_train, args.episodes)
+        print_v2_report(v2_results, args.v2_train, args.episodes)
 
 
 if __name__ == "__main__":

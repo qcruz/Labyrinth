@@ -4,6 +4,16 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-06 (Session 5) — P3→P4→P5: Text Env, Co-Evolution, Report Card
+
+- **Text prediction corpus mode**: Built fill-in-the-blank from Wikipedia sequences. Position-preserving context gives perfect triangulation. 58.6% accuracy (1000 eps + interleaved). Added weighted correctness scoring (partial credit for same-category alternatives).
+- **AN–WM co-evolution loop built**: Failure-driven WM expansion — collect AN failures, analyze knowledge gaps (no_signal/weak_signal/misleading), generate targeted teaching sequences. **79.1%** vs 77.5% baseline vs 61.0% random expansion. Targeted data beats bulk data by +18.1%.
+- **Report card extended for v2**: Added v2_token architecture with train-from-scratch evaluation across TokenMath, FactsQA, TextPrediction. Current grades: Facts A (80.4%), Text B (80.0%), Math D/F (needs more training budget).
+- **Roadmap cleanup**: Moved Token Graph Improvements (role-aware edges, hierarchical tokens, etc.) to `docs/deferred_ideas.md` — AN should learn these patterns, not have them baked in. Added AN–WM co-evolution and transformer architecture items.
+- Next: P6 items (scale/performance), or revisit math training stability.
+
+---
+
 ### 2026-10-05 (Session 4) — P3: Text Prediction + Teaching Sets
 
 - **Text prediction env fully reworked**: Replaced 5-equally-valid-answer patterns with single correct + cross-category distractors. Added weighted correctness scoring (partial credit 0.3 for same-category alternatives). Pattern mode accuracy: 34.6% (up from 19.9% random).

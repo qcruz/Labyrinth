@@ -232,11 +232,35 @@ Text WM -> Text              21.4%      —
 Math+Text WM -> Text         21.3%      -0.1%
 ```
 
+### v2 Report Card (1000 eps, interleaved, seed 42)
+```
+Domain                         Accuracy   Grade
+────────────────────────────────────────────────
+Facts QA                         80.4%      A
+Text Prediction (Wiki)           80.0%      B
+Math Addition                    29.4%      D
+Math Add+Sub                     20.5%      F
+────────────────────────────────────────────────
+Average                          52.6%      C
+```
+
+### Co-Evolution (failure-driven WM expansion)
+```
+Condition                              Accuracy
+────────────────────────────────────────────────
+Baseline (no expansion)                  77.5%
+Random expansion                         61.0%
+Co-evolution (failure-driven)            79.1%
+```
+
 ### Key Insights
 - Positional sequence inverted index is the breakthrough data structure
 - Interleaved training is essential — initial training alone plateaus at ~20%
 - OOD/novel accuracy exceeds in-distribution — confirms generalization
 - Cross-domain pre-teaching provides positive transfer without interference
+- Corpus-mode text prediction: position-preserving context gives perfect triangulation
+- Co-evolution outperforms random expansion by +18.1% — targeted data beats bulk data
+- Text and facts domains reach 80%+ reliably; math is more variance-sensitive
 
 ---
 
