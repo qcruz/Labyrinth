@@ -135,12 +135,6 @@ Automated pipelines that fetch real-world data and tokenize it for the WM:
 
 ## Priority 4 — Architecture Evolution
 
-### Token Graph Improvements
-- **Role-aware edges**: Edges should encode whether tokens co-occur as peers or in specific roles (e.g., "operand", "result", "modifier"). This eliminates the need to filter input tokens from relevance scores.
-- **Hierarchical tokens**: Composite tokens that represent recurring patterns ("7+3=10" as a single high-level token). Enables compression and faster retrieval.
-- **Confidence-weighted traversal**: High-confidence nodes (many observations, stable edges) need fewer hops. Young nodes need more exploration. Currently sketched but not implemented.
-- **Edge decay tuning**: Current decay rates are arbitrary. Need experiments to find optimal decay that preserves important knowledge while pruning noise.
-
 ### Action Net Improvements
 - **Domain focus (open problem)**: AN needs a way to weight relevance scores vs embeddings based on context. Component attention and gating both regressed core math — any added parameters disrupt learning at current training scale. May need more training budget or a non-parametric approach.
 - **Transformer architecture for text**: Replace or augment the MLP backbone with a small transformer for text prediction tasks. The WM provides token-level context; a transformer head can learn sequential attention patterns that MLPs cannot. Start with a small 2-layer transformer head alongside the existing MLP, switchable per task type.
