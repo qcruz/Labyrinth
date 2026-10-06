@@ -4,6 +4,16 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-05 (Session 4) — P3: Text Prediction + Teaching Sets
+
+- **Text prediction env fully reworked**: Replaced 5-equally-valid-answer patterns with single correct + cross-category distractors. Added weighted correctness scoring (partial credit 0.3 for same-category alternatives). Pattern mode accuracy: 34.6% (up from 19.9% random).
+- **Corpus mode built**: Dynamic fill-in-the-blank from real text (Wikipedia). Blanks uncommon words, preserves token positions for positional index matching. Perfect triangulation (10/10 correct=1.0, distractors=0.0). **58.6% accuracy** with 1000 episodes + 5 interleaved rounds.
+- **Key insight**: Position-preserving context is critical — removing the blanked word shifts positions and breaks the inverted index. Context must be tokens *before* the blank, not the sequence with a gap.
+- **Roadmap additions**: Transformer architecture for text AN (P4), AN–WM co-evolution loop (P4), weighted correctness scoring for text env (P2).
+- Next: Push changes, continue P3 items (tiered math generator Tier 2+), or move to P4.
+
+---
+
 ### 2026-10-04 (Session 3) — P1/P2: Multi-Op Math + Cross-Domain
 
 - **Difficulty 2 (add+sub) validated**: 81.8% accuracy after interleaved training, 98% OOD, 100% novel compositions. Same generalization signature as addition-only.
