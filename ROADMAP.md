@@ -81,7 +81,7 @@ The system must work across fundamentally different domains. Each domain exercis
 | Pattern Match | Visual pattern ID | Built, untrained | v0, v1 |
 
 ### Planned Environments
-- **Text prediction**: Given a partial sentence as tokens, predict the next token. Tests WM's language modeling capability.
+- **Text prediction**: Given a partial sentence as tokens, predict the next token. Tests WM's language modeling capability. Uses weighted correctness scoring — same-category alternatives get partial reward (0.3), cross-category distractors get zero.
 - **Self-adversarial games**: Two ANs competing (e.g., tag, territory control). Tests whether WM captures opponent modeling.
 - **Image classification**: Tokenize image patches, pre-teach WM with labeled examples, train AN to classify. Tests multi-modal tokenization.
 - **Physics sim**: Simple 2D physics (bouncing balls, pendulum). Tests whether WM captures dynamics from observation sequences.
@@ -143,8 +143,15 @@ Automated pipelines that fetch real-world data and tokenize it for the WM:
 
 ### Action Net Improvements
 - **Domain focus (open problem)**: AN needs a way to weight relevance scores vs embeddings based on context. Component attention and gating both regressed core math — any added parameters disrupt learning at current training scale. May need more training budget or a non-parametric approach.
+- **Transformer architecture for text**: Replace or augment the MLP backbone with a small transformer for text prediction tasks. The WM provides token-level context; a transformer head can learn sequential attention patterns that MLPs cannot. Start with a small 2-layer transformer head alongside the existing MLP, switchable per task type.
 - **Modular heads**: Shared backbone with swappable task heads. Train backbone on all domains, specialize heads per task.
 - **Meta-learning**: AN learns to learn — adapts quickly to new WM structures without full retraining.
+
+### AN–WM Co-Evolution
+Post-training loop where the AN and WM improve each other iteratively:
+- **AN tests WM**: AN performance on tasks reveals WM knowledge gaps. Semi-adversarial: the AN's failures point to what the WM should learn next.
+- **AN generates for WM**: AN produces synthetic data (probabilistic, confidence-weighted, with enough randomness for novelty) that deepens the WM over time. A continual self-play loop.
+- **Dual AN perspective**: The AN has two roles — (1) accurately mapping the WM and discovering meta-patterns for efficient compression, and (2) applying the WM to real tasks. These may warrant separate training signals or architectural separation.
 
 ### Hybrid Traversal
 Learned traversal with reasonable defaults:
