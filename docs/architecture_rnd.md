@@ -163,12 +163,12 @@ model determines WHICH nodes fill those positions based on the input.
 Self-attention over concept slots. Trained via backprop.
 Output: 896 dims. Concept similarity: 1.000 (no specialization).
 
-### v1 — Hebbian Graph (current)
+### v1 — Hebbian Graph
 32 concept nodes with Hebbian learning + competitive allocation.
 No backprop through the graph, only the input encoder.
 Output: 2176 dims. Concept similarity: 0.01-0.04 (good specialization).
 
-### v2 — Token Graph (next)
+### v2 — Token Graph (current)
 Unbounded token nodes with co-occurrence edges.
 No backprop, no parameters. Pure data structure.
 Output: fixed window into activated subgraph.
@@ -336,8 +336,11 @@ Key findings:
    sequences each (token, position) pair appears in, we can intersect to find
    sequences matching a full input pattern. This gives near-perfect retrieval.
 
-3. **Input operand contamination**: When an answer option is also an input
-   token, it trivially matches all context sequences. Must filter these.
+3. **Input operand contamination (solved)**: When an answer option is also an
+   input token, it trivially matches all context sequences. Solved with
+   structural position-aware relevance (`0.8 * precision_outside + 0.2 *
+   precision_any`) — no filtering needed. The positional inverted index
+   naturally scores correct answers higher than operand coincidences.
 
 4. **PMI normalization failed** because edge weights and frequencies operate on
    different scales. The simpler approach of sequence intersection + precision
@@ -371,10 +374,15 @@ Key findings:
 - [x] Test with subtraction and multiplication (multi-operation pre-teaching)
 
 ### Medium-term
-- [x] Cross-domain pre-teaching (math + text + spatial tokens)
+- [x] Cross-domain pre-teaching (math + text + facts)
+- [x] Handle operand-as-answer edge case — solved with structural position-aware relevance
+- [x] Text prediction environment (corpus-mode, fill-in-the-blank)
+- [x] Facts QA environment (relational triples)
+- [x] AN–WM co-evolution loop (failure-driven WM expansion)
+- [x] Report card v2 support (multi-domain eval)
+- [x] read_only eval optimization (3.1x speedup)
 - [ ] Scale testing (10K, 100K, 1M token pre-teaching examples)
 - [ ] Compare v0 vs v1 vs v2 on same tasks
-- [ ] Handle operand-as-answer edge case (e.g., 0+3=3)
 
 ### Long-term
 - [ ] World model inspector (visualize the token graph)

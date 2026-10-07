@@ -6,10 +6,13 @@
 3. Identify the next work item:
    - Check which priority tier the last session worked on
    - Start with the **first item in the next priority tier** (cycle P1→P2→...→P6→P1)
-   - Once the item is completed, move it to the **bottom** of its priority tier list (it will cycle back around)
-   - If the item was a one-time action, remove it from the tier and note it in the session log
    - If a tier is empty or all items are blocked, skip to the next tier
-4. When the session ends or the user says to commit, append a new entry to the **top** of `SESSION_LOG.md`
+4. Roadmap maintenance (every session):
+   - **Remove completed items** from the roadmap — they belong in the session log, not the roadmap
+   - **Add new items** discovered during the session (new tasks, ideas, blockers identified)
+   - **Continuous/recurring items** (e.g., "run report card", "scale testing") cycle to the bottom of their tier, not removed
+   - The roadmap should only contain forward-looking work
+5. When the session ends or the user says to commit, append a new entry to the **top** of `SESSION_LOG.md`
 
 ## Session Log Rules
 - Log lives in `SESSION_LOG.md` (reverse chronological — newest first)
