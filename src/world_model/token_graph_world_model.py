@@ -529,12 +529,19 @@ class TokenGraphWorldModel(nn.Module):
         token_ids = [self.vocab[t] for t in tokens if t in self.vocab]
         self.activate(token_ids)
 
-    def observe_tokens(self, tokens: list[str]) -> None:
+    def observe_tokens(self, tokens: list[str], read_only: bool = False) -> None:
         """
         Observe a token sequence and activate the relevant subgraph.
         Preferred interface for token-native environments.
+
+        Args:
+            tokens: Token sequence to observe.
+            read_only: If True, skip graph growth (observe_sequence) and
+                       only activate existing nodes. Use during evaluation
+                       when the WM is already pre-taught.
         """
-        self.observe_sequence(tokens)
+        if not read_only:
+            self.observe_sequence(tokens)
         token_ids = [self.vocab[t] for t in tokens if t in self.vocab]
         self.activate(token_ids)
 

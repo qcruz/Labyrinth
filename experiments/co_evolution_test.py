@@ -119,7 +119,7 @@ def train_baseline(wm, env, train_episodes=200, eval_episodes=10):
         done = False
         while not done:
             tokens = env.get_problem_tokens()
-            wm.observe_tokens(tokens)
+            wm.observe_tokens(tokens, read_only=True)
             option_tokens = env.get_option_tokens()
             context = tokens[:-1]
             state = wm.get_compact_state_tensor(
@@ -229,7 +229,7 @@ def train_with_random_expansion(wm, env, corpus, rounds=5,
             done = False
             while not done:
                 tokens = env.get_problem_tokens()
-                wm.observe_tokens(tokens)
+                wm.observe_tokens(tokens, read_only=True)
                 option_tokens = env.get_option_tokens()
                 context = tokens[:-1]
                 state = wm.get_compact_state_tensor(

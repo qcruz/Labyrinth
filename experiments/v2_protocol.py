@@ -45,7 +45,7 @@ def evaluate(wm: TokenGraphWorldModel, an: ActionNetwork, env: TokenMathEnv,
 
         while not done:
             tokens = env.get_problem_tokens()
-            wm.observe_tokens(tokens)
+            wm.observe_tokens(tokens, read_only=True)
 
             if use_compact:
                 option_tokens = env.get_option_tokens()
@@ -223,7 +223,7 @@ def evaluate_generalization(wm: TokenGraphWorldModel, an: ActionNetwork,
 
         tokens = [str(a), "+", str(b), "=", "?"]
         wm.reset_memory()
-        wm.observe_tokens(tokens)
+        wm.observe_tokens(tokens, read_only=True)
 
         if use_compact:
             option_tokens = [[str(o)] for o in options]
@@ -258,7 +258,7 @@ def evaluate_generalization(wm: TokenGraphWorldModel, an: ActionNetwork,
 
         tokens = [str(a), "+", str(b), "=", "?"]
         wm.reset_memory()
-        wm.observe_tokens(tokens)
+        wm.observe_tokens(tokens, read_only=True)
 
         if use_compact:
             option_tokens = [[str(o)] for o in options]
@@ -293,7 +293,7 @@ def evaluate_generalization(wm: TokenGraphWorldModel, an: ActionNetwork,
 
         tokens = [str(a), "+", str(b), "=", "?"]
         wm.reset_memory()
-        wm.observe_tokens(tokens)
+        wm.observe_tokens(tokens, read_only=True)
 
         if use_compact:
             option_tokens = [[str(o)] for o in options]
