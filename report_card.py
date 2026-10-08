@@ -29,6 +29,7 @@ from src.data_generators import starter_library
 from src.data_generators.text_generator import text_starter_library
 from src.data_generators.facts_generator import facts_starter_library
 from src.data_generators.wiki_crawler import load_wiki_library
+from src.environments.token_math import generate_arithmetic_examples
 
 # Try importing new envs (may not exist yet)
 try:
@@ -362,18 +363,11 @@ def print_report(results: dict, eval_episodes: int, arch: str = ""):
 
 # ── v2 Token Graph evaluation ──
 
-def v2_train_and_eval(wm, env, train_episodes=500, eval_episodes=10,
-                      interleaved_data=None, interleaved_rounds=5):
-    """Train AN on env using v2 WM with interleaved training, return accuracy."""
-    input_size = wm.compact_output_size(num_options=5)
-    an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(),
-                       hidden_size=128)
-    optimizer = torch.optim.Adam(an.parameters(), lr=3e-4)
+def _v2_train_phase(wm, an, env, optimizer, num_episodes, batch_size=5):
+    """Run one phase of PPO training. Used by v2_train_and_eval."""
+    updates = num_episodes // batch_size
 
-    batch_size = 5
-    updates = train_episodes // batch_size
-
-    for update_i in range(updates):
+    for _ in range(updates):
         all_states, all_actions, all_log_probs = [], [], []
         all_advantages, all_returns = [], []
 
@@ -387,7 +381,7 @@ def v2_train_and_eval(wm, env, train_episodes=500, eval_episodes=10,
                 tokens = env.get_problem_tokens()
                 wm.observe_tokens(tokens)
                 option_tokens = env.get_option_tokens()
-                context = tokens[:-1]
+                context = env.get_context_tokens()
                 state = wm.get_compact_state_tensor(
                     option_tokens, context_tokens=context)
 
@@ -444,16 +438,42 @@ def v2_train_and_eval(wm, env, train_episodes=500, eval_episodes=10,
             torch.nn.utils.clip_grad_norm_(an.parameters(), 0.5)
             optimizer.step()
 
-        # Interleaved WM expansion
-        if interleaved_data and interleaved_rounds > 0:
-            interval = max(updates // interleaved_rounds, 1)
-            if (update_i + 1) % interval == 0:
-                round_idx = (update_i + 1) // interval - 1
-                chunk_size = len(interleaved_data) // interleaved_rounds
-                start = round_idx * chunk_size
+
+def v2_train_and_eval(wm, env, train_episodes=500, eval_episodes=10,
+                      interleaved_data=None, interleaved_rounds=5):
+    """Train AN on env using v2 WM with interleaved training, return accuracy.
+
+    Interleaved training alternates discrete WM expansion and AN training
+    rounds, matching the experimental protocol structure.
+    """
+    input_size = wm.compact_output_size(num_options=5)
+    component_splits = wm.compact_component_splits()
+    an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(),
+                       hidden_size=128, component_splits=component_splits)
+    optimizer = torch.optim.Adam(an.parameters(), lr=3e-4)
+
+    if interleaved_data and interleaved_rounds > 0:
+        eps_per_round = train_episodes // interleaved_rounds
+        chunk_size = len(interleaved_data) // interleaved_rounds
+
+        for round_i in range(interleaved_rounds):
+            # Expand WM first (except round 0 — already pre-taught)
+            if round_i > 0:
+                start = (round_i - 1) * chunk_size
                 chunk = interleaved_data[start:start + chunk_size]
                 if chunk:
                     wm.pre_teach(chunk, verbose=False)
+
+            # Train AN
+            _v2_train_phase(wm, an, env, optimizer, eps_per_round)
+
+        # Final WM expansion
+        start = (interleaved_rounds - 1) * chunk_size
+        chunk = interleaved_data[start:start + chunk_size]
+        if chunk:
+            wm.pre_teach(chunk, verbose=False)
+    else:
+        _v2_train_phase(wm, an, env, optimizer, train_episodes)
 
     # Evaluate
     total_correct = 0
@@ -466,7 +486,7 @@ def v2_train_and_eval(wm, env, train_episodes=500, eval_episodes=10,
             tokens = env.get_problem_tokens()
             wm.observe_tokens(tokens, read_only=True)
             option_tokens = env.get_option_tokens()
-            context = tokens[:-1]
+            context = env.get_context_tokens()
             state = wm.get_compact_state_tensor(
                 option_tokens, context_tokens=context)
             action = an.select_action(state, epsilon=0.0)
@@ -487,11 +507,13 @@ def run_v2_report(train_episodes=500, eval_episodes=10):
         print(f"  [v2] Training Math {name} (diff {diff})...")
         wm = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
         data = starter_library("standard", domain="math")
-        expand = starter_library("comprehensive", domain="math")
+        ops = [0] if diff <= 1 else [0, 1]
+        expand = generate_arithmetic_examples(5000, max_val=40, ops=ops)
         wm.pre_teach(data, verbose=False)
         diag = wm.get_diagnostics()
         env = TokenMathEnv(difficulty=diff)
-        acc = v2_train_and_eval(wm, env, train_episodes, eval_episodes,
+        math_eps = max(train_episodes, 2000)  # math needs more training budget
+        acc = v2_train_and_eval(wm, env, math_eps, eval_episodes,
                                 interleaved_data=expand)
         results[("math", diff)] = {
             "name": f"Math {name}",

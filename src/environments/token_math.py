@@ -149,6 +149,10 @@ class TokenMathEnv(Environment):
         """Return the current problem as tokens for token-native WM observation."""
         return self.problem_tokens
 
+    def get_context_tokens(self) -> list[str]:
+        """Return operands + operator only (strip '=' and '?')."""
+        return self.problem_tokens[:3]
+
     def get_option_tokens(self) -> list[list[str]]:
         """Return each answer option as a token list."""
         return [[str(opt)] for opt in self.options]

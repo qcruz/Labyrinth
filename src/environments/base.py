@@ -32,6 +32,12 @@ class Environment(ABC):
         """Number of discrete actions available."""
         ...
 
+    def get_context_tokens(self) -> list[str]:
+        """Return the context tokens for WM triangulation (no trailing markers).
+        Default: problem tokens minus the last token (the marker).
+        Override in subclasses where more tokens should be stripped."""
+        return self.get_problem_tokens()[:-1]
+
     @abstractmethod
     def render(self, screen=None) -> None:
         """Render the current state (pygame surface or matplotlib)."""

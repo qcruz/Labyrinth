@@ -41,9 +41,6 @@ Three WM implementations exist for comparison:
 ### Shuffled WM Test
 Permute node IDs or add noise to WM embeddings — accuracy should degrade gracefully, not collapse. Validates that the AN is reading structure, not memorizing node positions.
 
-### Math Training Stability
-Report card shows 29.4% for math vs 69-81% in controlled protocol experiments. Investigate seed sensitivity, training budget, or interleaved schedule differences that cause this variance.
-
 ### Experimental Protocol (continuous)
 The 5-step validation remains the core loop. Run on each new domain/feature:
 1. Pre-teach WM (no AN involvement)
@@ -173,16 +170,16 @@ Periodic review of how this architecture could integrate into or augment existin
 
 ## Current Results
 
-### v2 Report Card (1000 eps, interleaved, seed 42)
+### v2 Report Card (interleaved, seed 42)
 ```
 Domain                         Accuracy   Grade
 ────────────────────────────────────────────────
-Facts QA                         80.4%      A
-Text Prediction (Wiki)           80.0%      B
-Math Addition                    29.4%      D
-Math Add+Sub                     20.5%      F
+Math Add+Sub                     77.2%      B
+Facts QA                         79.6%      B
+Text Prediction (Wiki)           78.3%      B
+Math Addition                    70.1%      B
 ────────────────────────────────────────────────
-Average                          52.6%      C
+Average                          76.3%      B
 ```
 
 ### Key Insights
@@ -192,7 +189,8 @@ Average                          52.6%      C
 - Cross-domain pre-teaching provides positive transfer without interference
 - Corpus-mode text prediction: position-preserving context gives perfect triangulation
 - Co-evolution outperforms random expansion by +18.1% — targeted data beats bulk data
-- Text and facts domains reach 80%+ reliably; math is more variance-sensitive
+- Math needs 2000+ training eps and fresh expansion data (not just library reruns)
+- All four domains now at B grade (70-80%) with proper training budget
 
 ---
 

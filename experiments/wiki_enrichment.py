@@ -61,7 +61,7 @@ def train_and_evaluate(wm, env, train_episodes=200, eval_episodes=10,
                 tokens = env.get_problem_tokens()
                 wm.observe_tokens(tokens)
                 option_tokens = env.get_option_tokens()
-                context = tokens[:-1]
+                context = env.get_context_tokens()
                 state = wm.get_compact_state_tensor(option_tokens, context_tokens=context)
 
                 with torch.no_grad():
@@ -140,7 +140,7 @@ def train_and_evaluate(wm, env, train_episodes=200, eval_episodes=10,
             tokens = env.get_problem_tokens()
             wm.observe_tokens(tokens, read_only=True)
             option_tokens = env.get_option_tokens()
-            context = tokens[:-1]
+            context = env.get_context_tokens()
             state = wm.get_compact_state_tensor(option_tokens, context_tokens=context)
             action = an.select_action(state, epsilon=0.0)
             obs, reward, done, info = env.step(action)

@@ -49,7 +49,7 @@ def evaluate(wm: TokenGraphWorldModel, an: ActionNetwork, env: TokenMathEnv,
 
             if use_compact:
                 option_tokens = env.get_option_tokens()
-                context = tokens[:3]  # operands + operator, not "=" or "?"
+                context = env.get_context_tokens()
                 state = wm.get_compact_state_tensor(option_tokens, context_tokens=context)
             else:
                 state = wm.get_state_tensor()
@@ -112,7 +112,7 @@ def train_action_net(
 
                 if use_compact:
                     option_tokens = env.get_option_tokens()
-                    context = tokens[:3]  # operands + operator, not "=" or "?"
+                    context = env.get_context_tokens()
                     state = wm.get_compact_state_tensor(option_tokens, context_tokens=context)
                 else:
                     state = wm.get_state_tensor()
