@@ -38,8 +38,11 @@ Three WM implementations exist for comparison:
 
 ## Priority 1 — Core Architecture Integrity
 
-### Shuffled WM Test
-Permute node IDs or add noise to WM embeddings — accuracy should degrade gracefully, not collapse. Validates that the AN is reading structure, not memorizing node positions.
+### Multi-Hop WM Traversal
+**Key finding**: WM triangulation is single-hop co-occurrence lookup — it cannot chain reasoning. For equivalence proofs like `7 + 3 = 2 * ?`, the answer must appear in a teaching sequence alongside the exact context tokens at matching positions. Even 20K proof sequences only produced 4/20 problems with any triangulation signal. Multi-hop traversal (AN makes multiple WM queries, chaining results) is required for reasoning tasks. Three approaches:
+1. **Multi-hop traversal** (recommended): AN queries WM iteratively, each hop's result becomes next query's context
+2. **Computation-aware WM**: WM learns to evaluate expressions internally
+3. **Massive systematic coverage**: Generate every possible proof combination (brute force, doesn't scale)
 
 ### Experimental Protocol (continuous)
 The 5-step validation remains the core loop. Run on each new domain/feature:
@@ -66,6 +69,7 @@ Interleaved training (alternate WM expansion and AN training) is the target work
 | Facts QA | Relational triples | Trained (80.4%) | v2 |
 | Sequence Memory | Working memory recall | Built, untrained | v0, v1 |
 | Navigation | Grid exploration | Built, untrained | v0, v1 |
+| Equivalence Proof | Multi-hop reasoning | Built, blocked on multi-hop | v2 |
 | Pattern Match | Visual pattern ID | Built, untrained | v0, v1 |
 
 ### Planned Environments
@@ -191,6 +195,9 @@ Average                          76.3%      B
 - Co-evolution outperforms random expansion by +18.1% — targeted data beats bulk data
 - Math needs 2000+ training eps and fresh expansion data (not just library reruns)
 - All four domains now at B grade (70-80%) with proper training budget
+- WM triangulation is fundamentally single-hop — multi-hop reasoning requires architectural extension
+- Equivalence chains don't help basic math but don't hurt when interleaved (-0.8% vs baseline)
+- Shuffled WM test passed: AN relies on triangulation (zero relevance → 20.3% collapse), NOT slot positions (shuffle → 69.4%) or embeddings (randomize → 69.5%)
 
 ---
 

@@ -4,6 +4,16 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-08 (Session 6) — P1→P3: Math Fix, Save/Load, Equivalence, Shuffled WM
+
+- **Math report card variance fixed**: Root causes — expansion data overlap, inline vs discrete interleaving, insufficient training budget. Math D/F → B (77.2%, 70.1%). Overall average C → B (76.3%).
+- **Save/load checkpoints built**: `src/training/checkpoint.py` — bundles WM+AN+optimizer+config.
+- **Equivalence generator + proof env built**: Modular expression system (11 generators, Fraction arithmetic, extensible to algebra/constants/complex). Proof env revealed WM single-hop limitation — multi-hop traversal needed.
+- **Shuffled WM test PASSED**: AN relies on triangulation scores (zero relevance → 20.3% collapse), NOT slot positions (shuffle → 69.4%) or embeddings (randomize → 69.5%). Architecture working as intended.
+- Next: Scale co-evolution (P4), multi-hop traversal design (P1).
+
+---
+
 ### 2026-10-06 (Session 5) — P3→P4→P5: Text Env, Co-Evolution, Report Card
 
 - **Text prediction corpus mode**: Built fill-in-the-blank from Wikipedia sequences. Position-preserving context gives perfect triangulation. 58.6% accuracy (1000 eps + interleaved). Added weighted correctness scoring (partial credit for same-category alternatives).
