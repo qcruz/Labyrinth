@@ -38,6 +38,18 @@ class Environment(ABC):
         Override in subclasses where more tokens should be stripped."""
         return self.get_problem_tokens()[:-1]
 
+    def get_multi_hop_contexts(self) -> list[list[str]] | None:
+        """Return context token lists for multi-hop reasoning.
+
+        Returns None for single-hop environments (default).
+        For multi-hop envs, returns a list where:
+          - [0]: positional context for hop 0 (standard triangulation)
+          - [1]: filter tokens for hop 1 (combined with pivot from hop 0)
+          - [2]: filter tokens for hop 2 (combined with pivot from hop 1)
+          - ...
+        """
+        return None
+
     @abstractmethod
     def render(self, screen=None) -> None:
         """Render the current state (pygame surface or matplotlib)."""

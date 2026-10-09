@@ -120,6 +120,7 @@ class EquivalenceProofEnv(Environment):
 
         self.problem_tokens: list[str] = []
         self.context_tokens_cache: list[str] = []
+        self.hop_contexts: list[list[str]] = []
         self.options: list[int] = []
         self.correct_idx: int = 0
         self.correct_answer: int = 0
@@ -160,6 +161,7 @@ class EquivalenceProofEnv(Environment):
         self.correct_token = str(result)
         self.problem_tokens = [str(a), op, str(b), "=", "?"]
         self.context_tokens_cache = [str(a), op, str(b)]
+        self.hop_contexts = [[str(a), op, str(b)]]  # single hop
         self._build_options(result)
 
     def _generate_one_hop(self) -> None:
@@ -190,6 +192,10 @@ class EquivalenceProofEnv(Environment):
                                        str(known), op2, "?"]
                 self.context_tokens_cache = [str(a), op1, str(b),
                                              "=", str(known), op2]
+                self.hop_contexts = [
+                    [str(a), op1, str(b)],       # hop 0: evaluate left side
+                    [str(known), op2],            # hop 1: filter with right-side knowns + pivot
+                ]
             else:
                 return self._generate_one_hop()
         else:
@@ -200,6 +206,10 @@ class EquivalenceProofEnv(Environment):
                                        "?", op2, str(known)]
                 self.context_tokens_cache = [str(a), op1, str(b),
                                              "=", op2, str(known)]
+                self.hop_contexts = [
+                    [str(a), op1, str(b)],       # hop 0: evaluate left side
+                    [op2, str(known)],            # hop 1: filter with right-side knowns + pivot
+                ]
             else:
                 return self._generate_one_hop()
 
@@ -243,6 +253,10 @@ class EquivalenceProofEnv(Environment):
                                        str(known), op2, "?"]
                 self.context_tokens_cache = [str(a), op1, str(b),
                                              "=", str(known), op2]
+                self.hop_contexts = [
+                    [str(a), op1, str(b)],
+                    [str(known), op2],
+                ]
             else:
                 return self._generate_multi_hop()
         else:
@@ -252,6 +266,10 @@ class EquivalenceProofEnv(Environment):
                                        "?", op2, str(known)]
                 self.context_tokens_cache = [str(a), op1, str(b),
                                              "=", op2, str(known)]
+                self.hop_contexts = [
+                    [str(a), op1, str(b)],
+                    [op2, str(known)],
+                ]
             else:
                 return self._generate_multi_hop()
 
@@ -283,6 +301,9 @@ class EquivalenceProofEnv(Environment):
 
     def get_context_tokens(self) -> list[str]:
         return self.context_tokens_cache
+
+    def get_multi_hop_contexts(self) -> list[list[str]] | None:
+        return self.hop_contexts if len(self.hop_contexts) > 1 else None
 
     def get_option_tokens(self) -> list[list[str]]:
         return [[str(opt)] for opt in self.options]

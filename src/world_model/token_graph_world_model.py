@@ -438,6 +438,231 @@ class TokenGraphWorldModel(nn.Module):
             scores.append(score)
         return scores
 
+    def find_pivot_candidates(self, context_tokens: list[str],
+                              k: int = 5) -> list[tuple[str, float]]:
+        """
+        Find the top-K tokens most associated with the context, using the
+        WM's own graph structure. These are candidate intermediate values
+        for multi-hop reasoning.
+
+        Works by finding sequences matching the context positions, then
+        counting which non-context tokens appear most often in those
+        sequences. Domain-agnostic: works for math results, related facts,
+        next words, etc.
+        """
+        seed_ids = [self.vocab[t] for t in context_tokens if t in self.vocab]
+        if not seed_ids:
+            return []
+
+        # Positional intersection for context
+        context_seqs: set[int] | None = None
+        for pos, seed_id in enumerate(seed_ids):
+            pos_seqs = self._token_pos_sequences.get((seed_id, pos), set())
+            if context_seqs is None:
+                context_seqs = set(pos_seqs)
+            else:
+                context_seqs &= pos_seqs
+
+        if not context_seqs:
+            return []
+
+        # Count tokens at non-context positions in matching sequences
+        context_positions = len(seed_ids)
+        context_id_set = set(seed_ids)
+        token_counts: dict[int, int] = defaultdict(int)
+
+        # Use activated nodes as candidate pool (efficient — avoids full vocab scan)
+        candidate_ids = set(self._activated_ids[:k * 6])
+        # Also add neighbors of seed nodes for broader coverage
+        for sid in seed_ids:
+            for nb_id in list(self._neighbors.get(sid, set()))[:10]:
+                candidate_ids.add(nb_id)
+
+        for token_id in candidate_ids:
+            if token_id in context_id_set:
+                continue
+            for pos in range(context_positions, context_positions + 5):
+                pos_key = (token_id, pos)
+                if pos_key in self._token_pos_sequences:
+                    overlap = len(self._token_pos_sequences[pos_key] & context_seqs)
+                    if overlap > 0:
+                        token_counts[token_id] += overlap
+
+        if not token_counts:
+            return []
+
+        # Normalize and sort
+        max_count = max(token_counts.values())
+        scored = [
+            (self.reverse_vocab.get(tid, ""), count / max_count)
+            for tid, count in token_counts.items()
+            if tid in self.reverse_vocab
+        ]
+        scored.sort(key=lambda x: -x[1])
+        return scored[:k]
+
+    def query_with_pivot(self, filter_tokens: list[str],
+                         option_tokens: list[list[str]]) -> list[float]:
+        """
+        Score options against sequences containing ALL filter tokens
+        (unpositioned intersection). Used for multi-hop reasoning where
+        positional context doesn't apply.
+
+        Args:
+            filter_tokens: tokens that must ALL appear in matching sequences
+                          (e.g., [operator, known_operand, pivot_value])
+            option_tokens: answer options to score
+
+        Returns a score per option (higher = more relevant).
+        """
+        # Build unpositioned intersection of all filter tokens
+        filter_seqs: set[int] | None = None
+        for token in filter_tokens:
+            if token not in self.vocab:
+                return [0.0] * len(option_tokens)
+            token_id = self.vocab[token]
+            seqs = self._token_sequences.get(token_id, set())
+            if filter_seqs is None:
+                filter_seqs = set(seqs)
+            else:
+                filter_seqs &= seqs
+
+        if not filter_seqs:
+            return [0.0] * len(option_tokens)
+
+        # Score each option by how often it appears in matching sequences
+        scores = []
+        for opt_toks in option_tokens:
+            if not opt_toks:
+                scores.append(0.0)
+                continue
+            token = opt_toks[0]
+            if token not in self.vocab:
+                scores.append(0.0)
+                continue
+
+            token_id = self.vocab[token]
+            token_seqs = self._token_sequences.get(token_id, set())
+            match_count = len(filter_seqs & token_seqs)
+            scores.append(match_count / len(filter_seqs))
+
+        return scores
+
+    def get_multi_hop_compact_state_tensor(
+        self,
+        option_tokens: list[list[str]],
+        hop_contexts: list[list[str]],
+        max_hops: int = 2,
+    ) -> torch.Tensor:
+        """
+        Multi-hop state tensor: standard compact state + relevance at each hop.
+
+        Hop 0: standard positional triangulation (same as get_compact_state_tensor).
+        Hop 1+: unpositioned query with filter = hop_context[i] + pivot_from_previous.
+        The pivot is automatically selected as the highest-scoring option from the
+        previous hop.
+
+        Returns:
+            plain_mean (node_dim) + weighted_mean (node_dim) + meta (4)
+            + hop_0_relevance (num_options)
+            + hop_1_relevance (num_options)
+            + ...
+            + hop_meta (2: num_hops, pivot_confidence)
+        """
+        K = min(len(self._activated_ids), 16)
+
+        # Standard embedding components
+        if K > 0:
+            top_ids = self._activated_ids[:K]
+            embs = torch.stack([self._node_embedding[nid] for nid in top_ids])
+            act_weights = torch.tensor(
+                [self._activation_scores.get(nid, 0.0) for nid in top_ids]
+            )
+            act_weights = act_weights / (act_weights.sum() + 1e-8)
+            weighted_mean = (embs * act_weights.unsqueeze(1)).sum(dim=0)
+            plain_mean = embs.mean(dim=0)
+            freqs = [self._node_frequency[nid] for nid in top_ids]
+            stabs = [self._node_stability[nid] for nid in top_ids]
+            max_freq = max(
+                max(self._node_frequency) if self._node_frequency else 1.0, 1.0
+            )
+            meta = torch.tensor([
+                float(K) / self.max_window_nodes,
+                sum(freqs) / (len(freqs) * max_freq),
+                sum(stabs) / len(stabs),
+                len(self._edges) / max(len(self._node_embedding) ** 2, 1),
+            ])
+        else:
+            weighted_mean = torch.zeros(self.node_dim)
+            plain_mean = torch.zeros(self.node_dim)
+            meta = torch.zeros(4)
+
+        parts = [plain_mean, weighted_mean, meta]
+        num_options = len(option_tokens)
+
+        # Hop 0: standard positional triangulation
+        hop0_context = hop_contexts[0] if hop_contexts else None
+        if hop0_context:
+            flat_options = [t[0] for t in option_tokens if t]
+            hop0_scores = self.query_token_relevance(
+                flat_options, context_tokens=hop0_context
+            )
+            hop0_tensor = torch.tensor(hop0_scores, dtype=torch.float32)
+            if hop0_tensor.max() > 0:
+                hop0_tensor = hop0_tensor / (hop0_tensor.max() + 1e-8)
+        else:
+            hop0_tensor = torch.zeros(num_options)
+        parts.append(hop0_tensor)
+
+        # Find pivot from WM's own knowledge (not limited to answer options)
+        hop0_context = hop_contexts[0] if hop_contexts else None
+        pivot_candidates = self.find_pivot_candidates(
+            hop0_context, k=5
+        ) if hop0_context else []
+        pivot_token = pivot_candidates[0][0] if pivot_candidates else ""
+        pivot_confidence = pivot_candidates[0][1] if pivot_candidates else 0.0
+
+        # Hop 1+: unpositioned filter queries with WM-derived pivot
+        for hop in range(1, max_hops):
+            if hop < len(hop_contexts) and hop_contexts[hop] and pivot_token:
+                filter_tokens = hop_contexts[hop] + [pivot_token]
+                hop_scores = self.query_with_pivot(filter_tokens, option_tokens)
+                hop_tensor = torch.tensor(hop_scores, dtype=torch.float32)
+                if hop_tensor.max() > 0:
+                    hop_tensor = hop_tensor / (hop_tensor.max() + 1e-8)
+
+                # Update pivot for deeper hops
+                if hop_tensor.max() > 0:
+                    next_candidates = self.find_pivot_candidates(
+                        hop_contexts[hop] + [pivot_token], k=3
+                    )
+                    if next_candidates:
+                        pivot_token = next_candidates[0][0]
+                        pivot_confidence = next_candidates[0][1]
+            else:
+                hop_tensor = torch.zeros(num_options)
+            parts.append(hop_tensor)
+
+        # Hop metadata
+        parts.append(torch.tensor([
+            float(len(hop_contexts)) / max_hops,
+            pivot_confidence,
+        ]))
+
+        return torch.cat(parts)
+
+    def multi_hop_compact_output_size(self, num_options: int = 5,
+                                       max_hops: int = 2) -> int:
+        """Size of the multi-hop compact state tensor."""
+        return self.node_dim * 2 + 4 + num_options * max_hops + 2
+
+    def multi_hop_compact_component_splits(self, num_options: int = 5,
+                                            max_hops: int = 2) -> list[int]:
+        """Semantic component sizes for multi-hop compact state tensor."""
+        return ([self.node_dim, self.node_dim, 4]
+                + [num_options] * max_hops
+                + [2])
+
     def get_compact_state_tensor(self, option_tokens: list[list[str]] | None = None,
                                    context_tokens: list[str] | None = None) -> torch.Tensor:
         """
