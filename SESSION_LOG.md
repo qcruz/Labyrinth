@@ -4,13 +4,23 @@ Reverse chronological — newest first.
 
 ---
 
-### 2026-10-08 (Session 6) — P1→P3: Math Fix, Save/Load, Equivalence, Shuffled WM
+### 2026-10-09 (Session 7) — P1: Multi-Hop Traversal, Cross-Domain Validation, Architecture Review
+
+- **Multi-hop WM traversal built**: `find_pivot_candidates()` discovers intermediate values from WM graph structure (domain-general: math 7+3→10, facts France→Paris, text cat→[verbs]). `query_with_pivot()` filters sequences by pivot. `get_multi_hop_compact_state_tensor()` provides 80d multi-hop state.
+- **Cross-domain test**: Multi-hop is safely additive — no regressions on any single-hop domain. FactsQA +20.2% (59%→79%). EquivProof still at random (coverage bottleneck, not architecture).
+- **Shuffled WM test PASSED**: AN relies on triangulation (zero relevance → 20.3% collapse), NOT positions (shuffle → 69.4%) or embeddings (randomize → 69.5%).
+- **Architecture review completed**: Identified unique value proposition (separation of knowledge/reasoning, triangulation as retrieval, multi-hop without chain-of-thought). Mapped practical applications (knowledge-grounded decisions, continual learning, RAG replacement, fact-checking, lightweight agents).
+- **Roadmap overhauled**: New P1 (break 80% ceiling: richer state, transformer head), new P2 (multi-modal tokenization: image, audio, physics), restructured all tiers.
+- Next: Richer WM state representation (P1) or image tokenization (P2).
+
+---
+
+### 2026-10-08 (Session 6) — P1→P3: Math Fix, Save/Load, Equivalence
 
 - **Math report card variance fixed**: Root causes — expansion data overlap, inline vs discrete interleaving, insufficient training budget. Math D/F → B (77.2%, 70.1%). Overall average C → B (76.3%).
 - **Save/load checkpoints built**: `src/training/checkpoint.py` — bundles WM+AN+optimizer+config.
-- **Equivalence generator + proof env built**: Modular expression system (11 generators, Fraction arithmetic, extensible to algebra/constants/complex). Proof env revealed WM single-hop limitation — multi-hop traversal needed.
-- **Shuffled WM test PASSED**: AN relies on triangulation scores (zero relevance → 20.3% collapse), NOT slot positions (shuffle → 69.4%) or embeddings (randomize → 69.5%). Architecture working as intended.
-- Next: Scale co-evolution (P4), multi-hop traversal design (P1).
+- **Equivalence generator + proof env built**: Modular expression system (11 generators, Fraction arithmetic, extensible to algebra/constants/complex). Proof env revealed WM single-hop limitation.
+- Next: Multi-hop traversal design, shuffled WM test.
 
 ---
 

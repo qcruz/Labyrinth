@@ -389,3 +389,88 @@ Key findings:
 - [ ] Autonomous maintenance (edge pruning, node equivalence)
 - [ ] Multi-modal tokens (spatial observations tokenized alongside text)
 - [ ] Meta-learning: action net learns to learn from new world model structure
+- [ ] Image tokenization (patch quantization → WM → AN classifies)
+- [ ] Audio tokenization (spectrogram patches or phoneme sequences)
+- [ ] Transformer AN head for sequential tasks
+- [ ] Richer WM state representation (positional breakdown, confidence weighting)
+- [ ] LLM integration: token graph as RAG replacement or fact-checking layer
+
+## Multi-Hop Traversal (2026-10-09)
+
+### Architecture
+Multi-hop reasoning chains through intermediate values using the WM's own
+knowledge graph. Domain-agnostic pivot discovery finds intermediate tokens
+without requiring task-specific logic.
+
+```
+Problem: 7 + 3 = 2 * ?
+
+Hop 0: Positional triangulation
+  Context [7, +, 3] → find_pivot_candidates() → "10" (score 0.67)
+  WM finds sequences where 7 is at pos 0, + at pos 1, 3 at pos 2
+  Token "10" appears at pos 4 in those sequences → candidate pivot
+
+Hop 1: Unpositioned filter with pivot
+  Filter [2, *, 10] → query_with_pivot() → scores options
+  WM finds sequences containing ALL of {2, *, 10}
+  Token "5" appears in those sequences → answer candidate
+
+State tensor: [embeddings(64) + meta(4) + hop0_relevance(5) + hop1_relevance(5) + hop_meta(2)] = 80d
+```
+
+### Key Methods
+- `find_pivot_candidates(context, k)`: Uses activated nodes + neighbor expansion
+  to find tokens most associated with context at non-context positions.
+  Domain-general: math (7+3→10), facts (France has_capital→Paris),
+  text (the cat→[verbs]).
+- `query_with_pivot(filter_tokens, options)`: Unpositioned sequence intersection.
+  Finds sequences containing ALL filter tokens, scores options by frequency.
+- `get_multi_hop_compact_state_tensor(options, hop_contexts, max_hops)`:
+  Assembles multi-hop state. Hop 0 uses positional triangulation, hop 1+
+  uses pivot-filtered queries. Pivot selected automatically from WM knowledge.
+
+### Cross-Domain Results
+```
+Domain              Single-hop   Multi-hop    Delta
+──────────────────────────────────────────────────────
+TokenMath (d1)        31.2%       32.4%      +1.2%   (no regression)
+FactsQA               59.0%       79.1%     +20.2%   (major improvement)
+TextPrediction         44.4%       44.8%      +0.4%   (no regression)
+EquivProof (d2)        20.6%       21.1%      +0.5%   (blocked by coverage)
+```
+
+### Lessons
+1. **Multi-hop is safely additive**: No single-hop domain regressed. The extra
+   state dimensions (hop 1 relevance + hop metadata) carry signal for domains
+   that benefit and are ~zero for domains that don't.
+2. **FactsQA benefits unexpectedly**: Even without explicit multi-hop contexts,
+   the richer state (pivot candidates, hop 1 scores) gives the AN more signal
+   for relational fact retrieval.
+3. **Coverage is the bottleneck, not architecture**: Equivalence proofs stay at
+   random because hop 0 can't reliably find the intermediate value for large
+   operand ranges. The pivot mechanism works when it has signal.
+4. **WM-derived pivots > answer-option pivots**: Using `find_pivot_candidates`
+   (which searches the WM's own knowledge) finds the correct intermediate even
+   when it's not among the answer options.
+
+## Shuffled WM Test (2026-10-09)
+
+Validates that the AN reads WM structure, not memorized positions.
+
+```
+Perturbation                   Accuracy    Delta     Verdict
+──────────────────────────────────────────────────────────────
+Baseline (no perturbation)      69.2%      +0.0%     ─
+Shuffle slots                   69.4%      +0.1%     RESILIENT
+Embedding noise (0.3)           69.1%      -0.1%     RESILIENT
+Embedding noise (1.0)           59.5%      -9.8%     MILD DROP
+Zero relevance                  20.3%     -49.0%     COLLAPSED
+Random embeddings               69.5%      +0.3%     RESILIENT
+Shuffle + noise (0.3)           68.4%      -0.8%     RESILIENT
+```
+
+**Diagnosis**: AN primarily relies on triangulation (relevance scores). Zeroing
+relevance collapses to random (20.3%), while shuffling slots, randomizing
+embeddings, or adding noise barely affects performance. This is the intended
+behavior — the AN reads the WM's knowledge signal, not slot positions or
+embedding patterns.
