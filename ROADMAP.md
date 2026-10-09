@@ -209,17 +209,18 @@ AN learns to learn — adapts quickly to new WM structures without full retraini
 
 ## Current Results
 
-### v2 Report Card (interleaved, seed 42)
+### v2 Report Card (interleaved, seed 42, rich 89d state)
 ```
 Domain                         Accuracy   Grade
 ────────────────────────────────────────────────
-Math Add+Sub                     77.2%      B
-Facts QA                         79.6%      B
-Text Prediction (Wiki)           78.3%      B
-Math Addition                    70.1%      B
+Math Addition                    85.6%      A
+Math Add+Sub                     93.8%      A
+Facts QA                         80.3%      A
+Text Prediction (Wiki)           99.1%      A
 ────────────────────────────────────────────────
-Average                          76.3%      B
+Average                          89.7%      A
 ```
+Previous (73d state): 76.3% B average. Rich state +13.4% across all domains.
 
 ### Multi-Hop Cross-Domain (seed 42)
 ```
@@ -244,6 +245,7 @@ No regressions. Multi-hop is safely additive.
 - Multi-hop state is safely additive: +20.2% FactsQA, no single-hop regressions
 - Shuffled WM test passed: AN relies on triangulation (zero relevance → 20.3% collapse), NOT slot positions or embeddings
 - Domain-general pivot discovery works: math (7+3→10), facts (France→Paris), text (cat→[verbs])
+- Rich state (89d) broke 80% ceiling: +15.5% math, +20.8% text, all A grade (89.7% avg)
 
 ---
 

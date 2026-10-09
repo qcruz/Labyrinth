@@ -11,7 +11,8 @@ Reverse chronological — newest first.
 - **Shuffled WM test PASSED**: AN relies on triangulation (zero relevance → 20.3% collapse), NOT positions (shuffle → 69.4%) or embeddings (randomize → 69.5%).
 - **Architecture review completed**: Identified unique value proposition (separation of knowledge/reasoning, triangulation as retrieval, multi-hop without chain-of-thought). Mapped practical applications (knowledge-grounded decisions, continual learning, RAG replacement, fact-checking, lightweight agents).
 - **Roadmap overhauled**: New P1 (break 80% ceiling: richer state, transformer head), new P2 (multi-modal tokenization: image, audio, physics), restructured all tiers.
-- Next: Richer WM state representation (P1) or image tokenization (P2).
+- **Rich state representation (89d) broke 80% ceiling**: Added outside-only relevance, match confidence, edge affinity, context coverage. All domains now A grade: Math 85.6%/93.8%, Facts 80.3%, Text 99.1%. Average 76.3% → 89.7% (+13.4%).
+- Next: Image tokenization (P2) or transformer AN head (P1).
 
 ---
 

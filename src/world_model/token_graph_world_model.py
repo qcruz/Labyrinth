@@ -341,24 +341,10 @@ class TokenGraphWorldModel(nn.Module):
 
         return torch.cat([node_data, edge_data])
 
-    def query_token_relevance(self, query_tokens: list[str],
-                              context_tokens: list[str] | None = None) -> list[float]:
-        """
-        For each query token, compute how strongly it connects to
-        the context tokens using PMI-like normalization.
-
-        This is the triangulation signal: tokens that specifically co-occur
-        with ALL context tokens score higher than tokens that just happen
-        to be common.
-
-        Args:
-            query_tokens: tokens to score (e.g., answer options)
-            context_tokens: input tokens to compare against. If None,
-                           uses the seed tokens from last activate() call.
-
-        Returns a score per query token (higher = more relevant).
-        """
-        # Use seed tokens (input tokens with activation score 1.0)
+    def _positional_intersect(self, context_tokens: list[str] | None
+                              ) -> tuple[list[int], set[int] | None, int]:
+        """Shared logic: resolve context tokens and find matching sequences.
+        Returns (seed_ids, context_seqs, context_positions)."""
         if context_tokens is not None:
             seed_ids = [self.vocab[t] for t in context_tokens if t in self.vocab]
         else:
@@ -366,12 +352,10 @@ class TokenGraphWorldModel(nn.Module):
                         if score >= 1.0]
 
         if not seed_ids:
-            return [0.0] * len(query_tokens)
+            return seed_ids, None, 0
 
-        # Positional intersection: find sequences where each context token
-        # appears at the SAME position it has in the query pattern.
         context_seqs: set[int] | None = None
-        context_positions = len(seed_ids)  # how many positions the context occupies
+        context_positions = len(seed_ids)
 
         for pos, seed_id in enumerate(seed_ids):
             pos_seqs = self._token_pos_sequences.get((seed_id, pos), set())
@@ -381,7 +365,7 @@ class TokenGraphWorldModel(nn.Module):
                 context_seqs &= pos_seqs
 
         if not context_seqs:
-            # Fallback to unpositioned intersection
+            context_seqs = None
             for seed_id in seed_ids:
                 all_seqs = self._token_sequences.get(seed_id, set())
                 if context_seqs is None:
@@ -389,54 +373,143 @@ class TokenGraphWorldModel(nn.Module):
                 else:
                     context_seqs &= all_seqs
 
-        if not context_seqs:
+        return seed_ids, context_seqs, context_positions
+
+    def _score_token_in_seqs(self, token: str, context_seqs: set[int],
+                              context_positions: int
+                              ) -> tuple[int, int]:
+        """Count how many context_seqs contain token outside/anywhere.
+        Returns (non_context_count, any_count)."""
+        if token not in self.vocab:
+            return 0, 0
+
+        token_id = self.vocab[token]
+        non_context_count = 0
+        any_count = 0
+        for seq_id in context_seqs:
+            found_outside = False
+            found_anywhere = False
+            for pos in range(context_positions + 2):
+                if (token_id, pos) in self._token_pos_sequences:
+                    if seq_id in self._token_pos_sequences[(token_id, pos)]:
+                        found_anywhere = True
+                        if pos >= context_positions:
+                            found_outside = True
+            if found_outside:
+                non_context_count += 1
+            if found_anywhere:
+                any_count += 1
+
+        return non_context_count, any_count
+
+    def query_token_relevance(self, query_tokens: list[str],
+                              context_tokens: list[str] | None = None) -> list[float]:
+        """
+        For each query token, compute how strongly it connects to
+        the context tokens. Returns blended score (0.8*outside + 0.2*any).
+        """
+        seed_ids, context_seqs, context_positions = self._positional_intersect(
+            context_tokens)
+
+        if not seed_ids or not context_seqs:
             return [0.0] * len(query_tokens)
 
-        # For each query token, check how often it appears in matching
-        # sequences at a NON-CONTEXT position. This naturally handles the
-        # "input token as answer" case: if "3" appears as operand (pos 0 or 2),
-        # we only count sequences where "3" ALSO appears at a different
-        # position (e.g., pos 4 as the result). If it only appears at context
-        # positions, its score reflects that weaker signal.
         scores = []
         for token in query_tokens:
-            if token not in self.vocab:
-                scores.append(0.0)
-                continue
-
-            token_id = self.vocab[token]
-
-            # Count sequences where this token appears at any position
-            # OUTSIDE the context positions
-            non_context_count = 0
-            any_count = 0
-            for seq_id in context_seqs:
-                # Check all positions beyond context
-                found_outside = False
-                found_anywhere = False
-                for pos in range(context_positions + 2):  # check a few positions beyond context
-                    if (token_id, pos) in self._token_pos_sequences:
-                        if seq_id in self._token_pos_sequences[(token_id, pos)]:
-                            found_anywhere = True
-                            if pos >= context_positions:
-                                found_outside = True
-                if found_outside:
-                    non_context_count += 1
-                if found_anywhere:
-                    any_count += 1
-
-            # Primary signal: appears at non-context positions (e.g., as the result)
-            # Secondary signal: appears anywhere (weaker, for tokens at context positions)
-            precision_outside = non_context_count / len(context_seqs)
-            precision_any = any_count / len(context_seqs)
-
-            # Blend: strong weight on non-context appearance, weak on any appearance
-            # This means "3" as both operand and answer gets a moderate score,
-            # while "10" as only the answer gets a strong score
-            score = 0.8 * precision_outside + 0.2 * precision_any
-
-            scores.append(score)
+            non_ctx, any_ctx = self._score_token_in_seqs(
+                token, context_seqs, context_positions)
+            precision_outside = non_ctx / len(context_seqs)
+            precision_any = any_ctx / len(context_seqs)
+            scores.append(0.8 * precision_outside + 0.2 * precision_any)
         return scores
+
+    def query_token_relevance_rich(self, query_tokens: list[str],
+                                    context_tokens: list[str] | None = None
+                                    ) -> dict[str, list[float]]:
+        """
+        Rich relevance signal for each query token. Returns multiple
+        signal components so the AN can learn its own weighting.
+
+        Returns dict with:
+          'blended':    0.8*outside + 0.2*any (same as query_token_relevance)
+          'outside':    precision at non-context positions only
+          'match_count': raw match count (non-context), normalized by max
+          'context_coverage': fraction of total sequences matching context
+        """
+        n = len(query_tokens)
+        empty = {
+            "blended": [0.0] * n,
+            "outside": [0.0] * n,
+            "match_count": [0.0] * n,
+            "context_coverage": 0.0,
+        }
+
+        seed_ids, context_seqs, context_positions = self._positional_intersect(
+            context_tokens)
+
+        if not seed_ids or not context_seqs:
+            return empty
+
+        blended = []
+        outside = []
+        raw_counts = []
+
+        for token in query_tokens:
+            non_ctx, any_ctx = self._score_token_in_seqs(
+                token, context_seqs, context_positions)
+            p_outside = non_ctx / len(context_seqs)
+            p_any = any_ctx / len(context_seqs)
+            blended.append(0.8 * p_outside + 0.2 * p_any)
+            outside.append(p_outside)
+            raw_counts.append(float(non_ctx))
+
+        # Normalize match counts
+        max_count = max(raw_counts) if raw_counts else 1.0
+        match_count = [c / max(max_count, 1.0) for c in raw_counts]
+
+        # Context coverage: what fraction of all sequences match this context
+        total_seqs = max(self._sequence_counter, 1)
+        coverage = len(context_seqs) / total_seqs
+
+        return {
+            "blended": blended,
+            "outside": outside,
+            "match_count": match_count,
+            "context_coverage": coverage,
+        }
+
+    def compute_edge_affinity(self, context_tokens: list[str],
+                               option_tokens: list[list[str]]) -> list[float]:
+        """
+        Direct edge weight between context tokens and each option.
+        Independent of the sequence index — pure graph co-occurrence.
+        """
+        context_ids = [self.vocab[t] for t in context_tokens if t in self.vocab]
+        if not context_ids:
+            return [0.0] * len(option_tokens)
+
+        affinities = []
+        for opt_toks in option_tokens:
+            token = opt_toks[0] if opt_toks else ""
+            if token not in self.vocab:
+                affinities.append(0.0)
+                continue
+            opt_id = self.vocab[token]
+            total_w = 0.0
+            for ctx_id in context_ids:
+                e1 = self._edges.get((ctx_id, opt_id))
+                if e1:
+                    total_w += e1["weight"]
+                e2 = self._edges.get((opt_id, ctx_id))
+                if e2:
+                    total_w += e2["weight"]
+            affinities.append(total_w)
+
+        # Normalize
+        max_a = max(affinities) if affinities else 1.0
+        if max_a > 0:
+            affinities = [a / max_a for a in affinities]
+        return affinities
 
     def find_pivot_candidates(self, context_tokens: list[str],
                               k: int = 5) -> list[tuple[str, float]]:
@@ -555,70 +628,50 @@ class TokenGraphWorldModel(nn.Module):
         max_hops: int = 2,
     ) -> torch.Tensor:
         """
-        Multi-hop state tensor: standard compact state + relevance at each hop.
-
-        Hop 0: standard positional triangulation (same as get_compact_state_tensor).
-        Hop 1+: unpositioned query with filter = hop_context[i] + pivot_from_previous.
-        The pivot is automatically selected as the highest-scoring option from the
-        previous hop.
+        Multi-hop state with rich relevance signal at each hop.
 
         Returns:
-            plain_mean (node_dim) + weighted_mean (node_dim) + meta (4)
-            + hop_0_relevance (num_options)
-            + hop_1_relevance (num_options)
+            embeddings (node_dim*2) + meta (4)
+            + hop_0: blended(N) + outside(N) + match_conf(N) + edge_aff(N)
+            + hop_1: relevance(N)
             + ...
-            + hop_meta (2: num_hops, pivot_confidence)
+            + context_coverage(1) + hop_meta(2)
         """
-        K = min(len(self._activated_ids), 16)
-
-        # Standard embedding components
-        if K > 0:
-            top_ids = self._activated_ids[:K]
-            embs = torch.stack([self._node_embedding[nid] for nid in top_ids])
-            act_weights = torch.tensor(
-                [self._activation_scores.get(nid, 0.0) for nid in top_ids]
-            )
-            act_weights = act_weights / (act_weights.sum() + 1e-8)
-            weighted_mean = (embs * act_weights.unsqueeze(1)).sum(dim=0)
-            plain_mean = embs.mean(dim=0)
-            freqs = [self._node_frequency[nid] for nid in top_ids]
-            stabs = [self._node_stability[nid] for nid in top_ids]
-            max_freq = max(
-                max(self._node_frequency) if self._node_frequency else 1.0, 1.0
-            )
-            meta = torch.tensor([
-                float(K) / self.max_window_nodes,
-                sum(freqs) / (len(freqs) * max_freq),
-                sum(stabs) / len(stabs),
-                len(self._edges) / max(len(self._node_embedding) ** 2, 1),
-            ])
-        else:
-            weighted_mean = torch.zeros(self.node_dim)
-            plain_mean = torch.zeros(self.node_dim)
-            meta = torch.zeros(4)
-
+        plain_mean, weighted_mean, meta = self._build_embedding_parts()
         parts = [plain_mean, weighted_mean, meta]
         num_options = len(option_tokens)
+        flat_options = [t[0] for t in option_tokens if t]
 
-        # Hop 0: standard positional triangulation
+        # Hop 0: rich positional triangulation
         hop0_context = hop_contexts[0] if hop_contexts else None
         if hop0_context:
-            flat_options = [t[0] for t in option_tokens if t]
-            hop0_scores = self.query_token_relevance(
-                flat_options, context_tokens=hop0_context
-            )
-            hop0_tensor = torch.tensor(hop0_scores, dtype=torch.float32)
-            if hop0_tensor.max() > 0:
-                hop0_tensor = hop0_tensor / (hop0_tensor.max() + 1e-8)
-        else:
-            hop0_tensor = torch.zeros(num_options)
-        parts.append(hop0_tensor)
+            rich = self.query_token_relevance_rich(
+                flat_options, context_tokens=hop0_context)
 
-        # Find pivot from WM's own knowledge (not limited to answer options)
-        hop0_context = hop_contexts[0] if hop_contexts else None
+            blended = torch.tensor(rich["blended"], dtype=torch.float32)
+            if blended.max() > 0:
+                blended = blended / (blended.max() + 1e-8)
+            parts.append(blended)
+
+            outside = torch.tensor(rich["outside"], dtype=torch.float32)
+            if outside.max() > 0:
+                outside = outside / (outside.max() + 1e-8)
+            parts.append(outside)
+
+            parts.append(torch.tensor(rich["match_count"], dtype=torch.float32))
+
+            affinity = self.compute_edge_affinity(hop0_context, option_tokens)
+            parts.append(torch.tensor(affinity, dtype=torch.float32))
+
+            coverage = rich["context_coverage"]
+        else:
+            for _ in range(4):
+                parts.append(torch.zeros(num_options))
+            coverage = 0.0
+
+        # Find pivot from WM's own knowledge
         pivot_candidates = self.find_pivot_candidates(
-            hop0_context, k=5
-        ) if hop0_context else []
+            hop0_context, k=5) if hop0_context else []
         pivot_token = pivot_candidates[0][0] if pivot_candidates else ""
         pivot_confidence = pivot_candidates[0][1] if pivot_candidates else 0.0
 
@@ -631,11 +684,9 @@ class TokenGraphWorldModel(nn.Module):
                 if hop_tensor.max() > 0:
                     hop_tensor = hop_tensor / (hop_tensor.max() + 1e-8)
 
-                # Update pivot for deeper hops
                 if hop_tensor.max() > 0:
                     next_candidates = self.find_pivot_candidates(
-                        hop_contexts[hop] + [pivot_token], k=3
-                    )
+                        hop_contexts[hop] + [pivot_token], k=3)
                     if next_candidates:
                         pivot_token = next_candidates[0][0]
                         pivot_confidence = next_candidates[0][1]
@@ -643,7 +694,8 @@ class TokenGraphWorldModel(nn.Module):
                 hop_tensor = torch.zeros(num_options)
             parts.append(hop_tensor)
 
-        # Hop metadata
+        # Coverage + hop metadata
+        parts.append(torch.tensor([coverage], dtype=torch.float32))
         parts.append(torch.tensor([
             float(len(hop_contexts)) / max_hops,
             pivot_confidence,
@@ -654,43 +706,39 @@ class TokenGraphWorldModel(nn.Module):
     def multi_hop_compact_output_size(self, num_options: int = 5,
                                        max_hops: int = 2) -> int:
         """Size of the multi-hop compact state tensor."""
-        return self.node_dim * 2 + 4 + num_options * max_hops + 2
+        # embeddings(2*dim) + meta(4) + hop0_rich(4*N) + hop1..N(N each)
+        # + coverage(1) + hop_meta(2)
+        return (self.node_dim * 2 + 4
+                + num_options * 4  # hop 0 rich signal
+                + num_options * (max_hops - 1)  # hop 1+ simple relevance
+                + 1 + 2)  # coverage + hop_meta
 
     def multi_hop_compact_component_splits(self, num_options: int = 5,
                                             max_hops: int = 2) -> list[int]:
         """Semantic component sizes for multi-hop compact state tensor."""
         return ([self.node_dim, self.node_dim, 4]
-                + [num_options] * max_hops
-                + [2])
+                + [num_options] * 4  # hop 0: blended, outside, match_conf, edge_aff
+                + [num_options] * (max_hops - 1)  # hop 1+
+                + [1, 2])
 
-    def get_compact_state_tensor(self, option_tokens: list[list[str]] | None = None,
-                                   context_tokens: list[str] | None = None) -> torch.Tensor:
-        """
-        Compact state: activated subgraph summary + option relevance scores.
-        Much smaller than get_state_tensor() — designed for easy learning.
+    def _build_embedding_parts(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Build the embedding components shared by compact and multi-hop states."""
+        K = min(len(self._activated_ids), 16)
 
-        Returns:
-          - Top-K node embeddings aggregated (node_dim)
-          - Top-K activation-weighted embedding mean (node_dim)
-          - Graph metadata (4 dims: num_active, avg_freq, avg_stability, density)
-          - Option relevance scores (5 dims if options provided, else 0)
-        """
-        K = min(len(self._activated_ids), 16)  # top 16 activated nodes
-
-        # Activation-weighted embedding mean
         if K > 0:
             top_ids = self._activated_ids[:K]
             embs = torch.stack([self._node_embedding[nid] for nid in top_ids])
-            act_weights = torch.tensor([self._activation_scores.get(nid, 0.0) for nid in top_ids])
+            act_weights = torch.tensor(
+                [self._activation_scores.get(nid, 0.0) for nid in top_ids])
             act_weights = act_weights / (act_weights.sum() + 1e-8)
 
             weighted_mean = (embs * act_weights.unsqueeze(1)).sum(dim=0)
             plain_mean = embs.mean(dim=0)
 
-            # Metadata
             freqs = [self._node_frequency[nid] for nid in top_ids]
             stabs = [self._node_stability[nid] for nid in top_ids]
-            max_freq = max(max(self._node_frequency) if self._node_frequency else 1.0, 1.0)
+            max_freq = max(
+                max(self._node_frequency) if self._node_frequency else 1.0, 1.0)
             meta = torch.tensor([
                 float(K) / self.max_window_nodes,
                 sum(freqs) / (len(freqs) * max_freq),
@@ -702,30 +750,70 @@ class TokenGraphWorldModel(nn.Module):
             plain_mean = torch.zeros(self.node_dim)
             meta = torch.zeros(4)
 
+        return plain_mean, weighted_mean, meta
+
+    def get_compact_state_tensor(self, option_tokens: list[list[str]] | None = None,
+                                   context_tokens: list[str] | None = None) -> torch.Tensor:
+        """
+        Compact state with rich relevance signal.
+
+        Returns:
+          - Top-K embeddings plain mean (node_dim)
+          - Top-K activation-weighted mean (node_dim)
+          - Graph metadata (4 dims)
+          - Blended relevance (num_options) — 0.8*outside + 0.2*any
+          - Outside-only relevance (num_options) — precision at result positions
+          - Match confidence (num_options) — normalized raw match counts
+          - Edge affinity (num_options) — direct co-occurrence strength
+          - Context coverage (1) — fraction of WM sequences matching context
+        """
+        plain_mean, weighted_mean, meta = self._build_embedding_parts()
         parts = [plain_mean, weighted_mean, meta]
 
-        # Option relevance scores (the triangulation signal)
         if option_tokens is not None:
-            relevance = []
-            for opt_toks in option_tokens:
-                scores = self.query_token_relevance(opt_toks, context_tokens=context_tokens)
-                relevance.append(max(scores) if scores else 0.0)
-            # Normalize relevance scores
-            rel_tensor = torch.tensor(relevance, dtype=torch.float32)
-            if rel_tensor.max() > 0:
-                rel_tensor = rel_tensor / (rel_tensor.max() + 1e-8)
-            parts.append(rel_tensor)
+            # Flatten option tokens for relevance query
+            flat_options = [t[0] for t in option_tokens if t]
+
+            # Rich relevance signal
+            rich = self.query_token_relevance_rich(
+                flat_options, context_tokens=context_tokens)
+
+            # Blended (normalized)
+            blended = torch.tensor(rich["blended"], dtype=torch.float32)
+            if blended.max() > 0:
+                blended = blended / (blended.max() + 1e-8)
+            parts.append(blended)
+
+            # Outside-only (normalized)
+            outside = torch.tensor(rich["outside"], dtype=torch.float32)
+            if outside.max() > 0:
+                outside = outside / (outside.max() + 1e-8)
+            parts.append(outside)
+
+            # Match confidence (already normalized in rich query)
+            parts.append(torch.tensor(rich["match_count"], dtype=torch.float32))
+
+            # Edge affinity
+            affinity = self.compute_edge_affinity(
+                context_tokens or [], option_tokens)
+            parts.append(torch.tensor(affinity, dtype=torch.float32))
+
+            # Context coverage
+            parts.append(torch.tensor([rich["context_coverage"]],
+                                       dtype=torch.float32))
 
         return torch.cat(parts)
 
     def compact_output_size(self, num_options: int = 5) -> int:
         """Size of the compact state tensor."""
-        return self.node_dim * 2 + 4 + num_options
+        # embeddings(2*node_dim) + meta(4) + blended(N) + outside(N)
+        # + match_conf(N) + edge_affinity(N) + coverage(1)
+        return self.node_dim * 2 + 4 + num_options * 4 + 1
 
     def compact_component_splits(self, num_options: int = 5) -> list[int]:
-        """Return the semantic component sizes for the compact state tensor.
-        Used by ActionNetwork's component attention."""
-        return [self.node_dim, self.node_dim, 4, num_options]
+        """Return the semantic component sizes for the compact state tensor."""
+        return [self.node_dim, self.node_dim, 4,
+                num_options, num_options, num_options, num_options, 1]
 
     # ── Environment-compatible API ──
     # These methods match the WorldModel/GraphWorldModel interface
