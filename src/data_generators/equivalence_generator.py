@@ -383,6 +383,105 @@ def generate_equivalence_chains(
     return chains
 
 
+def _eval_simple(a: int, op: str, b: int) -> int | None:
+    """Evaluate a op b. Returns None if invalid."""
+    if op == "+":
+        return a + b
+    elif op == "-":
+        return a - b
+    elif op == "*":
+        return a * b
+    elif op == "/":
+        if b != 0 and a % b == 0:
+            return a // b
+    return None
+
+
+def generate_proof_sequences(
+    count: int = 1000,
+    max_val: int = 30,
+    ops: list[str] | None = None,
+) -> list[list[str]]:
+    """
+    Generate completed proof-format sequences for WM pre-teaching.
+
+    These match the EquivalenceProofEnv problem format with the answer
+    filled in, so the WM can triangulate from context to answer.
+
+    Formats:
+        a op1 b = answer op2 c      (answer filled in)
+        a op1 b = c op2 answer      (answer filled in)
+
+    The WM needs to see these completed forms to build co-occurrence
+    paths from the context tokens to the answer token.
+    """
+    if ops is None:
+        ops = ["+", "-", "*"]
+
+    seqs: list[list[str]] = []
+    attempts = 0
+
+    while len(seqs) < count and attempts < count * 5:
+        attempts += 1
+
+        # Generate left side: a op1 b
+        op1 = random.choice(ops)
+        a = random.randint(1, max_val)
+        b = random.randint(1, max_val)
+        if op1 == "-" and a < b:
+            a, b = b, a
+
+        target = _eval_simple(a, op1, b)
+        if target is None or target < 1:
+            continue
+
+        # Generate right side: answer op2 c  or  c op2 answer
+        op2 = random.choice(ops)
+        c = random.randint(1, min(max_val, 12))
+
+        # Randomly choose blank position
+        if random.random() < 0.5:
+            # c op2 answer = target → find answer
+            answer = _find_missing(target, op2, "right", c)
+            if answer is not None and 0 <= answer <= max_val * 3:
+                # Full sequence with answer filled in
+                seqs.append([str(a), op1, str(b), "=", str(c), op2, str(answer)])
+        else:
+            # answer op2 c = target → find answer
+            answer = _find_missing(target, op2, "left", c)
+            if answer is not None and 0 <= answer <= max_val * 3:
+                seqs.append([str(a), op1, str(b), "=", str(answer), op2, str(c)])
+
+    return seqs
+
+
+def _find_missing(target: int, op: str, position: str, known: int) -> int | None:
+    """Find the missing operand. position='right': known op ? = target."""
+    if position == "right":
+        if op == "+":
+            return target - known
+        elif op == "-":
+            return known - target
+        elif op == "*":
+            if known != 0 and target % known == 0:
+                return target // known
+            return None
+        elif op == "/":
+            return known * target if target != 0 else None
+    elif position == "left":
+        if op == "+":
+            return target - known
+        elif op == "-":
+            return target + known
+        elif op == "*":
+            if known != 0 and target % known == 0:
+                return target // known
+            return None
+        elif op == "/":
+            return target * known
+    return None
+
+
 def equivalence_starter_library(tier: str = "standard") -> list[list[str]]:
     """
     Get a pre-built equivalence teaching set.
