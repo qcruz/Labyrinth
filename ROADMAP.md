@@ -74,12 +74,11 @@ Interleaved training (alternate WM expansion and AN training) is the target work
 
 ## Priority 2 — Multi-Modal Tokenization
 
-### Image Tokenization
-Tokenize image patches for the WM to absorb visual knowledge:
-- **Patch tokenization**: Divide images into NxN patches, quantize each patch to a discrete token (color histogram bin, edge direction, or learned VQ-VAE codebook)
-- **Label sequences**: `[patch_0_0:bright, patch_0_1:edge_h, ..., label:cat]` — the WM learns spatial co-occurrence of visual features with labels
-- **Start simple**: MNIST or CIFAR-10 with coarse 4x4 patches, basic color/intensity binning
-- **Test**: Can the AN classify images using WM triangulation of patch tokens against label tokens?
+### Image Tokenization — DONE (69.2%)
+MNIST tokenized with 3x3 patch grid, stroke density binning (5 levels, threshold=30). 10-token sequences: `[r0c0:bin, ..., r2c2:bin, digit:label]`. WM triangulation produces perfect signal. AN reaches 69.2% on 5-digit classification (random=20%) after interleaved training.
+- **Next**: Push to higher accuracy with comprehensive tier, more interleaved rounds, or richer tokenization (edge directions, multi-scale)
+- **Next**: Difficulty 2 (all 10 digits), cross-domain test with image+math+facts in same WM
+- **Next**: CIFAR-10 or other datasets — test whether the same tokenization approach generalizes
 
 ### Audio Tokenization
 Tokenize audio for speech/sound recognition:
@@ -107,13 +106,13 @@ Tokenize continuous observations from physics/spatial environments:
 | Token Math | Multiple choice (tokens) | Trained (77%) | v2 |
 | Text Prediction | Fill-in-the-blank (corpus) | Trained (78%) | v2 |
 | Facts QA | Relational triples | Trained (79%) | v2 |
+| Image Classification | Patch tokens → digit (5-choice) | Trained (69%) | v2 |
 | Equivalence Proof | Multi-hop reasoning | Built, needs coverage | v2 |
 | Sequence Memory | Working memory recall | Built, untrained | v0, v1 |
 | Navigation | Grid exploration | Built, untrained | v0, v1 |
 | Pattern Match | Visual pattern ID | Built, untrained | v0, v1 |
 
 ### Planned Environments
-- **Image classification**: Tokenized patches → WM → AN classifies (see P2 image tokenization)
 - **Self-adversarial games**: Two ANs competing (tag, territory control). Tests opponent modeling.
 - **Physics sim**: Bouncing balls, pendulum. Tests whether WM captures dynamics.
 - **Strategy/planning**: Multi-step puzzles (Sokoban-style). Tests planning with WM knowledge.
@@ -217,10 +216,13 @@ Math Addition                    85.6%      A
 Math Add+Sub                     93.8%      A
 Facts QA                         80.3%      A
 Text Prediction (Wiki)           99.1%      A
+Image Classification (d1)        69.2%      B
 ────────────────────────────────────────────────
-Average                          89.7%      A
+Average (excl. image)            89.7%      A
+Average (all 5)                  85.6%      A
 ```
 Previous (73d state): 76.3% B average. Rich state +13.4% across all domains.
+Image classification: first multi-modal domain. 3x3 patch grid, 5 stroke-density bins, 5-digit MNIST.
 
 ### Multi-Hop Cross-Domain (seed 42)
 ```
@@ -246,6 +248,7 @@ No regressions. Multi-hop is safely additive.
 - Shuffled WM test passed: AN relies on triangulation (zero relevance → 20.3% collapse), NOT slot positions or embeddings
 - Domain-general pivot discovery works: math (7+3→10), facts (France→Paris), text (cat→[verbs])
 - Rich state (89d) broke 80% ceiling: +15.5% math, +20.8% text, all A grade (89.7% avg)
+- Image tokenization works: 3x3 patch grid with stroke density produces 211 unique patterns, WM triangulation gives perfect signal, AN reaches 69.2% on 5-digit MNIST
 
 ---
 

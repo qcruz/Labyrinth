@@ -4,6 +4,16 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-09 (Session 8) — P2: Image Tokenization + Classification
+
+- **Image tokenizer built**: `src/data_generators/image_tokenizer.py` — MNIST download/load (raw gzip, no torchvision), 3x3 patch grid with 5 stroke-density bins (threshold=30). Produces 10-token sequences: `[r0c0:bin, ..., r2c2:bin, digit:label]`. 211 unique patterns vs 17 with 2x2.
+- **ImageClassificationEnv built**: `src/environments/image_classification.py` — 5-option multiple choice, difficulty 1 (digits 0-4) and 2 (all 10). Same token-native API as other v2 envs.
+- **WM triangulation produces perfect signal**: All test digits correctly identified from patch tokens alone (scores clearly separate correct vs incorrect).
+- **AN training results**: Baseline 55.2% → Final 69.2% after 5 interleaved rounds (+14.0%). Trend: 55→60→64→65→69%. Standard tier (2000 pre-teach + 5×1000 expansion). First multi-modal domain validated.
+- Next: Push image accuracy higher (comprehensive tier, more rounds). Cross-domain image+math+facts test. Transformer AN head (P1).
+
+---
+
 ### 2026-10-09 (Session 7) — P1: Multi-Hop Traversal, Cross-Domain Validation, Architecture Review
 
 - **Multi-hop WM traversal built**: `find_pivot_candidates()` discovers intermediate values from WM graph structure (domain-general: math 7+3→10, facts France→Paris, text cat→[verbs]). `query_with_pivot()` filters sequences by pivot. `get_multi_hop_compact_state_tensor()` provides 80d multi-hop state.
