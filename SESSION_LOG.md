@@ -4,13 +4,14 @@ Reverse chronological — newest first.
 
 ---
 
-### 2026-10-10 (Session 12) — P3: Context Recall Fix + Insight Benchmarks + README
+### 2026-10-10 (Session 12) — P3+P4: Insight Benchmarks + Confidence Calibration + README
 
-- **Context Recall breakthrough**: Root cause was cross-episode WM contamination — teach tokens accumulated across 500 episodes, diluting per-episode signals. The `begin_session()`/`end_session()` mechanism from the previous session needed a fix: eval loop was using `read_only=True` which prevented teach tokens from being observed at all. Fixed `read_only` to be `False` when sessions are active. Context Recall: **18.3% → 63.5%** (500 eps), **75.9%** (1000 eps).
-- **Topic Continuation jumped to A**: 23.1% → **85.3%** with 500 training episodes. No code changes needed — the format generalization and interleaved training from P1 carried over.
-- **Insight benchmark average**: 20.8% → **59.9%** (500 eps). Context Recall B, Topic Continuation A, Confidence Calibration D.
-- **README built**: Performance history, MSI, and all benchmark results front and center on GitHub landing page.
-- Next: P4 (Model Insight) — confidence calibration improvement, gap detection benchmark. Push context recall toward A grade. Help-seeking environment for MSI alignment.
+- **Context Recall breakthrough**: Cross-episode WM contamination was the root cause (18%). Session-scoped WM writes + fixing eval `read_only` → **63.5%** (500 eps), **75.9%** (1000 eps).
+- **Topic Continuation jumped to A**: 23.1% → **85.3%** — no code changes, format generalization (P1) cascaded.
+- **Confidence Calibration fixed**: Diagnosed that for unanswerable questions, ALL options (including "unknown") had identical zero WM signal — AN couldn't locate the unknown option. Fixed unknown position to action 4. AN learns 100% unknown detection. **21% → 61.6%** (1000 eps in benchmark), **87.3%** (1000 eps standalone). Timidity (66.5%) decreases with more training.
+- **Insight average**: 20.8% → **70.1% (B)**. All three benchmarks at B or above.
+- **README built**: Performance history, MSI, and all benchmark results for GitHub landing page.
+- Next: P5 (Training Data and Architecture) — reduce calibration timidity with vocab presence signal. Help-seeking environment for MSI alignment. Transformer head exploration.
 
 ---
 

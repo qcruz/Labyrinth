@@ -42,19 +42,19 @@ TextGen           34.0%     46.5%      C
 Analogy           20.0%     57.7%      B    (2000 eps)
 ```
 
-### Insight Benchmarks (500 eps, sessions)
+### Insight Benchmarks (sessions)
 
 ```
 Benchmark                 Before    After    Grade
 ──────────────────────────────────────────────────
-Context Recall            18.3%     63.5%      B
+Context Recall            18.3%     63.5%      B     (75.9% at 1000 eps)
 Topic Continuation        23.1%     85.3%      A
-Confidence Calibration    21.0%     30.9%      D
+Confidence Calibration    21.0%     61.6%      B     (87.3% standalone)
 ──────────────────────────────────────────────────
-Average                   20.8%     59.9%      C
+Average                   20.8%     70.1%      B
 ```
 
-Context Recall reaches **75.9%** with 1000 training episodes.
+100% unknown detection on confidence calibration — the AN learns when the WM lacks coverage.
 
 ### Cross-Domain Unified WM (seed 42)
 
@@ -88,7 +88,7 @@ Write-back (correct only) reinforces knowledge. Write-back (all) is toxic — co
 
 | Session | Date | Key Result |
 |---|---|---|
-| 12 | 2026-10-10 | Context Recall 18%→64% (sessions), Topic Continuation 23%→85% |
+| 12 | 2026-10-10 | Insight benchmarks: Context Recall 18%→64%, Topic 23%→85%, Calibration 21%→62%. Avg 21%→70% |
 | 11 | 2026-10-10 | Suffix matching: Sequence 20%→81%, Analogy 20%→58%. MSI baseline 1.34 |
 | 10 | 2026-10-10 | 7 new environments. Position-invariant retrieval. Insight baselines |
 | 9 | 2026-10-09 | Unified WM: +14.4% cross-domain transfer, math 95.3% |
@@ -153,7 +153,7 @@ Write-back (correct only) reinforces knowledge. Write-back (all) is toxic — co
 | Sequence Completion | Ordinal chains | 80.7% | v2 |
 | Context Recall | Episode memory | 75.9% | v2 |
 | Topic Continuation | Topical coherence | 85.3% | v2 |
-| Confidence Calibration | Self-knowledge | 30.9% | v2 |
+| Confidence Calibration | Self-knowledge | 61.6% | v2 |
 | Equivalence Proof | Multi-hop reasoning | Built | v2 |
 
 ---

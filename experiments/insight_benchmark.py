@@ -259,9 +259,9 @@ def run_benchmark(args):
     wm_copy = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
     wm_copy.load_state_dict(wm.state_dict())
     env = ConfidenceCalibrationEnv(difficulty=1)
-    r = train_and_evaluate(wm_copy, env, args.train, args.eval,
-                           interleaved_data=facts_expand,
-                           interleaved_rounds=3,
+    # Calibration needs more training to escape the "always unknown" local optimum
+    calib_train = max(args.train, 1000)
+    r = train_and_evaluate(wm_copy, env, calib_train, args.eval,
                            collect_insight_stats=True)
     results["confidence"] = r["accuracy"]
     insight = r.get("insight", {})

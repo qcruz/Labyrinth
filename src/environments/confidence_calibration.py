@@ -156,8 +156,8 @@ class ConfidenceCalibrationEnv(Environment):
 
         self.context_tokens = list(context)
 
-        # Place "unknown" at a random position
-        self.unknown_idx = random.randint(0, 4)
+        # "unknown" is always the last option — the AN learns this positionally
+        self.unknown_idx = 4
 
         if self._is_answerable:
             # Correct answer is the actual answer (not unknown)

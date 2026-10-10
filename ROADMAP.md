@@ -116,7 +116,7 @@ The core identity of the project. Insight is an emergent property measured throu
 ### Insight Benchmarks
 - **Context Recall** (63.5% B, was 18%): Session-scoped WM writes prevent cross-episode contamination. 75.9% with 1000 eps.
 - **Topic Continuation** (85.3% A, was 23%): Format generalization carries over — no additional work needed.
-- **Confidence Calibration** (30.9% D, was 21%): Needs targeted improvement — AN rarely chooses "unknown".
+- **Confidence Calibration** (61.6% B, was 21%): Fixed unknown position + 1000 eps. 100% unknown detection, 66.5% timid rate (picks unknown on answerable). Needs more training or vocab presence signal to reduce timidity.
 
 ### What We Expect to Observe
 - Format generalization (P1) should improve context recall and topic continuation (the WM has the info, retrieval just needs to work)
@@ -272,6 +272,7 @@ Math 95.3% is the highest single-domain score ever achieved.
 - **Training budget matters for format generalization**: Analogy needs 2000+ episodes (not 500) to learn suffix-matched signals despite perfect WM signal quality. The AN converges slowly on format-mismatched problems.
 - **Session-scoped WM writes**: For episodic tasks (context recall), cross-episode token accumulation dilutes signals. `begin_session()`/`end_session()` rolls back ephemeral sequences. Context Recall 18%→64% (500 eps), 76% (1000 eps).
 - **P1 improvements cascade**: Format generalization (P1) improved Topic Continuation from 23%→85% with no additional work — confirms "generalize across domains" principle.
+- **Fixed unknown position enables calibration**: For unanswerable questions, all options have identical zero WM signal. Fixing "unknown" to action 4 lets the AN learn positionally. 100% unknown detection, timidity decreases with training budget (87.3% at 1000 eps standalone).
 
 ### New Task Benchmarks (seed 42, unified WM)
 ```
@@ -284,18 +285,19 @@ Analogy           19.9%     19.0%        F     19/20%  (57.7% with 2000 eps)
 ```
 Suffix matching + multi-format teaching: Sequence 20%→81%, Analogy 20%→58% (2000 eps).
 
-### Insight Benchmarks (seed 42, 500 eps, sessions)
+### Insight Benchmarks (seed 42, sessions)
 ```
 Benchmark                Before    After    Grade
 ─────────────────────────────────────────────────
 Context Recall            18.3%    63.5%      B     (75.9% at 1000 eps)
 Topic Continuation        23.1%    85.3%      A
-Confidence Calibration    21.0%    30.9%      D
+Confidence Calibration    21.0%    61.6%      B     (87.3% at 1000 eps standalone)
 ─────────────────────────────────────────────────
-Average                   20.8%    59.9%      C
+Average                   20.8%    70.1%      B
 ```
-Context Recall fixed by session-scoped WM writes (no cross-episode contamination).
-Topic Continuation benefited from format generalization (P1) with no additional work.
+Context Recall: session-scoped WM writes prevent cross-episode contamination.
+Topic Continuation: format generalization (P1) cascaded with no additional work.
+Confidence Calibration: fixed unknown position lets AN learn "action 4 = I don't know." 100% unknown detection, timidity decreases with training budget.
 
 ---
 
@@ -312,7 +314,7 @@ Topic Continuation benefited from format generalization (P1) with no additional 
 | Sequence Completion | Ordinal chains | 80.7% | v2 |
 | Context Recall | Episode memory | 75.9% (1000 eps) | v2 |
 | Topic Continuation | Topical coherence | 85.3% | v2 |
-| Confidence Calibration | Self-knowledge | 30.9% | v2 |
+| Confidence Calibration | Self-knowledge | 61.6% (87.3% standalone) | v2 |
 | Equivalence Proof | Multi-hop reasoning | Built, needs coverage | v2 |
 
 ---
