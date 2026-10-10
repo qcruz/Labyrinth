@@ -430,6 +430,11 @@ class TokenGraphWorldModel(nn.Module):
         Rich relevance signal for each query token. Returns multiple
         signal components so the AN can learn its own weighting.
 
+        When positional matching succeeds, returns position-aware scores.
+        When positional matching fails (format mismatch), automatically
+        falls back to pairwise position-invariant scoring so the same
+        channels carry useful signal regardless of query format.
+
         Returns dict with:
           'blended':    0.8*outside + 0.2*any (same as query_token_relevance)
           'outside':    precision at non-context positions only
@@ -447,36 +452,185 @@ class TokenGraphWorldModel(nn.Module):
         seed_ids, context_seqs, context_positions = self._positional_intersect(
             context_tokens)
 
-        if not seed_ids or not context_seqs:
+        if not seed_ids:
+            return empty
+
+        # If positional intersection found matches, use position-aware scoring
+        if context_seqs:
+            blended = []
+            outside = []
+            raw_counts = []
+
+            for token in query_tokens:
+                non_ctx, any_ctx = self._score_token_in_seqs(
+                    token, context_seqs, context_positions)
+                p_outside = non_ctx / len(context_seqs)
+                p_any = any_ctx / len(context_seqs)
+                blended.append(0.8 * p_outside + 0.2 * p_any)
+                outside.append(p_outside)
+                raw_counts.append(float(non_ctx))
+
+            # Check if positional scoring produced any signal
+            if max(blended) > 0:
+                max_count = max(raw_counts) if raw_counts else 1.0
+                match_count = [c / max(max_count, 1.0) for c in raw_counts]
+                total_seqs = max(self._sequence_counter, 1)
+                coverage = len(context_seqs) / total_seqs
+                return {
+                    "blended": blended,
+                    "outside": outside,
+                    "match_count": match_count,
+                    "context_coverage": coverage,
+                }
+
+        # Fallback: pairwise position-invariant scoring.
+        # For each query token, find max co-occurrence with any individual
+        # context token. This works when the query format doesn't match
+        # the teaching format's positional layout.
+        known_ctx = [t for t in (context_tokens or []) if t in self.vocab]
+        if not known_ctx:
             return empty
 
         blended = []
-        outside = []
         raw_counts = []
+        for q_token in query_tokens:
+            if q_token not in self.vocab:
+                blended.append(0.0)
+                raw_counts.append(0.0)
+                continue
 
-        for token in query_tokens:
-            non_ctx, any_ctx = self._score_token_in_seqs(
-                token, context_seqs, context_positions)
-            p_outside = non_ctx / len(context_seqs)
-            p_any = any_ctx / len(context_seqs)
-            blended.append(0.8 * p_outside + 0.2 * p_any)
-            outside.append(p_outside)
-            raw_counts.append(float(non_ctx))
+            q_id = self.vocab[q_token]
+            q_seqs = self._token_sequences.get(q_id, set())
+            if not q_seqs:
+                blended.append(0.0)
+                raw_counts.append(0.0)
+                continue
 
-        # Normalize match counts
+            best_score = 0.0
+            best_count = 0.0
+            for c_token in known_ctx:
+                c_id = self.vocab[c_token]
+                c_seqs = self._token_sequences.get(c_id, set())
+                if not c_seqs:
+                    continue
+                overlap = len(c_seqs & q_seqs)
+                score = overlap / len(c_seqs)
+                if score > best_score:
+                    best_score = score
+                    best_count = float(overlap)
+
+            blended.append(best_score)
+            raw_counts.append(best_count)
+
         max_count = max(raw_counts) if raw_counts else 1.0
         match_count = [c / max(max_count, 1.0) for c in raw_counts]
 
-        # Context coverage: what fraction of all sequences match this context
+        # Coverage: average fraction of sequences containing each context token
         total_seqs = max(self._sequence_counter, 1)
-        coverage = len(context_seqs) / total_seqs
+        coverages = []
+        for c_token in known_ctx:
+            c_id = self.vocab[c_token]
+            c_seqs = self._token_sequences.get(c_id, set())
+            coverages.append(len(c_seqs) / total_seqs)
+        coverage = sum(coverages) / len(coverages) if coverages else 0.0
 
         return {
             "blended": blended,
-            "outside": outside,
+            "outside": blended,  # same as blended in unpositioned mode
             "match_count": match_count,
             "context_coverage": coverage,
         }
+
+    def query_token_relevance_unpositioned(
+        self, query_tokens: list[str],
+        context_tokens: list[str] | None = None,
+    ) -> list[float]:
+        """
+        Position-invariant relevance: for each context token individually,
+        find sequences containing it, then score each query token by how
+        often it co-occurs. Returns the max score across all context tokens.
+
+        Uses pairwise co-occurrence rather than full intersection, so it
+        works even when context tokens never all appear in the same sequence
+        (e.g., "Monday, Tuesday, Wednesday" were taught as separate pairs).
+        """
+        if context_tokens is None:
+            return [0.0] * len(query_tokens)
+
+        # Filter to known context tokens
+        known_ctx = [t for t in context_tokens if t in self.vocab]
+        if not known_ctx:
+            return [0.0] * len(query_tokens)
+
+        # For each query token, take the max pairwise score across
+        # all context tokens
+        scores = []
+        for q_token in query_tokens:
+            if q_token not in self.vocab:
+                scores.append(0.0)
+                continue
+
+            q_id = self.vocab[q_token]
+            q_seqs = self._token_sequences.get(q_id, set())
+            if not q_seqs:
+                scores.append(0.0)
+                continue
+
+            best = 0.0
+            for c_token in known_ctx:
+                c_id = self.vocab[c_token]
+                c_seqs = self._token_sequences.get(c_id, set())
+                if not c_seqs:
+                    continue
+                overlap = len(c_seqs & q_seqs)
+                score = overlap / len(c_seqs)
+                if score > best:
+                    best = score
+
+            scores.append(best)
+
+        return scores
+
+    def compute_neighbor_overlap(
+        self, context_tokens: list[str],
+        option_tokens: list[list[str]],
+    ) -> list[float]:
+        """
+        For each option, compute what fraction of its WM neighbors are also
+        neighbors of any context token. This is a purely structural signal —
+        tokens that share neighborhood structure are likely related, regardless
+        of what position they appeared at.
+        """
+        # Collect all neighbors of context tokens
+        context_neighbor_set: set[int] = set()
+        for token in context_tokens:
+            if token in self.vocab:
+                tid = self.vocab[token]
+                context_neighbor_set.update(self._neighbors.get(tid, set()))
+
+        if not context_neighbor_set:
+            return [0.0] * len(option_tokens)
+
+        scores = []
+        for opt_toks in option_tokens:
+            token = opt_toks[0] if opt_toks else ""
+            if token not in self.vocab:
+                scores.append(0.0)
+                continue
+            opt_id = self.vocab[token]
+            opt_neighbors = self._neighbors.get(opt_id, set())
+            if not opt_neighbors:
+                scores.append(0.0)
+                continue
+            overlap = len(opt_neighbors & context_neighbor_set)
+            scores.append(overlap / len(opt_neighbors))
+
+        # Normalize
+        max_s = max(scores) if scores else 1.0
+        if max_s > 0:
+            scores = [s / max_s for s in scores]
+
+        return scores
 
     def compute_edge_affinity(self, context_tokens: list[str],
                                option_tokens: list[list[str]]) -> list[float]:
@@ -798,6 +952,19 @@ class TokenGraphWorldModel(nn.Module):
                 context_tokens or [], option_tokens)
             parts.append(torch.tensor(affinity, dtype=torch.float32))
 
+            # Position-invariant relevance
+            unpos = self.query_token_relevance_unpositioned(
+                flat_options, context_tokens=context_tokens)
+            unpos_t = torch.tensor(unpos, dtype=torch.float32)
+            if unpos_t.max() > 0:
+                unpos_t = unpos_t / (unpos_t.max() + 1e-8)
+            parts.append(unpos_t)
+
+            # Neighbor overlap (structural similarity)
+            nb_overlap = self.compute_neighbor_overlap(
+                context_tokens or [], option_tokens)
+            parts.append(torch.tensor(nb_overlap, dtype=torch.float32))
+
             # Context coverage
             parts.append(torch.tensor([rich["context_coverage"]],
                                        dtype=torch.float32))
@@ -807,13 +974,15 @@ class TokenGraphWorldModel(nn.Module):
     def compact_output_size(self, num_options: int = 5) -> int:
         """Size of the compact state tensor."""
         # embeddings(2*node_dim) + meta(4) + blended(N) + outside(N)
-        # + match_conf(N) + edge_affinity(N) + coverage(1)
-        return self.node_dim * 2 + 4 + num_options * 4 + 1
+        # + match_conf(N) + edge_affinity(N) + unpositioned(N)
+        # + neighbor_overlap(N) + coverage(1)
+        return self.node_dim * 2 + 4 + num_options * 6 + 1
 
     def compact_component_splits(self, num_options: int = 5) -> list[int]:
         """Return the semantic component sizes for the compact state tensor."""
         return [self.node_dim, self.node_dim, 4,
-                num_options, num_options, num_options, num_options, 1]
+                num_options, num_options, num_options, num_options,
+                num_options, num_options, 1]
 
     # ── Environment-compatible API ──
     # These methods match the WorldModel/GraphWorldModel interface
