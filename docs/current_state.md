@@ -1,6 +1,6 @@
 # Labyrinth — Current State
 
-Last updated: 2026-10-09
+Last updated: 2026-10-10
 
 ## What Is This?
 
@@ -69,19 +69,35 @@ Tokens in (any domain)
   Action (pick answer, move, classify)
 ```
 
+## The Core Challenge: Model Insight
+
+The project's identity is developing **model insight** — the Action Network's meta-knowledge of its own World Model. "In-sight" literally: can the AN see into its own knowledge store?
+
+Three insight benchmarks have been established (all currently at random baseline):
+- **Context Recall**: Can the AN retrieve information it just observed? (18%)
+- **Topic Continuation**: Can it maintain topical coherence? (23%)
+- **Confidence Calibration**: Does it know when it doesn't know? (21%)
+
+The long-term goal is self-directed WM editing: the AN generates internal sequences to deepen its own WM in areas it finds useful, then uses that enriched knowledge to answer better. This is an internal chain of thought — not prompted, but self-motivated.
+
+## Current Limitations
+
+The World Model's triangulation is **position-locked**. It can only retrieve knowledge when the query matches the exact positional structure of the teaching data. When asked "Monday, Tuesday, Wednesday, ?" it fails (20%) even though it knows Monday→Tuesday→Wednesday perfectly — because it was taught `[Wednesday, followed_by, Thursday]` at positions 0,1,2, not at positions 2,3.
+
+A position-invariant fallback was added (pairwise co-occurrence scoring) and it produces discriminative signals, but the AN hasn't learned to use them yet. This is the core bottleneck for conversational ability — conversations don't follow rigid positional templates.
+
 ## What's Next?
 
-1. **Break accuracy ceilings** — Richer state representations and a transformer attention head for the Action Network to handle sequential/structural patterns better.
-2. **More modalities** — Audio tokenization (spoken digits via spectrogram patches), spatial/physics tokenization (binned positions, velocities, events).
-3. **New environments** — Self-adversarial games, physics simulations, multi-step planning puzzles.
-4. **Scale testing** — How does the graph perform at 100K+ nodes? Does accuracy keep improving with more data?
-5. **Frontier model integration** — Using the token graph as retrieval-augmented memory for LLMs, or as a factual consistency checker.
+1. **Model insight** — Get the insight benchmarks above random. Build training data for context recall and confidence calibration. Develop gap detection and directed learning environments.
+2. **AN → WM write** — Extend the action space so the AN can write sequences to the WM (additive only). Self-directed attention and internal reasoning.
+3. **Format generalization** — Improve retrieval processing so the AN can access knowledge regardless of query format. Transformer head, learned query reformulation.
+4. **Conversational ability** — Build incrementally through sub-skill benchmarks. When insight + recall + topic tracking reach 60%+, prototype interactive chat.
 
 ## Tech Stack
 
 - Python 3.11+, PyTorch, NumPy, Pygame, Matplotlib
 - No external RL libraries — everything built from scratch
-- ~15 source files, 10 environments, 4 data generators
+- ~20 source files, 12 environments, 5 data generators
 
 ## Numbers at a Glance
 
@@ -89,11 +105,12 @@ Tokens in (any domain)
 |---|---|
 | World Model nodes (unified) | 374 |
 | World Model edges (unified) | 7,400 |
-| State tensor dimensions | 89 |
+| State tensor dimensions | 99 |
 | Domains validated | 4 (math, facts, text, image) |
+| Total environments | 12 |
 | Best single-domain accuracy | 95.3% (math, unified WM) |
 | Average unified accuracy | 65.2% |
 | OOD generalization | 96.5% |
 | Novel composition accuracy | 100% |
 | Cross-domain transfer | +14.4% average vs baselines |
-| Co-evolution advantage | +18.1% vs random expansion |
+| Insight benchmark average | 20.8% (floor — all at random) |

@@ -4,6 +4,17 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-10 (Session 10) — New Tasks + Insight Benchmarks + Position-Invariant Retrieval
+
+- **7 new environments built**: AnalogyEnv, CategoryMembershipEnv, SequenceCompletionEnv, TextGenerationEnv, ContextRecallEnv, TopicContinuationEnv, ConfidenceCalibrationEnv.
+- **New task benchmark results** (unified WM, no format cheating): Category 80% A, TextGen 34% D, Analogy 19% F, Sequence 20% F. Exposed positional rigidity — WM can't triangulate when query format differs from teaching format.
+- **Position-invariant retrieval added**: Pairwise unpositioned scoring, neighbor overlap, automatic fallback in existing channels when positional matching fails. No regression on existing domains, but AN doesn't yet learn to use fallback signals in 500 episodes.
+- **Insight benchmarks established** (floor numbers): Context Recall 18% F, Topic Continuation 23% F, Confidence Calibration 21% F. All at random — establishes baseline for incremental improvement.
+- **Project direction clarified**: Core identity is "model insight" (in-sight) — AN meta-knowledge of its own WM. Long-term: AN self-directed WM editing, internal chain of thought, conversational ability built incrementally through benchmarks.
+- Next: Improve attention processing for format generalization. Build training data for insight benchmarks. Develop AN→WM write capability (additive insight loop).
+
+---
+
 ### 2026-10-09 (Session 9) — P3: Cross-Domain Unified WM Experiment
 
 - **Unified WM experiment built and run**: Rewrote `experiments/cross_domain.py` — 3-phase design: single-domain baselines, unified WM (domain-specific expand), unified WM (all-domain expand). 4 domains: math, facts, text, image.
