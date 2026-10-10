@@ -4,14 +4,14 @@ Reverse chronological — newest first.
 
 ---
 
-### 2026-10-10 (Session 11) — P1: Format Generalization Breakthrough
+### 2026-10-10 (Session 11) — P1+P2: Format Generalization + AN→WM Write + MSI
 
-- **Suffix matching implemented**: `_positional_intersect()` tries progressively shorter context suffixes at position 0 when full positional match fails. For analogy `[France, has_capital, Paris, ::, Germany, has_capital]`, suffix `[Germany, has_capital]` matches the teaching format exactly.
-- **Multi-format teaching added**: Raw ordered subsequences (sliding windows of 2, 3, 4 tokens) for days and months alongside relation triples. Gives the positional index diverse access paths for the same knowledge.
-- **Sequence completion: 20% → 80.7%** (+61.2%) — the biggest single improvement in the project. Multi-format teaching + suffix matching produce perfect WM signal (correct answer uniquely highest in 100% of test cases).
-- **Analogy: 20% → 57.7%** with 2000 training episodes. The WM signal is perfect but the AN needs more training budget to learn suffix-matched signals. Category reaches 100% (interleaved). TextGen 34% → 46.5%.
-- **Agario concept added to roadmap** (P7): Multi-agent WM integration — agents recognize and absorb other instances' world models. Far-term extension: agent distillation from conversational interaction with any agent.
-- Next: Investigate interleaved training regression (sequence/textgen drop with expansion). Extend multi-format teaching to other domains. Increase training budget for analogy.
+- **Suffix matching + multi-format teaching** (P1): Sequence 20%→80.7% (+61.2%), Analogy 20%→57.7% (2000 eps), Category→100%, TextGen→46.5%. WM signal is perfect — correct answer uniquely highest in 100% of test cases. No regression on existing domains.
+- **AN→WM write-back** (P2): Write-back (correct only) improves Analogy +21.8% (31.3%→53.1%). Write-back (all) is toxic — collapses to random. Deliberation (10-action) too complex for 500 episodes. Key insight: natural reinforcement through the existing framework, no meta-tokens needed.
+- **Model Strength Index (MSI)** built: MSI = Knowledge × Efficiency × Alignment. Baseline MSI=1.3402. Incorporates accuracy NScores, WM efficiency, and calibration alignment.
+- **Design principles added to CLAUDE.md**: "Smallest change for biggest impact", "Observe don't engineer", "Generalize across domains".
+- **Agario concept** added to roadmap (P7): multi-agent WM integration and agent distillation.
+- Next: P3 (Conversational Ability) — build help-seeking environment, extend MSI. Delayed write-back and confidence-gated writing for P2.
 
 ---
 

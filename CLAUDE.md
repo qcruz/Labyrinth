@@ -20,6 +20,11 @@
 - Include key metrics/results if experiments were run
 - Note what the next session should pick up
 
+## Design Principles
+- **Smallest change for biggest impact**: Always find the minimal architectural change that produces the largest improvement. Prefer adjusting existing mechanisms over adding new ones. Three lines of code that shift a weight is better than a new subsystem.
+- **Observe, don't engineer**: Insight and emergent behaviors should arise from the architecture, not be hardcoded. Build benchmarks to observe them, not scaffolding to force them.
+- **Generalize across domains**: No domain-specific encoding in the WM or AN. Features that help one domain should help all domains.
+
 ## Architecture Rules
 - The world model exposes a FIXED-FORMAT tensor interface to the action network
 - The world model's internal structure can evolve, but its output shape cannot change mid-phase

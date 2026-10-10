@@ -68,21 +68,22 @@ WM triangulation was position-locked. Analogy and Sequence failed at 20% despite
 
 ## Priority 2 — AN → WM Write (Self-Directed Learning)
 
-Extend AN action space so it can write sequences to the WM (additive only).
+AN outputs feed back into the WM, naturally enriching knowledge through use.
 
-### Design
-- AN chooses: respond to task OR generate an internal sequence into the WM
-- Internal sequences deepen/expand WM in areas the AN finds useful
-- Evaluate impact of self-directed attention on downstream accuracy
-- Internal chain of thought: AN reasons into WM before answering
+### What We Know
+- **Write-back (correct only)**: Writing AN's correct answers to WM during training improves accuracy. Analogy +21.8% (31.3%→53.1%). No harm to FactsQA (stays 100%).
+- **Write-back (all) is toxic**: Writing all answers (including wrong ones) collapses accuracy to random (~21%). Early-training noise poisons the WM.
+- **Deliberation (10-action) too complex**: Doubling action space to include deliberation actions doesn't work with 500 episodes. AN either always deliberates or never does.
 
-### Prerequisites
-- Format generalization must be partially working (P1) so the AN can actually benefit from self-directed WM edits
-- Need a way to evaluate whether AN-generated sequences are useful (accuracy delta after self-edit)
+### Next Steps (smallest change for biggest impact)
+- **Delayed write-back**: Only start writing to WM after the AN has partially converged (e.g., after 50% of training). Avoids early noise while capturing late-training reinforcement.
+- **Confidence-gated writing**: AN writes only when its confidence (softmax peak) exceeds a threshold. Connects to calibration work.
+- **Tool-use exploration**: AN actions trigger external lookups (Wikipedia, calculations), results get absorbed into WM through normal observe_sequence. No meta-tokens needed — the existing co-occurrence graph naturally handles the data.
+- **Error correction through reinforcement**: Instead of marking wrong answers with meta-tokens, the AN simply writes the correct version more times, letting co-occurrence weights naturally favor truth over noise.
 
 ### Milestones
-- AN generates sequences that improve its own accuracy on the current task
-- AN identifies weak areas of its WM and targets them
+- Delayed write-back outperforms no-write baseline
+- AN self-reinforcement improves analogy/sequence beyond write-back-correct
 - Self-directed learning outperforms random WM expansion
 
 ---
@@ -151,6 +152,13 @@ The core identity of the project. Insight is an emergent property measured throu
 ---
 
 ## Priority 6 — Tooling and Scale
+
+### Model Strength Index (MSI)
+- `experiments/model_strength.py` — unified metric: MSI = Knowledge × Efficiency × Alignment
+- **Baseline MSI: 1.3402** (K=1.294, E=1.034, A=1.002, seed 42, 200 train eps)
+- Add help-seeking benchmark (AssistanceRequestEnv) for alignment factor
+- Run MSI after every significant change to track incremental progress
+- Investigate sensitivity: does MSI detect the format generalization improvement?
 
 ### Observability
 - Dashboard for v2 token graph visualization
