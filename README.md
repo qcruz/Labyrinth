@@ -72,6 +72,23 @@ Calibration      87.0%     100.0%       +13.0%
 
 Self-attention over per-option signal channels lets the AN compare options and learn which signal to trust. Every domain benefits. ~20% training time overhead.
 
+### Difficulty 2 Benchmarks (Transformer AN, 500 eps, seed 42)
+
+```
+Benchmark              d1         d2      Delta
+───────────────────────────────────────────────
+Math                  99.1%     78.1%    -21.0%
+FactsQA              100.0%    100.0%      0.0%
+Category             100.0%    100.0%      0.0%
+Sequence             100.0%     52.1%    -47.9%
+Analogy               98.1%     48.1%    -50.0%
+ContextRecall         74.1%     64.1%    -10.0%
+Calibration          100.0%    100.0%      0.0%
+TextGen                  —      70.8%        —
+```
+
+Three benchmarks maintain perfect scores at d2. Sequence and Analogy need more WM coverage for d2 relation types.
+
 ### Cross-Domain Unified WM (seed 42)
 
 ```

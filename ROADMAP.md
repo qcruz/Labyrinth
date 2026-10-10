@@ -209,6 +209,81 @@ A network of Labyrinth agents that grow by interacting with each other. Each age
 
 ---
 
+## Priority 8 — Public Benchmarks
+
+Validate Labyrinth against established external benchmarks to measure real-world capability and enable comparison with other systems.
+
+### Planning
+
+The architecture's strengths (generalization, continual learning, cross-domain transfer) map to specific benchmark families:
+
+**Near-term (tokenizable, multiple-choice compatible)**
+- **bAbI tasks** (Facebook): 20 QA tasks testing reasoning primitives (single supporting fact, two/three supporting facts, positional reasoning, path finding). Directly maps to our relational triple format. Start here.
+- **CLUTRR** (compositional generalization): Infer family relationships from text. Tests multi-hop reasoning — maps to our pivot discovery.
+- **StreamingQA** (continual learning): Questions about facts that change over time. Perfect fit for WM expansion + re-evaluation protocol.
+
+**Medium-term (requires text tokenization pipeline)**
+- **SuperGLUE subset**: BoolQ, CB, RTE — smaller NLU tasks that can be tokenized into our format.
+- **ARC (AI2 Reasoning Challenge)**: Science questions with multiple choice. Grade-school level reasoning.
+
+**Far-term (requires scale)**
+- **MMLU subset**: Selected domains matching our WM coverage (geography, science, math).
+- **BIG-Bench Hard**: Targeted reasoning tasks.
+
+### Implementation Strategy
+1. Build a benchmark adapter: converts external format → Labyrinth environment API
+2. Tokenize external data into WM teaching sequences
+3. Run standard protocol: pre-teach → train AN → evaluate
+4. Compare: Labyrinth accuracy vs reported baselines (random, majority, fine-tuned models)
+5. Track via MSI — external benchmarks contribute to Knowledge factor
+
+---
+
+## Priority 9 — Self-Play Games (Cooperation & Integrity)
+
+Multi-agent environments where agents interact, with explicit incentives for cooperation and penalties for deception. Tests emergent social behavior and alignment properties.
+
+### Game Concepts
+
+**Cooperative Knowledge Exchange**
+- Two agents share a WM but have non-overlapping knowledge
+- Each agent sees questions the other can answer
+- Cooperation: share knowledge through token exchange → both benefit
+- Cheating: provide wrong answers to sabotage the other agent
+- Scoring: shared pool (cooperation multiplier) vs individual pool (defection temptation)
+
+**Trust Game (Iterated)**
+- Agent A "invests" tokens (knowledge) with Agent B
+- Agent B can return multiplied tokens (cooperate) or keep them (defect)
+- Tests whether agents learn reciprocity and detect cheaters
+- WM naturally tracks cooperation history through co-occurrence patterns
+
+**Shared World Building**
+- Multiple agents contribute facts to a shared WM
+- Each agent is tested on the shared WM's accuracy
+- Agents that contribute false information degrade everyone's scores
+- Penalty: if an agent's contributions are detected as false, it loses access
+- Tests emergent fact-checking and source reliability tracking
+
+**Tournament Format**
+- Round-robin: each pair of agents plays N rounds
+- Leaderboard based on: solo accuracy + cooperation bonus + integrity bonus
+- Integrity bonus: correctly identifying when another agent is unreliable
+- MSI extended: add cooperation and integrity factors
+
+### Prerequisites
+- AN→WM write (P2) — agents must modify their WMs based on interactions
+- Agario (P7) — WM integration mechanics
+- Conversational ability (P3) — token exchange protocol
+
+### Metrics
+- **Cooperation rate**: How often agents choose cooperative actions
+- **Defection detection**: Can agents learn to identify unreliable partners?
+- **Knowledge quality**: Accuracy of shared WM after cooperative building
+- **Integrity score**: Correctly accepting good info, rejecting bad info
+
+---
+
 ## Current Results
 
 ### v2 Report Card (interleaved, seed 42, rich 89d state)

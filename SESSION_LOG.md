@@ -4,6 +4,16 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-10 (Session 13) — Difficulty 2 Benchmarks + Public Benchmarks + Self-Play Planning
+
+- **Difficulty 2 benchmarks** (transformer AN, 500 eps): FactsQA 100%, Category 100%, Calibration 100% (perfect at d2). Math 78%, ContextRecall 64%, TextGen 71% (solid B). Sequence 52%, Analogy 48% (need more WM coverage for d2 relations).
+- **Interleaved regression resolved**: Transformer eliminates the regression — Sequence 100% both cold and interleaved (MLP dropped 81%→59%).
+- **Public benchmarks roadmap** (P8): bAbI tasks as first target (relational QA maps directly to our format). CLUTRR for multi-hop. StreamingQA for continual learning. Benchmark adapter architecture planned.
+- **Self-play games roadmap** (P9): Cooperative Knowledge Exchange, Trust Game, Shared World Building, Tournament Format. Explicit incentives for cooperation, penalties for deception. Tests emergent social behavior and alignment.
+- Next: P2 (AN→WM Write) — delayed write-back, confidence-gated writing. Push Sequence/Analogy d2 with expanded teaching data.
+
+---
+
 ### 2026-10-10 (Session 12) — P3→P6: Insight + Calibration + Transformer AN + MSI
 
 - **Context Recall**: 18% → **74.1%** (transformer, sessions). Cross-episode WM contamination fixed.
