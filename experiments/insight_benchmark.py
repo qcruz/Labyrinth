@@ -24,7 +24,7 @@ import torch.nn.functional as F
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.world_model.token_graph_world_model import TokenGraphWorldModel
-from src.neural_net import ActionNetwork
+from src.neural_net import ActionNetwork, TransformerActionNetwork
 from src.data_generators import starter_library
 from src.data_generators.facts_generator import facts_starter_library
 from src.data_generators.text_generator import text_starter_library
@@ -37,7 +37,8 @@ from src.environments.confidence_calibration import ConfidenceCalibrationEnv
 
 def train_and_evaluate(wm, env, train_episodes=200, eval_episodes=10,
                        interleaved_data=None, interleaved_rounds=3,
-                       collect_insight_stats=False, use_sessions=False):
+                       collect_insight_stats=False, use_sessions=False,
+                       use_transformer=False):
     """Train a fresh AN on env using WM, return results dict.
 
     If use_sessions=True, wraps each episode in begin_session()/end_session()
@@ -46,8 +47,14 @@ def train_and_evaluate(wm, env, train_episodes=200, eval_episodes=10,
     """
     input_size = wm.compact_output_size(num_options=5)
     component_splits = wm.compact_component_splits()
-    an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(),
-                       hidden_size=128, component_splits=component_splits)
+    if use_transformer:
+        an = TransformerActionNetwork(
+            input_size=input_size, num_actions=env.num_actions(),
+            hidden_size=64, num_layers=2, num_heads=4,
+            component_splits=component_splits)
+    else:
+        an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(),
+                           hidden_size=128, component_splits=component_splits)
     optimizer = torch.optim.Adam(an.parameters(), lr=3e-4)
 
     batch_size = 5
@@ -206,8 +213,9 @@ def grade(acc: float) -> str:
 
 
 def run_benchmark(args):
+    an_type = "Transformer" if args.transformer else "MLP"
     print("=" * 60)
-    print("  INSIGHT BENCHMARK")
+    print(f"  INSIGHT BENCHMARK — {an_type} AN")
     print("=" * 60)
 
     random.seed(args.seed)
@@ -239,7 +247,8 @@ def run_benchmark(args):
     wm_copy = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
     wm_copy.load_state_dict(wm.state_dict())
     env = ContextRecallEnv(difficulty=1)
-    r = train_and_evaluate(wm_copy, env, args.train, args.eval, use_sessions=True)
+    r = train_and_evaluate(wm_copy, env, args.train, args.eval,
+                           use_sessions=True, use_transformer=args.transformer)
     results["context_recall"] = r["accuracy"]
     print(f"    Accuracy: {r['accuracy']:.1%}")
 
@@ -250,7 +259,8 @@ def run_benchmark(args):
     env = TopicContinuationEnv(difficulty=1)
     r = train_and_evaluate(wm_copy, env, args.train, args.eval,
                            interleaved_data=topic_expand,
-                           interleaved_rounds=3)
+                           interleaved_rounds=3,
+                           use_transformer=args.transformer)
     results["topic_continuation"] = r["accuracy"]
     print(f"    Accuracy: {r['accuracy']:.1%}")
 
@@ -259,10 +269,10 @@ def run_benchmark(args):
     wm_copy = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
     wm_copy.load_state_dict(wm.state_dict())
     env = ConfidenceCalibrationEnv(difficulty=1)
-    # Calibration needs more training to escape the "always unknown" local optimum
     calib_train = max(args.train, 1000)
     r = train_and_evaluate(wm_copy, env, calib_train, args.eval,
-                           collect_insight_stats=True)
+                           collect_insight_stats=True,
+                           use_transformer=args.transformer)
     results["confidence"] = r["accuracy"]
     insight = r.get("insight", {})
     print(f"    Accuracy: {r['accuracy']:.1%}")
@@ -300,5 +310,7 @@ if __name__ == "__main__":
                         help="Eval episodes per benchmark")
     parser.add_argument("--seed", type=int, default=42,
                         help="Random seed")
+    parser.add_argument("--transformer", action="store_true",
+                        help="Use TransformerActionNetwork instead of MLP")
     args = parser.parse_args()
     run_benchmark(args)

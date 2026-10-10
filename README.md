@@ -14,7 +14,9 @@ MSI = Knowledge × Efficiency × Alignment — a single unbounded metric trackin
 
 | Version | MSI | Knowledge | Efficiency | Alignment |
 |---|---|---|---|---|
-| Baseline (seed 42, 200 eps) | **1.3402** | 1.294 | 1.034 | 1.002 |
+| Transformer AN (seed 42, 200 eps) | **4.0420** | 1.900 | 1.103 | 1.928 |
+| MLP AN (seed 42, 200 eps) | 2.5869 | 1.390 | 1.045 | 1.781 |
+| MLP AN original (Session 11) | 1.3402 | 1.294 | 1.034 | 1.002 |
 
 ### Core Benchmarks (v2 Token Graph, interleaved, seed 42)
 

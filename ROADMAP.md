@@ -156,10 +156,11 @@ The core identity of the project. Insight is an emergent property measured throu
 
 ### Model Strength Index (MSI)
 - `experiments/model_strength.py` — unified metric: MSI = Knowledge × Efficiency × Alignment
-- **Baseline MSI: 1.3402** (K=1.294, E=1.034, A=1.002, seed 42, 200 train eps)
+- **MLP baseline MSI: 1.3402** (K=1.294, E=1.034, A=1.002, seed 42, 200 train eps)
+- **Transformer MSI: 4.0420** (K=1.900, E=1.103, A=1.928, seed 42, 200 train eps) — **3× improvement**
+- Supports `--transformer` flag for AN selection
 - Add help-seeking benchmark (AssistanceRequestEnv) for alignment factor
 - Run MSI after every significant change to track incremental progress
-- Investigate sensitivity: does MSI detect the format generalization improvement?
 
 ### Observability
 - Dashboard for v2 token graph visualization

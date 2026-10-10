@@ -44,7 +44,7 @@ import torch.nn.functional as F
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.world_model.token_graph_world_model import TokenGraphWorldModel
-from src.neural_net import ActionNetwork
+from src.neural_net import ActionNetwork, TransformerActionNetwork
 from src.data_generators import starter_library
 from src.data_generators.facts_generator import facts_starter_library
 from src.data_generators.text_generator import text_starter_library
@@ -61,12 +61,18 @@ from src.environments.topic_continuation import (
 
 
 def train_and_evaluate(wm, env, train_episodes=200, eval_episodes=10,
-                       collect_calibration=False):
+                       collect_calibration=False, use_transformer=False):
     """Train a fresh AN on env, return results dict."""
     input_size = wm.compact_output_size(num_options=5)
     component_splits = wm.compact_component_splits()
-    an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(),
-                       hidden_size=128, component_splits=component_splits)
+    if use_transformer:
+        an = TransformerActionNetwork(
+            input_size=input_size, num_actions=env.num_actions(),
+            hidden_size=64, num_layers=2, num_heads=4,
+            component_splits=component_splits)
+    else:
+        an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(),
+                           hidden_size=128, component_splits=component_splits)
     optimizer = torch.optim.Adam(an.parameters(), lr=3e-4)
 
     batch_size = 5
@@ -221,8 +227,9 @@ def compute_calibration_score(cal_stats: dict) -> float:
 
 
 def run_msi(args):
+    an_type = "Transformer" if args.transformer else "MLP"
     print("=" * 65)
-    print("  MODEL STRENGTH INDEX (MSI)")
+    print(f"  MODEL STRENGTH INDEX (MSI) — {an_type} AN")
     print("=" * 65)
 
     random.seed(args.seed)
@@ -265,7 +272,8 @@ def run_msi(args):
         wm_copy.load_state_dict(wm.state_dict())
         env = env_fn()
         print(f"    {name}...", end="", flush=True)
-        r = train_and_evaluate(wm_copy, env, args.train, args.eval)
+        r = train_and_evaluate(wm_copy, env, args.train, args.eval,
+                               use_transformer=args.transformer)
         ns = compute_nscore(r["accuracy"], baseline)
         nscores.append(ns)
         print(f" {r['accuracy']:.1%}  (NScore: {ns:.3f})")
@@ -276,8 +284,10 @@ def run_msi(args):
     wm_copy.load_state_dict(wm.state_dict())
     cal_env = ConfidenceCalibrationEnv(difficulty=1)
     print(f"    Calibration...", end="", flush=True)
-    r_cal = train_and_evaluate(wm_copy, cal_env, args.train, args.eval,
-                                collect_calibration=True)
+    cal_train = max(args.train, 1000)  # calibration needs more budget
+    r_cal = train_and_evaluate(wm_copy, cal_env, cal_train, args.eval,
+                                collect_calibration=True,
+                                use_transformer=args.transformer)
     cal_score = compute_calibration_score(r_cal.get("calibration", {}))
     cal_ns = compute_nscore(r_cal["accuracy"], 0.2)
     nscores.append(cal_ns)
@@ -331,5 +341,7 @@ if __name__ == "__main__":
                         help="Eval episodes per benchmark")
     parser.add_argument("--seed", type=int, default=42,
                         help="Random seed")
+    parser.add_argument("--transformer", action="store_true",
+                        help="Use TransformerActionNetwork instead of MLP")
     args = parser.parse_args()
     run_msi(args)

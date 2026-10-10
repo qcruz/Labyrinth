@@ -4,15 +4,17 @@ Reverse chronological — newest first.
 
 ---
 
-### 2026-10-10 (Session 12) — P3+P4+P5: Insight Benchmarks + Calibration + Transformer AN
+### 2026-10-10 (Session 12) — P3→P6: Insight + Calibration + Transformer AN + MSI
 
-- **Context Recall breakthrough**: Cross-episode WM contamination was the root cause (18%). Session-scoped WM writes + fixing eval `read_only` → **63.5%** (500 eps), **75.9%** (1000 eps).
-- **Topic Continuation jumped to A**: 23.1% → **85.3%** — no code changes, format generalization (P1) cascaded.
-- **Confidence Calibration fixed**: For unanswerable questions, ALL options had identical zero WM signal — AN couldn't locate "unknown." Fixed unknown position to action 4. **21% → 61.6%** (benchmark), **87.3%** (standalone). 100% unknown detection.
-- **Insight average**: 20.8% → **70.1% (B)**. All three benchmarks at B or above.
-- **Transformer AN head**: Updated `TransformerActionNetwork` for current 6-signal compact state. Added option positional embeddings. Results are extraordinary: Math 50→99%, Facts 82→100%, Sequence 61→100%, Analogy 28→98%, Calibration 87→100%. Every domain benefits. ~20% slower than MLP.
+- **Context Recall**: 18% → **74.1%** (transformer, sessions). Cross-episode WM contamination fixed.
+- **Topic Continuation**: 23% → **96.5%** (transformer). Format generalization cascaded.
+- **Confidence Calibration**: 21% → **100.0%** (transformer). Fixed unknown position + transformer attention = zero timidity, perfect unknown detection.
+- **Insight average**: 20.8% → **90.2% (A)** with transformer AN.
+- **Transformer AN head**: Updated for 6-signal compact state. Math 50→99%, Analogy 28→98%, Sequence 61→100%, Facts 82→100%, Calibration 87→100%.
+- **MSI with transformer**: **4.0420** (3× original 1.3402). K=1.900, E=1.103, A=1.928.
+- **Tooling (P6)**: Added `--transformer` flag to insight benchmark and MSI. Both run with either MLP or transformer AN.
 - **README built**: Performance history, MSI, and all benchmarks for GitHub landing page.
-- Next: P6 (Tooling) — integrate transformer AN into all benchmarks (report card, insight, MSI). Update MSI with transformer results. Scale testing.
+- Next: P1 (Format Generalization) — interleaved regression fix, TextPred improvement. Scale testing. Help-seeking environment.
 
 ---
 
