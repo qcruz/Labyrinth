@@ -113,10 +113,10 @@ Build toward conversation through measurable sub-skills, not a monolithic chat i
 
 The core identity of the project. Insight is an emergent property measured through benchmarks, expected to improve as a natural consequence of format generalization, self-directed learning, and conversational training.
 
-### Insight Benchmarks (baseline established, all at random 20%)
-- **Context Recall** (18%): Teach facts during episode, query immediately
-- **Topic Continuation** (23%): Pick on-topic response from context clusters
-- **Confidence Calibration** (21%): Mix answerable/unanswerable, learn to say "unknown"
+### Insight Benchmarks
+- **Context Recall** (63.5% B, was 18%): Session-scoped WM writes prevent cross-episode contamination. 75.9% with 1000 eps.
+- **Topic Continuation** (85.3% A, was 23%): Format generalization carries over — no additional work needed.
+- **Confidence Calibration** (30.9% D, was 21%): Needs targeted improvement — AN rarely chooses "unknown".
 
 ### What We Expect to Observe
 - Format generalization (P1) should improve context recall and topic continuation (the WM has the info, retrieval just needs to work)
@@ -270,6 +270,8 @@ Math 95.3% is the highest single-domain score ever achieved.
 - **Suffix matching breaks format lock**: `_positional_intersect()` tries progressively shorter context suffixes at position 0. Combined with multi-format teaching (raw ordered subsequences), this produces perfect WM signal for format-mismatched queries.
 - **Multi-format teaching**: Raw sliding-window subsequences alongside relation triples give the positional index diverse access paths. Sequence completion 20%→81%, analogy 20%→58%.
 - **Training budget matters for format generalization**: Analogy needs 2000+ episodes (not 500) to learn suffix-matched signals despite perfect WM signal quality. The AN converges slowly on format-mismatched problems.
+- **Session-scoped WM writes**: For episodic tasks (context recall), cross-episode token accumulation dilutes signals. `begin_session()`/`end_session()` rolls back ephemeral sequences. Context Recall 18%→64% (500 eps), 76% (1000 eps).
+- **P1 improvements cascade**: Format generalization (P1) improved Topic Continuation from 23%→85% with no additional work — confirms "generalize across domains" principle.
 
 ### New Task Benchmarks (seed 42, unified WM)
 ```
@@ -282,18 +284,18 @@ Analogy           19.9%     19.0%        F     19/20%  (57.7% with 2000 eps)
 ```
 Suffix matching + multi-format teaching: Sequence 20%→81%, Analogy 20%→58% (2000 eps).
 
-### Insight Benchmarks (seed 42, baseline — all at floor)
+### Insight Benchmarks (seed 42, 500 eps, sessions)
 ```
-Benchmark                Accuracy   Grade
-──────────────────────────────────────────
-Context Recall            18.3%      F
-Topic Continuation        23.1%      F
-Confidence Calibration    21.0%      F
-──────────────────────────────────────────
-Random baseline: 20%
+Benchmark                Before    After    Grade
+─────────────────────────────────────────────────
+Context Recall            18.3%    63.5%      B     (75.9% at 1000 eps)
+Topic Continuation        23.1%    85.3%      A
+Confidence Calibration    21.0%    30.9%      D
+─────────────────────────────────────────────────
+Average                   20.8%    59.9%      C
 ```
-These establish the floor for tracking incremental progress toward
-conversational ability and model self-knowledge.
+Context Recall fixed by session-scoped WM writes (no cross-episode contamination).
+Topic Continuation benefited from format generalization (P1) with no additional work.
 
 ---
 
@@ -308,9 +310,9 @@ conversational ability and model self-knowledge.
 | Text Generation | Autoregressive | 46.5% | v2 |
 | Analogy | Relational transfer | 57.7% (2000 eps) | v2 |
 | Sequence Completion | Ordinal chains | 80.7% | v2 |
-| Context Recall | Episode memory | 18.3% | v2 |
-| Topic Continuation | Topical coherence | 23.1% | v2 |
-| Confidence Calibration | Self-knowledge | 21.0% | v2 |
+| Context Recall | Episode memory | 75.9% (1000 eps) | v2 |
+| Topic Continuation | Topical coherence | 85.3% | v2 |
+| Confidence Calibration | Self-knowledge | 30.9% | v2 |
 | Equivalence Proof | Multi-hop reasoning | Built, needs coverage | v2 |
 
 ---

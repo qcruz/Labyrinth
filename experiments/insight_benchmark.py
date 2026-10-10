@@ -37,8 +37,13 @@ from src.environments.confidence_calibration import ConfidenceCalibrationEnv
 
 def train_and_evaluate(wm, env, train_episodes=200, eval_episodes=10,
                        interleaved_data=None, interleaved_rounds=3,
-                       collect_insight_stats=False):
-    """Train a fresh AN on env using WM, return results dict."""
+                       collect_insight_stats=False, use_sessions=False):
+    """Train a fresh AN on env using WM, return results dict.
+
+    If use_sessions=True, wraps each episode in begin_session()/end_session()
+    so that tokens observed during the episode are rolled back afterward.
+    This prevents cross-episode contamination for episodic tasks like context recall.
+    """
     input_size = wm.compact_output_size(num_options=5)
     component_splits = wm.compact_component_splits()
     an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(),
@@ -55,6 +60,8 @@ def train_and_evaluate(wm, env, train_episodes=200, eval_episodes=10,
         for _ in range(batch_size):
             obs = env.reset()
             wm.reset_memory()
+            if use_sessions:
+                wm.begin_session()
             states, actions, log_probs_old, values, rewards = [], [], [], [], []
             done = False
 
@@ -88,6 +95,9 @@ def train_and_evaluate(wm, env, train_episodes=200, eval_episodes=10,
                 advantages.insert(0, gae)
                 returns.insert(0, gae + values[t])
                 next_val = values[t]
+
+            if use_sessions:
+                wm.end_session()
 
             all_states.extend(states)
             all_actions.extend(actions)
@@ -144,10 +154,12 @@ def train_and_evaluate(wm, env, train_episodes=200, eval_episodes=10,
     for _ in range(eval_episodes):
         obs = env.reset()
         wm.reset_memory()
+        if use_sessions:
+            wm.begin_session()
         done = False
         while not done:
             tokens = env.get_problem_tokens()
-            wm.observe_tokens(tokens, read_only=True)
+            wm.observe_tokens(tokens, read_only=not use_sessions)
             option_tokens = env.get_option_tokens()
             context = env.get_context_tokens()
             state = wm.get_compact_state_tensor(option_tokens, context_tokens=context)
@@ -172,6 +184,9 @@ def train_and_evaluate(wm, env, train_episodes=200, eval_episodes=10,
                             insight_stats["unknown_correct"] += 1
                         else:
                             insight_stats["unknown_timid"] += 1
+
+        if use_sessions:
+            wm.end_session()
 
     accuracy = total_correct / max(total_problems, 1)
     result = {"accuracy": accuracy}
@@ -224,7 +239,7 @@ def run_benchmark(args):
     wm_copy = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
     wm_copy.load_state_dict(wm.state_dict())
     env = ContextRecallEnv(difficulty=1)
-    r = train_and_evaluate(wm_copy, env, args.train, args.eval)
+    r = train_and_evaluate(wm_copy, env, args.train, args.eval, use_sessions=True)
     results["context_recall"] = r["accuracy"]
     print(f"    Accuracy: {r['accuracy']:.1%}")
 

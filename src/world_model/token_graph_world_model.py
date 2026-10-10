@@ -95,6 +95,10 @@ class TokenGraphWorldModel(nn.Module):
         self._token_pos_sequences: dict[tuple[int, int], set[int]] = defaultdict(set)
         self._sequence_counter: int = 0
 
+        # ── Session (ephemeral sequences) ──
+        self._session_start_seq: int | None = None  # sequence counter at session start
+        self._session_sequences: set[int] = set()    # seq IDs added in current session
+
         # ── Bookkeeping ──
         self._timestamp: int = 0
         self._total_tokens_observed: int = 0
@@ -128,6 +132,10 @@ class TokenGraphWorldModel(nn.Module):
         self._sequence_counter += 1
         seq_id = self._sequence_counter
         token_ids = []
+
+        # Track session sequences for rollback
+        if self._session_start_seq is not None:
+            self._session_sequences.add(seq_id)
 
         for i, token in enumerate(tokens):
             node_id = self._get_or_create(token)
@@ -1058,11 +1066,47 @@ class TokenGraphWorldModel(nn.Module):
         token_ids = [self.vocab[t] for t in tokens if t in self.vocab]
         self.activate(token_ids)
 
+    def begin_session(self) -> None:
+        """Start an ephemeral session. Sequences added during a session
+        can be rolled back with end_session(). Used for episodic tasks
+        like context recall where within-episode observations should not
+        persist across episodes."""
+        self._session_start_seq = self._sequence_counter
+        self._session_sequences = set()
+
+    def end_session(self) -> None:
+        """Roll back all sequences added since begin_session().
+        Removes sequence IDs from the positional and token-sequence indexes
+        but preserves nodes and edges (those are permanent structure)."""
+        if self._session_start_seq is None:
+            return
+
+        for seq_id in self._session_sequences:
+            # Remove from positional index
+            keys_to_clean = []
+            for key, seq_set in self._token_pos_sequences.items():
+                if seq_id in seq_set:
+                    seq_set.discard(seq_id)
+                    if not seq_set:
+                        keys_to_clean.append(key)
+            for key in keys_to_clean:
+                del self._token_pos_sequences[key]
+
+            # Remove from token-sequence index
+            for token_id, seq_set in self._token_sequences.items():
+                seq_set.discard(seq_id)
+
+        self._session_start_seq = None
+        self._session_sequences = set()
+
     def reset_memory(self) -> None:
         """
         Soft reset between episodes.
         Clears activation state but preserves the graph.
+        Also ends any active session (rolling back ephemeral sequences).
         """
+        if self._session_start_seq is not None:
+            self.end_session()
         self._activated_ids = []
         self._activation_scores = {}
 
