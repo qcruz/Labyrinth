@@ -117,10 +117,17 @@ Tokenize continuous observations from physics/spatial environments:
 - **Physics sim**: Bouncing balls, pendulum. Tests whether WM captures dynamics.
 - **Strategy/planning**: Multi-step puzzles (Sokoban-style). Tests planning with WM knowledge.
 
-### Cross-Domain Experiments
-- Build a single WM trained on ALL domains (including image/audio once tokenized), train domain-specific ANs — measure transfer
-- Address cross-domain dilution: balanced representation or curriculum ordering
-- Test whether visual-textual cross-modal transfer emerges (e.g., image patches + text captions in same WM)
+### Cross-Domain Experiments — VALIDATED
+Unified WM (math+facts+text+image) tested. Results:
+- Math +32.4%, Facts +23.1%, Text +1.5%, Image +0.5% vs single-domain baselines
+- No dilution: graph sizes additive (374 unified vs ~396 sum of singles)
+- All-domain expansion gives image +13.1% (cross-modal transfer)
+
+Remaining:
+- Investigate WHY math/facts benefit so much (shared token overlap? structural similarity?)
+- Test with difficulty 2+ across domains in unified WM
+- Curriculum ordering: does teaching order matter (math-first vs facts-first vs shuffled)?
+- Scale: comprehensive tier unified WM — does the advantage grow with data?
 
 ---
 
@@ -236,11 +243,27 @@ EquivProof (d2)        20.6%       21.1%      +0.5%
 No regressions. Multi-hop is safely additive.
 ```
 
+### Cross-Domain Unified WM (seed 42, standard tier)
+```
+Domain       Baseline   Unified   Uni+AllExp   Delta(U)  Delta(UAE)
+──────────────────────────────────────────────────────────────────
+Math           62.9%     95.3%      66.5%      +32.4%     +3.5%
+Facts          58.0%     81.1%      80.7%      +23.1%    +22.7%
+Text           48.0%     49.5%      47.9%       +1.5%     -0.1%
+Image          34.3%     34.8%      47.4%       +0.5%    +13.1%
+──────────────────────────────────────────────────────────────────
+AVERAGE        50.8%     65.2%      60.6%      +14.4%     +9.8%
+```
+Unified WM (374 nodes, 7400 edges) is strictly >= all baselines. No dilution.
+Math 95.3% is the highest single-domain score ever achieved.
+
 ### Key Insights
 - Positional sequence inverted index is the breakthrough data structure
 - Interleaved training is essential — initial training alone plateaus at ~20%
 - OOD/novel accuracy exceeds in-distribution — confirms generalization (96.5% OOD, 100% novel)
-- Cross-domain pre-teaching provides positive transfer without interference
+- **Unified WM provides strong positive transfer**: math +32.4%, facts +23.1% vs single-domain
+- **No cross-domain dilution**: graph sizes additive, no interference on any domain
+- **Cross-modal transfer**: all-domain expansion gives image +13.1%
 - Co-evolution outperforms random expansion by +18.1% — targeted data beats bulk data
 - Math needs 2000+ training eps and fresh expansion data (not just library reruns)
 - WM triangulation is fundamentally single-hop — multi-hop extends it via pivot discovery

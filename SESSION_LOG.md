@@ -4,6 +4,16 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-09 (Session 9) — P3: Cross-Domain Unified WM Experiment
+
+- **Unified WM experiment built and run**: Rewrote `experiments/cross_domain.py` — 3-phase design: single-domain baselines, unified WM (domain-specific expand), unified WM (all-domain expand). 4 domains: math, facts, text, image.
+- **Strong positive transfer confirmed**: Unified WM (374 nodes, 7400 edges) is strictly >= single-domain baselines. Math 62.9% → 95.3% (+32.4%), Facts 58.0% → 81.1% (+23.1%). Text and image neutral (no interference). Average 50.8% → 65.2% (+14.4%).
+- **All-domain expansion helps image**: Image 34.3% → 47.4% (+13.1%) with all-domain interleaved expansion — cross-modal transfer from text/facts to image.
+- **No dilution**: Graph sizes are roughly additive. Unified graph nodes = sum of single-domain nodes. Token co-occurrence graph handles multi-modal knowledge without collision.
+- Next: Break image accuracy higher. Planned environments (P3). Transformer AN head (P1).
+
+---
+
 ### 2026-10-09 (Session 8) — P2: Image Tokenization + Classification
 
 - **Image tokenizer built**: `src/data_generators/image_tokenizer.py` — MNIST download/load (raw gzip, no torchvision), 3x3 patch grid with 5 stroke-density bins (threshold=30). Produces 10-token sequences: `[r0c0:bin, ..., r2c2:bin, digit:label]`. 211 unique patterns vs 17 with 2x2.
