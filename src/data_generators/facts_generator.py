@@ -142,7 +142,13 @@ def _taxonomy_sequences() -> list[list[str]]:
 
 
 def _temporal_sequences() -> list[list[str]]:
-    """Generate temporal ordering sequences."""
+    """Generate temporal ordering sequences.
+
+    Includes both relation triples (X followed_by Y) and raw ordered
+    sequences (X Y Z) so the positional index has diverse access paths.
+    Raw sequences enable suffix matching: context [X, Y] at pos 0,1
+    uniquely identifies Z at pos 2.
+    """
     seqs = []
     for i, day in enumerate(DAYS):
         next_day = DAYS[(i + 1) % len(DAYS)]
@@ -150,12 +156,28 @@ def _temporal_sequences() -> list[list[str]]:
         seqs.append([next_day, "preceded_by", day])
         seqs.append([day, "is_a", "day"])
 
+    # Raw ordered subsequences (sliding windows of 2, 3, and 4)
+    # Multiple lengths give the suffix matcher diverse access paths:
+    #   [X, Y] → suffix match for "what follows X?"
+    #   [X, Y, Z] → suffix match for "what follows X, Y?"
+    #   [X, Y, Z, W] → suffix match for "what follows X, Y, Z?"
+    for window in [2, 3, 4]:
+        for i in range(len(DAYS)):
+            seq = [DAYS[(i + j) % len(DAYS)] for j in range(window)]
+            seqs.append(seq)
+
     for i, month in enumerate(MONTHS):
         next_month = MONTHS[(i + 1) % len(MONTHS)]
         seqs.append([month, "followed_by", next_month])
         seqs.append([next_month, "preceded_by", month])
         seqs.append([month, "is_a", "month"])
         seqs.append([month, "has_position", str(i + 1)])
+
+    # Raw ordered subsequences (sliding windows of 2, 3, and 4)
+    for window in [2, 3, 4]:
+        for i in range(len(MONTHS)):
+            seq = [MONTHS[(i + j) % len(MONTHS)] for j in range(window)]
+            seqs.append(seq)
 
     return seqs
 

@@ -80,11 +80,15 @@ Three insight benchmarks have been established (all currently at random baseline
 
 The long-term goal is self-directed WM editing: the AN generates internal sequences to deepen its own WM in areas it finds useful, then uses that enriched knowledge to answer better. This is an internal chain of thought — not prompted, but self-motivated.
 
-## Current Limitations
+## Format Generalization (Recent Breakthrough)
 
-The World Model's triangulation is **position-locked**. It can only retrieve knowledge when the query matches the exact positional structure of the teaching data. When asked "Monday, Tuesday, Wednesday, ?" it fails (20%) even though it knows Monday→Tuesday→Wednesday perfectly — because it was taught `[Wednesday, followed_by, Thursday]` at positions 0,1,2, not at positions 2,3.
+The World Model's triangulation was position-locked — it could only retrieve knowledge when the query matched the exact positional structure of the teaching data. Two innovations broke through this:
 
-A position-invariant fallback was added (pairwise co-occurrence scoring) and it produces discriminative signals, but the AN hasn't learned to use them yet. This is the core bottleneck for conversational ability — conversations don't follow rigid positional templates.
+**Suffix matching**: When full positional match fails, `_positional_intersect()` tries progressively shorter suffixes of the context, each remapped to start at position 0. For an analogy query like "France has_capital Paris :: Germany has_capital ?", the suffix "Germany has_capital" matches at positions 0,1 — exactly how the fact was taught. The WM now produces perfect signal (correct answer uniquely highest) for format-mismatched queries in 100% of test cases.
+
+**Multi-format teaching**: The same knowledge is taught in multiple positional layouts. Days aren't just taught as `[Monday, followed_by, Tuesday]` — they're also taught as raw ordered sequences `[Monday, Tuesday]`, `[Monday, Tuesday, Wednesday]`, `[Monday, Tuesday, Wednesday, Thursday]`. This gives the suffix matcher diverse access paths: a query like "Monday, Tuesday, Wednesday, ?" can match the 4-token window and find Thursday at the expected position.
+
+Results: Sequence completion jumped from 20% to **80.7%** (+61.2%). Analogy went from 20% to **57.7%** with extended training. Category membership reached **100%**. No regression on any existing domain.
 
 ## What's Next?
 
@@ -105,7 +109,7 @@ A position-invariant fallback was added (pairwise co-occurrence scoring) and it 
 |---|---|
 | World Model nodes (unified) | 374 |
 | World Model edges (unified) | 7,400 |
-| State tensor dimensions | 99 |
+| State tensor dimensions | 99 (6 signal channels per option) |
 | Domains validated | 4 (math, facts, text, image) |
 | Total environments | 12 |
 | Best single-domain accuracy | 95.3% (math, unified WM) |

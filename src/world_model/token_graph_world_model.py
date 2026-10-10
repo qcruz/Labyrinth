@@ -344,36 +344,67 @@ class TokenGraphWorldModel(nn.Module):
     def _positional_intersect(self, context_tokens: list[str] | None
                               ) -> tuple[list[int], set[int] | None, int]:
         """Shared logic: resolve context tokens and find matching sequences.
-        Returns (seed_ids, context_seqs, context_positions)."""
+
+        Tries three strategies in order:
+          1. Full positional match (all tokens at positions 0,1,2,...)
+          2. Suffix matching: try progressively shorter suffixes of the
+             context, each remapped to start at position 0. This handles
+             format mismatch — e.g., "France has_capital Paris :: Germany
+             has_capital" fails full match, but suffix "Germany has_capital"
+             matches at positions 0,1 like the taught format.
+          3. Unpositioned fallback (all tokens anywhere in same sequence)
+
+        Returns (seed_ids, context_seqs, context_positions).
+        seed_ids are the token IDs actually used for matching (may be a
+        suffix of the original context).
+        """
         if context_tokens is not None:
-            seed_ids = [self.vocab[t] for t in context_tokens if t in self.vocab]
+            all_ids = [self.vocab[t] for t in context_tokens if t in self.vocab]
         else:
-            seed_ids = [nid for nid, score in self._activation_scores.items()
-                        if score >= 1.0]
+            all_ids = [nid for nid, score in self._activation_scores.items()
+                       if score >= 1.0]
 
-        if not seed_ids:
-            return seed_ids, None, 0
+        if not all_ids:
+            return all_ids, None, 0
 
-        context_seqs: set[int] | None = None
-        context_positions = len(seed_ids)
+        # Strategy 1: Full positional match
+        context_seqs = self._try_positional_match(all_ids)
+        if context_seqs:
+            return all_ids, context_seqs, len(all_ids)
 
-        for pos, seed_id in enumerate(seed_ids):
-            pos_seqs = self._token_pos_sequences.get((seed_id, pos), set())
+        # Strategy 2: Suffix matching — try shorter suffixes starting at pos 0
+        # Try progressively shorter suffixes down to length 1
+        if len(all_ids) > 1:
+            for suffix_start in range(1, len(all_ids)):
+                suffix_ids = all_ids[suffix_start:]
+                suffix_seqs = self._try_positional_match(suffix_ids)
+                if suffix_seqs:
+                    return suffix_ids, suffix_seqs, len(suffix_ids)
+
+        # Strategy 3: Unpositioned fallback
+        context_seqs = None
+        for seed_id in all_ids:
+            all_seqs = self._token_sequences.get(seed_id, set())
             if context_seqs is None:
-                context_seqs = set(pos_seqs)
+                context_seqs = set(all_seqs)
             else:
-                context_seqs &= pos_seqs
+                context_seqs &= all_seqs
 
-        if not context_seqs:
-            context_seqs = None
-            for seed_id in seed_ids:
-                all_seqs = self._token_sequences.get(seed_id, set())
-                if context_seqs is None:
-                    context_seqs = set(all_seqs)
-                else:
-                    context_seqs &= all_seqs
+        return all_ids, context_seqs, len(all_ids)
 
-        return seed_ids, context_seqs, context_positions
+    def _try_positional_match(self, token_ids: list[int]) -> set[int] | None:
+        """Try positional intersection for token_ids at positions 0,1,...
+        Returns matching sequence set or None if empty."""
+        result: set[int] | None = None
+        for pos, token_id in enumerate(token_ids):
+            pos_seqs = self._token_pos_sequences.get((token_id, pos), set())
+            if result is None:
+                result = set(pos_seqs)
+            else:
+                result &= pos_seqs
+            if not result:
+                return None
+        return result if result else None
 
     def _score_token_in_seqs(self, token: str, context_seqs: set[int],
                               context_positions: int

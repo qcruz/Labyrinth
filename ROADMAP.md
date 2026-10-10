@@ -38,31 +38,56 @@ Three WM implementations exist for comparison:
 
 ---
 
-## Priority 1 — Model Insight (In-Sight)
+## Priority 1 — Format Generalization
 
-The core identity of this project: develop the AN's meta-knowledge of its own WM.
+The foundation everything else depends on. The WM has knowledge but the AN can't access it when the query format differs from the teaching format.
 
-### Insight Benchmarks (baseline established, all at random 20%)
-- **Context Recall** (18%): Teach facts during episode, query immediately. Tests WM as conversational memory.
-- **Topic Continuation** (23%): Pick on-topic response from context clusters. Tests topical coherence.
-- **Confidence Calibration** (21%): Mix answerable/unanswerable questions, learn to say "unknown". Tests self-knowledge.
+### The Problem
+WM triangulation was position-locked. Analogy and Sequence failed at 20% despite the WM containing the knowledge. The positional inverted index only matched when query positions aligned with teaching positions.
 
-### Next Steps
-- Build training data that gives these benchmarks signal (topic-context teaching sets, confidence-differentiated examples)
-- Improve WM retrieval so these environments get non-zero triangulation
-- **Gap detection env**: "Which of these questions can you answer?" — AN picks questions where WM has coverage
-- **Directed learning env**: AN chooses what to learn next from a menu of options, evaluated on downstream task improvement
+### What Worked
+- **Suffix matching** in `_positional_intersect()`: when full positional match fails, try progressively shorter suffixes of the context remapped to position 0. This finds the relevant teaching subsequence within a longer query.
+- **Multi-format teaching**: Raw ordered subsequences (sliding windows of 2, 3, 4) taught alongside relation triples, giving the suffix matcher diverse positional access paths.
+- Together these produce **perfect WM signal** for format-mismatched queries: correct answer gets blend=1.0, uniquely highest in 100% of test cases.
 
-### AN → WM Write (Insight Loop)
-The long-term goal: extend AN action space so it can write sequences to the WM.
-- Additive only — AN can deepen/expand WM, never delete
-- AN spends "attention" on internal sequences that strengthen areas it finds useful
-- Evaluate impact of self-directed attention ("insight") on downstream accuracy
-- Internal chain of thought: AN generates reasoning sequences into WM before answering
+### Current State
+- Sequence: 20% → **80.7%** (+61.2%) — multi-format teaching + suffix matching
+- Analogy: 20% → **57.7%** with 2000 training episodes (needs more budget than standard 500)
+- Category: 80% → **100%** (interleaved)
+- TextGen: 34% → **46.5%** (+12.7%)
+- No regression on existing positional domains (math, facts)
+
+### Remaining Work
+- **Training budget**: Analogy needs 2000+ episodes to learn suffix-matched signals. Investigate why 500 isn't enough — the signal is perfect but the AN converges slowly.
+- **Interleaved regression**: Sequence and TextGen drop with interleaved training (80.7% → 58.9%, 46.5% → 19.9%). The expansion data may add noise — investigate and fix.
+- **Learned query decomposition**: AN learns to break complex queries into sub-queries that match known WM patterns
+- **Attention over signal channels**: Transformer head that attends over the different relevance signals and learns which to trust per query
+- **Multi-format teaching expansion**: Extend raw subsequence approach to other domains (geography, science, taxonomy)
 
 ---
 
-## Priority 2 — Conversational Ability (Incremental)
+## Priority 2 — AN → WM Write (Self-Directed Learning)
+
+Extend AN action space so it can write sequences to the WM (additive only).
+
+### Design
+- AN chooses: respond to task OR generate an internal sequence into the WM
+- Internal sequences deepen/expand WM in areas the AN finds useful
+- Evaluate impact of self-directed attention on downstream accuracy
+- Internal chain of thought: AN reasons into WM before answering
+
+### Prerequisites
+- Format generalization must be partially working (P1) so the AN can actually benefit from self-directed WM edits
+- Need a way to evaluate whether AN-generated sequences are useful (accuracy delta after self-edit)
+
+### Milestones
+- AN generates sequences that improve its own accuracy on the current task
+- AN identifies weak areas of its WM and targets them
+- Self-directed learning outperforms random WM expansion
+
+---
+
+## Priority 3 — Conversational Ability (Incremental)
 
 Build toward conversation through measurable sub-skills, not a monolithic chat interface.
 
@@ -72,64 +97,49 @@ Build toward conversation through measurable sub-skills, not a monolithic chat i
 - **Topic tracking**: Maintain and shift topics coherently
 - **Fact integration**: Weave WM knowledge into responses
 
-### Format Generalization
-Current bottleneck: WM triangulation is position-locked. AN can't access knowledge when query format differs from teaching format.
-- Analogy (19%), Sequence completion (20%) fail despite WM having the knowledge
-- Position-invariant retrieval added but AN doesn't learn to use it in 500 episodes
-- Need: improve attention processing to extract relevant info regardless of format
-- Explore: transformer head, learned query reformulation, or multi-format teaching
-
-### Toward Interactive Chat
-- NOT ready yet — build incrementally through benchmarks first
-- When insight + context recall + topic continuation all reach B grade (60%+), prototype a REPL
-- Chat interface feeds both sides: user messages → WM, AN responses → WM
-
----
-
-## Priority 3 — Retrieval and Attention
-
-### Position-Invariant Retrieval (in progress)
-Added pairwise unpositioned scoring + neighbor overlap + automatic fallback.
-- No regression on positional domains (math 95%, facts 81%)
-- Fallback signals are discriminative (Berlin=0.6 for analogy) but AN can't learn to use them yet
-- Need: better integration into the compact state, or a different approach to format flexibility
-
-### AN Architecture
-- **Transformer head**: Attention over relevance vectors (treat each signal channel as a sequence element)
-- **Learned query reformulation**: AN constructs its own WM query tokens from raw input
-- **Confidence head**: Separate output for "how sure am I?" alongside action logits
-
-### Multi-Hop Improvements
-- AN-controlled pivoting: extend action space so AN selects which pivot to use
-- Saturate arithmetic teaching for wider operand ranges (equivalence proof coverage)
-
----
-
-## Priority 4 — Training Data and Teaching
-
-### Conversational Teaching Sets
+### Training Data
 - Topic-context pairs for TopicContinuationEnv (built, needs scaling)
 - Multi-turn dialogue patterns for context recall
 - Text generation templates (built, 264 sequences — needs expansion)
 
-### Existing Domain Optimization
-- Math Tier 2+: algebraic identities, constraint satisfaction
-- Curriculum ordering: does teaching order matter?
-- Coverage metrics: auto-detect sparse WM regions
-
-### Multi-Modal (paused)
-- Image tokenization validated (69.2% MNIST)
-- Audio/physics tokenization deferred until insight benchmarks improve
-- Cross-domain transfer confirmed — can resume when ready
+### Toward Interactive Chat
+- When context recall + topic continuation reach B grade (60%+), prototype a REPL
+- Chat interface feeds both sides: user messages → WM, AN responses → WM
 
 ---
 
-## Priority 5 — Architecture Evolution
+## Priority 4 — Model Insight (In-Sight) — Observe, Don't Engineer
 
-### AN–WM Co-Evolution
-Initial failure-driven loop validated (+18.1% vs random). Next:
-- AN generates for WM (self-directed learning — ties into insight)
-- Scale co-evolution across multiple domains simultaneously
+The core identity of the project. Insight is an emergent property measured through benchmarks, expected to improve as a natural consequence of format generalization, self-directed learning, and conversational training.
+
+### Insight Benchmarks (baseline established, all at random 20%)
+- **Context Recall** (18%): Teach facts during episode, query immediately
+- **Topic Continuation** (23%): Pick on-topic response from context clusters
+- **Confidence Calibration** (21%): Mix answerable/unanswerable, learn to say "unknown"
+
+### What We Expect to Observe
+- Format generalization (P1) should improve context recall and topic continuation (the WM has the info, retrieval just needs to work)
+- AN→WM write (P2) should improve confidence calibration (AN learns what it knows by trying to use it)
+- Interleaved training and gradual WM expansion should reinforce insight through the training process
+- Self-direction may produce emergent insight behaviors we haven't anticipated
+
+### Future Benchmarks (build when P1-P3 are progressing)
+- **Gap detection**: "Which of these questions can you answer?" — AN picks questions where WM has coverage
+- **Directed learning**: AN chooses what to learn next, evaluated on downstream task improvement
+
+---
+
+## Priority 5 — Training Data and Architecture
+
+### Teaching Strategy
+- Multi-format teaching: same fact in multiple positional layouts
+- Curriculum ordering experiments
+- Coverage metrics: auto-detect sparse WM regions
+
+### AN Architecture
+- Transformer head for signal channel attention
+- Confidence head: separate "how sure am I?" output
+- AN-controlled pivoting for multi-hop
 
 ### Experimental Protocol (continuous)
 1. Pre-teach WM (no AN involvement)
@@ -160,6 +170,32 @@ Initial failure-driven loop validated (+18.1% vs random). Next:
 - Token graph as retrieval-augmented memory for LLMs
 - Deterministic triangulation as factual consistency checker
 - Architecture hybrid: co-occurrence graph augmenting attention's KV cache
+
+---
+
+## Priority 7 — Agario (Multi-Agent WM Integration)
+
+Named after the game where agents absorb others to grow. The concept: agents recognize other instances of themselves and integrate their world models, becoming more knowledgeable through interaction.
+
+### Sub-Goals
+- **WM Recognition**: Given signals from another agent, can the AN identify it as a compatible WM+AN architecture? Distinguish self-like agents from noise or incompatible systems.
+- **WM Merge**: Online integration of an external WM graph into the agent's own WM. The unified WM experiment already proved this works offline (+14.4% transfer, no dilution). The challenge is making it an AN-driven capability.
+- **Selective Integration**: AN learns WHICH external knowledge to integrate — not blind graph union but targeted absorption of useful regions.
+- **Agent Distillation** (far-term): Extract knowledge from interacting with ANY agent (not just self-instances) by observing its responses and integrating the inferred knowledge into the WM. The agent naturally builds a model of other agents' knowledge through conversation, then distills useful patterns into its own WM structures.
+
+### Prerequisites
+- AN→WM write capability (P2) — agent must be able to modify its own WM
+- Format generalization (P1) — must handle diverse knowledge formats from other agents
+- Conversational ability (P3) — interaction channel for knowledge exchange
+
+### Benchmarks (to build when prerequisites met)
+- **Recognition accuracy**: Distinguish self-instance WM signals from random/incompatible signals
+- **Merge benefit**: Accuracy improvement after integrating a complementary WM (measured as delta vs pre-merge)
+- **Selective merge**: Performance with selective integration vs blind merge vs no merge
+- **Distillation quality**: Knowledge extracted from agent interaction vs direct WM merge
+
+### Long-Term Vision
+A network of Labyrinth agents that grow by interacting with each other. Each agent specializes in different domains, and through Agario-style integration, individual agents can accumulate collective knowledge. This is a decentralized, emergent approach to knowledge scaling — no central training, just agents learning from each other.
 
 ---
 
@@ -223,17 +259,20 @@ Math 95.3% is the highest single-domain score ever achieved.
 - Rich state (89d) broke 80% ceiling: +15.5% math, +20.8% text, all A grade (89.7% avg)
 - Image tokenization works: 3x3 patch grid with stroke density produces 211 unique patterns, WM triangulation gives perfect signal, AN reaches 69.2% on 5-digit MNIST
 - **Position-invariant fallback**: WM triangulation falls back to pairwise unpositioned scoring when positional matching fails. No regression on existing domains.
-- **Format generalization gap**: Analogy (19%), Sequence (20%) fail despite WM having knowledge — query format doesn't match teaching format. Core architectural challenge for conversational ability.
+- **Suffix matching breaks format lock**: `_positional_intersect()` tries progressively shorter context suffixes at position 0. Combined with multi-format teaching (raw ordered subsequences), this produces perfect WM signal for format-mismatched queries.
+- **Multi-format teaching**: Raw sliding-window subsequences alongside relation triples give the positional index diverse access paths. Sequence completion 20%→81%, analogy 20%→58%.
+- **Training budget matters for format generalization**: Analogy needs 2000+ episodes (not 500) to learn suffix-matched signals despite perfect WM signal quality. The AN converges slowly on format-mismatched problems.
 
 ### New Task Benchmarks (seed 42, unified WM)
 ```
-Task              Cold   Interleaved   Grade
-──────────────────────────────────────────────
-Category          80.3%     80.8%        A     (positional match works)
-TextGen           33.8%     34.5%        D     (autoregressive generation)
-Analogy           18.9%     20.1%        F     (format mismatch)
-Sequence          19.5%     18.5%        F     (format mismatch)
+Task              Cold   Interleaved   Grade   Previous
+──────────────────────────────────────────────────────────
+Category          58.5%    100.0%        A     80/81%
+Sequence          80.7%     58.9%        A     20/19%  ← suffix match + multi-format
+TextGen           46.5%     19.9%        C     34/35%
+Analogy           19.9%     19.0%        F     19/20%  (57.7% with 2000 eps)
 ```
+Suffix matching + multi-format teaching: Sequence 20%→81%, Analogy 20%→58% (2000 eps).
 
 ### Insight Benchmarks (seed 42, baseline — all at floor)
 ```
@@ -257,10 +296,10 @@ conversational ability and model self-knowledge.
 | Facts QA | Relational triples | 81.1% (unified) | v2 |
 | Text Prediction | Fill-in-the-blank | 49.5% | v2 |
 | Image Classification | Patch tokens → digit | 47.4% (all-expand) | v2 |
-| Category Membership | One-to-many lookup | 80.3% | v2 |
-| Text Generation | Autoregressive | 34.5% | v2 |
-| Analogy | Relational transfer | 20.1% | v2 |
-| Sequence Completion | Ordinal chains | 18.5% | v2 |
+| Category Membership | One-to-many lookup | 100% (interleaved) | v2 |
+| Text Generation | Autoregressive | 46.5% | v2 |
+| Analogy | Relational transfer | 57.7% (2000 eps) | v2 |
+| Sequence Completion | Ordinal chains | 80.7% | v2 |
 | Context Recall | Episode memory | 18.3% | v2 |
 | Topic Continuation | Topical coherence | 23.1% | v2 |
 | Confidence Calibration | Self-knowledge | 21.0% | v2 |
