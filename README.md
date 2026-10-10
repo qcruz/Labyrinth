@@ -56,6 +56,20 @@ Average                   20.8%     70.1%      B
 
 100% unknown detection on confidence calibration — the AN learns when the WM lacks coverage.
 
+### Transformer AN Head (vs MLP baseline, 500 eps, seed 42)
+
+```
+Domain           MLP      Transformer    Delta
+─────────────────────────────────────────────────
+Math             50.1%      99.1%       +49.0%
+Facts            81.6%     100.0%       +18.4%
+Sequence         61.0%     100.0%       +39.0%
+Analogy          28.1%      98.1%       +69.9%
+Calibration      87.0%     100.0%       +13.0%
+```
+
+Self-attention over per-option signal channels lets the AN compare options and learn which signal to trust. Every domain benefits. ~20% training time overhead.
+
 ### Cross-Domain Unified WM (seed 42)
 
 ```
@@ -88,7 +102,7 @@ Write-back (correct only) reinforces knowledge. Write-back (all) is toxic — co
 
 | Session | Date | Key Result |
 |---|---|---|
-| 12 | 2026-10-10 | Insight benchmarks: Context Recall 18%→64%, Topic 23%→85%, Calibration 21%→62%. Avg 21%→70% |
+| 12 | 2026-10-10 | Transformer AN: +49% math, +70% analogy, +39% sequence. Insight avg 21%→70% |
 | 11 | 2026-10-10 | Suffix matching: Sequence 20%→81%, Analogy 20%→58%. MSI baseline 1.34 |
 | 10 | 2026-10-10 | 7 new environments. Position-invariant retrieval. Insight baselines |
 | 9 | 2026-10-09 | Unified WM: +14.4% cross-domain transfer, math 95.3% |

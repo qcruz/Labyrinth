@@ -138,9 +138,10 @@ The core identity of the project. Insight is an emergent property measured throu
 - Coverage metrics: auto-detect sparse WM regions
 
 ### AN Architecture
-- Transformer head for signal channel attention
+- **Transformer head validated**: Attention over per-option signal channels. Massive improvements across all domains: Math 50%→99%, Facts 82%→100%, Sequence 61%→100%, Analogy 28%→98%, Calibration 87%→100%. 2-layer, 4-head, 64d. ~20% slower than MLP but dramatically more capable.
 - Confidence head: separate "how sure am I?" output
 - AN-controlled pivoting for multi-hop
+- Integrate transformer AN into all benchmarks (report card, insight, MSI)
 
 ### Experimental Protocol (continuous)
 1. Pre-teach WM (no AN involvement)
@@ -273,6 +274,7 @@ Math 95.3% is the highest single-domain score ever achieved.
 - **Session-scoped WM writes**: For episodic tasks (context recall), cross-episode token accumulation dilutes signals. `begin_session()`/`end_session()` rolls back ephemeral sequences. Context Recall 18%→64% (500 eps), 76% (1000 eps).
 - **P1 improvements cascade**: Format generalization (P1) improved Topic Continuation from 23%→85% with no additional work — confirms "generalize across domains" principle.
 - **Fixed unknown position enables calibration**: For unanswerable questions, all options have identical zero WM signal. Fixing "unknown" to action 4 lets the AN learn positionally. 100% unknown detection, timidity decreases with training budget (87.3% at 1000 eps standalone).
+- **Transformer AN head is a game-changer**: Self-attention over per-option signal channels lets the AN compare options and learn which signal to trust. Math +49%, Analogy +70%, Sequence +39%, Facts +18%, Calibration +13%. Every domain benefits. ~20% training time overhead.
 
 ### New Task Benchmarks (seed 42, unified WM)
 ```

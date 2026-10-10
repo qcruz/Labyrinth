@@ -7,8 +7,8 @@ applies self-attention. This lets the network compare options against
 each other and against the context simultaneously.
 
 Sequence layout: [context_token, option_0, option_1, ..., option_N]
-- context_token: context embedding (32d) + meta (4d) + coverage (1d) = 37d
-- option_i: option embedding (32d) + 4 relevance signals (4d) = 36d
+- context_token: context embeddings (2×32d) + meta (4d) + coverage (1d) = 69d
+- option_i: per-option signals (6 channels × 1d each) = 6d
 
 Same API as ActionNetwork: forward(state) -> (logits, value)
 """
@@ -33,27 +33,29 @@ class TransformerActionNetwork(nn.Module):
         super().__init__()
         self.num_actions = num_actions
         self.d_model = hidden_size
-        self.component_splits = component_splits or [32, 32, 4] + [num_actions] * 4 + [1]
+        self.component_splits = component_splits or [32, 32, 4] + [num_actions] * 6 + [1]
 
-        # Compute input dimensions from splits
-        ctx_emb_dim = self.component_splits[0]   # 32
-        opt_emb_dim = self.component_splits[1]    # 32
-        meta_dim = self.component_splits[2]       # 4
-        # Remaining splits are per-option signals (4 of them) + coverage (1)
-        num_option_signals = len(self.component_splits) - 4  # blended, outside, match, edge
-        coverage_dim = self.component_splits[-1]  # 1
+        # Parse splits to determine dimensions
+        # Layout: [emb_plain(32), emb_weighted(32), meta(4),
+        #          blended(N), outside(N), match(N), edge_aff(N),
+        #          unpositioned(N), neighbor(N), coverage(1)]
+        self.ctx_dims = self.component_splits[:3]  # emb_plain, emb_weighted, meta
+        self.num_signal_groups = len(self.component_splits) - 4  # everything between meta and coverage
+        self.coverage_dim = self.component_splits[-1]  # 1
 
-        # Context token: ctx_embedding + meta + coverage
-        self.context_dim = ctx_emb_dim + meta_dim + coverage_dim
-        # Option token: opt_embedding + one score from each signal group
-        self.option_dim = opt_emb_dim + num_option_signals
+        # Context token: emb_plain + emb_weighted + meta + coverage
+        ctx_input_dim = sum(self.ctx_dims) + self.coverage_dim
+        # Option token: one value from each signal group
+        opt_input_dim = self.num_signal_groups
 
-        # Project context and options into d_model
-        self.context_proj = nn.Linear(self.context_dim, self.d_model)
-        self.option_proj = nn.Linear(self.option_dim, self.d_model)
+        self.context_proj = nn.Linear(ctx_input_dim, self.d_model)
+        self.option_proj = nn.Linear(opt_input_dim, self.d_model)
 
         # Learned token type embeddings (context vs option)
         self.type_embedding = nn.Embedding(2, self.d_model)
+
+        # Positional embedding for options (so AN can learn option-position patterns)
+        self.option_pos_embedding = nn.Embedding(num_actions, self.d_model)
 
         # Transformer encoder
         encoder_layer = nn.TransformerEncoderLayer(
@@ -76,45 +78,27 @@ class TransformerActionNetwork(nn.Module):
         )
 
     def _parse_state(self, state: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Parse flat state into context token and option tokens.
-
-        Returns:
-            context: (batch, context_dim) or (context_dim,)
-            options: (batch, num_actions, option_dim) or (num_actions, option_dim)
-        """
+        """Parse flat state into context token and option tokens."""
         parts = torch.split(state, self.component_splits, dim=-1)
-        # parts[0]: ctx_embedding (32d)
-        # parts[1]: opt_embedding (32d)
-        # parts[2]: meta (4d)
-        # parts[3]: blended relevance (num_actions,)
-        # parts[4]: outside relevance (num_actions,)
-        # parts[5]: match confidence (num_actions,)
-        # parts[6]: edge affinity (num_actions,)
-        # parts[7]: coverage (1d)
 
-        ctx_emb = parts[0]    # (32,) or (batch, 32)
-        opt_emb = parts[1]    # (32,) or (batch, 32)
-        meta = parts[2]       # (4,) or (batch, 4)
-        coverage = parts[-1]  # (1,) or (batch, 1)
+        # Context: emb_plain + emb_weighted + meta + coverage
+        context = torch.cat([parts[0], parts[1], parts[2], parts[-1]], dim=-1)
 
         # Signal groups: everything between meta and coverage
-        signal_groups = parts[3:-1]  # each is (num_actions,) or (batch, num_actions)
+        signal_groups = parts[3:-1]
 
-        # Context token: concat ctx_emb + meta + coverage
-        is_batched = state.dim() > 1
-        context = torch.cat([ctx_emb, meta, coverage], dim=-1)
-
-        # Option tokens: for each option i, concat opt_emb + signal_i from each group
+        # Option tokens: for each option i, gather signal_i from each group
         option_list = []
         for i in range(self.num_actions):
-            signals = [sg[..., i:i+1] for sg in signal_groups]  # each (1,) or (batch, 1)
-            opt_token = torch.cat([opt_emb] + signals, dim=-1)
+            signals = [sg[..., i:i+1] for sg in signal_groups]
+            opt_token = torch.cat(signals, dim=-1)
             option_list.append(opt_token)
 
+        is_batched = state.dim() > 1
         if is_batched:
-            options = torch.stack(option_list, dim=1)  # (batch, num_actions, option_dim)
+            options = torch.stack(option_list, dim=1)
         else:
-            options = torch.stack(option_list, dim=0)  # (num_actions, option_dim)
+            options = torch.stack(option_list, dim=0)
 
         return context, options
 
@@ -126,32 +110,35 @@ class TransformerActionNetwork(nn.Module):
 
         context, options = self._parse_state(world_state)
         batch_size = world_state.shape[0]
+        device = world_state.device
 
         # Project to d_model
-        ctx_token = self.context_proj(context).unsqueeze(1)  # (batch, 1, d_model)
-        opt_tokens = self.option_proj(options)  # (batch, num_actions, d_model)
+        ctx_token = self.context_proj(context).unsqueeze(1)
+        opt_tokens = self.option_proj(options)
 
         # Add type embeddings
-        type_ids_ctx = torch.zeros(batch_size, 1, dtype=torch.long,
-                                   device=world_state.device)
-        type_ids_opt = torch.ones(batch_size, self.num_actions, dtype=torch.long,
-                                  device=world_state.device)
-        ctx_token = ctx_token + self.type_embedding(type_ids_ctx)
-        opt_tokens = opt_tokens + self.type_embedding(type_ids_opt)
+        ctx_token = ctx_token + self.type_embedding(
+            torch.zeros(batch_size, 1, dtype=torch.long, device=device))
+        opt_tokens = opt_tokens + self.type_embedding(
+            torch.ones(batch_size, self.num_actions, dtype=torch.long, device=device))
+
+        # Add option positional embeddings
+        pos_ids = torch.arange(self.num_actions, device=device).unsqueeze(0).expand(batch_size, -1)
+        opt_tokens = opt_tokens + self.option_pos_embedding(pos_ids)
 
         # Concatenate: [context, opt0, opt1, ..., optN]
-        sequence = torch.cat([ctx_token, opt_tokens], dim=1)  # (batch, 1+num_actions, d_model)
+        sequence = torch.cat([ctx_token, opt_tokens], dim=1)
 
         # Transformer
-        output = self.transformer(sequence)  # (batch, 1+num_actions, d_model)
+        output = self.transformer(sequence)
 
         # Policy: logit per option token
-        opt_output = output[:, 1:, :]  # (batch, num_actions, d_model)
-        logits = self.policy_head(opt_output).squeeze(-1)  # (batch, num_actions)
+        opt_output = output[:, 1:, :]
+        logits = self.policy_head(opt_output).squeeze(-1)
 
         # Value: from context token
-        ctx_output = output[:, 0, :]  # (batch, d_model)
-        value = self.value_head(ctx_output).squeeze(-1)  # (batch,)
+        ctx_output = output[:, 0, :]
+        value = self.value_head(ctx_output).squeeze(-1)
 
         if not is_batched:
             logits = logits.squeeze(0)

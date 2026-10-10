@@ -4,14 +4,15 @@ Reverse chronological — newest first.
 
 ---
 
-### 2026-10-10 (Session 12) — P3+P4: Insight Benchmarks + Confidence Calibration + README
+### 2026-10-10 (Session 12) — P3+P4+P5: Insight Benchmarks + Calibration + Transformer AN
 
 - **Context Recall breakthrough**: Cross-episode WM contamination was the root cause (18%). Session-scoped WM writes + fixing eval `read_only` → **63.5%** (500 eps), **75.9%** (1000 eps).
 - **Topic Continuation jumped to A**: 23.1% → **85.3%** — no code changes, format generalization (P1) cascaded.
-- **Confidence Calibration fixed**: Diagnosed that for unanswerable questions, ALL options (including "unknown") had identical zero WM signal — AN couldn't locate the unknown option. Fixed unknown position to action 4. AN learns 100% unknown detection. **21% → 61.6%** (1000 eps in benchmark), **87.3%** (1000 eps standalone). Timidity (66.5%) decreases with more training.
+- **Confidence Calibration fixed**: For unanswerable questions, ALL options had identical zero WM signal — AN couldn't locate "unknown." Fixed unknown position to action 4. **21% → 61.6%** (benchmark), **87.3%** (standalone). 100% unknown detection.
 - **Insight average**: 20.8% → **70.1% (B)**. All three benchmarks at B or above.
-- **README built**: Performance history, MSI, and all benchmark results for GitHub landing page.
-- Next: P5 (Training Data and Architecture) — reduce calibration timidity with vocab presence signal. Help-seeking environment for MSI alignment. Transformer head exploration.
+- **Transformer AN head**: Updated `TransformerActionNetwork` for current 6-signal compact state. Added option positional embeddings. Results are extraordinary: Math 50→99%, Facts 82→100%, Sequence 61→100%, Analogy 28→98%, Calibration 87→100%. Every domain benefits. ~20% slower than MLP.
+- **README built**: Performance history, MSI, and all benchmarks for GitHub landing page.
+- Next: P6 (Tooling) — integrate transformer AN into all benchmarks (report card, insight, MSI). Update MSI with transformer results. Scale testing.
 
 ---
 
