@@ -202,7 +202,8 @@ Named after the game where agents absorb others to grow. The concept: agents rec
 ### Sub-Goals
 - ~~**WM Merge**: Online integration of an external WM graph~~ — ✓ Validated, works perfectly
 - **WM Recognition**: Given signals from another agent, can the AN identify it as a compatible WM+AN architecture?
-- **Conversational Exchange**: Agents share knowledge through REPLY-delimited chat exchanges instead of raw WM merge. Tests whether the chat interface can serve as a knowledge transfer channel.
+- **Conversational Absorption** (in progress): AN evaluates conversation quality → selectively absorbs high-value segments into WM. `ResponseQualityEnv` trains evaluation capability (56.3% at 500 eps). `ConversationAbsorber` pipeline works end-to-end. Needs: more training budget, richer quality training data, paired comparison evaluation.
+- **Open-Source Model Integration**: Connect absorber to local Llama 3.1 (ollama). The model is NOT a factual teacher — it's a structural/behavioral teacher. The AN learns grammar, concept organization, and reasoning patterns from observing well-structured model outputs. Factual data comes from web scraping separately.
 - **Selective Integration**: AN learns WHICH external knowledge to integrate — not blind graph union but targeted absorption of useful regions.
 - **Agent Distillation** (far-term): Extract knowledge from interacting with ANY agent by observing responses and integrating inferred knowledge.
 

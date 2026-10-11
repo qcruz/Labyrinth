@@ -16,7 +16,9 @@ Reverse chronological — newest first.
 - **MSI updated to 5.1302** (+27%): Gap detection added to alignment factor.
 - **WM Merge benchmark** (`experiments/wm_merge_benchmark.py`): Agent absorbs another agent's WM and immediately uses the knowledge WITHOUT retraining. Taxonomy 19.5%→100% (+80.5%), geography stays 100%. Validates Agario concept.
 - **Coverage report** (`experiments/coverage_report.py`): WM vocab, relation density, and chat query coverage analysis.
-- Next: P8 (Public Benchmarks) or P9 (Self-Play).
+- **Response Quality env** (`src/environments/response_quality.py`): AN learns to identify well-structured responses (56.3% at 500 eps, 20% baseline). Distinguishes quality levels: complete sentences > terse answers > scrambled > irrelevant.
+- **Conversation Absorber** (`src/environments/conversation_absorber.py`): Pipeline for selective knowledge absorption from conversations. AN evaluates segment quality → high-scoring segments get absorbed into WM via standard `observe_sequence`. Architecture works end-to-end; quality discrimination needs more training budget.
+- Next: P8 (Public Benchmarks). Refine quality evaluation with more training data. Connect absorber to open-source model conversations.
 
 ---
 
