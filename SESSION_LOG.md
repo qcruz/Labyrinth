@@ -4,6 +4,16 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-11 (Session 14) — P3: Chat REPL Prototype
+
+- **Retrieval-based chat REPL built** (`chat.py`): WM triangulation finds candidate tokens by sequence co-occurrence overlap with query, AN picks best from top 5. Correctly answers: France→Paris, Spain→Madrid, dog→mammal, banana→fruit, Monday→Tuesday.
+- **Key fix**: Training AN with `read_only=True` prevents FactsQA "?" tokens from polluting WM and dominating candidate scores. Noise token filter removes common words (the, is, of, etc.) from candidates.
+- **Autoregressive approach failed first**: Token-by-token generation produced incoherent output ("you today said she water sun to went"). Retrieval-based approach works because it leverages WM's existing knowledge structure.
+- **Known limitation**: Text corpus co-occurrences can dominate over fact relations (cat is_a → "sat" from "the cat sat" instead of "animal").
+- Next: Improve candidate ranking (weight relation tokens), multi-token response assembly, free-form query parsing. Then P4 (Insight).
+
+---
+
 ### 2026-10-10 (Session 13) — D2 Benchmarks + Write-Back + Public Benchmarks + Self-Play
 
 - **Delayed write-back with transformer**: WB-Correct + Transformer → Analogy 70%→100%. Delayed write-back unnecessary — transformer is accurate enough that immediate WB-Correct is optimal. WB-All still toxic (FactsQA -10%).

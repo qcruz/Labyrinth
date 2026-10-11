@@ -106,9 +106,13 @@ Build toward conversation through measurable sub-skills, not a monolithic chat i
 - Multi-turn dialogue patterns for context recall
 - Text generation templates (built, 264 sequences — needs expansion)
 
-### Toward Interactive Chat
-- When context recall + topic continuation reach B grade (60%+), prototype a REPL
-- Chat interface feeds both sides: user messages → WM, AN responses → WM
+### Interactive Chat (Prototype Built)
+- ✓ Context Recall B (74.1%) + Topic Continuation A (96.5%) → REPL criteria met
+- ✓ `chat.py` — retrieval-based REPL using WM triangulation + AN selection
+- Retrieval approach: `find_relevant_tokens()` scores candidates by sequence co-occurrence overlap, AN picks best from top 5
+- Correctly answers relation queries: France→Paris, Spain→Madrid, dog→mammal, banana→fruit, Monday→Tuesday
+- Limitation: text corpus co-occurrences can dominate over fact relations (cat is_a → "sat" instead of "animal")
+- Next: improve candidate ranking (weight relation tokens higher), multi-token response assembly, free-form query parsing
 
 ---
 
