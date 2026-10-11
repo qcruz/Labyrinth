@@ -54,13 +54,13 @@ WM triangulation was position-locked. Analogy and Sequence failed at 20% despite
 - Sequence: 20% → **80.7%** (+61.2%) — multi-format teaching + suffix matching
 - Analogy: 20% → **57.7%** with 2000 training episodes (needs more budget than standard 500)
 - Category: 80% → **100%** (interleaved)
-- TextGen: 34% → **46.5%** (+12.7%)
+- TextGen: 34% → **98.3%** — was a teaching data mismatch, not an architecture issue. With correct `text_generation_starter_library` data, Transformer AN hits 98%+ at 200 eps.
 - No regression on existing positional domains (math, facts)
 
 ### Remaining Work
 - **Training budget**: Analogy needs 2000+ episodes to learn suffix-matched signals. Investigate why 500 isn't enough — the signal is perfect but the AN converges slowly.
-- ~~**Interleaved regression**~~: **RESOLVED** — Transformer AN eliminates interleaved regression entirely. Sequence 100%→100%, Facts 100%→100%, TextGen 31.8%→30.6% (no regression). MLP regressed because it can't adapt to shifting signal distributions mid-training; Transformer's self-attention handles this naturally. Confirmed with 7-channel state (Session 17).
-- **TextGen baseline**: Still low at ~32% with Transformer (not a regression, just weak baseline). Needs investigation — separate from interleaving.
+- ~~**Interleaved regression**~~: **RESOLVED** — Transformer AN eliminates it. Confirmed with 7-channel state (Session 17).
+- ~~**TextGen baseline**~~: **RESOLVED** — was using wrong teaching data (`text_starter_library` random combos instead of `text_generation_starter_library` pattern-matched data). With correct data: 98.3% cold, 98.2% interleaved.
 - **Learned query decomposition**: AN learns to break complex queries into sub-queries that match known WM patterns
 - **Multi-format teaching expansion**: Extend raw subsequence approach to other domains (geography, science, taxonomy)
 
@@ -394,7 +394,7 @@ Confidence Calibration: fixed unknown position lets AN learn "action 4 = I don't
 | Text Prediction | Fill-in-the-blank | 49.5% | v2 |
 | Image Classification | Patch tokens → digit | 47.4% (all-expand) | v2 |
 | Category Membership | One-to-many lookup | 100% (interleaved) | v2 |
-| Text Generation | Autoregressive | 46.5% | v2 |
+| Text Generation | Autoregressive | 98.3% | v2 |
 | Analogy | Relational transfer | 57.7% (2000 eps) | v2 |
 | Sequence Completion | Ordinal chains | 80.7% | v2 |
 | Context Recall | Episode memory | 75.9% (1000 eps) | v2 |

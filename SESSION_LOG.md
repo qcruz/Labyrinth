@@ -4,14 +4,16 @@ Reverse chronological — newest first.
 
 ---
 
-### 2026-10-11 (Session 17) — P8: bAbI Benchmark + Edge Recency Signal
+### 2026-10-11 (Session 17) — P8→P1: Edge Recency + bAbI + Interleaved Regression + TextGen
 
-- **Edge recency signal**: Added 7th per-option signal channel to WM compact state. Edges now track `recency` (set to 1.0 on update, exponential decay at 0.99 per observation). Gives the AN a temporal/episodic dimension — distinguishes "observed recently" from "observed long ago." Separate `edge_recency_decay` parameter preserves long tail while enabling fast initial separation.
-- **3-stage internal validation** (`experiments/edge_recency_test.py`): (1) Signal isolation PASS — recency correctly identifies most recent association, (2) Regression PASS — FactsQA 100%, Category 100%, Sequence 100%, (3) Episodic location tracking **87.8%** at 2000 eps (from 20% random baseline). AN learns to use recency for "where is X now?" reasoning.
-- **bAbI environment** (`src/environments/babi.py`): Adapter for Facebook's 20 QA tasks. Downloads dataset, parses stories/questions, presents as 5-option multiple choice. Benchmark runner (`experiments/babi_benchmark.py`) compares against LSTM and MemN2N baselines.
-- **bAbI baseline results** (pre-recency): Tasks 1-3 at random level (20-26%). Root cause identified: bAbI tests episodic memory (what happened in THIS story), WM only had semantic memory (aggregate co-occurrence). Edge recency is the solution.
-- **CLAUDE.md updated**: Added collaboration rule — discuss issues before implementing solutions.
-- Next: Apply edge recency to bAbI benchmark, validate improvement on tasks 1-3.
+- **Edge recency signal**: 7th per-option channel. Edges track `recency` (exponential decay at 0.99). Episodic location tracking: 20%→87.8% at 2000 eps. No regression on existing benchmarks.
+- **bAbI environment** (`src/environments/babi.py`): Adapter for Facebook's 20 QA tasks. Baseline results: tasks 1-3 at random (20-26%) — root cause: WM had only semantic memory, no episodic. Edge recency is the solution.
+- **Interleaved regression RESOLVED**: Transformer AN eliminates MLP's 40%+ regression. Sequence 100%→100%, Facts 100%→100%, TextGen no regression. MLP can't adapt to shifting signal distributions; Transformer's self-attention handles it.
+- **TextGen RESOLVED**: 46.5%→**98.3%**. Root cause was teaching data mismatch — `text_starter_library` (random combos) was used instead of `text_generation_starter_library` (pattern-matched). With correct data, 98%+ at 200 eps cold and interleaved.
+- **CLAUDE.md**: Added collaboration rule — discuss issues before implementing.
+- Next: P1 remaining (Analogy training budget, learned query decomposition, multi-format expansion). Then apply edge recency to bAbI.
+
+---
 
 ---
 
