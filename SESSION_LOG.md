@@ -10,8 +10,9 @@ Reverse chronological — newest first.
 - **bAbI environment** (`src/environments/babi.py`): Adapter for Facebook's 20 QA tasks. Baseline results: tasks 1-3 at random (20-26%) — root cause: WM had only semantic memory, no episodic. Edge recency is the solution.
 - **Interleaved regression RESOLVED**: Transformer AN eliminates MLP's 40%+ regression. Sequence 100%→100%, Facts 100%→100%, TextGen no regression. MLP can't adapt to shifting signal distributions; Transformer's self-attention handles it.
 - **TextGen RESOLVED**: 46.5%→**98.3%**. Root cause was teaching data mismatch — `text_starter_library` (random combos) was used instead of `text_generation_starter_library` (pattern-matched). With correct data, 98%+ at 200 eps cold and interleaved.
+- **Analogy training budget investigated**: WM signal is 98% correct across "any channel" but no single channel is reliable (best=34%). The AN must learn conditional channel weighting, which requires 2000+ eps. Not a blocker — just inherently harder.
 - **CLAUDE.md**: Added collaboration rule — discuss issues before implementing.
-- Next: P1 remaining (Analogy training budget, learned query decomposition, multi-format expansion). Then apply edge recency to bAbI.
+- Next: P2 cycle. Apply edge recency to bAbI. P1 remaining: learned query decomposition, multi-format expansion.
 
 ---
 

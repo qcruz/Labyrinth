@@ -58,7 +58,7 @@ WM triangulation was position-locked. Analogy and Sequence failed at 20% despite
 - No regression on existing positional domains (math, facts)
 
 ### Remaining Work
-- **Training budget**: Analogy needs 2000+ episodes to learn suffix-matched signals. Investigate why 500 isn't enough — the signal is perfect but the AN converges slowly.
+- **Training budget**: Analogy needs 2000+ episodes. Root cause: WM signal is correct in 98% of cases across "any channel" but no single channel is reliable (best=34%, high tie rates). The AN must learn conditional channel weighting — inherently harder than single-channel tasks. Not a blocker.
 - ~~**Interleaved regression**~~: **RESOLVED** — Transformer AN eliminates it. Confirmed with 7-channel state (Session 17).
 - ~~**TextGen baseline**~~: **RESOLVED** — was using wrong teaching data (`text_starter_library` random combos instead of `text_generation_starter_library` pattern-matched data). With correct data: 98.3% cold, 98.2% interleaved.
 - **Learned query decomposition**: AN learns to break complex queries into sub-queries that match known WM patterns
