@@ -4,6 +4,19 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-11 (Session 15) — P7: Absorption Learning + Self-Directed Focus
+
+- **FocusEnv** (`src/environments/focus.py`): AN reads text segments, chooses focus (re-observe, strengthen WM edges) or skip. Separate focus AN learns selectivity over rounds (48%→60% good text preference). FactsQA +7.3% from focus-driven reading.
+- **ReadingWrapper** (`src/environments/reading_wrapper.py`): Unified AN learns task + reading simultaneously. 6 actions: 5 task answers + 1 focus. **Selective focus beats blind absorption**: 67.3% vs 64.9% (+2.4%). AN focused on only 2/80 Llama segments.
+- **Transformer extra actions**: Extended `TransformerActionNetwork` to support `num_actions > num_options`. Focus logit computed from context token via `extra_action_head`. No regression on existing benchmarks.
+- **Llama integration validated**: Local Llama 3.1 (ollama) produces text the AN selectively focuses on. AN chose Llama output over synthetic text, improving scores.
+- **Natural text teaching** (`src/data_generators/natural_text_generator.py`): Natural sentences replace relational triples. FactsQA 100%, Category 100% — identical accuracy. Denser graph (2641 vs 1316 edges). Triples are now optional training wheels.
+- **WM coherence scoring**: `score_sequence_coherence()` measures bigram co-occurrence and positional order quality in token sequences.
+- **Absorption roadmap updated** (`docs/absorption_roadmap.md`): Phase A validated (focus supersedes quality gate). Updated with results and revised next steps.
+- Next: Scale focus training, build coherence benchmark (B1), continuous Llama reading pipeline, integrate natural text teaching into all benchmarks.
+
+---
+
 ### 2026-10-11 (Session 14) — P3→P4→P5: Chat REPL + Gap Detection + Coverage Report
 
 - **Conversation teaching data generator** (`src/data_generators/conversation_generator.py`): 313 Q&A sequences with REPLY delimiter. Full-sentence chat responses: "tell about Japan" → "Japan is in Asia and its capital is Tokyo".
