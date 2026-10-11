@@ -31,12 +31,17 @@ class WriteBackWrapper(Environment):
     """
 
     def __init__(self, base_env: Environment, wm,
-                 write_on_correct_only: bool = False):
+                 write_on_correct_only: bool = False,
+                 delay_until: int = 0,
+                 confidence_threshold: float = 0.0):
         self.base_env = base_env
         self.wm = wm
         self.write_on_correct_only = write_on_correct_only
+        self.delay_until = delay_until  # don't write until this many problems seen
+        self.confidence_threshold = confidence_threshold  # min softmax peak to write
         self.writes_made = 0
         self.total_problems = 0
+        self._global_problems = 0  # persists across resets for delay tracking
 
     def reset(self) -> torch.Tensor:
         self.writes_made = 0
@@ -50,9 +55,12 @@ class WriteBackWrapper(Environment):
 
         obs, reward, done, info = self.base_env.step(action)
         self.total_problems += 1
+        self._global_problems += 1
 
         # Write back: context + chosen option → WM
         should_write = True
+        if self._global_problems < self.delay_until:
+            should_write = False
         if self.write_on_correct_only and not info.get("correct", False):
             should_write = False
 

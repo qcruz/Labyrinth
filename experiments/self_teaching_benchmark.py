@@ -26,7 +26,7 @@ import torch.nn.functional as F
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.world_model.token_graph_world_model import TokenGraphWorldModel
-from src.neural_net import ActionNetwork
+from src.neural_net import ActionNetwork, TransformerActionNetwork
 from src.data_generators import starter_library
 from src.data_generators.facts_generator import facts_starter_library
 from src.data_generators.text_generator import text_starter_library
@@ -36,12 +36,19 @@ from src.environments.analogy import AnalogyEnv
 from src.environments.self_teaching import WriteBackWrapper
 
 
-def train_and_evaluate(wm, env, train_episodes=500, eval_episodes=15):
+def train_and_evaluate(wm, env, train_episodes=500, eval_episodes=15,
+                       use_transformer=False):
     """Train a fresh AN on env using WM, return accuracy."""
     input_size = wm.compact_output_size(num_options=5)
     component_splits = wm.compact_component_splits()
-    an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(),
-                       hidden_size=128, component_splits=component_splits)
+    if use_transformer:
+        an = TransformerActionNetwork(
+            input_size=input_size, num_actions=env.num_actions(),
+            hidden_size=64, num_layers=2, num_heads=4,
+            component_splits=component_splits)
+    else:
+        an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(),
+                           hidden_size=128, component_splits=component_splits)
     optimizer = torch.optim.Adam(an.parameters(), lr=3e-4)
 
     batch_size = 5

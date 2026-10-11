@@ -4,7 +4,10 @@ Reverse chronological — newest first.
 
 ---
 
-### 2026-10-10 (Session 13) — Difficulty 2 Benchmarks + Public Benchmarks + Self-Play Planning
+### 2026-10-10 (Session 13) — D2 Benchmarks + Write-Back + Public Benchmarks + Self-Play
+
+- **Delayed write-back with transformer**: WB-Correct + Transformer → Analogy 70%→100%. Delayed write-back unnecessary — transformer is accurate enough that immediate WB-Correct is optimal. WB-All still toxic (FactsQA -10%).
+- **`delay_until` parameter added to WriteBackWrapper**: Built but not needed at current accuracy levels.
 
 - **Difficulty 2 benchmarks** (transformer AN, 500 eps): FactsQA 100%, Category 100%, Calibration 100% (perfect at d2). Math 78%, ContextRecall 64%, TextGen 71% (solid B). Sequence 52%, Analogy 48% (need more WM coverage for d2 relations).
 - **Interleaved regression resolved**: Transformer eliminates the regression — Sequence 100% both cold and interleaved (MLP dropped 81%→59%).

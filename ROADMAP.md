@@ -75,15 +75,18 @@ AN outputs feed back into the WM, naturally enriching knowledge through use.
 - **Write-back (all) is toxic**: Writing all answers (including wrong ones) collapses accuracy to random (~21%). Early-training noise poisons the WM.
 - **Deliberation (10-action) too complex**: Doubling action space to include deliberation actions doesn't work with 500 episodes. AN either always deliberates or never does.
 
+### Results with Transformer AN
+- **WB-Correct + Transformer**: Analogy 70.1%→100%. WB-All still toxic (FactsQA drops 10%).
+- **Delayed write-back**: No benefit over immediate WB-Correct — transformer is accurate enough from the start that most writes are correct. Delay mechanism built but unnecessary at current accuracy.
+
 ### Next Steps (smallest change for biggest impact)
-- **Delayed write-back**: Only start writing to WM after the AN has partially converged (e.g., after 50% of training). Avoids early noise while capturing late-training reinforcement.
 - **Confidence-gated writing**: AN writes only when its confidence (softmax peak) exceeds a threshold. Connects to calibration work.
 - **Tool-use exploration**: AN actions trigger external lookups (Wikipedia, calculations), results get absorbed into WM through normal observe_sequence. No meta-tokens needed — the existing co-occurrence graph naturally handles the data.
 - **Error correction through reinforcement**: Instead of marking wrong answers with meta-tokens, the AN simply writes the correct version more times, letting co-occurrence weights naturally favor truth over noise.
 
 ### Milestones
-- Delayed write-back outperforms no-write baseline
-- AN self-reinforcement improves analogy/sequence beyond write-back-correct
+- ~~Delayed write-back outperforms no-write baseline~~ — unnecessary; transformer accuracy makes immediate WB-Correct optimal
+- ✓ AN self-reinforcement improves analogy beyond baseline (70.1%→100% with WB-Correct + Transformer)
 - Self-directed learning outperforms random WM expansion
 
 ---
