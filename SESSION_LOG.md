@@ -4,6 +4,16 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-11 (Session 16) — P7: Wikipedia Integration + Real-World Data Pipeline
+
+- **Wikipedia crawler** (`src/data_generators/wiki_crawler.py`): Fetches article plaintext via Wikipedia API (stdlib only — urllib + json). 48 seed articles spanning science, geography, history, math, tech, biology, arts. Disk cache for instant re-runs. Link discovery for continuous crawling.
+- **Continuous reading pipeline updated**: Replaced hand-written corpus text with real Wikipedia data. `--wiki-articles N` flag controls how many articles per round. Pipeline validated: WM grew 52→1088 nodes from 15 Wikipedia articles across 5 rounds.
+- **Results with Wikipedia data**: FactsQA +1.4-2.6% from Wikipedia absorption. Focus selectivity 7-10% — AN correctly conservative with unfamiliar vocabulary. Discrimination dropped 87%→73% after absorbing 1000+ new tokens (expected — new vocab lacks structural patterns yet).
+- **Absorption roadmap updated** (`docs/absorption_roadmap.md`): Added Wikipedia components. Next steps refocused on scaling focus training with real data, investigating discrimination drop, tuning focus cost/frequency.
+- Next: Return to normal roadmap cycle. P7 absorption items tracked in `docs/absorption_roadmap.md`.
+
+---
+
 ### 2026-10-11 (Session 15) — P7: Absorption Learning + Self-Directed Focus
 
 - **FocusEnv** (`src/environments/focus.py`): AN reads text segments, chooses focus (re-observe, strengthen WM edges) or skip. Separate focus AN learns selectivity over rounds (48%→60% good text preference). FactsQA +7.3% from focus-driven reading.

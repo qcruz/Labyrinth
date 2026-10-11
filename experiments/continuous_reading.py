@@ -36,6 +36,8 @@ from src.data_generators.facts_generator import facts_starter_library
 from src.data_generators.natural_text_generator import natural_starter_library
 from src.environments.facts_qa import FactsQAEnv
 from src.environments.reading_wrapper import ReadingWrapper
+from src.data_generators.wiki_crawler import (
+    fetch_and_tokenize, build_wiki_library, SEED_ARTICLES)
 from experiments.coherence_benchmark import run_benchmark as coherence_benchmark
 
 
@@ -141,31 +143,16 @@ def generate_llama_segments(wm, num_prompts: int = 10,
     return segments
 
 
-# Fallback text corpus when Llama is not available
-CORPUS_TEXT = """
-The capital of France is Paris. Paris is a beautiful city in Europe.
-Germany is a country in Europe with its capital Berlin.
-Japan is an island nation in Asia. Tokyo is the capital of Japan.
-Brazil is the largest country in South America. Brasilia is its capital.
-Egypt is in Africa. Cairo is the capital of Egypt.
-India is a country in Asia with capital Delhi.
-China is in Asia and Beijing is its capital.
-A dog is a mammal. Dogs are loyal and friendly animals.
-A cat is a mammal. Cats are independent and curious.
-An eagle is a bird. Eagles are large and powerful birds of prey.
-A snake is a reptile. Snakes are cold-blooded and have no legs.
-A salmon is a fish. Salmon swim upstream to spawn.
-A bee is an insect. Bees produce honey and pollinate flowers.
-Hydrogen is a gas with symbol H and atomic number 1.
-Oxygen is a gas with symbol O and atomic number 8.
-Carbon is a solid with symbol C and atomic number 6.
-Iron is a solid metal with symbol Fe and atomic number 26.
-Gold is a precious solid metal with symbol Au.
-Monday comes before Tuesday in the week.
-Wednesday follows Tuesday. Thursday comes after Wednesday.
-Friday is the fifth day. Saturday and Sunday are the weekend.
-January is the first month. February follows January.
-"""
+def get_wiki_segments(num_articles: int = 10, verbose: bool = False) -> list[list[str]]:
+    """Fetch Wikipedia articles and return tokenized segments.
+
+    Uses disk cache so repeat runs are instant.
+    """
+    # Use a subset of seed articles relevant to WM domains
+    titles = SEED_ARTICLES[:num_articles]
+    segments = fetch_and_tokenize(titles, window_size=6, stride=3,
+                                  max_chars=5000, verbose=verbose, delay=0.3)
+    return segments
 
 
 def ppo_train(wm, an, env, episodes):
@@ -325,10 +312,10 @@ def run_pipeline(args):
         if args.llama:
             segments = generate_llama_segments(wm, args.prompts_per_round)
             if not segments:
-                # Fallback to corpus
-                segments = tokenize_text(CORPUS_TEXT)
+                # Fallback to Wikipedia
+                segments = get_wiki_segments(args.wiki_articles, verbose=False)
         else:
-            segments = tokenize_text(CORPUS_TEXT)
+            segments = get_wiki_segments(args.wiki_articles, verbose=(round_i == 0))
 
         random.shuffle(segments)
 
@@ -427,6 +414,8 @@ if __name__ == "__main__":
                         help="Use Llama for text generation")
     parser.add_argument("--natural", action="store_true",
                         help="Use natural text teaching (no triples)")
+    parser.add_argument("--wiki-articles", type=int, default=10,
+                        help="Number of Wikipedia articles to use per round")
     parser.add_argument("--save", type=str, default="",
                         help="Save history to JSON file")
     args = parser.parse_args()

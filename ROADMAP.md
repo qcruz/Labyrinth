@@ -202,7 +202,7 @@ Named after the game where agents absorb others to grow. The concept: agents rec
 ### Sub-Goals
 - ~~**WM Merge**: Online integration of an external WM graph~~ — ✓ Validated, works perfectly
 - **WM Recognition**: Given signals from another agent, can the AN identify it as a compatible WM+AN architecture?
-- **Absorption Learning** (in progress): Detailed development plan in [`docs/absorption_roadmap.md`](docs/absorption_roadmap.md). Summary: AN evaluates conversation quality → selectively absorbs high-value structural patterns into WM → AN improves by referencing richer WM. Conversations teach grammar/concept organization/reasoning, NOT facts. Current status: ResponseQualityEnv 56.3% (needs 80%+), ConversationAbsorber pipeline works end-to-end, need behavioral benchmarks and viable open-source model output sources (local Llama 3.1 likely too weak).
+- **Absorption Learning** (in progress): Detailed development plan in [`docs/absorption_roadmap.md`](docs/absorption_roadmap.md). AN has focus action to selectively reinforce text segments in WM. Selective focus beats blind absorption (67.3% vs 64.9%). Wikipedia crawler feeds real-world text through the pipeline: WM grew 52→1088 nodes from 15 articles. Focus selectivity 7-10% — AN is conservative with novel vocabulary. Continuous reading pipeline validated end-to-end with Wikipedia + natural text teaching. Next: scale focus training, investigate discrimination drop, tune focus cost/frequency.
 - **Agent Distillation** (far-term): Extract knowledge from interacting with ANY agent by observing responses and integrating inferred knowledge.
 
 ### Benchmarks

@@ -22,6 +22,10 @@ The AN has a **focus action** that lets it selectively reinforce text segments b
 | Focus test (separate AN) | `experiments/focus_test.py` | Focus AN learns selectivity over rounds (48%→60% good) |
 | ResponseQualityEnv | `src/environments/response_quality.py` | 56.3% at 500 eps — superseded by focus approach |
 | ConversationAbsorber | `src/environments/conversation_absorber.py` | Pipeline works, may be superseded by focus approach |
+| Wikipedia crawler | `src/data_generators/wiki_crawler.py` | Working, 48 seed articles, disk cache, link discovery |
+| Continuous reading | `experiments/continuous_reading.py` | Wikipedia-fed pipeline: WM 52→1088 nodes from 15 articles |
+| Coherence benchmark | `experiments/coherence_benchmark.py` | Bigram/order/coverage/discrimination metrics |
+| Natural text generator | `src/data_generators/natural_text_generator.py` | Natural sentences replace relational triples |
 | Absorption test | `experiments/absorption_test.py` | Early results |
 | WM Merge benchmark | `experiments/wm_merge_benchmark.py` | Validated: +80.5% transfer, 0% dilution |
 
@@ -131,11 +135,11 @@ Treat conversation as a structured learning opportunity where the model improves
 
 ## Immediate Next Steps (Priority Order)
 
-1. **A1** — Scale focus training: more episodes, larger text pools, multi-domain text
-2. **B1** — Build coherence benchmark to measure structural improvement from focus
-3. **C1** — Scale Llama integration: more prompts, analyze which segments get focused
+1. **A1** — Scale focus training with Wikipedia data: more rounds, analyze focus selectivity vs WM growth
+2. **B1** — Coherence benchmark tracking: measure structural improvement from focus across rounds (discrimination dropped from 87%→73% after absorbing 1000+ new tokens — investigate)
+3. **C3** — Offline corpus mode: use `build_wiki_library()` to cache large article sets for batch absorption
 4. **D1** — Quality gate improvement loop: does focus selectivity improve after each round?
-5. **Natural language WM growth** — Shift pre-teaching from relational triples to natural text. Triples are training wheels; the WM should grow from scanning real text.
+5. **Focus selectivity tuning** — AN only focused on 7-10% of Wikipedia segments. Investigate if this is optimal selectivity or under-exploration (adjust focus_cost, reading_frequency)
 
 ---
 
