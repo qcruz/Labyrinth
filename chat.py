@@ -15,12 +15,14 @@ Usage:
 """
 
 import argparse
+import json
 import random
 import sys
 import os
 import torch
 import torch.nn.functional as F
 from collections import Counter
+from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -280,6 +282,10 @@ def main():
     parser.add_argument("--train", type=int, default=500,
                         help="Training episodes for AN")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--collect", type=str, default=None,
+                        help="Save conversation data to JSON file for training")
+    parser.add_argument("--load", type=str, nargs="*", default=[],
+                        help="Load conversation data JSON files as extra teaching")
     args = parser.parse_args()
 
     random.seed(args.seed)
@@ -297,7 +303,17 @@ def main():
     conv_data = list(conversation_starter_library("standard"))
     topic_data = list(topic_continuation_starter_library("standard"))
     gen_data = list(text_generation_starter_library("comprehensive"))
-    all_data = math_data + facts_data + text_data + conv_data + topic_data + gen_data
+    # Load any previously collected conversation data
+    loaded_conv = []
+    for load_path in args.load:
+        if os.path.exists(load_path):
+            with open(load_path) as f:
+                data = json.load(f)
+            seqs = data.get("sequences", [])
+            loaded_conv.extend(seqs)
+            print(f"  Loaded {len(seqs)} sequences from {load_path}")
+
+    all_data = math_data + facts_data + text_data + conv_data + topic_data + gen_data + loaded_conv
     random.shuffle(all_data)
 
     wm = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
@@ -310,11 +326,21 @@ def main():
     print(f"\n  Training AN ({args.train} episodes)...")
     an = train_an(wm, args.train)
 
+    # Data collection mode
+    collected: list[dict] = []
+    if args.collect:
+        print(f"\n  DATA COLLECTION MODE — saving to {args.collect}")
+        print(f"  Commands: /correct <response>  — save corrected response")
+        print(f"            /good               — mark last response as good")
+        print(f"            /skip               — discard last exchange")
+
     print(f"\n  Ready. Type a message or 'quit' to exit.")
     print(f"  Try: 'what capital France', 'tell about Japan', 'cat is_a'")
     print("=" * 55)
 
     history: list[list[str]] = []
+    last_query: list[str] = []
+    last_response: str = ""
 
     while True:
         try:
@@ -336,11 +362,37 @@ def main():
             for i, h in enumerate(history[-5:]):
                 print(f"  [{i}] {' '.join(h)}")
             continue
+        if args.collect and user_input == "/good" and last_query:
+            resp_tokens = tokenize(last_response)
+            seq = last_query + ["REPLY"] + resp_tokens
+            collected.append({"query": last_query, "response": resp_tokens,
+                              "sequence": seq, "source": "approved"})
+            print(f"  [saved] {' '.join(seq)}")
+            last_query = []
+            continue
+        if args.collect and user_input.startswith("/correct ") and last_query:
+            corrected = tokenize(user_input[9:])
+            seq = last_query + ["REPLY"] + corrected
+            collected.append({"query": last_query, "response": corrected,
+                              "sequence": seq, "source": "corrected"})
+            print(f"  [saved] {' '.join(seq)}")
+            # Also teach the WM immediately
+            wm.observe_sequence(seq)
+            last_query = []
+            continue
+        if args.collect and user_input == "/skip":
+            last_query = []
+            print(f"  [skipped]")
+            continue
 
         tokens = tokenize(user_input)
         response = respond(wm, an, tokens)
 
         print(f"  bot> {response}")
+
+        # Track for data collection
+        last_query = tokens
+        last_response = response
 
         # Track history
         history.append(tokens)
@@ -349,6 +401,17 @@ def main():
             history.append(response_tokens)
             # Write the exchange back to WM for multi-turn context
             wm.observe_sequence(tokens + ["REPLY"] + response_tokens)
+
+    # Save collected data
+    if args.collect and collected:
+        save_data = {
+            "timestamp": datetime.now().isoformat(),
+            "exchanges": collected,
+            "sequences": [item["sequence"] for item in collected],
+        }
+        with open(args.collect, "w") as f:
+            json.dump(save_data, f, indent=2)
+        print(f"\n  Saved {len(collected)} exchanges to {args.collect}")
 
 
 if __name__ == "__main__":

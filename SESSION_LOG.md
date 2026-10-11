@@ -4,13 +4,14 @@ Reverse chronological — newest first.
 
 ---
 
-### 2026-10-11 (Session 14) — P3: Chat REPL + Conversational Teaching Data
+### 2026-10-11 (Session 14) — P3: Chat REPL + P4: Gap Detection
 
-- **Conversation teaching data generator built** (`src/data_generators/conversation_generator.py`): 313 Q&A sequences with REPLY delimiter covering geography, taxonomy, science, temporal, greetings, and multi-fact responses. Format: `[query_tokens..., "REPLY", response_tokens...]`.
-- **Full-sentence chat responses**: REPLY-delimited sequence retrieval replaces single-token retrieval. `find_reply_sequences()` scores sequences by query token overlap, extracts response portion after REPLY delimiter. 100% accuracy on tested queries with natural full sentences.
-- **Results**: "what capital France" → "the capital of France is Paris", "tell about Japan" → "Japan is in Asia and its capital is Tokyo", "cat is_a" → "a cat is a mammal", "symbol oxygen" → "the symbol for oxygen is O", "hello" → "hello how can I help".
-- **Key fix**: Training AN with `read_only=True` prevents FactsQA "?" tokens from polluting WM.
-- Next: P4 (Insight). Extend conversation data for more domains. Improve unknown-topic detection.
+- **Conversation teaching data generator built** (`src/data_generators/conversation_generator.py`): 313 Q&A sequences with REPLY delimiter. Format: `[query_tokens..., "REPLY", response_tokens...]`.
+- **Full-sentence chat responses**: "what capital France" → "the capital of France is Paris", "tell about Japan" → "Japan is in Asia and its capital is Tokyo". 100% accuracy on tested queries.
+- **Chat data collection mode**: `--collect file.json` saves approved/corrected exchanges. `--load file.json` teaches collected data to WM. Commands: `/good`, `/correct <response>`, `/skip`.
+- **Gap Detection env built** (`src/environments/gap_detection.py`): 5 questions as options, agent picks ones it CAN answer. WM signal perfectly separates answerable (blend=0.2) vs unanswerable (blend=0.0). Key: using all option tokens as context instead of generic prompt.
+- **Insight benchmark: 93.5% (A)**: Context Recall 77.4% B, Topic Continuation 96.8% A, Calibration 100% A, Gap Detection 100% A. Up from 90.2%.
+- Next: P5 (Training Data). Expand conversation data. Build data collection workflow.
 
 ---
 

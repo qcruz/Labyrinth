@@ -122,19 +122,18 @@ Build toward conversation through measurable sub-skills, not a monolithic chat i
 
 The core identity of the project. Insight is an emergent property measured through benchmarks, expected to improve as a natural consequence of format generalization, self-directed learning, and conversational training.
 
-### Insight Benchmarks
-- **Context Recall** (63.5% B, was 18%): Session-scoped WM writes prevent cross-episode contamination. 75.9% with 1000 eps.
-- **Topic Continuation** (85.3% A, was 23%): Format generalization carries over — no additional work needed.
-- **Confidence Calibration** (61.6% B, was 21%): Fixed unknown position + 1000 eps. 100% unknown detection, 66.5% timid rate (picks unknown on answerable). Needs more training or vocab presence signal to reduce timidity.
+### Insight Benchmarks (Transformer AN, 200 train eps)
+- **Context Recall** (77.4% B): Session-scoped WM writes prevent cross-episode contamination.
+- **Topic Continuation** (96.8% A): Format generalization carries over.
+- **Confidence Calibration** (100% A): Fixed unknown position + transformer attention. Zero timidity.
+- **Gap Detection** (100% A): Picks questions the WM can answer. Key: option tokens as context gives perfect signal (answerable=0.2, unanswerable=0.0).
+- **Insight average: 93.5% (A)**
 
 ### What We Expect to Observe
-- Format generalization (P1) should improve context recall and topic continuation (the WM has the info, retrieval just needs to work)
 - AN→WM write (P2) should improve confidence calibration (AN learns what it knows by trying to use it)
-- Interleaved training and gradual WM expansion should reinforce insight through the training process
 - Self-direction may produce emergent insight behaviors we haven't anticipated
 
-### Future Benchmarks (build when P1-P3 are progressing)
-- **Gap detection**: "Which of these questions can you answer?" — AN picks questions where WM has coverage
+### Future Benchmarks
 - **Directed learning**: AN chooses what to learn next, evaluated on downstream task improvement
 
 ---

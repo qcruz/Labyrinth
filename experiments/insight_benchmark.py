@@ -33,6 +33,7 @@ from src.environments.topic_continuation import (
     TopicContinuationEnv, topic_continuation_starter_library,
 )
 from src.environments.confidence_calibration import ConfidenceCalibrationEnv
+from src.environments.gap_detection import GapDetectionEnv
 
 
 def train_and_evaluate(wm, env, train_episodes=200, eval_episodes=10,
@@ -284,6 +285,16 @@ def run_benchmark(args):
         timid_rate = insight["unknown_timid"] / insight["answerable"]
         print(f"    Timid rate: {timid_rate:.1%} "
               f"({insight['unknown_timid']}/{insight['answerable']} answerable)")
+
+    # ── Gap Detection ──
+    print(f"\n  [GAP DETECTION] identify which questions you can answer...")
+    wm_copy = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
+    wm_copy.load_state_dict(wm.state_dict())
+    env = GapDetectionEnv(difficulty=1)
+    r = train_and_evaluate(wm_copy, env, args.train, args.eval,
+                           use_transformer=args.transformer)
+    results["gap_detection"] = r["accuracy"]
+    print(f"    Accuracy: {r['accuracy']:.1%}")
 
     # ── Summary ──
     print("\n" + "=" * 60)
