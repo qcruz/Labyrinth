@@ -4,13 +4,13 @@ Reverse chronological — newest first.
 
 ---
 
-### 2026-10-11 (Session 14) — P3: Chat REPL Prototype
+### 2026-10-11 (Session 14) — P3: Chat REPL + Conversational Teaching Data
 
-- **Retrieval-based chat REPL built** (`chat.py`): WM triangulation finds candidate tokens by sequence co-occurrence overlap with query, AN picks best from top 5. Correctly answers: France→Paris, Spain→Madrid, dog→mammal, banana→fruit, Monday→Tuesday.
-- **Key fix**: Training AN with `read_only=True` prevents FactsQA "?" tokens from polluting WM and dominating candidate scores. Noise token filter removes common words (the, is, of, etc.) from candidates.
-- **Autoregressive approach failed first**: Token-by-token generation produced incoherent output ("you today said she water sun to went"). Retrieval-based approach works because it leverages WM's existing knowledge structure.
-- **Known limitation**: Text corpus co-occurrences can dominate over fact relations (cat is_a → "sat" from "the cat sat" instead of "animal").
-- Next: Improve candidate ranking (weight relation tokens), multi-token response assembly, free-form query parsing. Then P4 (Insight).
+- **Conversation teaching data generator built** (`src/data_generators/conversation_generator.py`): 313 Q&A sequences with REPLY delimiter covering geography, taxonomy, science, temporal, greetings, and multi-fact responses. Format: `[query_tokens..., "REPLY", response_tokens...]`.
+- **Full-sentence chat responses**: REPLY-delimited sequence retrieval replaces single-token retrieval. `find_reply_sequences()` scores sequences by query token overlap, extracts response portion after REPLY delimiter. 100% accuracy on tested queries with natural full sentences.
+- **Results**: "what capital France" → "the capital of France is Paris", "tell about Japan" → "Japan is in Asia and its capital is Tokyo", "cat is_a" → "a cat is a mammal", "symbol oxygen" → "the symbol for oxygen is O", "hello" → "hello how can I help".
+- **Key fix**: Training AN with `read_only=True` prevents FactsQA "?" tokens from polluting WM.
+- Next: P4 (Insight). Extend conversation data for more domains. Improve unknown-topic detection.
 
 ---
 

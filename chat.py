@@ -2,12 +2,12 @@
 Labyrinth Chat — Interactive conversational prototype.
 
 A retrieval-based REPL demonstrating the WM+AN architecture in conversation.
-User messages are tokenized and matched against WM knowledge. The AN picks
-the most relevant response from WM-derived candidates.
+User messages are tokenized and matched against WM knowledge. The system
+retrieves full-sentence responses from REPLY-delimited teaching sequences.
 
-This is NOT generative chat — it retrieves and assembles responses from
-the WM's stored knowledge, demonstrating the architecture's ability to
-find and present relevant information interactively.
+This is NOT generative chat — it retrieves responses from the WM's stored
+conversational knowledge, demonstrating the architecture's ability to find
+and present relevant information interactively.
 
 Usage:
     python3 chat.py
@@ -29,10 +29,10 @@ from src.neural_net import TransformerActionNetwork
 from src.data_generators import starter_library
 from src.data_generators.facts_generator import facts_starter_library
 from src.data_generators.text_generator import text_starter_library
+from src.data_generators.conversation_generator import conversation_starter_library
 from src.environments.topic_continuation import topic_continuation_starter_library
 from src.environments.text_generation import text_generation_starter_library
 from src.environments.facts_qa import FactsQAEnv
-from src.environments.text_generation import TextGenerationEnv
 
 
 def train_an(wm, train_episodes=500):
@@ -131,19 +131,74 @@ def train_an(wm, train_episodes=500):
     return an
 
 
+def find_reply_sequences(wm, query_tokens: list[str]) -> list[list[str]]:
+    """Find REPLY-delimited sequences matching the query.
+
+    Returns response portions (tokens after REPLY) from sequences that
+    share the most tokens with the query.
+    """
+    reply_id = wm.vocab.get("REPLY")
+    if reply_id is None:
+        return []
+
+    query_ids = [wm.vocab[t] for t in query_tokens if t in wm.vocab]
+    if not query_ids:
+        return []
+
+    # Find sequences containing REPLY
+    reply_seqs: set[int] = set()
+    for (tid, pos), seq_set in wm._token_pos_sequences.items():
+        if tid == reply_id:
+            reply_seqs |= seq_set
+
+    if not reply_seqs:
+        return []
+
+    # Score each REPLY sequence by how many query tokens it contains
+    seq_scores: Counter = Counter()
+    for qid in query_ids:
+        for (tid, pos), seq_set in wm._token_pos_sequences.items():
+            if tid == qid:
+                matching = seq_set & reply_seqs
+                seq_scores.update(matching)
+
+    if not seq_scores:
+        return []
+
+    # For the top-scoring sequences, extract the response portion
+    id_to_token = {v: k for k, v in wm.vocab.items()}
+    responses = []
+
+    for seq_id, score in seq_scores.most_common(5):
+        # Reconstruct the sequence by finding all (token, position) entries
+        seq_tokens: list[tuple[int, int]] = []  # (position, token_id)
+        for (tid, pos), seq_set in wm._token_pos_sequences.items():
+            if seq_id in seq_set:
+                seq_tokens.append((pos, tid))
+
+        seq_tokens.sort()
+        full_seq = [id_to_token.get(tid, "") for _, tid in seq_tokens]
+
+        # Split at REPLY
+        if "REPLY" in full_seq:
+            reply_idx = full_seq.index("REPLY")
+            response = full_seq[reply_idx + 1:]
+            if response:
+                responses.append(response)
+
+    return responses
+
+
 def find_relevant_tokens(wm, query_tokens: list[str], n: int = 10) -> list[tuple[str, float]]:
     """Find tokens most relevant to the query using WM triangulation."""
     query_ids = [wm.vocab[t] for t in query_tokens if t in wm.vocab]
     if not query_ids:
         return []
 
-    # Get all WM tokens that share sequences with the query
     candidate_counts: Counter = Counter()
     for qid in query_ids:
-        # Find sequences containing this query token
         for (tid, pos), seq_set in wm._token_pos_sequences.items():
             if tid == qid:
-                # Find other tokens in these sequences
                 for (other_tid, other_pos), other_seqs in wm._token_pos_sequences.items():
                     if other_tid != qid and other_tid not in query_ids:
                         shared = seq_set & other_seqs
@@ -153,10 +208,9 @@ def find_relevant_tokens(wm, query_tokens: list[str], n: int = 10) -> list[tuple
     if not candidate_counts:
         return []
 
-    # Convert back to tokens and score
     id_to_token = {v: k for k, v in wm.vocab.items()}
     noise = {"?", ".", ",", "!", ":", ";", "the", "a", "an", "is", "are",
-             "of", "to", "in", "and", "or", "has", "was", "be"}
+             "of", "to", "in", "and", "or", "has", "was", "be", "REPLY"}
     results = []
     for tid, count in candidate_counts.most_common(n * 3):
         token = id_to_token.get(tid, "")
@@ -166,87 +220,55 @@ def find_relevant_tokens(wm, query_tokens: list[str], n: int = 10) -> list[tuple
     return results[:n]
 
 
-def build_response_candidates(wm, query_tokens: list[str]) -> list[str]:
-    """Build 5 response candidates from WM knowledge."""
-    relevant = find_relevant_tokens(wm, query_tokens, n=20)
-
-    if not relevant:
-        return ["I don't have information about that."]
-
-    # Group by relevance — top tokens are likely answers
-    candidates = []
-
-    # Candidate 1-3: individual high-relevance tokens
-    for token, score in relevant[:3]:
-        candidates.append(token)
-
-    # Candidate 4: combination of top tokens
-    if len(relevant) >= 2:
-        combo = " ".join(t for t, _ in relevant[:3])
-        candidates.append(combo)
-
-    # Candidate 5: "I don't know" fallback
-    candidates.append("unknown")
-
-    return candidates[:5]
-
-
 def respond(wm, an, query_tokens: list[str]) -> str:
-    """Generate a response to the user query."""
+    """Generate a response to the user query.
+
+    Strategy:
+    1. Try REPLY-delimited sequences first (full-sentence responses)
+    2. Fall back to single-token retrieval if no REPLY matches
+    """
     wm.reset_memory()
-    wm.observe_tokens(query_tokens)
+    wm.observe_tokens(query_tokens, read_only=True)
 
-    candidates = build_response_candidates(wm, query_tokens)
+    # Strategy 1: Find REPLY-delimited response sequences
+    reply_responses = find_reply_sequences(wm, query_tokens)
 
-    if len(candidates) == 1:
-        return candidates[0]
+    if reply_responses:
+        # Build candidates from the top reply sequences
+        candidates = []
+        for resp_tokens in reply_responses[:4]:
+            candidates.append(" ".join(resp_tokens))
+        candidates.append("I'm not sure about that.")
 
-    # Pad to 5 options
-    while len(candidates) < 5:
-        candidates.append("unknown")
+        while len(candidates) < 5:
+            candidates.append("I'm not sure about that.")
 
-    option_tokens = [[c] for c in candidates]
+        # Use AN to pick the best candidate
+        option_tokens = [c.split() for c in candidates]
+        if an is not None:
+            state = wm.get_compact_state_tensor(
+                option_tokens, context_tokens=query_tokens)
+            with torch.no_grad():
+                logits, _ = an(state)
+                action = logits.argmax().item()
+            return candidates[action]
+        else:
+            return candidates[0]
 
-    # Let the AN pick
-    if an is not None:
-        state = wm.get_compact_state_tensor(
-            option_tokens, context_tokens=query_tokens)
-        with torch.no_grad():
-            logits, value = an(state)
-            action = logits.argmax().item()
-        confidence = F.softmax(logits, dim=-1).max().item()
-    else:
-        # No AN — use WM relevance directly
-        flat = [c for c in candidates]
-        rich = wm.query_token_relevance_rich(flat, context_tokens=query_tokens)
-        scores = rich["blended"]
-        action = max(range(len(scores)), key=lambda i: scores[i])
-        confidence = max(scores) if scores else 0.0
+    # Strategy 2: Fall back to single-token retrieval
+    relevant = find_relevant_tokens(wm, query_tokens, n=10)
+    if not relevant:
+        return "I don't have information about that."
 
-    chosen = candidates[action]
-
-    # Format response based on query type
-    query_str = " ".join(query_tokens)
-    if chosen == "unknown":
-        return "I'm not sure about that."
-
-    # Try to build a natural response
-    # Check if the query looks like a question
-    if any(w in query_tokens for w in ["what", "who", "where", "which"]):
-        return f"{chosen}"
-    elif any(w in query_tokens for w in ["is", "are", "has", "does"]):
-        return f"{chosen}"
-    else:
-        return f"{chosen}"
+    top_token = relevant[0][0]
+    return top_token
 
 
 def tokenize(text: str) -> list[str]:
     """Simple whitespace tokenizer."""
-    # Keep case for proper nouns, lowercase common words
     tokens = text.strip().split()
     result = []
     for t in tokens:
-        # Strip punctuation
         clean = t.strip(".,!?;:'\"")
         if clean:
             result.append(clean)
@@ -263,34 +285,35 @@ def main():
     random.seed(args.seed)
     torch.manual_seed(args.seed)
 
-    print("=" * 50)
+    print("=" * 55)
     print("  LABYRINTH CHAT (retrieval prototype)")
-    print("=" * 50)
+    print("=" * 55)
 
     # Build WM
     print("\n  Loading knowledge...")
     math_data = list(starter_library("standard"))
     facts_data = list(facts_starter_library("standard"))
     text_data = list(text_starter_library("standard"))
+    conv_data = list(conversation_starter_library("standard"))
     topic_data = list(topic_continuation_starter_library("standard"))
     gen_data = list(text_generation_starter_library("comprehensive"))
-    all_data = math_data + facts_data + text_data + topic_data + gen_data
+    all_data = math_data + facts_data + text_data + conv_data + topic_data + gen_data
     random.shuffle(all_data)
 
     wm = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
     wm.pre_teach(all_data, verbose=False)
     diag = wm.get_diagnostics()
     print(f"  WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
+    print(f"  Conversation sequences: {len(conv_data)}")
 
     # Train AN
     print(f"\n  Training AN ({args.train} episodes)...")
     an = train_an(wm, args.train)
 
     print(f"\n  Ready. Type a message or 'quit' to exit.")
-    print(f"  Try: 'France has_capital', 'cat is_a', 'Monday followed_by'")
-    print("=" * 50)
+    print(f"  Try: 'what capital France', 'tell about Japan', 'cat is_a'")
+    print("=" * 55)
 
-    # Conversation history for context
     history: list[list[str]] = []
 
     while True:
@@ -315,27 +338,17 @@ def main():
             continue
 
         tokens = tokenize(user_input)
-
-        # Add conversation context
-        full_context = tokens
-        if history:
-            # Include last exchange for multi-turn context
-            full_context = history[-1] + tokens
-
-        # Observe into WM
-        wm.observe_sequence(tokens)
-
         response = respond(wm, an, tokens)
 
         print(f"  bot> {response}")
 
         # Track history
         history.append(tokens)
-        if response != "I'm not sure about that.":
-            response_tokens = tokenize(response)
+        response_tokens = tokenize(response)
+        if response_tokens:
             history.append(response_tokens)
-            # Write response back to WM
-            wm.observe_sequence(tokens + response_tokens)
+            # Write the exchange back to WM for multi-turn context
+            wm.observe_sequence(tokens + ["REPLY"] + response_tokens)
 
 
 if __name__ == "__main__":
