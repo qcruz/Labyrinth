@@ -8,7 +8,7 @@ Sub-plan for P7 (Agario). Referenced from main ROADMAP.md.
 
 The model learns **structural patterns** (grammar, concept organization, reasoning, sentence construction) by absorbing well-structured conversation outputs from other models. This is NOT factual teaching — factual data comes from web scraping and direct data sources separately.
 
-The AN evaluates conversation quality and gates what enters the WM. Over time, the WM accumulates high-quality structural patterns that the AN references for its own decision-making, creating a virtuous cycle.
+The AN has a **focus action** that lets it selectively reinforce text segments by re-observing them in the WM. This is "self-thought" — the AN curates its own knowledge by choosing what to deeply learn. The reward comes from downstream task accuracy: reinforcing useful patterns leads to better scores.
 
 ---
 
@@ -16,75 +16,74 @@ The AN evaluates conversation quality and gates what enters the WM. Over time, t
 
 | Component | File | Status |
 |-----------|------|--------|
-| ResponseQualityEnv | `src/environments/response_quality.py` | Working, 56.3% at 500 eps (needs improvement) |
-| ConversationAbsorber | `src/environments/conversation_absorber.py` | Pipeline works end-to-end |
-| Absorption test | `experiments/absorption_test.py` | Early results, needs refinement |
+| FocusEnv | `src/environments/focus.py` | Working, +7.3% FactsQA with separate focus AN |
+| ReadingWrapper | `src/environments/reading_wrapper.py` | Working, unified AN learns task + reading simultaneously |
+| Unified focus test | `experiments/unified_focus_test.py` | **Selective focus beats blind absorption** (67.3% vs 64.9%) |
+| Focus test (separate AN) | `experiments/focus_test.py` | Focus AN learns selectivity over rounds (48%→60% good) |
+| ResponseQualityEnv | `src/environments/response_quality.py` | 56.3% at 500 eps — superseded by focus approach |
+| ConversationAbsorber | `src/environments/conversation_absorber.py` | Pipeline works, may be superseded by focus approach |
+| Absorption test | `experiments/absorption_test.py` | Early results |
 | WM Merge benchmark | `experiments/wm_merge_benchmark.py` | Validated: +80.5% transfer, 0% dilution |
+
+### Key Results
+- **Unified AN** (ReadingWrapper): 67.3% vs 64.9% blind absorption vs 58.1% task-only
+- AN focused on only **2 out of 80** segments (both Llama output), beating blind absorption by +2.4%
+- Focus selectivity improves over training rounds (48%→60% preference for good text)
+- Transformer AN supports extra actions (focus) via context-derived logits
+- Llama 3.1 (local) provides usable structural patterns despite weak content quality
 
 ---
 
 ## Development Sequence
 
-### Phase A: Strengthen the Quality Gate
+### Phase A: Self-Directed Focus (VALIDATED)
 
-The AN must reliably distinguish good structure from bad before we can trust it to gate absorption. Currently at 56.3% (barely above 20% random for 5-choice).
+~~The AN must reliably distinguish good structure from bad before we can trust it to gate absorption.~~
 
-**A1. Increase ResponseQualityEnv training budget**
-- Run at 1000, 2000 episodes and track accuracy curve
-- Try transformer AN (may converge faster like other domains)
-- Target: 80%+ accuracy before moving to Phase B
+**Superseded by focus approach.** Instead of a separate quality scorer, the AN has a focus action that selectively reinforces text segments. Task accuracy provides the reward signal. Results:
+- Unified AN (ReadingWrapper) beats blind absorption: 67.3% vs 64.9%
+- Focus selectivity improves over training: 48%→60% preference for good text
+- AN focused on only 2/80 segments and outperformed absorbing everything
 
-**A2. Paired comparison evaluation**
-- New environment variant: present 2 responses, pick the better one (50% random baseline)
-- Simpler signal for the AN to learn — binary choice vs 5-way
-- Quality dimensions to compare: completeness, word order, relevance, richness
-- This may be more practical than pick-best-of-5 for real absorption scenarios
-
-**A3. Richer quality training data**
-- Expand `_generate_quality_set()` with more domains and quality gradations
-- Add quality level 2.5: correct and well-structured but missing detail
-- Add quality level 1.5: mostly correct but awkward phrasing
-- More diverse "bad" examples beyond word salad
+Remaining work in this phase:
+- **A1. Scale focus training**: More episodes, more diverse text pools
+- **A2. Multi-domain focus**: Test focus on math/science/taxonomy text simultaneously
+- **A3. Focus action analysis**: Log exactly which segments the AN focuses on and why (WM state analysis)
 
 ### Phase B: Behavioral Benchmarks
 
-Before connecting to external models, we need benchmarks that measure whether absorption actually improves structural capabilities. Without these, we can't tell if absorption is working.
+Measure structural improvement from focus-driven absorption.
 
 **B1. Sentence structure coherence test**
-- Given a set of tokens, does the WM's co-occurrence graph reflect natural word order?
-- Measure: for known good sentences, do adjacent token pairs have higher edge weights than random pairs?
-- Compare before/after absorption
+- WM has `score_sequence_coherence()` — measures bigram matches and positional order
+- Compare coherence scores before/after focus sessions
+- Does the AN's focused text improve WM structural quality more than random text?
 
 **B2. Concept clustering quality**
 - Do semantically related tokens cluster in the WM graph?
 - Measure: average path length between tokens in the same category vs different categories
-- Absorption of well-structured text should tighten within-category clustering
+- Focus should tighten within-category clustering
 
-**B3. Response completeness score**
-- Given a prompt, how many relevant tokens does the WM's REPLY retrieval return?
-- Measure: average response length and token coverage for known prompts
-- Absorption should increase response completeness
-
-**B4. Cross-domain structural transfer**
-- Absorb well-structured text about domain X
-- Test: does ResponseQualityEnv accuracy improve on domain Y?
-- This validates that structural learning transfers (not just memorizing domain-specific patterns)
+**B3. Cross-domain structural transfer**
+- Focus on well-structured text about domain X
+- Test: does task accuracy improve on domain Y?
+- Validates structural learning transfers (not just memorizing domain-specific patterns)
 
 ### Phase C: External Model Integration
 
-Connect the absorber to real model outputs for structural learning.
+~~Connect the absorber to real model outputs for structural learning.~~ **Llama integration validated** — local Llama 3.1 produces segments the AN selectively focuses on, improving scores.
 
-**C1. Research model output sources**
-- Local Llama 3.1 (ollama) — available but outputs likely too weak for learning
-- Options to investigate:
+**C1. Scale Llama integration**
+- More prompts, covering all WM domains
+- Track which Llama segments get focused on across many runs
+- Local Llama 3.1 (8B) is useful for structural patterns despite weak content
+- Options for higher-quality sources:
   - Larger open-source models via API (Llama 3.1 70B/405B via together.ai, fireworks.ai, etc.)
   - Pre-generated conversation datasets (ShareGPT, LMSYS-Chat, OpenAssistant — check licenses)
   - Curated open-source model outputs from HuggingFace datasets
-  - Fine-tuned variants that may produce better structure than base Llama
-- Key criteria: outputs must be well-structured enough that absorbing them provides real signal
 - Must be fully open-source — no Claude/GPT/proprietary model outputs
 
-**C2. Conversation generation pipeline**
+**C2. Continuous reading pipeline**
 - Script that generates prompts from the model's existing WM knowledge
 - Sends prompts to the external model
 - Collects responses as raw text
@@ -132,18 +131,19 @@ Treat conversation as a structured learning opportunity where the model improves
 
 ## Immediate Next Steps (Priority Order)
 
-1. **A1** — Push ResponseQualityEnv to 80%+ with more training budget and transformer AN
-2. **A2** — Build paired comparison environment (simpler signal, more practical)
-3. **B1-B3** — Build at least one behavioral benchmark to measure structural improvement
-4. **C1** — Research viable open-source model output sources (local Llama likely too weak)
-5. **C3** — Try offline corpus mode with a curated conversation dataset
+1. **A1** — Scale focus training: more episodes, larger text pools, multi-domain text
+2. **B1** — Build coherence benchmark to measure structural improvement from focus
+3. **C1** — Scale Llama integration: more prompts, analyze which segments get focused
+4. **D1** — Quality gate improvement loop: does focus selectivity improve after each round?
+5. **Natural language WM growth** — Shift pre-teaching from relational triples to natural text. Triples are training wheels; the WM should grow from scanning real text.
 
 ---
 
 ## Key Principles
 
-- **Structural, not factual**: Conversations teach grammar, concept organization, reasoning patterns. Factual data comes from separate sources.
-- **AN gates everything**: The quality evaluation network decides what enters the WM. No blind absorption.
-- **Measure before and after**: Every absorption round must show measurable improvement on behavioral benchmarks.
+- **Self-directed learning**: The AN decides what to reinforce. No external quality scorer.
+- **Structural, not factual**: Focus-driven absorption teaches grammar, concept organization, reasoning patterns. Factual data comes from separate sources.
+- **Task accuracy as reward**: The only reward signal for focus decisions is downstream task performance.
+- **Measure before and after**: Every focus session must show measurable benchmark delta.
 - **Open-source only**: No proprietary model outputs. Llama, Mistral, Falcon, etc. or their derivatives.
 - **Incremental**: Small batches with benchmarking between each. Detect pollution early.
