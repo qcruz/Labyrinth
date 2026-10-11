@@ -43,6 +43,10 @@ class TransformerActionNetwork(nn.Module):
         self.num_signal_groups = len(self.component_splits) - 4  # everything between meta and coverage
         self.coverage_dim = self.component_splits[-1]  # 1
 
+        # Number of options in WM state (may differ from num_actions)
+        self.num_options = self.component_splits[3] if len(self.component_splits) > 3 else num_actions
+        self.num_extra_actions = max(0, num_actions - self.num_options)
+
         # Context token: emb_plain + emb_weighted + meta + coverage
         ctx_input_dim = sum(self.ctx_dims) + self.coverage_dim
         # Option token: one value from each signal group
@@ -55,7 +59,7 @@ class TransformerActionNetwork(nn.Module):
         self.type_embedding = nn.Embedding(2, self.d_model)
 
         # Positional embedding for options (so AN can learn option-position patterns)
-        self.option_pos_embedding = nn.Embedding(num_actions, self.d_model)
+        self.option_pos_embedding = nn.Embedding(self.num_options, self.d_model)
 
         # Transformer encoder
         encoder_layer = nn.TransformerEncoderLayer(
@@ -69,6 +73,10 @@ class TransformerActionNetwork(nn.Module):
 
         # Policy head: per-option logit from each option token
         self.policy_head = nn.Linear(self.d_model, 1)
+
+        # Extra action heads (e.g., focus): logit from context token
+        if self.num_extra_actions > 0:
+            self.extra_action_head = nn.Linear(self.d_model, self.num_extra_actions)
 
         # Value head: from context token
         self.value_head = nn.Sequential(
@@ -89,7 +97,7 @@ class TransformerActionNetwork(nn.Module):
 
         # Option tokens: for each option i, gather signal_i from each group
         option_list = []
-        for i in range(self.num_actions):
+        for i in range(self.num_options):
             signals = [sg[..., i:i+1] for sg in signal_groups]
             opt_token = torch.cat(signals, dim=-1)
             option_list.append(opt_token)
@@ -120,10 +128,10 @@ class TransformerActionNetwork(nn.Module):
         ctx_token = ctx_token + self.type_embedding(
             torch.zeros(batch_size, 1, dtype=torch.long, device=device))
         opt_tokens = opt_tokens + self.type_embedding(
-            torch.ones(batch_size, self.num_actions, dtype=torch.long, device=device))
+            torch.ones(batch_size, self.num_options, dtype=torch.long, device=device))
 
         # Add option positional embeddings
-        pos_ids = torch.arange(self.num_actions, device=device).unsqueeze(0).expand(batch_size, -1)
+        pos_ids = torch.arange(self.num_options, device=device).unsqueeze(0).expand(batch_size, -1)
         opt_tokens = opt_tokens + self.option_pos_embedding(pos_ids)
 
         # Concatenate: [context, opt0, opt1, ..., optN]
@@ -134,7 +142,15 @@ class TransformerActionNetwork(nn.Module):
 
         # Policy: logit per option token
         opt_output = output[:, 1:, :]
-        logits = self.policy_head(opt_output).squeeze(-1)
+        option_logits = self.policy_head(opt_output).squeeze(-1)
+
+        # Extra actions (e.g., focus): logit from context token
+        if self.num_extra_actions > 0:
+            ctx_output_for_extra = output[:, 0, :]
+            extra_logits = self.extra_action_head(ctx_output_for_extra)
+            logits = torch.cat([option_logits, extra_logits], dim=-1)
+        else:
+            logits = option_logits
 
         # Value: from context token
         ctx_output = output[:, 0, :]
