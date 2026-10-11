@@ -704,6 +704,68 @@ class TokenGraphWorldModel(nn.Module):
             affinities = [a / max_a for a in affinities]
         return affinities
 
+    def score_sequence_coherence(self, tokens: list[str]) -> dict:
+        """Score how well a token sequence's internal ordering matches WM patterns.
+
+        Returns dict with:
+          - bigram_score: fraction of adjacent token pairs that have WM edges
+          - order_score: fraction of adjacent pairs in the right positional order
+          - coverage: fraction of tokens that exist in WM vocab
+          - length: number of tokens (normalized)
+        """
+        if not tokens:
+            return {"bigram_score": 0.0, "order_score": 0.0,
+                    "coverage": 0.0, "length": 0.0}
+
+        # Coverage: how many tokens are in WM vocab
+        known = sum(1 for t in tokens if t in self.vocab)
+        coverage = known / len(tokens)
+
+        # Bigram co-occurrence: do adjacent pairs have edges?
+        bigram_hits = 0
+        order_hits = 0
+        bigram_total = max(len(tokens) - 1, 1)
+
+        for i in range(len(tokens) - 1):
+            t1, t2 = tokens[i], tokens[i + 1]
+            if t1 not in self.vocab or t2 not in self.vocab:
+                continue
+            id1, id2 = self.vocab[t1], self.vocab[t2]
+
+            # Check if these tokens co-occur
+            e_fwd = self._edges.get((id1, id2))
+            e_bwd = self._edges.get((id2, id1))
+            if e_fwd or e_bwd:
+                bigram_hits += 1
+
+            # Check positional order: do they appear at positions i, i+1
+            # in any taught sequence?
+            seqs_at_i = self._token_pos_sequences.get((id1, i), set())
+            seqs_at_i1 = self._token_pos_sequences.get((id2, i + 1), set())
+            if seqs_at_i & seqs_at_i1:
+                order_hits += 1
+
+        bigram_score = bigram_hits / bigram_total
+        order_score = order_hits / bigram_total
+
+        # Length signal (normalized, caps at 10 tokens)
+        length = min(len(tokens), 10) / 10.0
+
+        return {"bigram_score": bigram_score, "order_score": order_score,
+                "coverage": coverage, "length": length}
+
+    def score_options_coherence(self, option_sequences: list[list[str]]) -> list[list[float]]:
+        """Score coherence for multiple option sequences.
+
+        Returns list of [bigram, order, coverage, length] per option.
+        """
+        results = []
+        for tokens in option_sequences:
+            sc = self.score_sequence_coherence(tokens)
+            results.append([sc["bigram_score"], sc["order_score"],
+                            sc["coverage"], sc["length"]])
+        return results
+
     def find_pivot_candidates(self, context_tokens: list[str],
                               k: int = 5) -> list[tuple[str, float]]:
         """
