@@ -156,15 +156,42 @@ def find_reply_sequences(wm, query_tokens: list[str]) -> list[list[str]]:
     if not reply_seqs:
         return []
 
+    # Filter out noise tokens from query — only count content words
+    noise_ids = set()
+    noise_words = {"what", "is", "the", "a", "an", "are", "of", "to", "in",
+                   "and", "or", "how", "does", "do", "who", "where", "which",
+                   "can", "you", "me", "it", "that", "this", "my", "your"}
+    for nw in noise_words:
+        nid = wm.vocab.get(nw)
+        if nid is not None:
+            noise_ids.add(nid)
+
+    content_ids = [qid for qid in query_ids if qid not in noise_ids]
+
+    # If no content tokens are in the WM vocab, can't match meaningfully
+    if not content_ids:
+        return []
+
     # Score each REPLY sequence by how many query tokens it contains
     seq_scores: Counter = Counter()
+    # Weight content tokens higher than noise tokens
     for qid in query_ids:
+        weight = 3 if qid in content_ids else 1
         for (tid, pos), seq_set in wm._token_pos_sequences.items():
             if tid == qid:
                 matching = seq_set & reply_seqs
-                seq_scores.update(matching)
+                for sid in matching:
+                    seq_scores[sid] += weight
 
     if not seq_scores:
+        return []
+
+    # Require minimum content token match — reject weak matches
+    # that only overlap on noise words like "what", "is", "the"
+    best_score = seq_scores.most_common(1)[0][1]
+    # Need at least 1 content token match (score=3) per content word
+    min_score = max(3, len(content_ids) * 3) if content_ids else 3
+    if best_score < min_score:
         return []
 
     # For the top-scoring sequences, extract the response portion
@@ -193,16 +220,25 @@ def find_reply_sequences(wm, query_tokens: list[str]) -> list[list[str]]:
 
 def find_relevant_tokens(wm, query_tokens: list[str], n: int = 10) -> list[tuple[str, float]]:
     """Find tokens most relevant to the query using WM triangulation."""
-    query_ids = [wm.vocab[t] for t in query_tokens if t in wm.vocab]
-    if not query_ids:
+    noise_words = {"?", ".", ",", "!", ":", ";", "the", "a", "an", "is", "are",
+                   "of", "to", "in", "and", "or", "has", "was", "be", "REPLY",
+                   "what", "who", "where", "which", "how", "does", "do",
+                   "can", "you", "me", "it", "that", "this", "my", "your"}
+
+    # Only search from content tokens (not noise)
+    content_ids = [wm.vocab[t] for t in query_tokens
+                   if t in wm.vocab and t not in noise_words]
+    if not content_ids:
         return []
 
+    all_query_ids = set(wm.vocab[t] for t in query_tokens if t in wm.vocab)
+
     candidate_counts: Counter = Counter()
-    for qid in query_ids:
+    for qid in content_ids:
         for (tid, pos), seq_set in wm._token_pos_sequences.items():
             if tid == qid:
                 for (other_tid, other_pos), other_seqs in wm._token_pos_sequences.items():
-                    if other_tid != qid and other_tid not in query_ids:
+                    if other_tid not in all_query_ids:
                         shared = seq_set & other_seqs
                         if shared:
                             candidate_counts[other_tid] += len(shared)
@@ -211,12 +247,10 @@ def find_relevant_tokens(wm, query_tokens: list[str], n: int = 10) -> list[tuple
         return []
 
     id_to_token = {v: k for k, v in wm.vocab.items()}
-    noise = {"?", ".", ",", "!", ":", ";", "the", "a", "an", "is", "are",
-             "of", "to", "in", "and", "or", "has", "was", "be", "REPLY"}
     results = []
     for tid, count in candidate_counts.most_common(n * 3):
         token = id_to_token.get(tid, "")
-        if token and token not in query_tokens and token not in noise:
+        if token and token not in query_tokens and token not in noise_words:
             results.append((token, float(count)))
 
     return results[:n]
@@ -262,17 +296,27 @@ def respond(wm, an, query_tokens: list[str]) -> str:
     if not relevant:
         return "I don't have information about that."
 
-    top_token = relevant[0][0]
+    # Only use token fallback if the top result has strong signal
+    top_token, top_score = relevant[0]
+    if top_score < 5:
+        return "I don't have information about that."
+
     return top_token
 
 
 def tokenize(text: str) -> list[str]:
-    """Simple whitespace tokenizer."""
+    """Simple whitespace tokenizer with basic normalization."""
     tokens = text.strip().split()
     result = []
     for t in tokens:
         clean = t.strip(".,!?;:'\"")
-        if clean:
+        if not clean:
+            continue
+        # Strip common plural 's' suffix for WM matching
+        # (mammals→mammal, elements→element, etc.)
+        if len(clean) > 3 and clean.endswith("s") and not clean.endswith("ss"):
+            result.append(clean[:-1])
+        else:
             result.append(clean)
     return result
 
