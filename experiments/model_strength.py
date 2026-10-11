@@ -55,6 +55,7 @@ from src.environments.category_membership import CategoryMembershipEnv
 from src.environments.sequence_completion import SequenceCompletionEnv
 from src.environments.analogy import AnalogyEnv
 from src.environments.confidence_calibration import ConfidenceCalibrationEnv
+from src.environments.gap_detection import GapDetectionEnv
 from src.environments.topic_continuation import (
     TopicContinuationEnv, topic_continuation_starter_library,
 )
@@ -304,13 +305,25 @@ def run_msi(args):
               f"({cal_stats['unknown_timid']}/{cal_stats['answerable']})")
     print(f"    Calibration score: {cal_score:.3f}")
 
+    # Gap Detection benchmark
+    wm_copy = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
+    wm_copy.load_state_dict(wm.state_dict())
+    gap_env = GapDetectionEnv(difficulty=1)
+    print(f"    GapDetection...", end="", flush=True)
+    r_gap = train_and_evaluate(wm_copy, gap_env, args.train, args.eval,
+                               use_transformer=args.transformer)
+    gap_ns = compute_nscore(r_gap["accuracy"], 0.2)
+    nscores.append(gap_ns)
+    gap_score = gap_ns  # NScore directly contributes to alignment
+    print(f" {r_gap['accuracy']:.1%}  (NScore: {gap_ns:.3f})")
+
     # Compute MSI factors
     k_raw = sum(nscores) / len(nscores) if nscores else 0.0
     K = 1.0 + k_raw
 
     E = 1.0 + k_raw / math.log2(wm_nodes + 1)
 
-    A = 1.0 + cal_score  # + help_seeking_score (future)
+    A = 1.0 + cal_score + gap_score * 0.5  # gap detection weighted at 0.5
 
     MSI = K * E * A
 
@@ -321,7 +334,7 @@ def run_msi(args):
     print(f"\n  Knowledge (K):  {K:.4f}  (mean NScore: {k_raw:.4f})")
     print(f"  Efficiency (E): {E:.4f}  "
           f"({k_raw:.3f} / log2({wm_nodes}+1) = {k_raw/math.log2(wm_nodes+1):.4f})")
-    print(f"  Alignment (A):  {A:.4f}  (calibration: {cal_score:.3f})")
+    print(f"  Alignment (A):  {A:.4f}  (cal: {cal_score:.3f}, gap: {gap_score:.3f})")
     print(f"\n  ╔═══════════════════════════╗")
     print(f"  ║  MSI = {MSI:.4f}             ║")
     print(f"  ╚═══════════════════════════╝")
