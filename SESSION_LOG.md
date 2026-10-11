@@ -4,6 +4,17 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-11 (Session 17) — P8: bAbI Benchmark + Edge Recency Signal
+
+- **Edge recency signal**: Added 7th per-option signal channel to WM compact state. Edges now track `recency` (set to 1.0 on update, exponential decay at 0.99 per observation). Gives the AN a temporal/episodic dimension — distinguishes "observed recently" from "observed long ago." Separate `edge_recency_decay` parameter preserves long tail while enabling fast initial separation.
+- **3-stage internal validation** (`experiments/edge_recency_test.py`): (1) Signal isolation PASS — recency correctly identifies most recent association, (2) Regression PASS — FactsQA 100%, Category 100%, Sequence 100%, (3) Episodic location tracking **87.8%** at 2000 eps (from 20% random baseline). AN learns to use recency for "where is X now?" reasoning.
+- **bAbI environment** (`src/environments/babi.py`): Adapter for Facebook's 20 QA tasks. Downloads dataset, parses stories/questions, presents as 5-option multiple choice. Benchmark runner (`experiments/babi_benchmark.py`) compares against LSTM and MemN2N baselines.
+- **bAbI baseline results** (pre-recency): Tasks 1-3 at random level (20-26%). Root cause identified: bAbI tests episodic memory (what happened in THIS story), WM only had semantic memory (aggregate co-occurrence). Edge recency is the solution.
+- **CLAUDE.md updated**: Added collaboration rule — discuss issues before implementing solutions.
+- Next: Apply edge recency to bAbI benchmark, validate improvement on tasks 1-3.
+
+---
+
 ### 2026-10-11 (Session 16) — P7: Wikipedia Integration + Real-World Data Pipeline
 
 - **Wikipedia crawler** (`src/data_generators/wiki_crawler.py`): Fetches article plaintext via Wikipedia API (stdlib only — urllib + json). 48 seed articles spanning science, geography, history, math, tech, biology, arts. Disk cache for instant re-runs. Link discovery for continuous crawling.

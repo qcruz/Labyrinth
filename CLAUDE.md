@@ -20,6 +20,10 @@
 - Include key metrics/results if experiments were run
 - Note what the next session should pick up
 
+## Collaboration Rules
+- **Discuss before implementing**: When diagnosing an issue, present the analysis and proposed solution to the user BEFORE writing code. Do not assume a fix is correct — discuss it first to ensure alignment with long-term project goals.
+- **No unilateral architectural changes**: Changes to the WM, AN, or their interfaces must be discussed and confirmed before proceeding.
+
 ## Design Principles
 - **Smallest change for biggest impact**: Always find the minimal architectural change that produces the largest improvement. Prefer adjusting existing mechanisms over adding new ones. Three lines of code that shift a weight is better than a new subsystem.
 - **Observe, don't engineer**: Insight and emergent behaviors should arise from the architecture, not be hardcoded. Build benchmarks to observe them, not scaffolding to force them.

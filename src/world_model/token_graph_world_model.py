@@ -54,6 +54,7 @@ class TokenGraphWorldModel(nn.Module):
         top_k_neighbors: int = 8,
         decay_rate: float = 0.999,
         edge_decay: float = 0.9999,
+        edge_recency_decay: float = 0.99,
         obs_dim: int = 16,  # kept for API compat but not used directly
     ):
         super().__init__()
@@ -64,6 +65,7 @@ class TokenGraphWorldModel(nn.Module):
         self.top_k_neighbors = top_k_neighbors    # neighbors per hop
         self.decay_rate = decay_rate
         self.edge_decay = edge_decay
+        self.edge_recency_decay = edge_recency_decay  # faster decay for episodic signal
         self.obs_dim = obs_dim
 
         # ── Token vocabulary (grows unbounded) ──
@@ -79,7 +81,7 @@ class TokenGraphWorldModel(nn.Module):
         self._edge_weight_ema: list[float] = []  # for stability tracking
 
         # ── Edge data (sparse) ──
-        # (node_i, node_j) → {weight, avg_distance, count}
+        # (node_i, node_j) → {weight, avg_distance, count, recency}
         self._edges: dict[tuple[int, int], dict] = {}
         # Adjacency list for fast neighbor lookup: node_id → set of neighbor node_ids
         self._neighbors: dict[int, set[int]] = defaultdict(set)
@@ -164,11 +166,13 @@ class TokenGraphWorldModel(nn.Module):
                     edge["avg_distance"] = (edge["avg_distance"] * old_count + distance) / (old_count + 1)
                     edge["weight"] += weight
                     edge["count"] += 1
+                    edge["recency"] = 1.0
                 else:
                     self._edges[edge_key] = {
                         "weight": weight,
                         "avg_distance": float(distance),
                         "count": 1,
+                        "recency": 1.0,
                     }
                     self._neighbors[node_id].add(other_id)
                     self._neighbors[other_id].add(node_id)
@@ -225,6 +229,7 @@ class TokenGraphWorldModel(nn.Module):
         keys_to_prune = []
         for key, edge in self._edges.items():
             edge["weight"] *= self.edge_decay
+            edge["recency"] = edge.get("recency", 0.0) * self.edge_recency_decay
             if edge["weight"] < 1e-6 and edge["count"] < 3:
                 keys_to_prune.append(key)
 
@@ -704,6 +709,42 @@ class TokenGraphWorldModel(nn.Module):
             affinities = [a / max_a for a in affinities]
         return affinities
 
+    def compute_edge_recency(self, context_tokens: list[str],
+                             option_tokens: list[list[str]]) -> list[float]:
+        """
+        Edge recency between context tokens and each option.
+
+        Returns the max recency of edges connecting context to each option.
+        High recency = this association was observed recently (episodic).
+        Low recency = old association from pre-teaching (semantic).
+        """
+        context_ids = [self.vocab[t] for t in context_tokens if t in self.vocab]
+        if not context_ids:
+            return [0.0] * len(option_tokens)
+
+        recencies = []
+        for opt_toks in option_tokens:
+            token = opt_toks[0] if opt_toks else ""
+            if token not in self.vocab:
+                recencies.append(0.0)
+                continue
+            opt_id = self.vocab[token]
+            max_r = 0.0
+            for ctx_id in context_ids:
+                e1 = self._edges.get((ctx_id, opt_id))
+                if e1:
+                    max_r = max(max_r, e1.get("recency", 0.0))
+                e2 = self._edges.get((opt_id, ctx_id))
+                if e2:
+                    max_r = max(max_r, e2.get("recency", 0.0))
+            recencies.append(max_r)
+
+        # Normalize
+        max_val = max(recencies) if recencies else 1.0
+        if max_val > 0:
+            recencies = [r / max_val for r in recencies]
+        return recencies
+
     def score_sequence_coherence(self, tokens: list[str]) -> dict:
         """Score how well a token sequence's internal ordering matches WM patterns.
 
@@ -1066,6 +1107,11 @@ class TokenGraphWorldModel(nn.Module):
                 context_tokens or [], option_tokens)
             parts.append(torch.tensor(nb_overlap, dtype=torch.float32))
 
+            # Edge recency (episodic memory signal)
+            edge_rec = self.compute_edge_recency(
+                context_tokens or [], option_tokens)
+            parts.append(torch.tensor(edge_rec, dtype=torch.float32))
+
             # Context coverage
             parts.append(torch.tensor([rich["context_coverage"]],
                                        dtype=torch.float32))
@@ -1076,14 +1122,14 @@ class TokenGraphWorldModel(nn.Module):
         """Size of the compact state tensor."""
         # embeddings(2*node_dim) + meta(4) + blended(N) + outside(N)
         # + match_conf(N) + edge_affinity(N) + unpositioned(N)
-        # + neighbor_overlap(N) + coverage(1)
-        return self.node_dim * 2 + 4 + num_options * 6 + 1
+        # + neighbor_overlap(N) + edge_recency(N) + coverage(1)
+        return self.node_dim * 2 + 4 + num_options * 7 + 1
 
     def compact_component_splits(self, num_options: int = 5) -> list[int]:
         """Return the semantic component sizes for the compact state tensor."""
         return [self.node_dim, self.node_dim, 4,
                 num_options, num_options, num_options, num_options,
-                num_options, num_options, 1]
+                num_options, num_options, num_options, 1]
 
     # ── Environment-compatible API ──
     # These methods match the WorldModel/GraphWorldModel interface
