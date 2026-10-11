@@ -13,7 +13,10 @@ Reverse chronological — newest first.
 - **Gap Detection env** (`src/environments/gap_detection.py`): 100% accuracy. Key: using all option tokens as context gives perfect signal separation (answerable=0.2, unanswerable=0.0).
 - **Insight benchmark: 93.5% (A)**: Context Recall 77.4% B, Topic Continuation 96.8% A, Calibration 100% A, Gap Detection 100% A.
 - **Coverage report** (`experiments/coverage_report.py`): WM vocab, relation density, and chat query coverage analysis. 15/19 test queries get correct REPLY matches, 4/19 unknown topics correctly rejected.
-- Next: P6 (Tooling). Update MSI with gap detection. Expand conversation data domains.
+- **MSI updated to 5.1302** (+27%): Gap detection added to alignment factor.
+- **WM Merge benchmark** (`experiments/wm_merge_benchmark.py`): Agent absorbs another agent's WM and immediately uses the knowledge WITHOUT retraining. Taxonomy 19.5%→100% (+80.5%), geography stays 100%. Validates Agario concept.
+- **Coverage report** (`experiments/coverage_report.py`): WM vocab, relation density, and chat query coverage analysis.
+- Next: P8 (Public Benchmarks) or P9 (Self-Play).
 
 ---
 

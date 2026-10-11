@@ -195,22 +195,22 @@ The core identity of the project. Insight is an emergent property measured throu
 
 Named after the game where agents absorb others to grow. The concept: agents recognize other instances of themselves and integrate their world models, becoming more knowledgeable through interaction.
 
+### Results
+- ✓ **WM Merge validated**: Agent absorbs another agent's WM and immediately uses knowledge WITHOUT retraining. Taxonomy 19.5%→100% (+80.5%), geography stays 100%. Zero dilution. (`experiments/wm_merge_benchmark.py`)
+- The AN reads WM triangulation signals, not memorized patterns — new knowledge is usable instantly after graph integration.
+
 ### Sub-Goals
-- **WM Recognition**: Given signals from another agent, can the AN identify it as a compatible WM+AN architecture? Distinguish self-like agents from noise or incompatible systems.
-- **WM Merge**: Online integration of an external WM graph into the agent's own WM. The unified WM experiment already proved this works offline (+14.4% transfer, no dilution). The challenge is making it an AN-driven capability.
+- ~~**WM Merge**: Online integration of an external WM graph~~ — ✓ Validated, works perfectly
+- **WM Recognition**: Given signals from another agent, can the AN identify it as a compatible WM+AN architecture?
+- **Conversational Exchange**: Agents share knowledge through REPLY-delimited chat exchanges instead of raw WM merge. Tests whether the chat interface can serve as a knowledge transfer channel.
 - **Selective Integration**: AN learns WHICH external knowledge to integrate — not blind graph union but targeted absorption of useful regions.
-- **Agent Distillation** (far-term): Extract knowledge from interacting with ANY agent (not just self-instances) by observing its responses and integrating the inferred knowledge into the WM. The agent naturally builds a model of other agents' knowledge through conversation, then distills useful patterns into its own WM structures.
+- **Agent Distillation** (far-term): Extract knowledge from interacting with ANY agent by observing responses and integrating inferred knowledge.
 
-### Prerequisites
-- AN→WM write capability (P2) — agent must be able to modify its own WM
-- Format generalization (P1) — must handle diverse knowledge formats from other agents
-- Conversational ability (P3) — interaction channel for knowledge exchange
-
-### Benchmarks (to build when prerequisites met)
+### Benchmarks
+- ✓ **Merge benefit**: +80.5% transfer, 0% dilution
 - **Recognition accuracy**: Distinguish self-instance WM signals from random/incompatible signals
-- **Merge benefit**: Accuracy improvement after integrating a complementary WM (measured as delta vs pre-merge)
+- **Conversational exchange**: Knowledge transfer through chat vs direct WM merge
 - **Selective merge**: Performance with selective integration vs blind merge vs no merge
-- **Distillation quality**: Knowledge extracted from agent interaction vs direct WM merge
 
 ### Long-Term Vision
 A network of Labyrinth agents that grow by interacting with each other. Each agent specializes in different domains, and through Agario-style integration, individual agents can accumulate collective knowledge. This is a decentralized, emergent approach to knowledge scaling — no central training, just agents learning from each other.
