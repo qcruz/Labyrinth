@@ -59,9 +59,9 @@ WM triangulation was position-locked. Analogy and Sequence failed at 20% despite
 
 ### Remaining Work
 - **Training budget**: Analogy needs 2000+ episodes to learn suffix-matched signals. Investigate why 500 isn't enough — the signal is perfect but the AN converges slowly.
-- **Interleaved regression**: Sequence and TextGen drop with interleaved training (80.7% → 58.9%, 46.5% → 19.9%). The expansion data may add noise — investigate and fix.
+- ~~**Interleaved regression**~~: **RESOLVED** — Transformer AN eliminates interleaved regression entirely. Sequence 100%→100%, Facts 100%→100%, TextGen 31.8%→30.6% (no regression). MLP regressed because it can't adapt to shifting signal distributions mid-training; Transformer's self-attention handles this naturally. Confirmed with 7-channel state (Session 17).
+- **TextGen baseline**: Still low at ~32% with Transformer (not a regression, just weak baseline). Needs investigation — separate from interleaving.
 - **Learned query decomposition**: AN learns to break complex queries into sub-queries that match known WM patterns
-- **Attention over signal channels**: Transformer head that attends over the different relevance signals and learns which to trust per query
 - **Multi-format teaching expansion**: Extend raw subsequence approach to other domains (geography, science, taxonomy)
 
 ---
