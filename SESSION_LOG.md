@@ -4,14 +4,16 @@ Reverse chronological — newest first.
 
 ---
 
-### 2026-10-11 (Session 14) — P3: Chat REPL + P4: Gap Detection
+### 2026-10-11 (Session 14) — P3→P4→P5: Chat REPL + Gap Detection + Coverage Report
 
-- **Conversation teaching data generator built** (`src/data_generators/conversation_generator.py`): 313 Q&A sequences with REPLY delimiter. Format: `[query_tokens..., "REPLY", response_tokens...]`.
-- **Full-sentence chat responses**: "what capital France" → "the capital of France is Paris", "tell about Japan" → "Japan is in Asia and its capital is Tokyo". 100% accuracy on tested queries.
-- **Chat data collection mode**: `--collect file.json` saves approved/corrected exchanges. `--load file.json` teaches collected data to WM. Commands: `/good`, `/correct <response>`, `/skip`.
-- **Gap Detection env built** (`src/environments/gap_detection.py`): 5 questions as options, agent picks ones it CAN answer. WM signal perfectly separates answerable (blend=0.2) vs unanswerable (blend=0.0). Key: using all option tokens as context instead of generic prompt.
-- **Insight benchmark: 93.5% (A)**: Context Recall 77.4% B, Topic Continuation 96.8% A, Calibration 100% A, Gap Detection 100% A. Up from 90.2%.
-- Next: P5 (Training Data). Expand conversation data. Build data collection workflow.
+- **Conversation teaching data generator** (`src/data_generators/conversation_generator.py`): 313 Q&A sequences with REPLY delimiter. Full-sentence chat responses: "tell about Japan" → "Japan is in Asia and its capital is Tokyo".
+- **Chat data collection mode**: `--collect file.json` saves approved/corrected exchanges. `--load file.json` teaches collected data. Commands: `/good`, `/correct <response>`, `/skip`.
+- **Unknown-topic detection**: Content-only token search rejects queries with no WM coverage. "what is quantum physics" → "I don't have information about that." Zero wrong answers on unknown topics.
+- **Plural normalization**: Tokenizer strips trailing 's' (mammals→mammal). Fixes "what are mammals" matching.
+- **Gap Detection env** (`src/environments/gap_detection.py`): 100% accuracy. Key: using all option tokens as context gives perfect signal separation (answerable=0.2, unanswerable=0.0).
+- **Insight benchmark: 93.5% (A)**: Context Recall 77.4% B, Topic Continuation 96.8% A, Calibration 100% A, Gap Detection 100% A.
+- **Coverage report** (`experiments/coverage_report.py`): WM vocab, relation density, and chat query coverage analysis. 15/19 test queries get correct REPLY matches, 4/19 unknown topics correctly rejected.
+- Next: P6 (Tooling). Update MSI with gap detection. Expand conversation data domains.
 
 ---
 
