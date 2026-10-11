@@ -83,13 +83,13 @@ def generate_prompts_from_wm(wm, num_prompts: int = 10) -> list[str]:
     content_tokens.sort(key=lambda x: -x[1])
     top_tokens = [t for t, _ in content_tokens[:50]]
 
-    # Generate diverse prompts
+    # Generate diverse prompts — keep responses short and factual
     templates = [
-        "Tell me about {topic}. Keep your answer to two sentences.",
-        "What is {topic}? Be brief.",
-        "Describe {topic} briefly.",
-        "What do you know about {topic}? Keep it short.",
-        "Explain {topic} in two sentences.",
+        "In one sentence, what is the capital of {topic}?",
+        "In one sentence, what is {topic}?",
+        "Complete this sentence: {topic} is",
+        "Name one fact about {topic}. One sentence only.",
+        "What category does {topic} belong to? One sentence.",
     ]
 
     prompts = []
@@ -117,14 +117,27 @@ def query_llama(prompt: str, timeout: int = 60) -> str:
     return ""
 
 
-def generate_llama_segments(wm, num_prompts: int = 10) -> list[list[str]]:
-    """Generate text from Llama using WM-aware prompts."""
+def generate_llama_segments(wm, num_prompts: int = 10,
+                            min_coverage: float = 0.3) -> list[list[str]]:
+    """Generate text from Llama using WM-aware prompts.
+
+    Filters segments by WM vocab coverage — only returns segments
+    where at least min_coverage fraction of tokens are known to the WM.
+    This prevents flooding the WM with irrelevant vocabulary.
+    """
     prompts = generate_prompts_from_wm(wm, num_prompts)
     segments = []
+    filtered = 0
     for prompt in prompts:
         text = query_llama(prompt)
         if text:
-            segments.extend(tokenize_text(text))
+            for seg in tokenize_text(text):
+                known = sum(1 for t in seg if t in wm.vocab)
+                coverage = known / max(len(seg), 1)
+                if coverage >= min_coverage:
+                    segments.append(seg)
+                else:
+                    filtered += 1
     return segments
 
 
