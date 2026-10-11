@@ -36,6 +36,7 @@ from src.data_generators.facts_generator import facts_starter_library
 from src.data_generators.natural_text_generator import natural_starter_library
 from src.environments.facts_qa import FactsQAEnv
 from src.environments.reading_wrapper import ReadingWrapper
+from experiments.coherence_benchmark import run_benchmark as coherence_benchmark
 
 
 def tokenize_text(text: str) -> list[list[str]]:
@@ -292,12 +293,15 @@ def run_pipeline(args):
     ppo_train(wm, an, init_env, args.train)
 
     baseline = evaluate_task(wm, an, args.eval)
+    baseline_coh = coherence_benchmark(wm)
     print(f"    Baseline FactsQA: {baseline:.1%}")
+    print(f"    Baseline coherence: bigram={baseline_coh['bigram_avg']:.0%} "
+          f"discrim={baseline_coh['discrimination']:.0%}")
 
     # ── Continuous reading rounds ──
     print(f"\n  Starting continuous reading ({args.rounds} rounds)...")
-    print(f"    {'Round':>5} {'FactsQA':>8} {'Delta':>7} {'WM':>6} "
-          f"{'Segs':>5} {'Focus':>6} {'Skip':>5}")
+    print(f"    {'Round':>5} {'FactsQA':>8} {'Delta':>7} {'Bigram':>7} "
+          f"{'Discr':>6} {'WM':>5} {'Focus':>6}")
     print(f"    {'─' * 55}")
 
     history = []
@@ -332,29 +336,27 @@ def run_pipeline(args):
         delta = acc - prev_acc
         stats = reading_env.get_stats()
         diag = wm.get_diagnostics()
-
-        # Analyze focused segments
-        focused_preview = []
-        for seg in reading_env.focused_segments[:3]:
-            focused_preview.append(" ".join(seg[:8]))
+        coh = coherence_benchmark(wm)
 
         print(f"    {round_i+1:>5} {acc:>7.1%} {delta:>+6.1%} "
-              f"{diag['total_nodes']:>6} {len(segments):>5} "
-              f"{stats['focused']:>6} {stats['skipped']:>5}")
-        if focused_preview:
-            for fp in focused_preview:
-                print(f"          -> {fp}")
+              f"{coh['bigram_avg']:>6.0%} {coh['discrimination']:>5.0%} "
+              f"{diag['total_nodes']:>5} {stats['focused']:>6}")
+
+        # Show focused segment previews
+        for seg in reading_env.focused_segments[:2]:
+            print(f"          -> {' '.join(seg[:8])}")
 
         history.append({
             "round": round_i + 1,
             "accuracy": acc,
             "delta": delta,
+            "bigram": coh["bigram_avg"],
+            "discrimination": coh["discrimination"],
             "wm_nodes": diag["total_nodes"],
             "wm_edges": diag["total_edges"],
             "segments": len(segments),
             "focused": stats["focused"],
             "skipped": stats["skipped"],
-            "focused_segments": [" ".join(s) for s in reading_env.focused_segments],
         })
 
         prev_acc = acc
@@ -362,14 +364,17 @@ def run_pipeline(args):
     # ── Summary ──
     final_diag = wm.get_diagnostics()
     final_acc = evaluate_task(wm, an, args.eval)
+    final_coh = coherence_benchmark(wm)
 
     print(f"\n" + "=" * 65)
     print("  RESULTS")
     print("=" * 65)
-    print(f"\n  Baseline:  {baseline:.1%} ({diag['total_nodes']} nodes)")
-    print(f"  Final:     {final_acc:.1%} ({final_diag['total_nodes']} nodes)")
-    print(f"  Growth:    {final_acc - baseline:+.1%} accuracy, "
-          f"+{final_diag['total_nodes'] - history[0].get('wm_nodes', 0)} nodes")
+    print(f"\n  {'Metric':<25} {'Baseline':>10} {'Final':>10} {'Delta':>10}")
+    print(f"  {'─' * 55}")
+    print(f"  {'FactsQA':<25} {baseline:>9.1%} {final_acc:>9.1%} {final_acc-baseline:>+9.1%}")
+    print(f"  {'Bigram coherence':<25} {baseline_coh['bigram_avg']:>9.0%} {final_coh['bigram_avg']:>9.0%} {final_coh['bigram_avg']-baseline_coh['bigram_avg']:>+9.0%}")
+    print(f"  {'Discrimination':<25} {baseline_coh['discrimination']:>9.0%} {final_coh['discrimination']:>9.0%} {final_coh['discrimination']-baseline_coh['discrimination']:>+9.0%}")
+    print(f"  {'WM nodes':<25} {history[0].get('wm_nodes',0):>9} {final_diag['total_nodes']:>9} {'+' + str(final_diag['total_nodes']-history[0].get('wm_nodes',0)):>9}")
 
     total_focused = sum(h["focused"] for h in history)
     total_skipped = sum(h["skipped"] for h in history)
