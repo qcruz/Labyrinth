@@ -1,5 +1,11 @@
 # Labyrinth — Project Instructions
 
+## Naming Conventions
+- **Labyrinth** — project codename for continual learning development
+- **Summer** — the World Model (knowledge store)
+- **Talk** — the Action Network (decision maker)
+- **Summertalk** — Summer + Talk operating together as a combined agent
+
 ## Primary Goals
 
 1. **Continual Learning** — Explore and develop continual learning capabilities. The system learns without forgetting, grows without limit, and improves through use.

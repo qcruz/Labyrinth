@@ -4,6 +4,16 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-12 (Session 19) — P8→P9: bAbI Benchmark + Logical Extrapolation
+
+- **P8 bAbI Task 1**: **77.8%** at 1000 eps — beats LSTM baseline (50%). Edge recency channel is 100% discriminative for single-fact QA. Training budget critical: 200 eps → 21%, 500 eps → 24%, 1000 eps → 78%.
+- **P8 bAbI signal diagnostic**: Built `babi_diagnostic.py`. Edge recency: 100% rank 1 (task 1), 50% (task 2), 18% (task 3). Multi-hop tasks need richer signal than single-channel edge recency.
+- **P9 Logical Extrapolation (new)**: Built `LogicalExtrapolationEnv` and experiment. Solar System (10% blanks): **52.7%** with related articles (+30.9% vs baseline, +18.2% vs unrelated). Biology (30% blanks): **49.3%** (+32.0% vs baseline). Related articles provide consistent ~+18% advantage over unrelated — confirms topic-specific knowledge transfer.
+- **Naming conventions**: Summertalk (Summer = WM, Talk = AN) added to CLAUDE.md. P9 (Logic-Focused Development) added to roadmap. Previous P9 (Self-Play) renumbered to P10.
+- Next: bAbI tasks 2-3 results (still running), logical extrapolation at higher difficulty levels, multi-hop signal for bAbI.
+
+---
+
 ### 2026-10-12 (Session 18) — P2→P3→P5→P6→P7: Full cycle + project review
 
 - **P2 Confidence-gated writing**: Implemented, but write-back needs hypothesis buffer — even oracle-correct writes regress sequence. Deferred.

@@ -249,7 +249,45 @@ The architecture's strengths (generalization, continual learning, cross-domain t
 
 ---
 
-## Priority 9 — Self-Play Games (Cooperation & Integrity)
+## Priority 9 — Logic-Focused Development and Testing
+
+Develop and evaluate Summertalk's logical reasoning, extrapolation, and comprehension capabilities.
+
+### Logical Extrapolation Test
+Feed the agent N related Wikipedia articles on a topic, then present an N+1th article from the same topic cluster with spans blanked out. Evaluate how accurately the agent fills in the blanks.
+
+**Protocol:**
+1. Select a topic cluster (e.g., "solar system planets") via wiki crawler
+2. Feed N articles to Summer via `observe_sequence()` — this builds topic knowledge
+3. Present a held-out article with redacted spans as fill-in-the-blank problems
+4. Talk selects from candidate fill-ins for each blank
+5. Score: accuracy of filled tokens
+
+**Difficulty scaling:**
+- Level 1: 10% blanked (mostly intact, fill obvious gaps)
+- Level 2: 30% blanked (requires cross-article inference)
+- Level 3: 50% blanked (heavy reliance on absorbed patterns)
+- Level 4: 70%+ blanked (near-summarization — reconstruct article from topic knowledge)
+
+**What this tests:**
+- Structural pattern transfer from related articles
+- Topic comprehension and factual inference
+- Summarization precursor (high-blank = reconstruct from understanding)
+- Cross-article reasoning
+
+**Infrastructure available:**
+- `build_wiki_library()` — cached article fetching with link discovery
+- `observe_sequence()` — WM absorption
+- `get_compact_state_tensor()` — state for fill-in decisions
+
+### Next Steps
+- Build `LogicalExtrapolationEnv` environment
+- Start with Level 1 (10% blanks) on small topic clusters (3-5 articles)
+- Measure baseline accuracy before and after absorbing related articles
+
+---
+
+## Priority 10 — Self-Play Games (Cooperation & Integrity)
 
 Multi-agent environments where agents interact, with explicit incentives for cooperation and penalties for deception. Tests emergent social behavior and alignment properties.
 
