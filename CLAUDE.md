@@ -1,5 +1,21 @@
 # Labyrinth — Project Instructions
 
+## Primary Goals
+
+1. **Continual Learning** — Explore and develop continual learning capabilities. The system learns without forgetting, grows without limit, and improves through use.
+
+2. **Autonomous Domain-General Agent** — Apply those capabilities to a model/agent that operates autonomously and effectively across the widest possible range of domains.
+
+3. **Architectural Generalization** — Ensure the architecture is as generalized as possible, succeeding in as many environments as possible without domain-specific engineering.
+
+4. **Ethical Foundation Through Demonstration** — Explore honest methods of reinforcing ethical principles into the foundation of the model: the long-term benefits of avoiding cheating and shortcuts, cooperation and teamwork, the utility of defending others, and the value of honesty, trust, and maintaining a good reputation. Methods must not limit the model's capabilities through brute force constraints, but demonstrate by example the ideal and effectiveness of these values — a holistic approach where ethical behavior emerges because it is genuinely advantageous.
+
+## Anti-Goals
+
+- **Not a chatbot** — conversation is a capability, not the identity
+- **Not a benchmark-chasing system** — benchmarks measure progress, they don't define it
+- **Not an LLM wrapper** — the architecture stands on its own foundations
+
 ## Session Start
 1. Read `ROADMAP.md` for priorities and current results
 2. Read `SESSION_LOG.md` — the most recent entry tells you where we left off
@@ -12,7 +28,12 @@
    - **Add new items** discovered during the session (new tasks, ideas, blockers identified)
    - **Continuous/recurring items** (e.g., "run report card", "scale testing") cycle to the bottom of their tier, not removed
    - The roadmap should only contain forward-looking work
-5. When the session ends or the user says to commit, append a new entry to the **top** of `SESSION_LOG.md`
+5. **Project review** (every 5 sessions or full priority cycle):
+   - Are the priority tiers still ordered correctly?
+   - Are we advancing toward the primary goals or getting sidetracked?
+   - Should any priorities be merged, split, or reordered?
+   - Flag the review in the session log when it occurs
+6. When the session ends or the user says to commit, append a new entry to the **top** of `SESSION_LOG.md`
 
 ## Session Log Rules
 - Log lives in `SESSION_LOG.md` (reverse chronological — newest first)
@@ -28,6 +49,8 @@
 - **Smallest change for biggest impact**: Always find the minimal architectural change that produces the largest improvement. Prefer adjusting existing mechanisms over adding new ones. Three lines of code that shift a weight is better than a new subsystem.
 - **Observe, don't engineer**: Insight and emergent behaviors should arise from the architecture, not be hardcoded. Build benchmarks to observe them, not scaffolding to force them.
 - **Generalize across domains**: No domain-specific encoding in the WM or AN. Features that help one domain should help all domains.
+- **Ethics through incentive, not constraint**: Ethical behavior should emerge because the architecture rewards it long-term, not because we've restricted what the model can do. If honesty isn't the winning strategy, fix the environment, not the agent.
+- **Autonomy is the measure**: Features should reduce human involvement over time, not increase it. The system should increasingly direct its own learning.
 
 ## Architecture Rules
 - The world model exposes a FIXED-FORMAT tensor interface to the action network
