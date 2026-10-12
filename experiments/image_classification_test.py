@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 print = functools.partial(print, flush=True)  # unbuffered output
 
 from src.world_model.token_graph_world_model import TokenGraphWorldModel
-from src.neural_net import ActionNetwork
+from src.neural_net import ActionNetwork, TransformerActionNetwork
 from src.environments.image_classification import ImageClassificationEnv
 from src.data_generators.image_tokenizer import (
     mnist_starter_library, generate_mnist_teaching_set, tokenize_image,
@@ -215,7 +215,13 @@ def main():
     parser.add_argument("--difficulty", type=int, default=1)
     parser.add_argument("--episodes", type=int, default=1000)
     parser.add_argument("--interleaved_rounds", type=int, default=5)
+    parser.add_argument("--transformer", action="store_true", default=True,
+                        help="Use TransformerActionNetwork (default: True)")
+    parser.add_argument("--mlp", action="store_true",
+                        help="Use MLP ActionNetwork instead of Transformer")
     args = parser.parse_args()
+    if args.mlp:
+        args.transformer = False
 
     random.seed(args.seed)
     np.random.seed(args.seed)
@@ -255,7 +261,15 @@ def main():
     # Step 4: Train AN
     env = ImageClassificationEnv(difficulty=args.difficulty, split="test")
     input_size = wm.compact_output_size(num_options=env.NUM_ACTIONS)
-    an = ActionNetwork(input_size, env.NUM_ACTIONS, hidden_size=128)
+    splits = wm.compact_component_splits(num_options=env.NUM_ACTIONS)
+    if args.transformer:
+        an = TransformerActionNetwork(
+            input_size=input_size, num_actions=env.NUM_ACTIONS,
+            hidden_size=64, num_layers=2, num_heads=4,
+            component_splits=splits)
+    else:
+        an = ActionNetwork(input_size, env.NUM_ACTIONS, hidden_size=128,
+                           component_splits=splits)
 
     print(f"\n[4] Training AN ({args.episodes} episodes, difficulty {args.difficulty})...")
     train_action_net(wm, an, env, num_episodes=args.episodes, print_every=100)

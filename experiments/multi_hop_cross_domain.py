@@ -309,6 +309,7 @@ def run_test(args):
             wm_s, env, config["train_eps"], args.rounds,
             config["expand_fn"], use_multi_hop=False,
             label=f"{domain_name} single",
+            use_transformer=args.transformer,
         )
 
         # Multi-hop
@@ -320,6 +321,7 @@ def run_test(args):
             wm_m, env, config["train_eps"], args.rounds,
             config["expand_fn"], use_multi_hop=True,
             label=f"{domain_name} multi",
+            use_transformer=args.transformer,
         )
 
         results[domain_name] = {
@@ -394,5 +396,11 @@ if __name__ == "__main__":
     parser.add_argument("--rounds", type=int, default=5,
                         help="Interleaved training rounds")
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
+    parser.add_argument("--transformer", action="store_true", default=True,
+                        help="Use TransformerActionNetwork (default: True)")
+    parser.add_argument("--mlp", action="store_true",
+                        help="Use MLP ActionNetwork instead of Transformer")
     args = parser.parse_args()
+    if args.mlp:
+        args.transformer = False
     run_test(args)

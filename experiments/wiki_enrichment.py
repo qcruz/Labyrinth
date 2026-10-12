@@ -27,7 +27,7 @@ import torch.nn.functional as F
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.world_model.token_graph_world_model import TokenGraphWorldModel
-from src.neural_net import ActionNetwork
+from src.neural_net import ActionNetwork, TransformerActionNetwork
 from src.environments.token_math import TokenMathEnv
 from src.environments.text_prediction import TextPredictionEnv
 from src.environments.facts_qa import FactsQAEnv
@@ -38,10 +38,19 @@ from src.data_generators.wiki_crawler import build_wiki_library
 
 
 def train_and_evaluate(wm, env, train_episodes=200, eval_episodes=10,
-                       interleaved_data=None, interleaved_rounds=3):
+                       interleaved_data=None, interleaved_rounds=3,
+                       use_transformer=False):
     """Train AN on env using WM, return accuracy."""
     input_size = wm.compact_output_size(num_options=5)
-    an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(), hidden_size=128)
+    splits = wm.compact_component_splits()
+    if use_transformer:
+        an = TransformerActionNetwork(
+            input_size=input_size, num_actions=env.num_actions(),
+            hidden_size=64, num_layers=2, num_heads=4,
+            component_splits=splits)
+    else:
+        an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(),
+                           hidden_size=128, component_splits=splits)
     optimizer = torch.optim.Adam(an.parameters(), lr=3e-4)
 
     batch_size = 5
@@ -189,7 +198,8 @@ def run_experiment(args):
     print(f"      Graph: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
     results["A"] = train_and_evaluate(wm_a, TextPredictionEnv(difficulty=1),
                                        args.train, args.eval,
-                                       interleaved_data=text_expand)
+                                       interleaved_data=text_expand,
+                                       use_transformer=args.transformer)
     print(f"      Accuracy: {results['A']:.1%}")
 
     print("\n  [B] Text + Wiki WM → Text task...")
@@ -201,7 +211,8 @@ def run_experiment(args):
     print(f"      Graph: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
     results["B"] = train_and_evaluate(wm_b, TextPredictionEnv(difficulty=1),
                                        args.train, args.eval,
-                                       interleaved_data=text_expand + wiki_data)
+                                       interleaved_data=text_expand + wiki_data,
+                                       use_transformer=args.transformer)
     print(f"      Accuracy: {results['B']:.1%}")
 
     # ── Math domain ──
@@ -212,7 +223,8 @@ def run_experiment(args):
     print(f"      Graph: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
     results["C"] = train_and_evaluate(wm_c, TokenMathEnv(difficulty=1),
                                        args.train, args.eval,
-                                       interleaved_data=math_expand)
+                                       interleaved_data=math_expand,
+                                       use_transformer=args.transformer)
     print(f"      Accuracy: {results['C']:.1%}")
 
     print("\n  [D] Math + Wiki WM → Math task...")
@@ -224,7 +236,8 @@ def run_experiment(args):
     print(f"      Graph: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
     results["D"] = train_and_evaluate(wm_d, TokenMathEnv(difficulty=1),
                                        args.train, args.eval,
-                                       interleaved_data=math_expand + wiki_data)
+                                       interleaved_data=math_expand + wiki_data,
+                                       use_transformer=args.transformer)
     print(f"      Accuracy: {results['D']:.1%}")
 
     # ── Facts domain ──
@@ -235,7 +248,8 @@ def run_experiment(args):
     print(f"      Graph: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
     results["E"] = train_and_evaluate(wm_e, FactsQAEnv(difficulty=1),
                                        args.train, args.eval,
-                                       interleaved_data=facts_expand)
+                                       interleaved_data=facts_expand,
+                                       use_transformer=args.transformer)
     print(f"      Accuracy: {results['E']:.1%}")
 
     print("\n  [F] Facts + Wiki WM → Facts task...")
@@ -247,7 +261,8 @@ def run_experiment(args):
     print(f"      Graph: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
     results["F"] = train_and_evaluate(wm_f, FactsQAEnv(difficulty=1),
                                        args.train, args.eval,
-                                       interleaved_data=facts_expand + wiki_data)
+                                       interleaved_data=facts_expand + wiki_data,
+                                       use_transformer=args.transformer)
     print(f"      Accuracy: {results['F']:.1%}")
 
     # ── Results ──
@@ -283,5 +298,11 @@ if __name__ == "__main__":
     parser.add_argument("--eval", type=int, default=10,
                         help="Eval episodes per condition")
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
+    parser.add_argument("--transformer", action="store_true", default=True,
+                        help="Use TransformerActionNetwork (default: True)")
+    parser.add_argument("--mlp", action="store_true",
+                        help="Use MLP ActionNetwork instead of Transformer")
     args = parser.parse_args()
+    if args.mlp:
+        args.transformer = False
     run_experiment(args)

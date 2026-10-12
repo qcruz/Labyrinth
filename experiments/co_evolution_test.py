@@ -23,17 +23,25 @@ import torch.nn.functional as F
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.world_model.token_graph_world_model import TokenGraphWorldModel
-from src.neural_net import ActionNetwork
+from src.neural_net import ActionNetwork, TransformerActionNetwork
 from src.environments.text_prediction import TextPredictionEnv
 from src.data_generators.wiki_crawler import load_wiki_library
 from src.training.co_evolution import co_evolution_loop
 
 
-def train_baseline(wm, env, train_episodes=200, eval_episodes=10):
+def train_baseline(wm, env, train_episodes=200, eval_episodes=10,
+                   use_transformer=False):
     """Train AN without any WM expansion. Returns accuracy."""
     input_size = wm.compact_output_size(num_options=5)
-    an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(),
-                       hidden_size=128)
+    splits = wm.compact_component_splits()
+    if use_transformer:
+        an = TransformerActionNetwork(
+            input_size=input_size, num_actions=env.num_actions(),
+            hidden_size=64, num_layers=2, num_heads=4,
+            component_splits=splits)
+    else:
+        an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(),
+                           hidden_size=128, component_splits=splits)
     optimizer = torch.optim.Adam(an.parameters(), lr=3e-4)
 
     batch_size = 5
@@ -134,11 +142,19 @@ def train_baseline(wm, env, train_episodes=200, eval_episodes=10):
 
 
 def train_with_random_expansion(wm, env, corpus, rounds=5,
-                                train_per_round=200, eval_episodes=10):
+                                train_per_round=200, eval_episodes=10,
+                                use_transformer=False):
     """Train AN with random corpus data fed to WM each round."""
     input_size = wm.compact_output_size(num_options=5)
-    an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(),
-                       hidden_size=128)
+    splits = wm.compact_component_splits()
+    if use_transformer:
+        an = TransformerActionNetwork(
+            input_size=input_size, num_actions=env.num_actions(),
+            hidden_size=64, num_layers=2, num_heads=4,
+            component_splits=splits)
+    else:
+        an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(),
+                           hidden_size=128, component_splits=splits)
     optimizer = torch.optim.Adam(an.parameters(), lr=3e-4)
 
     chunk_size = len(corpus) // rounds
@@ -280,7 +296,8 @@ def run_experiment(args):
     print(f"      Graph: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
     env_a = TextPredictionEnv(corpus=wiki_data)
     acc_a = train_baseline(wm_a, env_a, train_episodes=total_train,
-                           eval_episodes=args.eval)
+                           eval_episodes=args.eval,
+                           use_transformer=args.transformer)
     print(f"      Accuracy: {acc_a:.1%}")
 
     # ── Condition B: Random expansion ──
@@ -295,7 +312,8 @@ def run_experiment(args):
     random.shuffle(shuffled)
     acc_b, curve_b = train_with_random_expansion(
         wm_b, env_b, shuffled, rounds=args.rounds,
-        train_per_round=args.train, eval_episodes=args.eval)
+        train_per_round=args.train, eval_episodes=args.eval,
+        use_transformer=args.transformer)
     print(f"      Final accuracy: {acc_b:.1%}")
 
     # ── Condition C: Co-evolution ──
@@ -307,8 +325,16 @@ def run_experiment(args):
     wm_c.pre_teach(wiki_data, verbose=False)
     env_c = TextPredictionEnv(corpus=wiki_data)
     input_size = wm_c.compact_output_size(num_options=5)
-    an_c = ActionNetwork(input_size=input_size,
-                         num_actions=env_c.num_actions(), hidden_size=128)
+    splits = wm_c.compact_component_splits()
+    if args.transformer:
+        an_c = TransformerActionNetwork(
+            input_size=input_size, num_actions=env_c.num_actions(),
+            hidden_size=64, num_layers=2, num_heads=4,
+            component_splits=splits)
+    else:
+        an_c = ActionNetwork(input_size=input_size,
+                             num_actions=env_c.num_actions(), hidden_size=128,
+                             component_splits=splits)
     optimizer_c = torch.optim.Adam(an_c.parameters(), lr=3e-4)
 
     history = co_evolution_loop(
@@ -361,5 +387,11 @@ if __name__ == "__main__":
     parser.add_argument("--seqs_per_gap", type=int, default=5,
                         help="Teaching sequences generated per gap")
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
+    parser.add_argument("--transformer", action="store_true", default=True,
+                        help="Use TransformerActionNetwork (default: True)")
+    parser.add_argument("--mlp", action="store_true",
+                        help="Use MLP ActionNetwork instead of Transformer")
     args = parser.parse_args()
+    if args.mlp:
+        args.transformer = False
     run_experiment(args)
