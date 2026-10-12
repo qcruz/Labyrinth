@@ -150,7 +150,7 @@ The core identity of the project. Insight is an emergent property measured throu
 - **Transformer head validated**: Attention over per-option signal channels. Massive improvements across all domains: Math 50%→99%, Facts 82%→100%, Sequence 61%→100%, Analogy 28%→98%, Calibration 87%→100%. 2-layer, 4-head, 64d. ~20% slower than MLP but dramatically more capable.
 - Confidence head: separate "how sure am I?" output
 - AN-controlled pivoting for multi-hop
-- Integrate transformer AN into all benchmarks (report card, insight, MSI)
+- ~~Integrate transformer AN into all benchmarks~~ — **DONE**: All experiment scripts default to TransformerActionNetwork (`--transformer` on by default, `--mlp` fallback). Only `confidence_gate_test.py` (deferred P2) remains MLP-only.
 
 ### Experimental Protocol (continuous)
 1. Pre-teach WM (no AN involvement)

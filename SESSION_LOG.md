@@ -4,11 +4,12 @@ Reverse chronological — newest first.
 
 ---
 
-### 2026-10-11 (Session 18) — P2→P3: Confidence-Gated Writing + Unknown-Topic Detection
+### 2026-10-11 (Session 18) — P2→P3→P5: Confidence Gate + Unknown Detection + Transformer Integration
 
 - **P2 Confidence-gated writing**: Wired `set_confidence()` into `WriteBackWrapper`. Tested across thresholds (0.0–0.9) on facts and sequence. Key finding: write-back helps facts (+3%) but regresses sequence (-20%) — even oracle-correct-only writes regress sequence (-19.6%). Root cause: `observe_sequence()` shifts WM edge weights, disrupting the signal the AN learned. **Needs a non-destructive hypothesis buffer before write-back is viable across domains.** Deferred.
-- **P3 Unknown-topic detection**: Diagnosed template-match leakage — "tell me about <unknown>" matched on `tell`/`about` template tokens, returning random answers (e.g. "silver is a solid..."). Fix: expanded noise word filter in `chat.py` with ~80 functional words. Known topics 5/5 correct, unknown topics 8/8 rejected (was 6/8).
-- Next: Continue P3 (expand conversation data, multi-turn context) or cycle to P4.
+- **P3 Unknown-topic detection**: Diagnosed template-match leakage — "tell me about <unknown>" matched on `tell`/`about` template tokens, returning random answers. Fix: expanded noise word filter in `chat.py` with ~80 functional words. Known topics 5/5 correct, unknown topics 8/8 rejected (was 6/8).
+- **P5 Transformer AN integration**: All benchmark scripts now default to TransformerActionNetwork (`--transformer` on by default, `--mlp` fallback). Updated: v2_protocol, new_tasks_benchmark, cross_domain, multi_hop_test, multi_hop_cross_domain, co_evolution_test, image_classification_test, shuffled_wm_test, wiki_enrichment (9 scripts total).
+- Next: P5 remaining (confidence head, AN-controlled pivoting) or cycle to P6.
 
 ---
 
