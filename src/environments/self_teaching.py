@@ -39,12 +39,19 @@ class WriteBackWrapper(Environment):
         self.write_on_correct_only = write_on_correct_only
         self.delay_until = delay_until  # don't write until this many problems seen
         self.confidence_threshold = confidence_threshold  # min softmax peak to write
+        self._last_confidence = 1.0  # set by training loop before step()
         self.writes_made = 0
+        self.writes_skipped = 0  # skipped due to low confidence
         self.total_problems = 0
         self._global_problems = 0  # persists across resets for delay tracking
 
+    def set_confidence(self, confidence: float):
+        """Set the AN's softmax peak confidence for the current action."""
+        self._last_confidence = confidence
+
     def reset(self) -> torch.Tensor:
         self.writes_made = 0
+        self.writes_skipped = 0
         self.total_problems = 0
         return self.base_env.reset()
 
@@ -63,13 +70,19 @@ class WriteBackWrapper(Environment):
             should_write = False
         if self.write_on_correct_only and not info.get("correct", False):
             should_write = False
+        if self._last_confidence < self.confidence_threshold:
+            should_write = False
 
         if should_write and action < len(options):
             hypothesis = context + options[action]
             self.wm.observe_sequence(hypothesis)
             self.writes_made += 1
+        elif action < len(options):
+            self.writes_skipped += 1
 
+        self._last_confidence = 1.0  # reset after use
         info["writes_made"] = self.writes_made
+        info["writes_skipped"] = self.writes_skipped
         return obs, reward, done, info
 
     def get_problem_tokens(self) -> list[str]:

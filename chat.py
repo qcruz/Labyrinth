@@ -160,7 +160,16 @@ def find_reply_sequences(wm, query_tokens: list[str]) -> list[list[str]]:
     noise_ids = set()
     noise_words = {"what", "is", "the", "a", "an", "are", "of", "to", "in",
                    "and", "or", "how", "does", "do", "who", "where", "which",
-                   "can", "you", "me", "it", "that", "this", "my", "your"}
+                   "can", "you", "me", "it", "that", "this", "my", "your",
+                   "tell", "about", "explain", "describe", "give", "show",
+                   "please", "could", "would", "should", "have", "has", "had",
+                   "been", "being", "was", "were", "will", "shall", "may",
+                   "might", "must", "need", "want", "like", "know", "think",
+                   "say", "said", "get", "got", "make", "made", "go", "went",
+                   "for", "with", "from", "by", "at", "on", "up", "out",
+                   "not", "no", "yes", "so", "but", "if", "then", "than",
+                   "just", "also", "very", "much", "more", "most", "some",
+                   "any", "all", "each", "every", "both", "few", "many"}
     for nw in noise_words:
         nid = wm.vocab.get(nw)
         if nid is not None:
@@ -223,7 +232,16 @@ def find_relevant_tokens(wm, query_tokens: list[str], n: int = 10) -> list[tuple
     noise_words = {"?", ".", ",", "!", ":", ";", "the", "a", "an", "is", "are",
                    "of", "to", "in", "and", "or", "has", "was", "be", "REPLY",
                    "what", "who", "where", "which", "how", "does", "do",
-                   "can", "you", "me", "it", "that", "this", "my", "your"}
+                   "can", "you", "me", "it", "that", "this", "my", "your",
+                   "tell", "about", "explain", "describe", "give", "show",
+                   "please", "could", "would", "should", "have", "had",
+                   "been", "being", "were", "will", "shall", "may",
+                   "might", "must", "need", "want", "like", "know", "think",
+                   "say", "said", "get", "got", "make", "made", "go", "went",
+                   "for", "with", "from", "by", "at", "on", "up", "out",
+                   "not", "no", "yes", "so", "but", "if", "then", "than",
+                   "just", "also", "very", "much", "more", "most", "some",
+                   "any", "all", "each", "every", "both", "few", "many"}
 
     # Only search from content tokens (not noise)
     content_ids = [wm.vocab[t] for t in query_tokens
