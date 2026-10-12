@@ -33,12 +33,14 @@ class WriteBackWrapper(Environment):
     def __init__(self, base_env: Environment, wm,
                  write_on_correct_only: bool = False,
                  delay_until: int = 0,
-                 confidence_threshold: float = 0.0):
+                 confidence_threshold: float = 0.0,
+                 write_weight: float = 0.1):
         self.base_env = base_env
         self.wm = wm
         self.write_on_correct_only = write_on_correct_only
         self.delay_until = delay_until  # don't write until this many problems seen
         self.confidence_threshold = confidence_threshold  # min softmax peak to write
+        self.write_weight = write_weight  # weight multiplier for write-back edges
         self._last_confidence = 1.0  # set by training loop before step()
         self.writes_made = 0
         self.writes_skipped = 0  # skipped due to low confidence
@@ -75,7 +77,7 @@ class WriteBackWrapper(Environment):
 
         if should_write and action < len(options):
             hypothesis = context + options[action]
-            self.wm.observe_sequence(hypothesis)
+            self.wm.observe_sequence(hypothesis, weight_multiplier=self.write_weight)
             self.writes_made += 1
         elif action < len(options):
             self.writes_skipped += 1
@@ -113,11 +115,13 @@ class SelfTeachingWrapper(Environment):
 
     def __init__(self, base_env: Environment, wm,
                  max_deliberations: int = 3,
-                 deliberation_cost: float = 0.1):
+                 deliberation_cost: float = 0.1,
+                 write_weight: float = 0.1):
         self.base_env = base_env
         self.wm = wm
         self.max_deliberations = max_deliberations
         self.deliberation_cost = deliberation_cost
+        self.write_weight = write_weight
         self.eval_mode = False  # set True during evaluation
 
         self.base_actions = base_env.num_actions()
@@ -173,7 +177,7 @@ class SelfTeachingWrapper(Environment):
             options = self.base_env.get_option_tokens()
             if option_idx < len(options):
                 hypothesis = context + options[option_idx]
-                self.wm.observe_sequence(hypothesis)
+                self.wm.observe_sequence(hypothesis, weight_multiplier=self.write_weight)
                 # Re-activate so get_compact_state_tensor reflects the write
                 token_ids = [self.wm.vocab[t] for t in hypothesis
                              if t in self.wm.vocab]

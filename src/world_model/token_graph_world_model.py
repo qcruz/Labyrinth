@@ -125,10 +125,17 @@ class TokenGraphWorldModel(nn.Module):
 
         return node_id
 
-    def observe_sequence(self, tokens: list[str]) -> None:
+    def observe_sequence(self, tokens: list[str],
+                         weight_multiplier: float = 1.0) -> None:
         """
         Feed a sequence of tokens. Build/strengthen nodes and edges.
         This is the primary learning mechanism — no backprop needed.
+
+        Args:
+            tokens: Token sequence to observe.
+            weight_multiplier: Scaling factor for edge weights (default 1.0).
+                Use < 1.0 for write-back observations so they influence
+                but don't overpower existing learned edges.
         """
         self._timestamp += 1
         self._sequence_counter += 1
@@ -157,7 +164,7 @@ class TokenGraphWorldModel(nn.Module):
                     continue
                 other_id = self._get_or_create(tokens[j])
                 distance = abs(i - j)
-                weight = 1.0 / distance  # closer = stronger
+                weight = (1.0 / distance) * weight_multiplier
 
                 edge_key = (node_id, other_id)
                 if edge_key in self._edges:
