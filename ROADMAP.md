@@ -152,6 +152,11 @@ The core identity of the project. Insight is an emergent property measured throu
 - AN-controlled pivoting for multi-hop
 - ~~Integrate transformer AN into all benchmarks~~ — **DONE**: All experiment scripts default to TransformerActionNetwork (`--transformer` on by default, `--mlp` fallback). Only `confidence_gate_test.py` (deferred P2) remains MLP-only.
 
+### Architecture Evaluation (recurring)
+- Periodically evaluate alternative architectural structures that could be more efficient or effective
+- Must not lose established functionality — any alternative must match or exceed current benchmarks
+- Consider: alternative graph representations, different state encoding strategies, more efficient triangulation methods, alternative AN architectures
+
 ### Experimental Protocol (continuous)
 1. Pre-teach WM (no AN involvement)
 2. Train AN on tasks using the pre-taught WM

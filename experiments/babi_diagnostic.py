@@ -40,7 +40,8 @@ def diagnose_task(task_id: int, num_stories: int = 20, seed: int = 42):
 
     # Track how often each channel ranks the correct answer highest
     channel_names = ["blended", "outside", "match_conf", "edge_affinity",
-                     "unpositioned", "neighbor_overlap", "edge_recency"]
+                     "unpositioned", "neighbor_overlap", "edge_recency",
+                     "multihop_recency"]
     correct_rank1 = {name: 0 for name in channel_names}
     correct_in_top2 = {name: 0 for name in channel_names}
 

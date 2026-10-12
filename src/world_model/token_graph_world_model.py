@@ -745,6 +745,74 @@ class TokenGraphWorldModel(nn.Module):
             recencies = [r / max_val for r in recencies]
         return recencies
 
+    def compute_multihop_edge_recency(self, context_tokens: list[str],
+                                      option_tokens: list[list[str]],
+                                      top_pivots: int = 3) -> list[float]:
+        """
+        2-hop edge recency: context → pivot → option.
+
+        Finds the most recently associated non-trivial neighbors of context
+        tokens (pivots), then checks each pivot's recency to each option.
+        Chain score = min(ctx→pivot, pivot→option) to ensure both hops are recent.
+        """
+        context_ids = [self.vocab[t] for t in context_tokens if t in self.vocab]
+        if not context_ids:
+            return [0.0] * len(option_tokens)
+
+        # Build exclusion sets
+        option_id_set = set()
+        for opt_toks in option_tokens:
+            if opt_toks and opt_toks[0] in self.vocab:
+                option_id_set.add(self.vocab[opt_toks[0]])
+
+        noise = {"the", "a", "an", "is", "in", "on", "of", "to", "and", "or",
+                 "where", "was", "what", "who", "how", "when", "?", ".",
+                 "are", "were", "has", "had", "be", "been", "it", "its",
+                 "this", "that", "with", "for", "from", "by", "at", "as"}
+        noise_ids = {self.vocab[t] for t in noise if t in self.vocab}
+        context_id_set = set(context_ids)
+
+        # Score all potential pivots by max recency to any context token
+        pivot_scores: dict[int, float] = {}
+        for ctx_id in context_ids:
+            for nb_id in self._neighbors.get(ctx_id, set()):
+                if nb_id in option_id_set or nb_id in noise_ids or nb_id in context_id_set:
+                    continue
+                e1 = self._edges.get((ctx_id, nb_id))
+                e2 = self._edges.get((nb_id, ctx_id))
+                rec = max(e1.get("recency", 0.0) if e1 else 0.0,
+                          e2.get("recency", 0.0) if e2 else 0.0)
+                if nb_id not in pivot_scores or rec > pivot_scores[nb_id]:
+                    pivot_scores[nb_id] = rec
+
+        sorted_pivots = sorted(pivot_scores.items(), key=lambda x: -x[1])[:top_pivots]
+        if not sorted_pivots:
+            return [0.0] * len(option_tokens)
+
+        # For each option, find max 2-hop chain recency through any pivot
+        recencies = []
+        for opt_toks in option_tokens:
+            token = opt_toks[0] if opt_toks else ""
+            if token not in self.vocab:
+                recencies.append(0.0)
+                continue
+            opt_id = self.vocab[token]
+            max_chain = 0.0
+            for pivot_id, pivot_rec in sorted_pivots:
+                e1 = self._edges.get((pivot_id, opt_id))
+                e2 = self._edges.get((opt_id, pivot_id))
+                hop2_rec = max(e1.get("recency", 0.0) if e1 else 0.0,
+                               e2.get("recency", 0.0) if e2 else 0.0)
+                chain_rec = min(pivot_rec, hop2_rec)
+                max_chain = max(max_chain, chain_rec)
+            recencies.append(max_chain)
+
+        # Normalize
+        max_val = max(recencies) if recencies else 1.0
+        if max_val > 0:
+            recencies = [r / max_val for r in recencies]
+        return recencies
+
     def score_sequence_coherence(self, tokens: list[str]) -> dict:
         """Score how well a token sequence's internal ordering matches WM patterns.
 
@@ -1112,6 +1180,11 @@ class TokenGraphWorldModel(nn.Module):
                 context_tokens or [], option_tokens)
             parts.append(torch.tensor(edge_rec, dtype=torch.float32))
 
+            # Multi-hop edge recency (2-hop chain: context → pivot → option)
+            multihop_rec = self.compute_multihop_edge_recency(
+                context_tokens or [], option_tokens)
+            parts.append(torch.tensor(multihop_rec, dtype=torch.float32))
+
             # Context coverage
             parts.append(torch.tensor([rich["context_coverage"]],
                                        dtype=torch.float32))
@@ -1122,14 +1195,14 @@ class TokenGraphWorldModel(nn.Module):
         """Size of the compact state tensor."""
         # embeddings(2*node_dim) + meta(4) + blended(N) + outside(N)
         # + match_conf(N) + edge_affinity(N) + unpositioned(N)
-        # + neighbor_overlap(N) + edge_recency(N) + coverage(1)
-        return self.node_dim * 2 + 4 + num_options * 7 + 1
+        # + neighbor_overlap(N) + edge_recency(N) + multihop_recency(N) + coverage(1)
+        return self.node_dim * 2 + 4 + num_options * 8 + 1
 
     def compact_component_splits(self, num_options: int = 5) -> list[int]:
         """Return the semantic component sizes for the compact state tensor."""
         return [self.node_dim, self.node_dim, 4,
                 num_options, num_options, num_options, num_options,
-                num_options, num_options, num_options, 1]
+                num_options, num_options, num_options, num_options, 1]
 
     # ── Environment-compatible API ──
     # These methods match the WorldModel/GraphWorldModel interface

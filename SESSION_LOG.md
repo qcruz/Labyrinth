@@ -4,13 +4,15 @@ Reverse chronological — newest first.
 
 ---
 
-### 2026-10-12 (Session 19) — P8→P9: bAbI Benchmark + Logical Extrapolation
+### 2026-10-12 (Session 19) — P8→P9→P1: bAbI + Logical Extrapolation + Multi-Hop Recency
 
-- **P8 bAbI Task 1**: **77.8%** at 1000 eps — beats LSTM baseline (50%). Edge recency channel is 100% discriminative for single-fact QA. Training budget critical: 200 eps → 21%, 500 eps → 24%, 1000 eps → 78%.
-- **P8 bAbI signal diagnostic**: Built `babi_diagnostic.py`. Edge recency: 100% rank 1 (task 1), 50% (task 2), 18% (task 3). Multi-hop tasks need richer signal than single-channel edge recency.
-- **P9 Logical Extrapolation (new)**: Built `LogicalExtrapolationEnv` and experiment. Solar System (10% blanks): **52.7%** with related articles (+30.9% vs baseline, +18.2% vs unrelated). Biology (30% blanks): **49.3%** (+32.0% vs baseline). Related articles provide consistent ~+18% advantage over unrelated — confirms topic-specific knowledge transfer.
-- **Naming conventions**: Summertalk (Summer = WM, Talk = AN) added to CLAUDE.md. P9 (Logic-Focused Development) added to roadmap. Previous P9 (Self-Play) renumbered to P10.
-- Next: bAbI tasks 2-3 results (still running), logical extrapolation at higher difficulty levels, multi-hop signal for bAbI.
+- **P8 bAbI Task 1**: **77.8%** at 1000 eps → **79.8%** at 500 eps (8-channel) — beats LSTM baseline (50%). Edge recency channel is 100% discriminative for single-fact QA.
+- **P8 bAbI signal diagnostic**: Built `babi_diagnostic.py`. Edge recency: 100% rank 1 (task 1), 50% (task 2), 18% (task 3). Multi-hop tasks need richer signal.
+- **P8 Multi-hop diagnostic**: Built `babi_multihop_diagnostic.py`. 2-hop edge recency chain (object→person→location) gives **86%** accuracy on task 2 stories — confirms multi-hop reasoning works through recency chains. Task 3 ("before") needs temporal comparison, not just max recency.
+- **P1 Multi-hop recency channel (8th channel)**: Added `compute_multihop_edge_recency()` to WM — domain-general 2-hop recency via pivot discovery. State tensor now 109d (was 104d). No regression: task 1 100% signal, math 99.2%. Task 1 converges faster: 79.8% at 500 eps (was 24.2% with 7-channel).
+- **P9 Logical Extrapolation (new)**: Built `LogicalExtrapolationEnv` and experiment. Solar System (10% blanks): **52.7%** (+30.9% vs baseline). Biology (30% blanks): **49.3%** (+32.0% vs baseline). Related articles provide ~+18% advantage over unrelated.
+- **Project updates**: Summertalk naming in CLAUDE.md. Training data rules (no Claude-sourced data). Architecture evaluation recurring item. P9 Logic added, P9→P10 Self-Play renumbered.
+- Next: bAbI task 2 at 1000+ eps (long run), logical extrapolation suffix matching, format generalization for new domains.
 
 ---
 

@@ -58,6 +58,11 @@
 - **Ethics through incentive, not constraint**: Ethical behavior should emerge because the architecture rewards it long-term, not because we've restricted what the model can do. If honesty isn't the winning strategy, fix the environment, not the agent.
 - **Autonomy is the measure**: Features should reduce human involvement over time, not increase it. The system should increasingly direct its own learning.
 
+## Training Data Rules
+- All training data must come from **reliable online sources** (Wikipedia, open datasets, public APIs) or be **generated programmatically** (data generators, mathematical formulas, combinatorial generation)
+- **No training data from Claude** — Summertalk must learn from independent sources, not from the assistant building it
+- This applies to all WM teaching data, environment content, and absorption sources
+
 ## Architecture Rules
 - The world model exposes a FIXED-FORMAT tensor interface to the action network
 - The world model's internal structure can evolve, but its output shape cannot change mid-phase
