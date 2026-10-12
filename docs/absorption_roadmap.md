@@ -35,6 +35,11 @@ The AN has a **focus action** that lets it selectively reinforce text segments b
 - Focus selectivity improves over training rounds (48%→60% preference for good text)
 - Transformer AN supports extra actions (focus) via context-derived logits
 - Llama 3.1 (local) provides usable structural patterns despite weak content quality
+- **Session 18 (7-channel state)**: Selectivity scales with training budget:
+  - 200 eps: 57% good selectivity, 23.7% focus rate
+  - 500 eps: 75% good selectivity, 15.1% focus rate — matches blind absorption
+  - 1000 eps: **80% good selectivity**, 20.4% focus rate
+  - Compounding effect: above-random selectivity should self-reinforce over time as WM quality improves
 
 ---
 
@@ -135,7 +140,7 @@ Treat conversation as a structured learning opportunity where the model improves
 
 ## Immediate Next Steps (Priority Order)
 
-1. **A1** — Scale focus training with Wikipedia data: more rounds, analyze focus selectivity vs WM growth
+1. **A1** — Scale focus training with larger/noisier text pools: the current 26-segment pool is too clean for selectivity to matter. Use Wikipedia (100+ segments) where blind absorption ingests real noise, making selectivity decisive
 2. **B1** — Coherence benchmark tracking: measure structural improvement from focus across rounds (discrimination dropped from 87%→73% after absorbing 1000+ new tokens — investigate)
 3. **C3** — Offline corpus mode: use `build_wiki_library()` to cache large article sets for batch absorption
 4. **D1** — Quality gate improvement loop: does focus selectivity improve after each round?

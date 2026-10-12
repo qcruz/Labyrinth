@@ -82,7 +82,7 @@ AN outputs feed back into the WM, naturally enriching knowledge through use.
 ### Next Steps (smallest change for biggest impact)
 - **Hypothesis buffer**: Write-back via `observe_sequence()` shifts edge weights, regressing pattern-based domains (sequence -20% even with oracle-correct gating). Need a separate hypothesis layer that contributes to state tensor without altering learned edges. This is the blocker for all write-back modes.
 - ~~**Confidence-gated writing**~~: Implemented (`set_confidence()` + threshold check in `WriteBackWrapper`). Gate works but is blocked by the destructive-write problem above — even perfectly-gated writes regress sequence.
-- **Tool-use exploration**: AN actions trigger external lookups (Wikipedia, calculations), results get absorbed into WM through normal observe_sequence. No meta-tokens needed — the existing co-occurrence graph naturally handles the data.
+- **Tool-use / tool calls**: AN learns to invoke external tools (Wikipedia lookup, calculations, file read) as actions. Training process: 1) extend action space with tool-call actions, 2) tool results feed back through `observe_sequence()` into WM, 3) reward signal from whether the tool call helped solve the current task. Connects to focus/absorption (AN directs its own knowledge acquisition from external sources). No meta-tokens needed — the existing co-occurrence graph naturally handles tool output data.
 - **Error correction through reinforcement**: Instead of marking wrong answers with meta-tokens, the AN simply writes the correct version more times, letting co-occurrence weights naturally favor truth over noise.
 
 ### Milestones
@@ -205,7 +205,7 @@ Named after the game where agents absorb others to grow. The concept: agents rec
 ### Sub-Goals
 - ~~**WM Merge**: Online integration of an external WM graph~~ — ✓ Validated, works perfectly
 - **WM Recognition**: Given signals from another agent, can the AN identify it as a compatible WM+AN architecture?
-- **Absorption Learning** (in progress): Detailed development plan in [`docs/absorption_roadmap.md`](docs/absorption_roadmap.md). AN has focus action to selectively reinforce text segments in WM. Selective focus beats blind absorption (67.3% vs 64.9%). Wikipedia crawler feeds real-world text through the pipeline: WM grew 52→1088 nodes from 15 articles. Focus selectivity 7-10% — AN is conservative with novel vocabulary. Continuous reading pipeline validated end-to-end with Wikipedia + natural text teaching. Next: scale focus training, investigate discrimination drop, tune focus cost/frequency.
+- **Absorption Learning** (in progress): Detailed development plan in [`docs/absorption_roadmap.md`](docs/absorption_roadmap.md). AN has focus action to selectively reinforce text segments in WM. Focus selectivity scales with training: 57%→75%→80% good selection at 200/500/1000 eps (Transformer AN, 7-channel state). Matches blind absorption accuracy while focusing on only 15-20% of segments. Wikipedia crawler + continuous reading pipeline validated. Next: scale to larger/noisier text pools where selectivity advantage becomes decisive, multi-domain focus training.
 - **Agent Distillation** (far-term): Extract knowledge from interacting with ANY agent by observing responses and integrating inferred knowledge.
 
 ### Benchmarks

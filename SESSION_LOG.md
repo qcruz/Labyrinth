@@ -4,7 +4,19 @@ Reverse chronological — newest first.
 
 ---
 
-### 2026-10-11 (Session 18) — P2→P3→P5: Confidence Gate + Unknown Detection + Transformer Integration
+### 2026-10-12 (Session 18) — P2→P3→P5→P6→P7: Full cycle + project review
+
+- **P2 Confidence-gated writing**: Implemented, but write-back needs hypothesis buffer — even oracle-correct writes regress sequence. Deferred.
+- **P3 Unknown-topic detection**: Expanded noise word filter fixes template-match leakage (8/8 unknown topics rejected).
+- **P5 Transformer AN integration**: All 9 benchmark scripts now default to TransformerActionNetwork.
+- **P6 MSI update**: **5.31** (was 4.04). Math 99.4%, Facts/Category/Sequence 100%, Calibration/GapDetection 100%.
+- **P7 Focus selectivity scaling**: Selectivity improves with training budget: 57%→75%→**80%** good at 200/500/1000 eps. Matches blind absorption while focusing on only 15-20% of segments.
+- **Project review**: Added primary goals (continual learning → autonomous agent → generalization → ethical foundation), anti-goals, and design principles to CLAUDE.md. Added 5-session review checkpoint. Tool-use item expanded in roadmap.
+- Next: P8 (bAbI with edge recency) or P1 cycle restart.
+
+---
+
+### 2026-10-11 (Session 18, earlier) — P2→P3→P5: Confidence Gate + Unknown Detection + Transformer Integration
 
 - **P2 Confidence-gated writing**: Wired `set_confidence()` into `WriteBackWrapper`. Tested across thresholds (0.0–0.9) on facts and sequence. Key finding: write-back helps facts (+3%) but regresses sequence (-20%) — even oracle-correct-only writes regress sequence (-19.6%). Root cause: `observe_sequence()` shifts WM edge weights, disrupting the signal the AN learned. **Needs a non-destructive hypothesis buffer before write-back is viable across domains.** Deferred.
 - **P3 Unknown-topic detection**: Diagnosed template-match leakage — "tell me about <unknown>" matched on `tell`/`about` template tokens, returning random answers. Fix: expanded noise word filter in `chat.py` with ~80 functional words. Known topics 5/5 correct, unknown topics 8/8 rejected (was 6/8).
