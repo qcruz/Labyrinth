@@ -30,7 +30,7 @@ import torch.nn.functional as F
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.world_model.token_graph_world_model import TokenGraphWorldModel
-from src.neural_net import ActionNetwork
+from src.neural_net import ActionNetwork, TransformerActionNetwork
 from src.environments.token_math import TokenMathEnv
 from src.environments.text_prediction import TextPredictionEnv
 from src.environments.facts_qa import FactsQAEnv
@@ -42,12 +42,19 @@ from src.data_generators.image_tokenizer import mnist_starter_library
 
 
 def train_and_evaluate(wm, env, train_episodes=300, eval_episodes=10,
-                       interleaved_data=None, interleaved_rounds=5):
+                       interleaved_data=None, interleaved_rounds=5,
+                       use_transformer=False):
     """Train a fresh AN on env using WM, return accuracy."""
     input_size = wm.compact_output_size(num_options=5)
     component_splits = wm.compact_component_splits()
-    an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(),
-                       hidden_size=128, component_splits=component_splits)
+    if use_transformer:
+        an = TransformerActionNetwork(
+            input_size=input_size, num_actions=env.num_actions(),
+            hidden_size=64, num_layers=2, num_heads=4,
+            component_splits=component_splits)
+    else:
+        an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(),
+                           hidden_size=128, component_splits=component_splits)
     optimizer = torch.optim.Adam(an.parameters(), lr=3e-4)
 
     batch_size = 5
@@ -236,7 +243,8 @@ def run_experiment(args):
         env = d["make_env"]()
         acc = train_and_evaluate(wm, env, args.train, args.eval,
                                  interleaved_data=d["expand"],
-                                 interleaved_rounds=args.rounds)
+                                 interleaved_rounds=args.rounds,
+                                 use_transformer=args.transformer)
         baselines[name] = acc
         print(f"    Accuracy: {acc:.1%}")
 
@@ -260,7 +268,8 @@ def run_experiment(args):
         # Interleave with domain-specific expansion data
         acc = train_and_evaluate(wm_copy, env, args.train, args.eval,
                                  interleaved_data=d["expand"],
-                                 interleaved_rounds=args.rounds)
+                                 interleaved_rounds=args.rounds,
+                                 use_transformer=args.transformer)
         unified[name] = acc
         print(f"    Accuracy: {acc:.1%}")
 
@@ -277,7 +286,8 @@ def run_experiment(args):
         env = d["make_env"]()
         acc = train_and_evaluate(wm_copy, env, args.train, args.eval,
                                  interleaved_data=combined_expand,
-                                 interleaved_rounds=args.rounds)
+                                 interleaved_rounds=args.rounds,
+                                 use_transformer=args.transformer)
         unified_all_expand[name] = acc
         print(f"    Accuracy: {acc:.1%}")
 
@@ -355,5 +365,11 @@ if __name__ == "__main__":
                         help="Teaching set tier")
     parser.add_argument("--skip-image", action="store_true",
                         help="Skip image domain (if MNIST not available)")
+    parser.add_argument("--transformer", action="store_true", default=True,
+                        help="Use TransformerActionNetwork (default: True)")
+    parser.add_argument("--mlp", action="store_true",
+                        help="Use MLP ActionNetwork instead of Transformer")
     args = parser.parse_args()
+    if args.mlp:
+        args.transformer = False
     run_experiment(args)

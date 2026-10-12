@@ -80,7 +80,8 @@ AN outputs feed back into the WM, naturally enriching knowledge through use.
 - **Delayed write-back**: No benefit over immediate WB-Correct — transformer is accurate enough from the start that most writes are correct. Delay mechanism built but unnecessary at current accuracy.
 
 ### Next Steps (smallest change for biggest impact)
-- **Confidence-gated writing**: AN writes only when its confidence (softmax peak) exceeds a threshold. Connects to calibration work.
+- **Hypothesis buffer**: Write-back via `observe_sequence()` shifts edge weights, regressing pattern-based domains (sequence -20% even with oracle-correct gating). Need a separate hypothesis layer that contributes to state tensor without altering learned edges. This is the blocker for all write-back modes.
+- ~~**Confidence-gated writing**~~: Implemented (`set_confidence()` + threshold check in `WriteBackWrapper`). Gate works but is blocked by the destructive-write problem above — even perfectly-gated writes regress sequence.
 - **Tool-use exploration**: AN actions trigger external lookups (Wikipedia, calculations), results get absorbed into WM through normal observe_sequence. No meta-tokens needed — the existing co-occurrence graph naturally handles the data.
 - **Error correction through reinforcement**: Instead of marking wrong answers with meta-tokens, the AN simply writes the correct version more times, letting co-occurrence weights naturally favor truth over noise.
 
@@ -113,8 +114,8 @@ Build toward conversation through measurable sub-skills, not a monolithic chat i
 - ✓ REPLY-delimited sequence retrieval: `find_reply_sequences()` finds matching Q&A sequences, extracts response portion
 - ✓ Multi-fact responses: "tell about Japan" → "Japan is in Asia and its capital is Tokyo"
 - 100% accuracy on tested queries across geography, taxonomy, science, temporal, greetings
-- Limitation: unknown topics fall back to low-quality matches instead of "I don't know"
-- Next: unknown-topic detection, expand conversation data to more domains, multi-turn context
+- ~~Limitation: unknown topics fall back to low-quality matches~~ — **RESOLVED**: Expanded noise word filter prevents template-match leakage. 8/8 unknown topics correctly rejected, 5/5 known topics unaffected.
+- Next: expand conversation data to more domains, multi-turn context
 
 ---
 

@@ -4,6 +4,14 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-11 (Session 18) — P2→P3: Confidence-Gated Writing + Unknown-Topic Detection
+
+- **P2 Confidence-gated writing**: Wired `set_confidence()` into `WriteBackWrapper`. Tested across thresholds (0.0–0.9) on facts and sequence. Key finding: write-back helps facts (+3%) but regresses sequence (-20%) — even oracle-correct-only writes regress sequence (-19.6%). Root cause: `observe_sequence()` shifts WM edge weights, disrupting the signal the AN learned. **Needs a non-destructive hypothesis buffer before write-back is viable across domains.** Deferred.
+- **P3 Unknown-topic detection**: Diagnosed template-match leakage — "tell me about <unknown>" matched on `tell`/`about` template tokens, returning random answers (e.g. "silver is a solid..."). Fix: expanded noise word filter in `chat.py` with ~80 functional words. Known topics 5/5 correct, unknown topics 8/8 rejected (was 6/8).
+- Next: Continue P3 (expand conversation data, multi-turn context) or cycle to P4.
+
+---
+
 ### 2026-10-11 (Session 17) — P8→P1: Edge Recency + bAbI + Interleaved Regression + TextGen
 
 - **Edge recency signal**: 7th per-option channel. Edges track `recency` (exponential decay at 0.99). Episodic location tracking: 20%→87.8% at 2000 eps. No regression on existing benchmarks.

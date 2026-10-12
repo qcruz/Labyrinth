@@ -27,7 +27,7 @@ import torch.nn.functional as F
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.world_model.token_graph_world_model import TokenGraphWorldModel
-from src.neural_net import ActionNetwork
+from src.neural_net import ActionNetwork, TransformerActionNetwork
 from src.environments.equivalence_proof import EquivalenceProofEnv
 from src.environments.token_math import generate_arithmetic_examples
 from src.data_generators import starter_library
@@ -301,9 +301,15 @@ def run_test(args):
     wm_single.pre_teach(proof_data, verbose=False)
 
     input_size_single = wm_single.compact_output_size(num_options=num_options)
-    an_single = ActionNetwork(input_size=input_size_single,
-                               num_actions=num_options, hidden_size=128,
-                               component_splits=wm_single.compact_component_splits())
+    if args.transformer:
+        an_single = TransformerActionNetwork(
+            input_size=input_size_single, num_actions=num_options,
+            hidden_size=64, num_layers=2, num_heads=4,
+            component_splits=wm_single.compact_component_splits())
+    else:
+        an_single = ActionNetwork(input_size=input_size_single,
+                                   num_actions=num_options, hidden_size=128,
+                                   component_splits=wm_single.compact_component_splits())
 
     env_single = EquivalenceProofEnv(difficulty=args.difficulty)
     print(f"  Training single-hop AN ({args.train} episodes, {rounds} rounds)...")
@@ -342,12 +348,17 @@ def run_test(args):
     input_size_multi = wm_multi.multi_hop_compact_output_size(
         num_options=num_options, max_hops=2
     )
-    an_multi = ActionNetwork(
-        input_size=input_size_multi, num_actions=num_options, hidden_size=128,
-        component_splits=wm_multi.multi_hop_compact_component_splits(
-            num_options=num_options, max_hops=2
-        ),
-    )
+    if args.transformer:
+        an_multi = TransformerActionNetwork(
+            input_size=input_size_multi, num_actions=num_options,
+            hidden_size=64, num_layers=2, num_heads=4,
+            component_splits=wm_multi.multi_hop_compact_component_splits(
+                num_options=num_options, max_hops=2))
+    else:
+        an_multi = ActionNetwork(
+            input_size=input_size_multi, num_actions=num_options, hidden_size=128,
+            component_splits=wm_multi.multi_hop_compact_component_splits(
+                num_options=num_options, max_hops=2))
 
     env_multi = EquivalenceProofEnv(difficulty=args.difficulty)
     print(f"  Training multi-hop AN ({args.train} episodes, {rounds} rounds)...")
@@ -405,5 +416,11 @@ if __name__ == "__main__":
     parser.add_argument("--eval", type=int, default=20,
                         help="Eval episodes per measurement")
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
+    parser.add_argument("--transformer", action="store_true", default=True,
+                        help="Use TransformerActionNetwork (default: True)")
+    parser.add_argument("--mlp", action="store_true",
+                        help="Use MLP ActionNetwork instead of Transformer")
     args = parser.parse_args()
+    if args.mlp:
+        args.transformer = False
     run_test(args)

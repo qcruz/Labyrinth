@@ -23,7 +23,7 @@ import torch.nn.functional as F
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.world_model.token_graph_world_model import TokenGraphWorldModel
-from src.neural_net import ActionNetwork
+from src.neural_net import ActionNetwork, TransformerActionNetwork
 from src.environments.token_math import TokenMathEnv, generate_arithmetic_examples
 from src.environments.equivalence_proof import EquivalenceProofEnv
 from src.environments.facts_qa import FactsQAEnv
@@ -183,7 +183,7 @@ def train_an(wm, an, env, num_episodes=200, batch_size=5, lr=3e-4,
 
 
 def train_domain(wm, env, train_eps, rounds, expand_fn, use_multi_hop,
-                 label=""):
+                 label="", use_transformer=False):
     """Train AN on a single domain with interleaved WM expansion."""
     num_options = 5
     if use_multi_hop:
@@ -193,8 +193,14 @@ def train_domain(wm, env, train_eps, rounds, expand_fn, use_multi_hop,
         input_size = wm.compact_output_size(num_options)
         splits = wm.compact_component_splits(num_options)
 
-    an = ActionNetwork(input_size=input_size, num_actions=num_options,
-                       hidden_size=128, component_splits=splits)
+    if use_transformer:
+        an = TransformerActionNetwork(
+            input_size=input_size, num_actions=num_options,
+            hidden_size=64, num_layers=2, num_heads=4,
+            component_splits=splits)
+    else:
+        an = ActionNetwork(input_size=input_size, num_actions=num_options,
+                           hidden_size=128, component_splits=splits)
 
     eps_per_round = train_eps // rounds
     for r in range(rounds):

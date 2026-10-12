@@ -28,7 +28,7 @@ import torch.nn.functional as F
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.world_model.token_graph_world_model import TokenGraphWorldModel
-from src.neural_net import ActionNetwork
+from src.neural_net import ActionNetwork, TransformerActionNetwork
 from src.data_generators import starter_library
 from src.data_generators.text_generator import text_starter_library
 from src.data_generators.facts_generator import facts_starter_library
@@ -41,12 +41,19 @@ from src.environments.text_generation import (
 
 
 def train_and_evaluate(wm, env, train_episodes=300, eval_episodes=10,
-                       interleaved_data=None, interleaved_rounds=5):
+                       interleaved_data=None, interleaved_rounds=5,
+                       use_transformer=False):
     """Train a fresh AN on env using WM, return accuracy."""
     input_size = wm.compact_output_size(num_options=5)
     component_splits = wm.compact_component_splits()
-    an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(),
-                       hidden_size=128, component_splits=component_splits)
+    if use_transformer:
+        an = TransformerActionNetwork(
+            input_size=input_size, num_actions=env.num_actions(),
+            hidden_size=64, num_layers=2, num_heads=4,
+            component_splits=component_splits)
+    else:
+        an = ActionNetwork(input_size=input_size, num_actions=env.num_actions(),
+                           hidden_size=128, component_splits=component_splits)
     optimizer = torch.optim.Adam(an.parameters(), lr=3e-4)
 
     batch_size = 5
@@ -238,7 +245,8 @@ def run_benchmark(args):
         wm_copy = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
         wm_copy.load_state_dict(wm.state_dict())
         cold = train_and_evaluate(wm_copy, task["env"], args.train, args.eval,
-                                  interleaved_data=None, interleaved_rounds=0)
+                                  interleaved_data=None, interleaved_rounds=0,
+                                  use_transformer=args.transformer)
         print(f"{cold:.1%}")
 
         # Condition 2: Unified WM + interleaved expansion
@@ -247,7 +255,8 @@ def run_benchmark(args):
         wm_copy2.load_state_dict(wm.state_dict())
         interleaved = train_and_evaluate(wm_copy2, task["env"], args.train, args.eval,
                                          interleaved_data=task["expand"],
-                                         interleaved_rounds=5)
+                                         interleaved_rounds=5,
+                                         use_transformer=args.transformer)
         print(f"{interleaved:.1%}")
 
         results[name] = {"cold": cold, "interleaved": interleaved}
@@ -284,5 +293,11 @@ if __name__ == "__main__":
                         help="Eval episodes per task")
     parser.add_argument("--seed", type=int, default=42,
                         help="Random seed")
+    parser.add_argument("--transformer", action="store_true", default=True,
+                        help="Use TransformerActionNetwork (default: True)")
+    parser.add_argument("--mlp", action="store_true",
+                        help="Use MLP ActionNetwork instead of Transformer")
     args = parser.parse_args()
+    if args.mlp:
+        args.transformer = False
     run_benchmark(args)
