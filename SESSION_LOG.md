@@ -10,7 +10,8 @@ Reverse chronological — newest first.
 - **Key finding — direct training kills composition**: Direct-only training → 100% direct recall but 18.1% transitive (below random 20%). The AN over-specializes on taught relation patterns. Untrained baseline was 56.2% — the WM has the information, but direct training makes the AN ignore it.
 - **Mixed training unlocks creativity**: Training on both direct and transitive questions → **76.9% transitive + 100% direct**. Extended direct-only (400 eps) partially recovers to 40.6%. The AN can compose when given compositional training signal.
 - **Roadmap rework committed**: Strategic reprioritization (corpus expansion, benchmark difficulty, automation, new domains). Creativity benchmark added to P4 with 6 observable proxies. Unexplored areas section added.
-- Next: P5 cycle. Improve zero-shot transitive inference (AN needs to use pivots without explicit compositional training). Consider multi-hop state tensor for creativity questions.
+- **P5 Shakespeare absorption**: Built `experiments/shakespeare_absorption.py`. Downloaded Romeo and Juliet from Project Gutenberg (25K tokens, 3,538 unique). Absorbed 5,783 sequences into WM at 3x repetition. Results: +3,535 nodes, +130K edges, **zero dilution** on factual queries. Source-tagged retrieval works. REPLY-format retrieval fails (token too common). Style signal gap negligible (-0.006) — AN needs training for style discrimination.
+- Next: P6 cycle. Style discrimination needs AN training (same pattern as creativity). REPLY retrieval needs work for large-corpus contexts.
 
 ---
 
