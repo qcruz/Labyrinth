@@ -4,6 +4,17 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-12 (Session 20) — P2: Unified Focus — Write-Back Consolidation
+
+- **Write-back decomposition**: Isolated what drives write-back improvement. Context-only rehearsal: +1-6%. Option-only: mixed. Full (ctx+opt): +8-19%. **Correct-only: 100%** on both topics — self-reinforcing virtuous cycle confirmed.
+- **Focus + write-back scaling (1000 eps)**: Focus rate increases with training (16%→53%), combined F+WB reaches 87.9% solar (+22.7% over baseline). Agent learns to use focus as training progresses.
+- **Consolidated focus mechanism**: Identified that focus (ReadingWrapper) and write-back (WriteBackWrapper) are functionally identical — both call `observe_sequence()`. Consolidated into unified ReadingWrapper with `reflect_on_answers=True`. After each task answer, agent sees its own answer and decides whether to focus (reinforce) or skip.
+- **Unified focus results (1000 eps)**: Focus+reflection 86.4-86.7% vs blind write-back 81.3-87.3% — **matches or beats** blind write-back with learned discrimination. Full (read+reflect) reaches **91.8%** on solar system. Agent uses focus strategically during training (100% at some checkpoints, 0% at others).
+- **Design principle confirmed**: One mechanism (focus) replaces two separate ones (focus + write-back). Discrimination ability emerges from training, not from engineered filtering.
+- Next: Self-directed knowledge exploration pipeline, conversational performance testing, game/self-play environments (parallel track).
+
+---
+
 ### 2026-10-12 (Session 19) — P8→P9→P1: bAbI + Logical Extrapolation + Multi-Hop Recency
 
 - **P8 bAbI Task 1**: **77.8%** at 1000 eps → **79.8%** at 500 eps (8-channel) — beats LSTM baseline (50%). Edge recency channel is 100% discriminative for single-fact QA.

@@ -79,10 +79,30 @@ AN outputs feed back into the WM, naturally enriching knowledge through use.
 - **WB-Correct + Transformer**: Analogy 70.1%→100%. WB-All still toxic (FactsQA drops 10%).
 - **Delayed write-back**: No benefit over immediate WB-Correct — transformer is accurate enough from the start that most writes are correct. Delay mechanism built but unnecessary at current accuracy.
 
-### Next Steps (smallest change for biggest impact)
-- **Hypothesis buffer**: Write-back via `observe_sequence()` shifts edge weights, regressing pattern-based domains (sequence -20% even with oracle-correct gating). Need a separate hypothesis layer that contributes to state tensor without altering learned edges. This is the blocker for all write-back modes.
-- ~~**Confidence-gated writing**~~: Implemented (`set_confidence()` + threshold check in `WriteBackWrapper`). Gate works but is blocked by the destructive-write problem above — even perfectly-gated writes regress sequence.
-- **Tool-use / tool calls**: AN learns to invoke external tools (Wikipedia lookup, calculations, file read) as actions. Training process: 1) extend action space with tool-call actions, 2) tool results feed back through `observe_sequence()` into WM, 3) reward signal from whether the tool call helped solve the current task. Connects to focus/absorption (AN directs its own knowledge acquisition from external sources). No meta-tokens needed — the existing co-occurrence graph naturally handles tool output data.
+### Write-Back Decomposition (Session 20)
+Isolated what drives write-back improvement:
+- **Context-only rehearsal**: +1-6% — modest, just re-reading test material
+- **Option-only write-back**: mixed (-1% to +15%) — answer token alone is inconsistent
+- **Full write-back (ctx+opt)**: +8-19% — combination works but noisy
+- **Correct-only write-back**: **100% on both topics** — virtuous self-reinforcing cycle
+
+Blind write-back improvement is real but contaminated by wrong-answer noise. The critical path: the agent must learn *when* to write back (confidence as proxy for correctness).
+
+### Reduced-Weight Write-Back
+- `weight_multiplier` parameter on `observe_sequence()` — write-backs use 0.1x weight
+- Write-back edges influence but don't overpower learned edges
+- Implemented in `WriteBackWrapper` and `SelfTeachingWrapper`
+
+### Focus + Write-Back Combined (Session 20)
+At 1000 episodes, focus + write-back crosses baseline:
+- Solar System: Baseline 65.2% → WB-only 86.4% → F+WB 87.9% (+22.7%)
+- Focus rate **increases with training**: 16% → 19% → 53% — agent learns to use focus
+- At 200 eps, focus hurts (action space cost). At 1000 eps, it catches up.
+
+### Next Steps
+- **Confidence-gated write-back**: Use `confidence_threshold` to filter low-confidence writes — approximates correct-only without oracle. Test whether high-confidence filtering approaches correct-only performance.
+- **Focus + confidence filtering**: Combined test — agent focuses selectively AND only writes back high-confidence answers. This is the full self-directed learning loop.
+- **Tool-use / tool calls**: AN learns to invoke external tools (Wikipedia lookup, calculations, file read) as actions. Training process: 1) extend action space with tool-call actions, 2) tool results feed back through `observe_sequence()` into WM, 3) reward signal from whether the tool call helped solve the current task. Connects to focus/absorption (AN directs its own knowledge acquisition from external sources).
 - **Error correction through reinforcement**: Instead of marking wrong answers with meta-tokens, the AN simply writes the correct version more times, letting co-occurrence weights naturally favor truth over noise.
 
 ### Milestones

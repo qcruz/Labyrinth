@@ -1,26 +1,23 @@
 """
-Reading Wrapper — Interleaves text reading into task training.
+Reading Wrapper — Unified focus mechanism for knowledge curation.
 
-Wraps any task environment and periodically presents text segments
-instead of task problems. The AN uses its normal action space plus
-one extra action (focus) to decide whether to reinforce the segment.
+Wraps any task environment and gives the AN one extra action: focus.
+Focus calls observe_sequence() on the WM, reinforcing whatever content
+is currently presented. The AN learns WHEN to focus through reward signal.
 
-The unified AN both answers questions AND curates its own knowledge.
-Task accuracy provides the reward signal for both capabilities.
+Three sources of focusable content:
+  1. Reading segments — text from a pool (teaching data, articles, etc.)
+  2. Answer reflection — the agent's own answer (context + chosen option)
+     presented after each task step for optional reinforcement
+  3. Task problems — the agent can abstain by focusing during a task
 
-Action space: [0..N-1] = task answers, [N] = focus (reinforce text)
+When reflect_on_answers=True, after each task answer the agent sees its
+own answer as a segment and decides whether to commit it to the WM.
+This subsumes write-back: correct answers get reinforced when the agent
+learns to focus on them, wrong answers get skipped. The discrimination
+ability emerges from training, not from a separate mechanism.
 
-When a text segment is presented:
-  - Any task answer action (0..N-1) = skip the segment
-  - Action N = focus (re-observe segment, strengthen WM edges)
-  - Small cost per focus to prevent spamming
-
-When a task problem is presented:
-  - Actions 0..N-1 = normal answer selection
-  - Action N = treated as abstain (small penalty)
-
-The AN learns when to focus because focused segments that contain
-useful patterns lead to better task accuracy on subsequent problems.
+Action space: [0..N-1] = task answers, [N] = focus (reinforce content)
 """
 
 import random
@@ -30,36 +27,42 @@ from .base import Environment
 
 class ReadingWrapper(Environment):
     """
-    Wraps a task env and interleaves text reading opportunities.
+    Wraps a task env with a unified focus mechanism.
 
-    The AN sees either a task problem or a text segment. It must
-    learn to answer tasks AND decide which text to reinforce.
+    The AN sees task problems, reading segments, and (optionally) its own
+    answers. It must learn to answer tasks AND decide what to reinforce.
+    Focus on correct answers = self-directed knowledge improvement.
     """
 
     def __init__(self, base_env: Environment, wm,
-                 segments: list[list[str]],
+                 segments: list[list[str]] | None = None,
                  reading_frequency: float = 0.3,
                  focus_repeats: int = 3,
                  focus_cost: float = 0.1,
-                 abstain_cost: float = 0.5):
+                 abstain_cost: float = 0.5,
+                 reflect_on_answers: bool = False):
         """
         Args:
-            base_env: The task environment (e.g., FactsQAEnv)
+            base_env: The task environment
             wm: TokenGraphWorldModel
-            segments: Text segments available for reading
+            segments: Text segments available for reading (optional)
             reading_frequency: Probability of presenting a text segment
-                instead of a task problem (0-1)
+                instead of a task problem (0-1). Only used if segments provided.
             focus_repeats: Times to re-observe on focus action
             focus_cost: Small penalty for focus action
             abstain_cost: Penalty for using focus action during a task problem
+            reflect_on_answers: If True, after each task answer, present the
+                agent's answer (context + chosen option) as a focusable segment.
+                This is the unified focus + write-back mechanism.
         """
         self.base_env = base_env
         self.wm = wm
-        self.segments = segments
-        self.reading_frequency = reading_frequency
+        self.segments = segments or []
+        self.reading_frequency = reading_frequency if self.segments else 0.0
         self.focus_repeats = focus_repeats
         self.focus_cost = focus_cost
         self.abstain_cost = abstain_cost
+        self.reflect_on_answers = reflect_on_answers
 
         self.base_actions = base_env.num_actions()
         self.focus_action = self.base_actions  # last action = focus
@@ -72,17 +75,36 @@ class ReadingWrapper(Environment):
         self.task_count = 0
         self.focused_segments: list[list[str]] = []
 
+        # Answer reflection tracking
+        self._pending_reflection: list[str] | None = None
+        self._is_reflection = False  # True when current segment is an answer
+        self.reflection_focus_count = 0
+        self.reflection_skip_count = 0
+
     def reset(self) -> torch.Tensor:
         self.focus_count = 0
         self.skip_count = 0
         self.task_count = 0
         self.focused_segments = []
+        self._pending_reflection = None
+        self._is_reflection = False
+        self.reflection_focus_count = 0
+        self.reflection_skip_count = 0
         obs = self.base_env.reset()
         self._decide_next()
         return obs
 
     def _decide_next(self):
-        """Decide whether the next step is a reading or task step."""
+        """Decide whether the next step is a reading, reflection, or task step."""
+        # Pending reflection takes priority (always follows a task answer)
+        if self._pending_reflection is not None:
+            self.is_reading = True
+            self._is_reflection = True
+            self.current_segment = self._pending_reflection
+            self._pending_reflection = None
+            return
+
+        self._is_reflection = False
         if self.segments and random.random() < self.reading_frequency:
             self.is_reading = True
             self.current_segment = random.choice(self.segments)
@@ -116,16 +138,18 @@ class ReadingWrapper(Environment):
             return self._step_task(action)
 
     def _step_reading(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        """Handle a reading step."""
+        """Handle a reading step (text segment or answer reflection)."""
         if action == self.focus_action:
-            # Focus: reinforce this segment
+            # Focus: reinforce this segment in the WM
             for _ in range(self.focus_repeats):
                 self.wm.observe_sequence(self.current_segment)
             self.focus_count += 1
             self.focused_segments.append(self.current_segment)
+            if self._is_reflection:
+                self.reflection_focus_count += 1
             reward = -self.focus_cost
             info = {
-                "phase": "reading",
+                "phase": "reflection" if self._is_reflection else "reading",
                 "action": "focus",
                 "segment": self.current_segment,
                 "focus_count": self.focus_count,
@@ -133,21 +157,27 @@ class ReadingWrapper(Environment):
         else:
             # Any answer action during reading = skip
             self.skip_count += 1
+            if self._is_reflection:
+                self.reflection_skip_count += 1
             reward = 0.0
             info = {
-                "phase": "reading",
+                "phase": "reflection" if self._is_reflection else "reading",
                 "action": "skip",
                 "segment": self.current_segment,
                 "skip_count": self.skip_count,
             }
 
         self._decide_next()
-        # Reading steps don't count toward episode completion
-        # Return the base env's obs (unchanged)
+        # Reading/reflection steps don't count toward episode completion
         return torch.zeros(self.base_env.obs_size()), reward, False, info
 
-    def _step_task(self, action: int) -> tuple[torch.Tensor, float, bool, info]:
+    def _step_task(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
         """Handle a task step."""
+        # Capture context + options BEFORE step (step may generate new problem)
+        if self.reflect_on_answers and action != self.focus_action:
+            context = self.base_env.get_context_tokens()
+            options = self.base_env.get_option_tokens()
+
         if action == self.focus_action:
             # Focus action during task = abstain (penalty)
             # Still advance the task to prevent stalling
@@ -164,18 +194,26 @@ class ReadingWrapper(Environment):
         info["task_count"] = self.task_count
 
         if not done:
+            # Queue answer reflection if enabled
+            if self.reflect_on_answers and action != self.focus_action:
+                if action < len(options):
+                    self._pending_reflection = context + options[action]
             self._decide_next()
 
         return obs, reward, done, info
 
     def get_stats(self) -> dict:
         total_reading = self.focus_count + self.skip_count
+        total_reflection = self.reflection_focus_count + self.reflection_skip_count
         return {
             "task_steps": self.task_count,
             "reading_steps": total_reading,
             "focused": self.focus_count,
             "skipped": self.skip_count,
             "focus_rate": self.focus_count / max(total_reading, 1),
+            "reflection_focused": self.reflection_focus_count,
+            "reflection_skipped": self.reflection_skip_count,
+            "reflection_focus_rate": self.reflection_focus_count / max(total_reflection, 1),
         }
 
     def obs_size(self) -> int:
