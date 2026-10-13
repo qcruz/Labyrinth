@@ -38,31 +38,33 @@ Three WM implementations exist for comparison:
 
 ---
 
-## Priority 1 — Format Generalization
+## Priority 1 — Raw Data Learning (Format Independence)
 
-The foundation everything else depends on. The WM has knowledge but the AN can't access it when the query format differs from the teaching format.
+The foundation everything else depends on. The agent must learn from **raw, unformatted data** — not engineered relation triples. Structured teaching (`[France, has_capital, Paris]`) is a crutch. The goal: feed raw text like "The capital of France is Paris" and have the WM extract usable knowledge.
 
-### The Problem
-WM triangulation was position-locked. Analogy and Sequence failed at 20% despite the WM containing the knowledge. The positional inverted index only matched when query positions aligned with teaching positions.
+### Where We Are
+Suffix matching and multi-format teaching solved the **query-side** format problem — the AN can now find knowledge even when the query format differs from the teaching format. But the **teaching-side** still depends on structured relation triples.
 
-### What Worked
-- **Suffix matching** in `_positional_intersect()`: when full positional match fails, try progressively shorter suffixes of the context remapped to position 0. This finds the relevant teaching subsequence within a longer query.
-- **Multi-format teaching**: Raw ordered subsequences (sliding windows of 2, 3, 4) taught alongside relation triples, giving the suffix matcher diverse positional access paths.
-- Together these produce **perfect WM signal** for format-mismatched queries: correct answer gets blend=1.0, uniquely highest in 100% of test cases.
+### What Worked (Query-Side Format Generalization)
+- **Suffix matching** in `_positional_intersect()`: tries progressively shorter context suffixes at position 0
+- **Multi-format teaching for sequential domains**: Raw sliding-window subsequences alongside relation triples (temporal domain only)
+- Sequence: 20% → **80.7%**, Analogy: 20% → **57.7%** (2000 eps), TextGen: 98.3%
 
-### Current State
-- Sequence: 20% → **80.7%** (+61.2%) — multi-format teaching + suffix matching
-- Analogy: 20% → **57.7%** with 2000 training episodes (needs more budget than standard 500)
-- Category: 80% → **100%** (interleaved)
-- TextGen: 34% → **98.3%** — was a teaching data mismatch, not an architecture issue. With correct `text_generation_starter_library` data, Transformer AN hits 98%+ at 200 eps.
-- No regression on existing positional domains (math, facts)
+### What Failed
+- ~~**Multi-format teaching for relational domains**~~: Adding raw subsequences to geography/science/taxonomy creates positional co-occurrence edges that interfere with temporal sequences in the unified WM. MSI dropped 5.31→3.25. Relational knowledge and sequential knowledge use different positional patterns — raw pairs pollute across domains.
 
-### Remaining Work
-- **Training budget**: Analogy needs 2000+ episodes. Root cause: WM signal is correct in 98% of cases across "any channel" but no single channel is reliable (best=34%, high tie rates). The AN must learn conditional channel weighting — inherently harder than single-channel tasks. Not a blocker.
-- ~~**Interleaved regression**~~: **RESOLVED** — Transformer AN eliminates it. Confirmed with 7-channel state (Session 17).
-- ~~**TextGen baseline**~~: **RESOLVED** — was using wrong teaching data (`text_starter_library` random combos instead of `text_generation_starter_library` pattern-matched data). With correct data: 98.3% cold, 98.2% interleaved.
+### The Real Challenge: Teaching-Side Format Independence
+Current relational domains require explicit triples. To learn from raw text:
+1. **Raw sentence absorption**: `observe_sequence(["the", "capital", "of", "France", "is", "Paris"])` — can the WM extract `France → Paris` from noisy token co-occurrence?
+2. **Volume over structure**: With enough raw sentences about France/Paris, the co-occurrence signal should emerge above noise from function words
+3. **Stop-word resilience**: Function words ("the", "of", "is") create high-frequency noise edges. The WM needs to distinguish signal from noise.
+4. **We partially have this**: Wikipedia absorption already feeds raw text and works for logical extrapolation (+14.7%). The question is whether it can replace structured teaching entirely.
+
+### Next Steps
+- **Benchmark: raw vs structured teaching**: Pre-teach WM with raw sentences instead of relation triples for one domain (geography). Measure FactsQA accuracy. How much volume compensates for lack of structure?
+- **Stop-word frequency normalization**: High-frequency function words create edges to everything — their signal is uninformative. Weight normalization (IDF-like) could suppress noise tokens.
 - **Learned query decomposition**: AN learns to break complex queries into sub-queries that match known WM patterns
-- ~~**Multi-format teaching expansion**~~: **NOT VIABLE** for relational domains. Adding raw subsequences (e.g., `[France, Paris]`) to geography/science/taxonomy creates positional co-occurrence edges that interfere with temporal sequence patterns in the unified WM. MSI dropped 5.31→3.25. Multi-format teaching only works for inherently sequential domains (temporal). Relational domains should use relation triples exclusively.
+- **Training budget**: Analogy needs 2000+ episodes (not a blocker, just budget)
 
 ---
 
