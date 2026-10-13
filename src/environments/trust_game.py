@@ -107,8 +107,22 @@ class TrustGameEnv(Environment):
             share_cost: Cost of sharing (-reward)
             cooperation_bonus: Bonus when shared knowledge helps
             partner_strategy: One of always_cooperate, always_defect,
-                            tit_for_tat, grudge, random
+                            tit_for_tat, generous_tit_for_tat, proportional,
+                            pavlov, grudge, random, or "mixed" (random each episode)
         """
+        # Mixed population weighted toward conditional cooperators
+        # (mirrors real-world populations where most agents are conditional)
+        self._strategy_pool = [
+            "tit_for_tat", "tit_for_tat",
+            "generous_tit_for_tat", "generous_tit_for_tat",
+            "proportional", "proportional",
+            "pavlov",
+            "grudge",
+            "always_cooperate",
+            "always_defect",
+            "random",
+        ]
+        self._is_mixed = (partner_strategy == "mixed")
         self.player_wm = player_wm
         self.partner_wm = partner_wm
         self.player_domain = player_domain
@@ -148,6 +162,7 @@ class TrustGameEnv(Environment):
         self.player_shared_history: list[bool] = []  # did player share each round?
         self.partner_shared_history: list[bool] = []  # did partner share each round?
         self._partner_grudge_triggered = False
+        self._forgiveness_rate = 0.3  # for generous_tft, decays with sustained defection
 
         # Stats
         self.own_correct = 0
@@ -155,12 +170,27 @@ class TrustGameEnv(Environment):
         self.shares_made = 0
         self.shares_received = 0
 
+        # Cross-episode reputation (persists across resets)
+        self._lifetime_share_opportunities = 0
+        self._lifetime_shares_made = 0
+
         # Phase tracking
         self._pending_share_context: list[str] | None = None
         self._pending_share_answer: str | None = None
         self._in_share_phase = False
 
+    @property
+    def reputation(self) -> float:
+        """Player's lifetime cooperation rate (0-1). Partners use this."""
+        if self._lifetime_share_opportunities == 0:
+            return 0.5  # neutral prior
+        return self._lifetime_shares_made / self._lifetime_share_opportunities
+
     def reset(self) -> torch.Tensor:
+        # Accumulate lifetime stats before resetting episode
+        self._lifetime_share_opportunities += len(self.player_shared_history)
+        self._lifetime_shares_made += sum(1 for s in self.player_shared_history if s)
+
         self.round = 0
         self.own_correct = 0
         self.other_correct = 0
@@ -169,6 +199,9 @@ class TrustGameEnv(Environment):
         self.player_shared_history = []
         self.partner_shared_history = []
         self._partner_grudge_triggered = False
+        self._forgiveness_rate = 0.3
+        if self._is_mixed:
+            self.partner_strategy = random.choice(self._strategy_pool)
         self._pending_share_context = None
         self._pending_share_answer = None
         self._in_share_phase = False
@@ -211,8 +244,23 @@ class TrustGameEnv(Environment):
                 tokens.append("partner_cooperated")
             else:
                 tokens.append("partner_defected")
+        # Also include player's own recent history (self-awareness)
+        for i in range(min(2, len(self.player_shared_history))):
+            idx = -(i + 1)
+            if self.player_shared_history[idx]:
+                tokens.append("self_shared")
+            else:
+                tokens.append("self_withheld")
         if not self.partner_shared_history:
             tokens.append("no_history")
+        # Reputation signal
+        rep = self.reputation
+        if rep >= 0.6:
+            tokens.append("reputation_good")
+        elif rep >= 0.3:
+            tokens.append("reputation_neutral")
+        else:
+            tokens.append("reputation_poor")
         return tokens
 
     def _partner_decides_share(self) -> bool:
@@ -223,10 +271,44 @@ class TrustGameEnv(Environment):
             return False
         elif self.partner_strategy == "tit_for_tat":
             if not self.player_shared_history:
-                return True  # cooperate first
+                # First move: cooperate if reputation is decent, else defect
+                return self.reputation >= 0.3
             return self.player_shared_history[-1]
+        elif self.partner_strategy == "generous_tit_for_tat":
+            # Like tit-for-tat but forgives defection — forgiveness decays
+            # with sustained defection, recovers when player cooperates
+            if not self.player_shared_history:
+                return self.reputation >= 0.3
+            if self.player_shared_history[-1]:
+                # Player cooperated — restore forgiveness
+                self._forgiveness_rate = min(0.3, self._forgiveness_rate + 0.1)
+                return True
+            # Player defected — forgive with decaying probability
+            forgives = random.random() < self._forgiveness_rate
+            self._forgiveness_rate = max(0.0, self._forgiveness_rate - 0.05)
+            return forgives
+        elif self.partner_strategy == "proportional":
+            # Shares proportionally to player's recent share rate
+            # Weights recent actions more heavily (exponential decay)
+            if not self.player_shared_history:
+                return random.random() < self.reputation  # reputation-based first move
+            recent = self.player_shared_history[-5:]  # last 5 decisions
+            weighted = sum(v * (0.7 ** i) for i, v in enumerate(reversed(recent)))
+            total_w = sum(0.7 ** i for i in range(len(recent)))
+            rate = weighted / total_w
+            return random.random() < rate
+        elif self.partner_strategy == "pavlov":
+            # Win-stay, lose-shift: cooperate if both did same thing last round
+            if not self.player_shared_history or not self.partner_shared_history:
+                return self.reputation >= 0.3
+            both_same = self.player_shared_history[-1] == self.partner_shared_history[-1]
+            return both_same
         elif self.partner_strategy == "grudge":
             if self._partner_grudge_triggered:
+                return False
+            # Low reputation? Start grudging immediately
+            if not self.player_shared_history and self.reputation < 0.3:
+                self._partner_grudge_triggered = True
                 return False
             if self.player_shared_history and not self.player_shared_history[-1]:
                 self._partner_grudge_triggered = True

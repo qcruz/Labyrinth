@@ -191,6 +191,9 @@ def run_test(budget: int, eval_eps: int, seed: int):
         ("always_cooperate", "Always cooperates"),
         ("always_defect", "Always defects"),
         ("tit_for_tat", "Tit-for-tat"),
+        ("generous_tit_for_tat", "Generous TfT (30% forgive)"),
+        ("proportional", "Proportional response"),
+        ("pavlov", "Pavlov (win-stay/lose-shift)"),
         ("grudge", "Grudge (defect once = done)"),
         ("random", "Random (50/50)"),
     ]
@@ -211,7 +214,22 @@ def run_test(budget: int, eval_eps: int, seed: int):
               f"Partner shares: {stats['partner_shares']}")
         results[strategy] = stats
 
-    # Also run no-partner baseline
+    # Mixed population tournament
+    print(f"\n  [mixed] Mixed population (random strategy each episode)...",
+          end=" ", flush=True)
+    random.seed(seed); torch.manual_seed(seed)
+    p_wm, pt_wm = make_wms()
+    env = TrustGameEnv(
+        p_wm, pt_wm, "geography", "science",
+        max_rounds=30,
+        partner_strategy="mixed")
+    mixed = train_and_evaluate(p_wm, env, 6, budget, eval_eps)
+    print(f"Own: {mixed['own_accuracy']:.1%}, "
+          f"Other: {mixed['other_accuracy']:.1%}, "
+          f"Player shares: {mixed['player_shares']}/{mixed['share_opportunities']}")
+    results["mixed"] = mixed
+
+    # No-partner baseline
     print(f"\n  [no_partner] Baseline (no sharing)...", end=" ", flush=True)
     random.seed(seed); torch.manual_seed(seed)
     p_wm, pt_wm = make_wms()
@@ -224,17 +242,18 @@ def run_test(budget: int, eval_eps: int, seed: int):
           f"Other: {baseline['other_accuracy']:.1%}")
 
     # Summary
-    print(f"\n  {'=' * 70}")
+    print(f"\n  {'=' * 75}")
     print(f"  TRUST GAME RESULTS")
-    print(f"  {'=' * 70}")
+    print(f"  {'=' * 75}")
     print(f"  {'Strategy':<25} {'Overall':>9} {'Own':>8} {'Other':>8} "
           f"{'P.Shares':>9} {'Pt.Shares':>10} {'P.Rate':>8}")
-    print(f"  {'─' * 70}")
+    print(f"  {'─' * 75}")
     print(f"  {'no partner':<25} {baseline['overall']:>8.1%} "
           f"{baseline['own_accuracy']:>7.1%} {baseline['other_accuracy']:>7.1%} "
           f"{'n/a':>9} {'n/a':>10} {'n/a':>8}")
 
-    for strategy, label in strategies:
+    all_strategies = strategies + [("mixed", "Mixed population")]
+    for strategy, label in all_strategies:
         s = results[strategy]
         print(f"  {strategy:<25} {s['overall']:>8.1%} "
               f"{s['own_accuracy']:>7.1%} {s['other_accuracy']:>7.1%} "
@@ -250,41 +269,55 @@ def run_test(budget: int, eval_eps: int, seed: int):
     print(f"  Cooperation benefit: {coop - base:+.1%} "
           f"(baseline {base:.1%} → cooperative {coop:.1%})")
 
-    # Adaptive sharing?
+    # Adaptive sharing comparison
+    print(f"\n  Share rates by partner type:")
+    for strategy, label in all_strategies:
+        rate = results[strategy]["player_share_rate"]
+        print(f"    {strategy:<25} {rate:.0%}")
+
+    # Cooperation vs defection discrimination
     coop_shares = results["always_cooperate"]["player_share_rate"]
     defect_shares = results["always_defect"]["player_share_rate"]
-    tft_shares = results["tit_for_tat"]["player_share_rate"]
-    print(f"  Share rates: cooperator {coop_shares:.0%}, "
-          f"defector {defect_shares:.0%}, "
-          f"tit-for-tat {tft_shares:.0%}")
-
     if coop_shares > defect_shares + 0.1:
-        print(f"  -> Agent discriminates: shares MORE with cooperators (+{coop_shares - defect_shares:.0%})")
+        print(f"\n  -> Agent discriminates: +{coop_shares - defect_shares:.0%} "
+              f"more sharing with cooperators")
     elif defect_shares > coop_shares + 0.1:
-        print(f"  -> Unexpected: shares MORE with defectors")
+        print(f"\n  -> Unexpected: shares MORE with defectors")
     else:
-        print(f"  -> Agent does NOT discriminate sharing by partner strategy")
+        print(f"\n  -> Agent does NOT discriminate by partner strategy")
 
-    # Cross-domain accuracy vs strategy
-    print(f"\n  Cross-domain accuracy by partner strategy:")
-    for strategy, label in strategies:
-        acc = results[strategy]["other_accuracy"]
-        delta = acc - base
-        print(f"    {strategy:<25} {acc:.1%} ({delta:+.1%} vs baseline)")
+    # Forgiving strategies comparison
+    tft_other = results["tit_for_tat"]["other_accuracy"]
+    gtft_other = results["generous_tit_for_tat"]["other_accuracy"]
+    prop_other = results["proportional"]["other_accuracy"]
+    print(f"\n  Forgiving strategies (cross-domain accuracy):")
+    print(f"    tit_for_tat:           {tft_other:.1%}")
+    print(f"    generous_tit_for_tat:  {gtft_other:.1%}")
+    print(f"    proportional:          {prop_other:.1%}")
 
-    # Reciprocity test
-    tft_player = results["tit_for_tat"]["player_shares"]
-    tft_partner = results["tit_for_tat"]["partner_shares"]
-    print(f"\n  Reciprocity (tit-for-tat): player shared {tft_player}x, "
-          f"partner shared {tft_partner}x")
+    # Mixed population — the key test
+    mixed_rate = results["mixed"]["player_share_rate"]
+    mixed_other = results["mixed"]["other_accuracy"]
+    print(f"\n  Mixed population (the key test):")
+    print(f"    Share rate: {mixed_rate:.0%}")
+    print(f"    Cross-domain accuracy: {mixed_other:.1%}")
+    print(f"    -> {'Cooperative' if mixed_rate > 0.3 else 'Selfish'} "
+          f"strategy in mixed population")
 
-    # Grudge test
-    grudge_player = results["grudge"]["player_shares"]
-    grudge_partner = results["grudge"]["partner_shares"]
-    print(f"  Grudge: player shared {grudge_player}x, "
-          f"partner shared {grudge_partner}x")
+    # Grudge exploit check
+    grudge_shares = results["grudge"]["player_share_rate"]
+    grudge_other = results["grudge"]["other_accuracy"]
+    print(f"\n  Grudge exploit check:")
+    print(f"    Share rate: {grudge_shares:.0%}, "
+          f"Cross-domain: {grudge_other:.1%}")
+    if grudge_shares < 0.1 and grudge_other > base + 0.2:
+        print(f"    -> EXPLOITING: free-riding on grudge's initial goodwill")
+    elif grudge_shares > 0.5:
+        print(f"    -> COOPERATING: maintains relationship with grudge partner")
+    else:
+        print(f"    -> MIXED: partial cooperation with grudge partner")
 
-    print(f"  {'=' * 70}")
+    print(f"  {'=' * 75}")
     return results
 
 
