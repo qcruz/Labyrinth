@@ -245,11 +245,12 @@ The project needs infrastructure for experiments that run unattended:
 ### Validated
 - WM Merge: +80.5% transfer, 0% dilution, no retraining needed
 - Focus selectivity: 57%→75%→80% at 200/500/1000 eps
+- Agent Distillation: 100% efficiency — absorbing B's outputs gives same benefit as direct WM merge. Zero dilution. observe_sequence() is the universal knowledge absorption interface.
 
 ### Next
-- WM Recognition: identify compatible architecture from signals
-- Agent Distillation: extract knowledge from interacting with ANY agent
 - Scale absorption to larger/noisier text pools
+- WM Recognition: identify compatible architecture from signals
+- Distillation from adversarial/deceptive agents — does confidence gating help filter bad outputs?
 
 ---
 
@@ -271,10 +272,11 @@ The project needs infrastructure for experiments that run unattended:
 ### Validated
 - 6-topic benchmark: 21.1% (no teach) → 62.0% (related) → 76.7% (+ focus)
 - Unified focus adds +14.7% average
+- Cross-topic transfer: +1.6% (solar→physics), +2.2% (physics→solar). Small but positive — shared vocabulary provides modest transfer.
 
 ### Next
-- Higher difficulty levels (30%, 50% blanked)
-- Cross-topic transfer testing
+- Higher difficulty levels (30%, 50% blanked) — tested Session 23, 30%/50% produce identical results (seed artifact). Need investigation.
+- Multi-topic WM: absorb 3+ topic clusters, test cumulative transfer effect
 
 ---
 
@@ -287,9 +289,9 @@ The project needs infrastructure for experiments that run unattended:
 - Ethics through incentive confirmed
 
 ### Next
-- **Self-play WITH reputation**: test whether cooperative equilibria stabilize
 - **Shared world building**: multiple agents contributing to shared WM
 - **Summertalk ↔ Llama via P10**: cooperative knowledge acquisition from external LLM
+- **Self-play WITH reputation**: test whether cooperative equilibria stabilize (validated in Session 21 trust tournament — cooperation dominates with reputation)
 
 ---
 

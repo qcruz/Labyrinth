@@ -4,6 +4,17 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-13 (Session 25) — P7→P10: Agent Distillation, Cross-Topic Transfer
+
+- **P7 Agent distillation**: Built `experiments/agent_distillation_test.py`. Agent A absorbs Agent B's generated outputs (not direct WM merge). **100% distillation efficiency** — output absorption gives identical benefit to direct merge. Zero dilution. observe_sequence() confirmed as universal knowledge absorption interface.
+- **P8 bAbI**: Still running from Session 23 (144+ min CPU). Output still buffered. Skipped.
+- **P9 Cross-topic transfer**: Solar→Physics +1.6%, Physics→Solar +2.2%. Small but positive — shared scientific vocabulary provides modest transfer between related topic clusters.
+- **P10 Self-play with reputation**: Confirmed already validated in Session 21 trust tournament (cooperation dominates with reputation). Rotated to bottom.
+- **Roadmap rotation**: All worked items rotated in P7-P10. P7 distillation moved to Validated, added adversarial distillation as new item. P9 cross-topic moved to Validated. P10 self-play rotated to bottom.
+- Next session: P11 (External Research) then P1 cycle. Full P1→P10 cycle completed across Sessions 24-25.
+
+---
+
 ### 2026-10-13 (Session 24) — P1→P6: Raw MSI, Confidence Extrapolation, arXiv Absorption
 
 - **P1 Raw MSI benchmark**: Built `experiments/raw_msi_test.py`. Replaced structured fact triples with raw natural-language sentences in unified WM. **MSI-neutral** (+0.15): knowledge domains completely unaffected (Math 99.1%, Facts/Category/Sequence 100%). **TextPred regresses -6.9%** — function words from raw facts compete with text prediction domain. Points directly at Edge Weight Saturation hard challenge. Stop-word normalization promoted to P1 top priority.

@@ -1,0 +1,71 @@
+=================================================================
+  AGENT DISTILLATION TEST — P7
+  Can A learn from B's outputs (not B's WM)?
+=================================================================
+
+─────────────────────────────────────────────────────────────────
+  AGENT A: Geography specialist
+─────────────────────────────────────────────────────────────────
+  WM-A: 46 nodes, 384 edges
+  Training A on geography (200 eps)...
+
+─────────────────────────────────────────────────────────────────
+  AGENT B: Science specialist
+─────────────────────────────────────────────────────────────────
+  WM-B: 103 nodes, 590 edges
+  Training B on science (200 eps)...
+
+─────────────────────────────────────────────────────────────────
+  CONDITION A: No transfer (baseline)
+─────────────────────────────────────────────────────────────────
+  A on geography: 100.0%
+  A on science:   21.1% (no science knowledge)
+  B on science:   100.0% (specialist)
+
+─────────────────────────────────────────────────────────────────
+  Generating Agent B's outputs...
+─────────────────────────────────────────────────────────────────
+  Generated 10000 answer sequences from B
+    bee is_a insect
+    crocodile is_a reptile
+    carrot is_a vegetable
+
+─────────────────────────────────────────────────────────────────
+  CONDITION B: Direct WM merge
+─────────────────────────────────────────────────────────────────
+  WM after merge: 149 nodes
+  Merged A on geography: 100.0%
+  Merged A on science:   100.0%
+
+─────────────────────────────────────────────────────────────────
+  CONDITION C: Output distillation (absorb B's answers)
+─────────────────────────────────────────────────────────────────
+  WM after distillation: 111 nodes
+  Distilled A on geography: 100.0%
+  Distilled A on science:   100.0%
+
+─────────────────────────────────────────────────────────────────
+  CONDITION D: Heavy distillation (200 queries, 5x reps)
+─────────────────────────────────────────────────────────────────
+  WM after heavy distillation: 111 nodes
+  Heavy A on geography: 100.0%
+  Heavy A on science:   100.0%
+
+=================================================================
+  DISTILLATION SUMMARY
+=================================================================
+  Condition                     Geography    Science  Sci Delta
+  ────────────────────────────────────────────────────────────
+  No transfer (baseline)          100.0%     21.1%     +0.0%
+  Direct WM merge                 100.0%    100.0%    +78.9%
+  Distill (100q, 3x)              100.0%    100.0%    +78.9%
+  Distill heavy (200q, 5x)        100.0%    100.0%    +78.9%
+  B specialist (reference)              —    100.0%
+
+  Distillation efficiency (vs merge):
+    Standard: 100.0% of merge benefit
+    Heavy:    100.0% of merge benefit
+
+  Geography dilution from distillation: +0.0%
+
+=================================================================
