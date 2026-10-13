@@ -11,7 +11,8 @@ Reverse chronological — newest first.
 - **Mixed training unlocks creativity**: Training on both direct and transitive questions → **76.9% transitive + 100% direct**. Extended direct-only (400 eps) partially recovers to 40.6%. The AN can compose when given compositional training signal.
 - **Roadmap rework committed**: Strategic reprioritization (corpus expansion, benchmark difficulty, automation, new domains). Creativity benchmark added to P4 with 6 observable proxies. Unexplored areas section added.
 - **P5 Shakespeare absorption**: Built `experiments/shakespeare_absorption.py`. Downloaded Romeo and Juliet from Project Gutenberg (25K tokens, 3,538 unique). Absorbed 5,783 sequences into WM at 3x repetition. Results: +3,535 nodes, +130K edges, **zero dilution** on factual queries. Source-tagged retrieval works. REPLY-format retrieval fails (token too common). Style signal gap negligible (-0.006) — AN needs training for style discrimination.
-- Next: P6 cycle. Style discrimination needs AN training (same pattern as creativity). REPLY retrieval needs work for large-corpus contexts.
+- **P6 Benchmark sweep**: Built `experiments/benchmark_sweep.py` — one-command regression check running MSI + creativity + absorption. Structured JSON logging to `sweep_history.json`. Baseline sweep: MSI 5.31, creativity 90.6% (mixed), zero dilution. ~8 min runtime. Regression thresholds set for all domains.
+- Next: P7 cycle. Emerging pattern: WM absorbs faithfully, AN needs task-specific training signal for composition/style. Consider multi-hop state tensor for creativity zero-shot improvement.
 
 ---
 

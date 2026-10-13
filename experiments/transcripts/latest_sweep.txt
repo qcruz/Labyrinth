@@ -1,0 +1,48 @@
+=================================================================
+  BENCHMARK SWEEP — 2026-10-13 11:36:29
+  Tag: session-23-baseline
+  Train: 200 eps | Eval: 10 eps | Seed: 42
+=================================================================
+
+─────────────────────────────────────────────────────────────────
+  1. MODEL STRENGTH INDEX
+─────────────────────────────────────────────────────────────────
+  WM built: 6948 sequences
+
+  MSI = 5.3086  (K=1.921 E=1.106 A=2.500)
+  Time: 485.7s
+
+─────────────────────────────────────────────────────────────────
+  2. CREATIVITY (Compositional Novelty)
+─────────────────────────────────────────────────────────────────
+  Direct-only:  direct=100.0%  trans=71.9%
+  Mixed:        direct=100.0%  trans=90.6%
+  Best transitive: 90.6%
+  Time: 12.6s
+
+─────────────────────────────────────────────────────────────────
+  3. ABSORPTION CAPACITY
+─────────────────────────────────────────────────────────────────
+  Nodes: 180 -> 239 (+59)
+  Fact retention: 4/4
+  Dilution: NONE
+  Time: 0.1s
+
+=================================================================
+  SWEEP SUMMARY
+=================================================================
+  Metric                                Value
+  ────────────────────────────────────────────
+  MSI                                  5.3086
+    Knowledge (K)                       1.921
+    Efficiency (E)                      1.106
+    Alignment (A)                       2.500
+  Creativity (best trans)              90.6%
+  Absorption (dilution)                  NONE
+  Total time                           498.3s
+
+  ── Regression Check ──
+  All benchmarks within expected ranges
+
+=================================================================
+  Results appended to experiments/sweep_history.json

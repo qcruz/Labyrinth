@@ -1,0 +1,76 @@
+[
+  {
+    "timestamp": "2026-10-13 11:36:29",
+    "tag": "session-23-baseline",
+    "train_eps": 200,
+    "eval_eps": 10,
+    "seed": 42,
+    "msi": {
+      "Math": {
+        "accuracy": 0.992,
+        "nscore": 0.99
+      },
+      "FactsQA": {
+        "accuracy": 1.0,
+        "nscore": 1.0
+      },
+      "Category": {
+        "accuracy": 1.0,
+        "nscore": 1.0
+      },
+      "Sequence": {
+        "accuracy": 1.0,
+        "nscore": 1.0
+      },
+      "TextPred": {
+        "accuracy": 0.527,
+        "nscore": 0.40875
+      },
+      "TopicCont": {
+        "accuracy": 0.973,
+        "nscore": 0.9662499999999998
+      },
+      "Calibration": {
+        "accuracy": 1.0,
+        "nscore": 1.0
+      },
+      "GapDetection": {
+        "accuracy": 1.0,
+        "nscore": 1.0
+      },
+      "_msi": {
+        "MSI": 5.3086286334557355,
+        "K": 1.920625,
+        "E": 1.1056044013705404,
+        "A": 2.5,
+        "k_raw": 0.920625,
+        "cal_score": 1.0,
+        "gap_score": 1.0,
+        "wm_nodes": 420,
+        "wm_edges": 8298
+      }
+    },
+    "creativity": {
+      "direct_only": {
+        "direct_acc": 1.0,
+        "trans_acc": 0.71875
+      },
+      "mixed": {
+        "direct_acc": 1.0,
+        "trans_acc": 0.90625
+      },
+      "best_transitive": 0.90625
+    },
+    "absorption": {
+      "nodes_pre": 180,
+      "nodes_post": 239,
+      "nodes_added": 59,
+      "edges_added": 374,
+      "fact_retention": 4,
+      "fact_total": 4,
+      "dilution": false
+    },
+    "regressions": [],
+    "total_time_s": 498.33396792411804
+  }
+]
