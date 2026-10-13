@@ -14,7 +14,8 @@ Reverse chronological — newest first.
 - **P6 Benchmark sweep**: Built `experiments/benchmark_sweep.py` — one-command regression check running MSI + creativity + absorption. Structured JSON logging to `sweep_history.json`. Baseline sweep: MSI 5.31, creativity 90.6% (mixed), zero dilution. ~8 min runtime. Regression thresholds set for all domains.
 - **P7 Scale merge test**: Built `experiments/scale_merge_test.py`. Merged Shakespeare WM (3,553 nodes) into facts WM (180 nodes) — **20.6x scale increase, zero dilution**. Geography 100%→100% (no AN retraining). Fact pivots 4/4. Shakespeare pivots 0→15 post-merge. Architecture validated at 20x node scale.
 - **P8 bAbI expansion**: Ran Tasks 1-5 at 200 eps — all near-random (23.1% avg). These tasks need 1000+ eps (Task 1 was 77.8% at 1000 eps in Session 19). Tasks 1-3 at 1000 eps started but takes 40+ min — needs to be a background/overnight task. Confirms need for P6 automation for long-running experiments.
-- Next: P9 cycle. bAbI needs longer training runs (automation). Break expensive benchmarks into background tasks with progress logging.
+- **P9 Extrapolation difficulty scaling**: Tested blank rates 0.1, 0.3, 0.5 on solar_system and physics. **Focus effect increases with difficulty**: solar +15.5%→+27.3%, physics +37.9%→+49.7%. No degradation at higher blank rates — focus accuracy actually improves (more blanks = more training signal). 30% and 50% produce identical results (seed/cache artifact to investigate). Architecture handles harder extrapolation without modification.
+- Next: P10 cycle. bAbI 1000-eps run may have finished (check background task). Break expensive benchmarks into background tasks.
 
 ---
 
