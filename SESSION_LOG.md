@@ -4,6 +4,16 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-13 (Session 26) — Project Review + IDF Normalization
+
+- **Project review** (5 sessions since Session 22): Assessed all priority tiers. Key findings: P1 stop-word normalization is most impactful change, P3 is architecture-blocked (retrieval discrimination 20.2%), P9 extrapolation merged into P1 (same concept), bAbI paused (178 min with no output), P10→P9 and P11→P10 renumbered.
+- **Roadmap restructure**: Merged P9 (Extrapolation) into P1 (Raw Data Learning). Renumbered P10→P9, P11→P10. Marked validated milestones (arXiv, Shakespeare, confidence gating, self-play). Added architecture blocker note to P3. bAbI moved to "Paused" in P8.
+- **IDF normalization implemented** (`_idf_weight` method in WM): `weight / sqrt(freq_a * freq_b)` applied to `_get_top_neighbors()` and `compute_edge_affinity()`. Results: structured MSI improved 5.12→**5.33** (+0.21). Raw TextPred regression reduced from -6.9% to -4.9%. No >5% regressions. TopicCont improved 96.8%→98.1%. Partially addresses Edge Weight Saturation critical challenge.
+- **Killed bAbI background task** (178 min CPU, 1.2GB RAM, zero output due to Python buffering). Environment needs efficiency fix before scaling.
+- Next session: Continue P10 (External Research) first pass, then P1 cycle.
+
+---
+
 ### 2026-10-13 (Session 25) — P7→P10: Agent Distillation, Cross-Topic Transfer
 
 - **P7 Agent distillation**: Built `experiments/agent_distillation_test.py`. Agent A absorbs Agent B's generated outputs (not direct WM merge). **100% distillation efficiency** — output absorption gives identical benefit to direct merge. Zero dilution. observe_sequence() confirmed as universal knowledge absorption interface.

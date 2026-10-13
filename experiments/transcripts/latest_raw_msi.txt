@@ -7,74 +7,69 @@
 ─────────────────────────────────────────────────────────────────
   WM: 420 nodes, 8298 edges, 6948 sequences
   Training 200 eps per domain (15 eval)...
-    Math           98.7%
+    Math           98.5%
     FactsQA       100.0%
     Category      100.0%
     Sequence      100.0%
-    TextPred       49.0%
-    TopicCont      96.8%
-    Calibration    86.9% (1000 eps)
+    TextPred       46.7%
+    TopicCont      97.6%
+    Calibration   100.0% (1000 eps)
     GapDetect     100.0%
 
-  MSI: 5.120 (K=0.997, E=1.790, A=2.869)
+  MSI: 5.331 (K=0.996, E=1.784, A=3.000)
 
 ─────────────────────────────────────────────────────────────────
   Condition: Raw 1x
 ─────────────────────────────────────────────────────────────────
   WM: 418 nodes, 9023 edges, 6925 sequences
   Training 200 eps per domain (15 eval)...
-    Math           99.5%
+    Math           98.7%
     FactsQA       100.0%
     Category      100.0%
     Sequence      100.0%
-    TextPred       43.9%
-    TopicCont      96.3%
+    TextPred       44.1%
+    TopicCont      97.1%
     Calibration   100.0% (1000 eps)
     GapDetect     100.0%
 
-  MSI: 5.291 (K=0.999, E=1.766, A=3.000)
+  MSI: 5.294 (K=0.997, E=1.770, A=3.000)
 
 ─────────────────────────────────────────────────────────────────
   Condition: Raw 3x
 ─────────────────────────────────────────────────────────────────
   WM: 418 nodes, 9023 edges, 7403 sequences
   Training 200 eps per domain (15 eval)...
-    Math           99.1%
+    Math           98.9%
     FactsQA       100.0%
     Category      100.0%
     Sequence      100.0%
-    TextPred       42.1%
-    TopicCont      96.6%
+    TextPred       41.8%
+    TopicCont      97.8%
     Calibration   100.0% (1000 eps)
     GapDetect     100.0%
 
-  MSI: 5.269 (K=0.998, E=1.760, A=3.000)
+  MSI: 5.277 (K=0.997, E=1.764, A=3.000)
 
 =================================================================
   COMPARISON
 =================================================================
   Domain           Structured       Raw 1x       Raw 3x  Delta(1x)  Delta(3x)
   ────────────────────────────────────────────────────────────────────────
-  Math                 98.7%       99.5%       99.1%     +0.7%     +0.4%
+  Math                 98.5%       98.7%       98.9%     +0.2%     +0.3%
   FactsQA             100.0%      100.0%      100.0%     +0.0%     +0.0%
   Category            100.0%      100.0%      100.0%     +0.0%     +0.0%
   Sequence            100.0%      100.0%      100.0%     +0.0%     +0.0%
-  TextPred             49.0%       43.9%       42.1%     -5.1%     -6.9%
-  TopicCont            96.8%       96.3%       96.6%     -0.5%     -0.2%
-  Calibration          86.9%      100.0%      100.0%    +13.1%    +13.1%
+  TextPred             46.7%       44.1%       41.8%     -2.6%     -4.9%
+  TopicCont            97.6%       97.1%       97.8%     -0.5%     +0.2%
+  Calibration         100.0%      100.0%      100.0%     +0.0%     +0.0%
   GapDetect           100.0%      100.0%      100.0%     +0.0%     +0.0%
   ────────────────────────────────────────────────────────────────────────
-  MSI                  5.120       5.291       5.269    +0.172    +0.149
+  MSI                  5.331       5.294       5.277    -0.037    -0.054
 
   Analysis:
-  REGRESSIONS (>5% drop):
-    Raw 1x TextPred: -5.1%
-    Raw 3x TextPred: -6.9%
-  Improvements:
-    Raw 1x Calibration: +13.1%
-    Raw 3x Calibration: +13.1%
+  No regressions >5% detected
 
-  MSI impact: Structured 5.120 → Raw 1x 5.291 → Raw 3x 5.269
-  Raw teaching improves MSI by +0.149
+  MSI impact: Structured 5.331 → Raw 1x 5.294 → Raw 3x 5.277
+  Raw teaching is MSI-neutral — format independence confirmed at scale
 
 =================================================================

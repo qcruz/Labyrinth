@@ -27,7 +27,7 @@
 2. Read `SESSION_LOG.md` — the most recent entry tells you where we left off
 3. Identify the next work item:
    - Check which priority tier the last session worked on
-   - Start with the **first item in the next priority tier** (cycle P1→P2→...→P6→P1)
+   - Start with the **first item in the next priority tier** (cycle P1→P2→...→P10→P1)
    - If a tier is empty or all items are blocked, skip to the next tier
 4. Roadmap maintenance (every session, at session end):
    - **Remove completed items** from the roadmap — they belong in the session log, not the roadmap

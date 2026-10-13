@@ -292,20 +292,41 @@ class TokenGraphWorldModel(nn.Module):
         sorted_nodes = sorted(self._activation_scores.items(), key=lambda x: -x[1])
         self._activated_ids = [nid for nid, _ in sorted_nodes[:self.max_window_nodes]]
 
+    def _idf_weight(self, node_a: int, node_b: int, raw_weight: float) -> float:
+        """Apply IDF-like normalization to edge weight.
+
+        Downweights edges involving high-frequency tokens (stop words).
+        Formula: raw_weight / sqrt(freq_a * freq_b)
+        This makes edges between rare, meaningful tokens proportionally
+        stronger than edges involving common words like 'the', 'is', 'a'.
+        """
+        freq_a = self._node_frequency[node_a] if node_a < len(self._node_frequency) else 1.0
+        freq_b = self._node_frequency[node_b] if node_b < len(self._node_frequency) else 1.0
+        denominator = (freq_a * freq_b) ** 0.5
+        if denominator < 1.0:
+            denominator = 1.0
+        return raw_weight / denominator
+
+    def _get_raw_edge_weight(self, node_a: int, node_b: int) -> float:
+        """Get raw bidirectional edge weight between two nodes."""
+        w = 0.0
+        e1 = self._edges.get((node_a, node_b))
+        if e1:
+            w += e1["weight"]
+        e2 = self._edges.get((node_b, node_a))
+        if e2:
+            w += e2["weight"]
+        return w
+
     def _get_top_neighbors(self, node_id: int) -> list[tuple[int, float]]:
-        """Get top-K neighbors by edge weight."""
+        """Get top-K neighbors by IDF-normalized edge weight."""
         nb_ids = self._neighbors.get(node_id, set())
         neighbors: list[tuple[int, float]] = []
 
         for nb_id in nb_ids:
-            w = 0.0
-            e1 = self._edges.get((node_id, nb_id))
-            if e1:
-                w += e1["weight"]
-            e2 = self._edges.get((nb_id, node_id))
-            if e2:
-                w += e2["weight"]
-            if w > 0:
+            raw_w = self._get_raw_edge_weight(node_id, nb_id)
+            if raw_w > 0:
+                w = self._idf_weight(node_id, nb_id, raw_w)
                 neighbors.append((nb_id, w))
 
         neighbors.sort(key=lambda x: -x[1])
@@ -702,12 +723,9 @@ class TokenGraphWorldModel(nn.Module):
             opt_id = self.vocab[token]
             total_w = 0.0
             for ctx_id in context_ids:
-                e1 = self._edges.get((ctx_id, opt_id))
-                if e1:
-                    total_w += e1["weight"]
-                e2 = self._edges.get((opt_id, ctx_id))
-                if e2:
-                    total_w += e2["weight"]
+                raw_w = self._get_raw_edge_weight(ctx_id, opt_id)
+                if raw_w > 0:
+                    total_w += self._idf_weight(ctx_id, opt_id, raw_w)
             affinities.append(total_w)
 
         # Normalize

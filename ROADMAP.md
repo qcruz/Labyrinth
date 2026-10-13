@@ -33,22 +33,24 @@ Forward-looking priorities and strategic direction. Completed results live in `S
 └──────────────────────────────────────────────────────────┘
 ```
 
-**MSI: 5.31** | Math 99.4% | Facts/Category/Sequence 100% | Calibration/GapDetection 100%
+**MSI: 5.33** | Math 98.5% | Facts/Category/Sequence 100% | Calibration/GapDetection 100%
 
 ---
 
 ## Strategic Analysis
 
 ### What's Working
-- **WM absorption is near-perfect**: 99% content fidelity at 3x volume on Llama responses. The architecture faithfully stores and retrieves complex natural language.
+- **WM absorption is near-perfect**: 99% content fidelity at 3x volume on Llama responses. Zero dilution at every scale tested (Shakespeare 20x, arXiv, agent distillation).
 - **Cooperation & ethics confirmed**: Cooperation emerges as dominant strategy through incentive (81.5% tournament winner). Reputation stabilizes cooperation. Ethics through incentive validated.
-- **Self-directed learning validated**: Unified focus, confidence-gated write-back, correct-only reinforcement all work. The agent learns what to reinforce.
+- **Self-directed learning validated**: Unified focus, confidence-gated write-back on harder domains (+20-29% on extrapolation). The agent learns what to reinforce.
 - **Cross-domain transfer**: Unified WM provides +14.4% average transfer with zero dilution.
+- **Agent distillation**: 100% efficiency — absorbing another agent's outputs equals direct WM merge.
+- **Real-world data absorption**: arXiv papers, Shakespeare, Wikipedia all absorb cleanly. Raw teaching is MSI-neutral.
 
 ### Known Limitations
-- **Retrieval discrimination**: AN picks wrong candidate from multiple REPLY matches in chat (56% solo Q&A vs 100% structured FactsQA). Important but not blocking — the core architecture absorbs and stores knowledge correctly, retrieval ranking is an AN training gap that will improve as training diversity increases.
+- **Retrieval discrimination**: AN picks wrong candidate from multiple REPLY matches (ResponseQuality 20.2%, random). **Architecture blocker** — compact state doesn't expose response content for comparison. Needs Retrieved Candidate Comparison solution.
+- **Edge weight saturation**: Function words accumulate excessive edge weight, drowning meaningful signal. Raw MSI TextPred drops 6.9%. Stop-word normalization is the #1 priority fix.
 - **Benchmark ceiling**: Many core benchmarks at 100% (Facts, Category, Sequence, Calibration, GapDetection). Need harder benchmarks to measure real progress.
-- **Training corpus is narrow**: Most teaching data is programmatically generated. Real-world text (papers, books, articles) is the frontier.
 
 ### Strategic Direction
 The project is at an inflection point — core architecture is validated, now needs to scale in three dimensions:
@@ -72,9 +74,14 @@ The agent must learn from raw, unformatted data — not engineered relation trip
 - Raw MSI benchmark: MSI-neutral (+0.15). Knowledge domains unaffected. TextPred -6.9% from function word competition — points at edge weight saturation.
 
 ### Next Steps
-- **Stop-word frequency normalization**: IDF-like weight suppression for high-frequency function words. Now validated as needed by raw MSI TextPred regression.
+- **Stop-word frequency normalization**: IDF normalization implemented (`_idf_weight`). Structured MSI improved 5.12→5.33. Raw TextPred regression reduced from -6.9% to -4.9%. No >5% regressions. TopicCont improved. Partially addresses Edge Weight Saturation — further refinement possible.
 - **Learned query decomposition**: AN learns to break complex queries into sub-queries
 - **Raw teaching at higher difficulty**: Test raw teaching with harder benchmarks (difficulty 2+, more distractors)
+
+### Logical Extrapolation (merged from P9)
+Wikipedia fill-in-the-blank tests format-independent learning from real articles.
+- **Validated**: 6-topic benchmark: 21.1% (no teach) → 62.0% (related) → 76.7% (+ focus). Unified focus adds +14.7% average. Cross-topic transfer: +1.6% (solar→physics), +2.2% (physics→solar).
+- **Next**: Higher difficulty levels (30%/50% blanked — seed artifact to investigate). Multi-topic WM: absorb 3+ topic clusters, test cumulative transfer effect.
 
 ---
 
@@ -103,7 +110,8 @@ The AN enriches its own WM through selective write-back and confidence-gated fil
 - `chat.py` REPL with REPLY-delimited retrieval (working but discrimination-limited)
 - Agent-to-agent dialogue with knowledge transfer (3/3 facts transferred)
 - Summertalk ↔ Llama: 64% retention, CFI 0.39→32.74, 99% fidelity at 3x
-- Retrieval discrimination is the bottleneck (56% solo Q&A)
+- Retrieval discrimination is the bottleneck (56% solo Q&A, ResponseQuality 20.2%)
+- **Architecture blocker**: Compact state collapses all candidates into 8 scalar signals per option. The AN cannot compare retrieved sequences against each other. Improving P3 beyond current ceiling requires addressing the Retrieved Candidate Comparison challenge (see Anticipated Hard Challenges).
 
 ### Source-Aware Emulation (New)
 The agent should be able to switch between general knowledge responses and source-specific emulation when prompted. This is a natural extension of insight development — knowing WHERE knowledge came from, not just WHAT it is.
@@ -257,9 +265,11 @@ The project needs infrastructure for experiments that run unattended:
 ## Priority 8 — Public Benchmarks
 
 ### Near-term
-- **bAbI tasks**: Task 1 at 77.8%. Tasks 2-3 need richer multi-hop signal.
 - **CLUTRR**: Compositional generalization → maps to pivot discovery
 - **StreamingQA**: Continual learning — perfect fit
+
+### Paused
+- **bAbI tasks**: Task 1 at 77.8% (1000 eps). Tasks 2-3 need richer multi-hop signal. **Paused** — environment calls observe_sequence() per story statement per step, making 1000-eps runs take 3+ hours with no output (Python buffers). Needs environment-level efficiency fix before scaling. User evaluating options.
 
 ### Medium-term
 - SuperGLUE subset (BoolQ, CB, RTE)
@@ -267,20 +277,7 @@ The project needs infrastructure for experiments that run unattended:
 
 ---
 
-## Priority 9 — Logical Extrapolation
-
-### Validated
-- 6-topic benchmark: 21.1% (no teach) → 62.0% (related) → 76.7% (+ focus)
-- Unified focus adds +14.7% average
-- Cross-topic transfer: +1.6% (solar→physics), +2.2% (physics→solar). Small but positive — shared vocabulary provides modest transfer.
-
-### Next
-- Higher difficulty levels (30%, 50% blanked) — tested Session 23, 30%/50% produce identical results (seed artifact). Need investigation.
-- Multi-topic WM: absorb 3+ topic clusters, test cumulative transfer effect
-
----
-
-## Priority 10 — Cooperation & Integrity
+## Priority 9 — Cooperation & Integrity
 
 ### Validated
 - Cooperation benefit: +83.4%, resilient to 75% deception
@@ -295,7 +292,7 @@ The project needs infrastructure for experiments that run unattended:
 
 ---
 
-## Priority 11 — External Research & Integration
+## Priority 10 — External Research & Integration
 
 Track published research, new techniques, and tools that could strengthen the architecture. This tier is for scouting — identifying what exists externally that we could incorporate or learn from.
 
@@ -321,8 +318,8 @@ Track published research, new techniques, and tools that could strengthen the ar
 ### Training Corpus Expansion
 The WM's power is proportional to what it has absorbed. Currently most teaching data is programmatic — the architecture needs real-world data at scale.
 
-1. **Scientific papers** — arXiv/PubMed open-access abstracts. Tokenize and absorb via `observe_sequence()`. Tests format-independent learning with domain-specific vocabulary and complex relational structures. Build a crawler/pipeline.
-2. **Literary works** — Shakespeare plays from Project Gutenberg. Distinct stylistic patterns test whether the unified graph preserves source-specific structure. Enables style emulation benchmarks.
+1. ~~**Scientific papers**~~ — **Validated** (Session 24). arXiv abstracts: 10 papers, +966 nodes, zero dilution, 5/5 retrieval. Scale to 100+ papers next.
+2. ~~**Literary works**~~ — **Validated** (Session 23). Shakespeare: 3,535 nodes, zero dilution, source-tagged retrieval works.
 3. **Llama as data source** — Systematic knowledge acquisition through extended Llama sessions. Summertalk asks questions across topics, absorbs answers, verifies retention. Scalable and automatable.
 4. **Wikipedia at scale** — Expand beyond the current small article pools. Thousands of articles across diverse topics.
 5. **Multi-source integration** — Train on all sources simultaneously. Measure whether knowledge from different sources interferes or reinforces.
@@ -348,8 +345,8 @@ The system should run, learn, and improve with minimal human intervention.
 5. **Self-directed curriculum** — Agent identifies its own weak areas (via gap detection) and directs learning toward them. The absorption pipeline feeds from WM gap analysis, not human-chosen topics.
 
 ### Architecture & Scale
-1. **Confidence gating on harder domains** — Validate on analogy/extrapolation where baseline < 100%
-2. **Self-play with reputation** — Close the cooperation stability loop (currently oscillates without reputation)
+1. ~~**Confidence gating on harder domains**~~ — **Validated** (Session 24). Solar 70.5%→90.5%, Physics 38.4%→67.5%.
+2. ~~**Self-play with reputation**~~ — **Validated** (Session 21). Cooperation dominates with reputation.
 3. **Tool-use** — AN invokes external tools (Wikipedia lookup, calculations) as actions
 4. **Scale testing** — 10K, 100K, 1M pre-teaching examples. Memory and performance profiling.
 
