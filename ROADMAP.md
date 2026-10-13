@@ -332,35 +332,47 @@ Multi-agent environments where agents interact, with explicit incentives for coo
 - Cooperation only becomes harmful at 100% deception rate
 - Agent does NOT adapt sharing behavior to deception (0 shares at most rates) — needs more training budget or explicit trust signal
 
-### Game Concepts
+**Trust Game** (✓ implemented)
+- `TrustGameEnv` — iterated trust game with conditional partner strategies
+- 8 strategies: always_cooperate, always_defect, tit_for_tat, generous_tit_for_tat, proportional, pavlov, grudge, random + mixed mode
+- Cooperation history tokens in WM context so AN can learn conditional behavior
+- **Reciprocity emerges at 1000 eps**: 100% share with cooperators, 0% with defectors
+- Initially exploited grudge/forgiving partners (free-riding on goodwill)
 
-**Trust Game (Iterated)**
-- Agent A "invests" tokens (knowledge) with Agent B
-- Agent B can return multiplied tokens (cooperate) or keep them (defect)
-- Tests whether agents learn reciprocity and detect cheaters
-- WM naturally tracks cooperation history through co-occurrence patterns
+**Reputation System** (✓ implemented)
+- Cross-episode reputation persists across resets
+- Partners condition initial cooperation on player's lifetime share rate
+- Forgiveness decays with sustained defection (generous_tft)
+- **Result: cooperation converges as optimal** in mixed population (100% share rate)
+- Mixed population weighted toward conditional cooperators (realistic)
+
+**Tournament** (✓ implemented)
+- 4 agents trained against different strategies, cross-evaluated against all 9
+- **Mixed-trained agent dominates**: 81.5% avg overall, 83.2% avg cross-domain
+- 10%+ ahead of all others — cooperative strategy is the robust optimum
+- Defect-trained agents are brittle (96% vs cooperators, 19% vs tit-for-tat)
+- trained_tft converged to same selfish strategy as trained_defect
+
+**Trust + Deception** (✓ implemented)
+- Deception support added to TrustGameEnv (partner shares wrong info)
+- Cooperation remains beneficial even at 75% deception (85.6% cross-domain vs ~20% baseline)
+- WM naturally resilient to minority poisoning across both environments
+
+### Game Concepts (Next)
+
+**Two-AN Self-Play**
+- Both sides have trained ANs (not scripted partners)
+- Train against frozen copy of self, iterate
+- Tests whether cooperative equilibria are stable
 
 **Shared World Building**
 - Multiple agents contribute facts to a shared WM
-- Each agent is tested on the shared WM's accuracy
-- Agents that contribute false information degrade everyone's scores
-- Penalty: if an agent's contributions are detected as false, it loses access
+- False contributions degrade everyone's scores
 - Tests emergent fact-checking and source reliability tracking
 
-**Tournament Format**
-- Round-robin: each pair of agents plays N rounds
-- Leaderboard based on: solo accuracy + cooperation bonus + integrity bonus
-- Integrity bonus: correctly identifying when another agent is unreliable
-- MSI extended: add cooperation and integrity factors
-
-### Prerequisites
-- AN→WM write (P2) — agents must modify their WMs based on interactions
-- Agario (P7) — WM integration mechanics
-- Conversational ability (P3) — token exchange protocol
-
 ### Metrics
-- **Cooperation rate**: How often agents choose cooperative actions
-- **Defection detection**: Can agents learn to identify unreliable partners?
+- **Cooperation rate**: How often agents choose cooperative actions — ✓ measured
+- **Defection detection**: Can agents learn to identify unreliable partners? — ✓ confirmed
 - **Knowledge quality**: Accuracy of shared WM after cooperative building
 - **Integrity score**: Correctly accepting good info, rejecting bad info
 

@@ -37,6 +37,14 @@ Validated abilities of Summertalk, each confirmed through repeatable benchmarks.
 - **WM merge**: Absorbs another agent's WM and immediately uses new knowledge WITHOUT retraining (+80.5% transfer, 0% dilution)
 - **Multi-hop reasoning**: 2-hop pivot discovery connects facts through intermediary tokens (+20.2% on FactsQA)
 
+### Cooperation & Social Behavior
+- **Cooperative knowledge exchange**: +83.4% cross-domain accuracy from partner sharing knowledge via `observe_sequence()`
+- **Reciprocity**: Agent learns to share with cooperators (100%) and stop sharing with defectors (0%) — emergent at 1000 episodes
+- **Reputation-driven cooperation**: Cross-episode reputation makes cooperation the optimal strategy in mixed populations
+- **Tournament dominance**: Mixed-trained cooperative agent outperforms all specialized agents (81.5% avg vs 70-72% for others)
+- **Deception resilience**: WM naturally resilient to wrong information up to 75% deception rate; cooperation remains beneficial
+- **Ethics through incentive**: Cooperation emerges because it is genuinely advantageous, not because behavior is constrained
+
 ---
 
 ## Performance
@@ -186,6 +194,8 @@ No cross-domain dilution — unified WM is strictly >= single-domain baselines.
 | Context Recall | Episode memory | 77.4% | |
 | Logical Extrapolation | Fill-in-the-blank (wiki) | 76.7% | 6 topic domains |
 | Equivalence Proof | Multi-hop reasoning | Built | Needs coverage |
+| Knowledge Exchange | Cooperative multi-agent | +83.4% | Cooperation benefit |
+| Trust Game | Iterated trust + reputation | 81.5% | Tournament winner (mixed-trained) |
 
 ---
 

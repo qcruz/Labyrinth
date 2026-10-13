@@ -11,7 +11,13 @@ Reverse chronological — newest first.
 - **Adversarial deception**: Added `deception_rate` parameter — partner swaps correct answer with distractor in shared sequences. Tested 0%, 25%, 50%, 75%, 100% deception rates.
 - **Adversarial results**: WM naturally resilient to minority deception. 25% deception: still 100% cross-domain. 50%: 81.6%. 75%: 96.6% (surprising resilience). **100% deception catastrophic**: 0% cross-domain AND own-domain drops 88.8%→52.4% (WM poisoning). Cooperation only harmful at 100% deception.
 - **README updated**: Agent Capabilities section with milestones, logical extrapolation results, architecture naming.
-- Next: More game variations (trust game, two-AN self-play, multi-agent), deception detection, update P10 roadmap with results.
+- **Trust Game**: Built `TrustGameEnv` with 8 partner strategies (always_cooperate, always_defect, tit_for_tat, generous_tit_for_tat, proportional, pavlov, grudge, random) + mixed population mode. Two-phase step with cooperation history tokens in WM context.
+- **Reciprocity emerges at 1000 eps**: Agent learns 100% share rate with cooperators, 0% with defectors. Mutual cooperation with tit-for-tat (220 shares → 312 received). Initially exploited grudge partners (free-riding on initial goodwill).
+- **Reputation system**: Cross-episode reputation persists across resets. Partners condition initial cooperation on lifetime share rate. **Mixed population: cooperation converges as optimal** (100% share rate, 98.6% cross-domain).
+- **Tournament (4 agents × 9 opponents)**: Mixed-trained agent dominates at **81.5%** avg overall, **83.2%** avg cross-domain — 10%+ ahead of all others. Cooperative strategy is the robust optimum. Defect-trained agents are brittle (96% vs cooperators, 19% vs tit-for-tat).
+- **Trust + Deception**: Cooperation remains beneficial even at 75% deception (85.6% cross-domain vs ~20% baseline). WM naturally resilient to minority poisoning.
+- **Ethics through incentive confirmed**: Agent cooperates not because we constrained it, but because reputation + conditional partners make cooperation the highest-EV strategy. Exploitation is punished by future partners withholding cooperation.
+- Next: Two-AN self-play, shared world building, MSI update with cooperation/integrity factors.
 
 ---
 
