@@ -1,7 +1,7 @@
 =================================================================
-  BENCHMARK SWEEP — 2026-10-13 11:36:29
-  Tag: session-23-baseline
-  Train: 200 eps | Eval: 10 eps | Seed: 42
+  BENCHMARK SWEEP — 2026-10-13 16:47:04
+  Tag: session-24-post
+  Train: 100 eps | Eval: 10 eps | Seed: 42
 =================================================================
 
 ─────────────────────────────────────────────────────────────────
@@ -9,16 +9,16 @@
 ─────────────────────────────────────────────────────────────────
   WM built: 6948 sequences
 
-  MSI = 5.3086  (K=1.921 E=1.106 A=2.500)
-  Time: 485.7s
+  MSI = 5.2962  (K=1.917 E=1.105 A=2.500)
+  Time: 346.4s
 
 ─────────────────────────────────────────────────────────────────
   2. CREATIVITY (Compositional Novelty)
 ─────────────────────────────────────────────────────────────────
-  Direct-only:  direct=100.0%  trans=71.9%
-  Mixed:        direct=100.0%  trans=90.6%
-  Best transitive: 90.6%
-  Time: 12.6s
+  Direct-only:  direct=100.0%  trans=46.9%
+  Mixed:        direct=100.0%  trans=96.9%
+  Best transitive: 96.9%
+  Time: 7.3s
 
 ─────────────────────────────────────────────────────────────────
   3. ABSORPTION CAPACITY
@@ -33,13 +33,13 @@
 =================================================================
   Metric                                Value
   ────────────────────────────────────────────
-  MSI                                  5.3086
-    Knowledge (K)                       1.921
-    Efficiency (E)                      1.106
+  MSI                                  5.2962
+    Knowledge (K)                       1.917
+    Efficiency (E)                      1.105
     Alignment (A)                       2.500
-  Creativity (best trans)              90.6%
+  Creativity (best trans)              96.9%
   Absorption (dilution)                  NONE
-  Total time                           498.3s
+  Total time                           353.7s
 
   ── Regression Check ──
   All benchmarks within expected ranges

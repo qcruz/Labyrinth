@@ -69,11 +69,12 @@ The agent must learn from raw, unformatted data — not engineered relation trip
 - Llama absorption fidelity: 99% content fidelity at 3x volume (20/20 responses)
 - Wikipedia absorption: works for logical extrapolation (+14.7%)
 - Suffix matching + multi-format teaching: Sequence 20%→81%, Analogy 20%→58%
+- Raw MSI benchmark: MSI-neutral (+0.15). Knowledge domains unaffected. TextPred -6.9% from function word competition — points at edge weight saturation.
 
 ### Next Steps
-- **Raw teaching on MSI benchmark**: Full MSI with raw-taught WM. Multi-domain unified test is the real stress test.
-- **Stop-word frequency normalization**: IDF-like weight suppression for high-frequency function words
+- **Stop-word frequency normalization**: IDF-like weight suppression for high-frequency function words. Now validated as needed by raw MSI TextPred regression.
 - **Learned query decomposition**: AN learns to break complex queries into sub-queries
+- **Raw teaching at higher difficulty**: Test raw teaching with harder benchmarks (difficulty 2+, more distractors)
 
 ---
 
@@ -86,12 +87,13 @@ The AN enriches its own WM through selective write-back and confidence-gated fil
 - Confidence gating: threshold ≥0.7 matches oracle. Gap +0.425 (facts), +0.443 (sequence). Confidence IS a reliable proxy for correctness.
 - Unified focus: one mechanism replaces focus + write-back. Agent learns when to reinforce.
 - Focus rate increases with training: 16%→53% at 1000 eps
+- Confidence gating on harder domains: Solar system 70.5%→90.5% (gate=0.5), Physics 38.4%→67.5% (gate=0.9). Higher thresholds better on harder domains. Confidence-correctness gap +0.279 (solar) / +0.072 (physics) — correlation holds even when weak.
 
 ### Next Steps
-- **Confidence gating on harder domains**: Test on analogy and logical extrapolation where baseline < 100%
 - **Focus + confidence combined**: Agent focuses selectively AND only writes back high-confidence answers — the full self-directed loop
-- **Tool-use**: AN learns to invoke external tools (Wikipedia lookup, calculations) as actions, feeding results through `observe_sequence()`
 - **Error correction through reinforcement**: Write correct version more times, letting co-occurrence naturally favor truth
+- **Tool-use**: AN learns to invoke external tools (Wikipedia lookup, calculations) as actions, feeding results through `observe_sequence()`
+- **Confidence gating at scale**: Test gate=0.9 on 1000+ eps to see if the virtuous cycle compounds
 
 ---
 
@@ -128,8 +130,8 @@ Upgrade fidelity test to alternate between:
 This tests source discrimination, not just absorption.
 
 ### Next Steps
-- **Retrieval discrimination training**: Train AN on retrieval-style tasks where multiple plausible candidates exist. The key gap.
 - **Shakespeare corpus**: Absorb open Shakespeare transcripts, test style emulation
+- **Retrieval discrimination training**: Train AN on retrieval-style tasks where multiple plausible candidates exist. ResponseQuality at 20.2% (random) — compact state doesn't expose response content for comparison. Blocked by Retrieved Candidate Comparison architecture challenge.
 - **Multi-round Llama sessions**: Multiple conversation rounds with verification between rounds
 - **Interleaved fidelity test**: Source-aware emulation benchmark
 - **Scientific papers**: arXiv/PubMed abstracts as WM teaching data — tests raw absorption at scale with domain-specific vocabulary
@@ -183,10 +185,10 @@ Creativity = novel recombination that is also correct. Vital for long-term self-
 ## Priority 5 — Training Data & Architecture
 
 ### Training Data Pipeline
-- **Scientific journals and papers**: Open-access papers (arXiv, PubMed Central) → tokenize abstracts → `observe_sequence()`. Ultimate test of format-independent knowledge extraction.
 - **Shakespeare and literary works**: Project Gutenberg texts → style-specific WM regions. Tests whether distinct stylistic patterns survive in the unified graph.
 - Multi-format teaching: same fact in multiple positional layouts
 - Coverage metrics: auto-detect sparse WM regions
+- **Scientific journals and papers**: arXiv abstract absorption validated — 10 papers, +966 nodes, zero dilution, 5/5 retrieval. Scale to 100+ papers, test cross-paper knowledge transfer.
 
 ### Architecture
 - Transformer AN validated (all benchmarks default to it)
@@ -288,6 +290,27 @@ The project needs infrastructure for experiments that run unattended:
 - **Self-play WITH reputation**: test whether cooperative equilibria stabilize
 - **Shared world building**: multiple agents contributing to shared WM
 - **Summertalk ↔ Llama via P10**: cooperative knowledge acquisition from external LLM
+
+---
+
+## Priority 11 — External Research & Integration
+
+Track published research, new techniques, and tools that could strengthen the architecture. This tier is for scouting — identifying what exists externally that we could incorporate or learn from.
+
+### Areas to Monitor
+- **Continual learning papers** — Elastic Weight Consolidation, Progressive Neural Networks, experience replay variants. How do other systems handle catastrophic forgetting? Our WM graph approach is fundamentally different from weight-based CL — compare and contrast.
+- **Graph neural networks** — Message passing, graph attention, knowledge graph embeddings (TransE, RotatE). The WM is a knowledge graph — are there GNN retrieval techniques that could improve pivot discovery or multi-hop reasoning?
+- **Sparse retrieval** — BM25, SPLADE, ColBERT. The WM's triangulation is a form of sparse retrieval. Published retrieval techniques may offer better scoring or indexing strategies.
+- **Neuro-symbolic integration** — Systems that combine neural networks with symbolic knowledge stores. Our architecture IS neuro-symbolic — what design patterns are others finding?
+- **Cooperative multi-agent learning** — Communication protocols, emergent language, social learning. Our P10 cooperation work could benefit from published results on stable cooperation.
+- **Efficient transformers** — Linear attention, state-space models, mixture of experts. As the AN scales, efficient architectures become relevant.
+- **Tokenization research** — BPE alternatives, character-level models, morphological tokenizers. Relates to the Token Granularity challenge.
+
+### Process
+- Review relevant papers/tools when encountered during development
+- Log findings in session log with relevance assessment
+- Promote high-impact findings to the appropriate priority tier for implementation
+- This tier cycles like all others — one scouting pass per priority cycle
 
 ---
 

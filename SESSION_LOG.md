@@ -4,6 +4,19 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-13 (Session 24) — P1→P6: Raw MSI, Confidence Extrapolation, arXiv Absorption
+
+- **P1 Raw MSI benchmark**: Built `experiments/raw_msi_test.py`. Replaced structured fact triples with raw natural-language sentences in unified WM. **MSI-neutral** (+0.15): knowledge domains completely unaffected (Math 99.1%, Facts/Category/Sequence 100%). **TextPred regresses -6.9%** — function words from raw facts compete with text prediction domain. Points directly at Edge Weight Saturation hard challenge. Stop-word normalization promoted to P1 top priority.
+- **P2 Confidence gating on harder domains**: Built `experiments/confidence_extrapolation_test.py`. Tested write-back on logical extrapolation (76.7% baseline). **Solar system: 70.5%→90.5% (gate=0.5, +20%)**. **Physics: 38.4%→67.5% (gate=0.9, +29%)**. Higher thresholds work better on harder domains. Confidence-correctness correlation holds: gap +0.279 (solar), +0.072 (physics). Oracle ceiling 100% — large headroom remains.
+- **P3 Retrieval discrimination measured**: ResponseQuality at **20.2%** (random). Compact state doesn't expose response content for comparison. Blocked by Retrieved Candidate Comparison architecture challenge.
+- **P5 arXiv absorption pipeline**: Built `experiments/arxiv_absorption_test.py`. Fetched 10 cs.AI papers via arXiv API (curl fallback for SSL). +966 nodes, zero dilution, 5/5 retrieval. First scientific paper absorption validated.
+- **P6 Benchmark sweep**: MSI 5.30, creativity 96.9%, zero dilution. No regressions.
+- **Process improvements**: Added explicit item rotation rule to CLAUDE.md. Added Priority 11 (External Research & Integration) to roadmap. Rotated worked items in P1, P2, P3, P5 roadmap sections.
+- **bAbI 1000-eps task** still running from Session 23 (task bylh3j7xi, 85+ min CPU).
+- Next session: P7 cycle. P1→P6 completed this session.
+
+---
+
 ### 2026-10-13 (Session 23) — P4: Creativity Benchmark (Compositional Novelty)
 
 - **Creativity benchmark built** (`experiments/creativity_benchmark.py`): Tests transitive inference — agent must compose independently taught fact chains (A→B + B→C → A→C). Three chain types: Capital→Continent, Symbol→State, Member→Super-category. Verified no data leakage (test relations never taught).

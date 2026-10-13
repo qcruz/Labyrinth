@@ -1,0 +1,63 @@
+=================================================================
+  ARXIV ABSTRACT ABSORPTION — P5 Training Data Pipeline
+=================================================================
+
+  Fetching 10 papers from cs.AI...
+  Fetched 10 papers
+    1. Can Language Models Play the Wikipedia Game?...
+    2. Hide and Seek: HIDE Concepts to SEEK explanations for black ...
+    3. Revisiting Tabular Deep Regression: Objectives and the Limit...
+    4. Task Context Shapes Component Roles in Language Models...
+    5. RATED: Reliability-Aware AI Agent Tool Retrieval via Executi...
+
+  Corpus stats:
+    Papers: 10
+    Total abstract tokens: 2117
+    Unique tokens: 975
+    Absorption sequences: 443
+
+─────────────────────────────────────────────────────────────────
+  BASELINE: Facts-only WM
+─────────────────────────────────────────────────────────────────
+  WM: 180 nodes, 1316 edges
+  FactsQA baseline: 100.0%
+
+─────────────────────────────────────────────────────────────────
+  ABSORBING arXiv PAPERS
+─────────────────────────────────────────────────────────────────
+  WM after absorption: 1146 nodes, 19767 edges
+  Growth: +966 nodes, +18451 edges
+
+─────────────────────────────────────────────────────────────────
+  DILUTION CHECK (FactsQA after absorption)
+─────────────────────────────────────────────────────────────────
+  FactsQA after absorption: 100.0% (was 100.0%, dilution +0.0%)
+
+─────────────────────────────────────────────────────────────────
+  RETRIEVAL CHECK (arXiv knowledge)
+─────────────────────────────────────────────────────────────────
+  Can Language Models Play the Wikipedia Game?: models, wikipedia, the
+  Hide and Seek: HIDE Concepts to SEEK explanations : seek, new, hns
+  Revisiting Tabular Deep Regression: Objectives and: objectives, and, deep
+  Task Context Shapes Component Roles in Language Mo: component, language, roles
+  RATED: Reliability-Aware AI Agent Tool Retrieval v: agent, ai, retrieval
+
+  Retrieval: 5/5 queries returned pivots
+
+=================================================================
+  ARXIV ABSORPTION SUMMARY
+=================================================================
+  Papers absorbed                        10
+  Unique tokens                         975
+  Sequences                             443
+  WM nodes (pre)                        180
+  WM nodes (post)                      1146
+  Node growth                          +966
+  FactsQA (pre)                     100.0%
+  FactsQA (post)                    100.0%
+  Dilution                           +0.0%
+  Retrieval rate                 5/       5
+
+  Zero/minimal dilution — arXiv absorption is safe
+
+=================================================================

@@ -29,9 +29,10 @@
    - Check which priority tier the last session worked on
    - Start with the **first item in the next priority tier** (cycle P1→P2→...→P6→P1)
    - If a tier is empty or all items are blocked, skip to the next tier
-4. Roadmap maintenance (every session):
+4. Roadmap maintenance (every session, at session end):
    - **Remove completed items** from the roadmap — they belong in the session log, not the roadmap
    - **Add new items** discovered during the session (new tasks, ideas, blockers identified)
+   - **Rotate worked items**: After working a priority tier, move the worked item to the bottom of its "Next Steps" list. The next session should pick up the NEW top item, not re-work the same one. Completed items move to "Validated" instead.
    - **Continuous/recurring items** (e.g., "run report card", "scale testing") cycle to the bottom of their tier, not removed
    - The roadmap should only contain forward-looking work
 5. **Project review** (every 5 sessions or full priority cycle):

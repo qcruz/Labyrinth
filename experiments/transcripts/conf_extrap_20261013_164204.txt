@@ -1,0 +1,92 @@
+=================================================================
+  CONFIDENCE-GATED WRITE-BACK ON LOGICAL EXTRAPOLATION
+  P2 — Harder Domain Validation
+=================================================================
+
+─────────────────────────────────────────────────────────────────
+  Topic: solar_system
+─────────────────────────────────────────────────────────────────
+  Fetching Wikipedia articles...
+  Fetched 8 articles
+  Holdout: Solar_System
+  Blank rate: 0.1
+
+  No write-back...
+    70.5% (WM: 577 nodes, conf: C=0.794 W=0.515 gap=+0.279)
+
+  Oracle...
+    100.0% (WM: 623 nodes, writes=20/21, conf: C=0.868 W=0.465 gap=+0.403)
+
+  Write-all (0.0)...
+    84.8% (WM: 630 nodes, writes=21/21, conf: C=0.802 W=0.452 gap=+0.350)
+
+  Gate=0.5...
+    90.5% (WM: 629 nodes, writes=21/21, conf: C=0.818 W=0.483 gap=+0.335)
+
+  Gate=0.7...
+    85.7% (WM: 628 nodes, writes=21/21, conf: C=0.828 W=0.504 gap=+0.324)
+
+  Gate=0.9...
+    85.7% (WM: 628 nodes, writes=13/21, conf: C=0.832 W=0.491 gap=+0.340)
+
+─────────────────────────────────────────────────────────────────
+  Topic: physics
+─────────────────────────────────────────────────────────────────
+  Fetching Wikipedia articles...
+  Fetched 8 articles
+  Holdout: Gravity
+  Blank rate: 0.1
+
+  No write-back...
+    38.4% (WM: 568 nodes, conf: C=0.580 W=0.508 gap=+0.072)
+
+  Oracle...
+    100.0% (WM: 615 nodes, writes=17/17, conf: C=0.919 W=0.473 gap=+0.446)
+
+  Write-all (0.0)...
+    57.3% (WM: 617 nodes, writes=17/17, conf: C=0.512 W=0.406 gap=+0.106)
+
+  Gate=0.5...
+    64.7% (WM: 617 nodes, writes=17/17, conf: C=0.651 W=0.489 gap=+0.162)
+
+  Gate=0.7...
+    64.7% (WM: 616 nodes, writes=17/17, conf: C=0.678 W=0.514 gap=+0.164)
+
+  Gate=0.9...
+    67.5% (WM: 609 nodes, writes=13/17, conf: C=0.678 W=0.511 gap=+0.167)
+
+=================================================================
+  SUMMARY
+=================================================================
+
+  SOLAR_SYSTEM
+  Condition                Acc   Delta  Writes  ConfGap
+  ───────────────────────────────────────────────────────
+  No write-back         70.5%  +0.0%       -   +0.279  (baseline)
+  Oracle               100.0% +29.5%      20   +0.403  (upper bound)
+  Write-all (0.0)       84.8% +14.3%      21   +0.350
+  Gate=0.5              90.5% +20.0%      21   +0.335
+  Gate=0.7              85.7% +15.2%      21   +0.324
+  Gate=0.9              85.7% +15.2%      13   +0.340
+
+  Confidence-correctness (no write-back):
+    Correct: 0.794, Wrong: 0.515, Gap: +0.279
+    Training accuracy: 49.5%
+    -> Strong correlation — confidence IS reliable on this domain
+
+  PHYSICS
+  Condition                Acc   Delta  Writes  ConfGap
+  ───────────────────────────────────────────────────────
+  No write-back         38.4%  +0.0%       -   +0.072  (baseline)
+  Oracle               100.0% +61.6%      17   +0.446  (upper bound)
+  Write-all (0.0)       57.3% +18.8%      17   +0.106
+  Gate=0.5              64.7% +26.3%      17   +0.162
+  Gate=0.7              64.7% +26.3%      17   +0.164
+  Gate=0.9              67.5% +29.0%      13   +0.167
+
+  Confidence-correctness (no write-back):
+    Correct: 0.580, Wrong: 0.508, Gap: +0.072
+    Training accuracy: 25.7%
+    -> Moderate correlation — confidence helps but noisier
+
+=================================================================
