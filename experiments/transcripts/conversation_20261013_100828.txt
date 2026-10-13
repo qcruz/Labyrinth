@@ -1,0 +1,302 @@
+Labyrinth Conversation Samples
+Generated: 2026-10-13 10:09
+Training: 200 episodes, seed 42
+
+============================================================
+  SECTION 1: Full Agent Solo Q&A
+============================================================
+
+============================================================
+  Full Agent — Solo Q&A
+============================================================
+
+  you> what capital France
+  bot> the capital of Japan is Tokyo [WRONG]
+       (expected: Paris)
+
+  you> what capital Japan
+  bot> the capital of Spain is Madrid [WRONG]
+       (expected: Tokyo)
+
+  you> where is Germany
+  bot> Germany is in Europe and its capital is Berlin [correct]
+
+  you> tell about Brazil
+  bot> Brazil is in South_America
+
+  you> what capital Egypt
+  bot> the capital of Japan is Tokyo [WRONG]
+       (expected: Cairo)
+
+  you> symbol oxygen
+  bot> the symbol for gold is Au [correct]
+
+  you> symbol gold
+  bot> the symbol for oxygen is O [WRONG]
+       (expected: Au)
+
+  you> what state iron
+  bot> iron is a solid with symbol Fe and atomic number 26 [correct]
+
+  you> tell about hydrogen
+  bot> hydrogen has atomic number 1
+
+  you> number carbon
+  bot> carbon is a solid with symbol C and atomic number 6 [correct]
+
+  you> what is a cat
+  bot> a dog is a mammal [correct]
+
+  you> what is an eagle
+  bot> the capital of Japan is Tokyo [WRONG]
+       (expected: bird)
+
+  you> what is a shark
+  bot> a dog is a mammal [WRONG]
+       (expected: fish)
+
+  you> what is a snake
+  bot> a dog is a mammal [WRONG]
+       (expected: reptile)
+
+  you> what is an apple
+  bot> fruit include grape apple orange [correct]
+
+  you> what after Monday
+  bot> Tuesday comes after Monday [correct]
+
+  you> what after January
+  bot> February comes after January [correct]
+
+  you> what before Friday
+  bot> Thursday comes before Friday [correct]
+
+  you> hello
+  bot> hello how can I help
+
+  you> what can you do
+  bot> I don't have information about that.
+
+  Score: 9/16 (56%)
+
+
+============================================================
+  SECTION 2: Specialist Agents Before Exchange
+============================================================
+
+============================================================
+  Agent A (Geography specialist) — Solo Q&A
+============================================================
+
+  you> what capital France
+  bot> the capital of Japan is Tokyo [WRONG]
+       (expected: Paris)
+
+  you> what capital Japan
+  bot> the capital of India is Delhi [WRONG]
+       (expected: Tokyo)
+
+  you> where is Germany
+  bot> Germany is in Europe [correct]
+
+  you> tell about Brazil
+  bot> Brazil is in South_America
+
+  you> what capital Egypt
+  bot> the capital of Japan is Tokyo [WRONG]
+       (expected: Cairo)
+
+  you> symbol oxygen
+  bot> the symbol for iron is Fe [correct]
+
+  you> symbol gold
+  bot> the symbol for hydrogen is H [WRONG]
+       (expected: Au)
+
+  you> what state iron
+  bot> iron is a solid with symbol Fe and atomic number 26 [correct]
+
+  you> tell about hydrogen
+  bot> hydrogen is a gas
+
+  you> number carbon
+  bot> carbon is a solid with symbol C and atomic number 6 [correct]
+
+  you> what is a cat
+  bot> a dog is a mammal [correct]
+
+  you> what is an eagle
+  bot> a dog is a mammal [WRONG]
+       (expected: bird)
+
+  you> what is a shark
+  bot> a dog is a mammal [WRONG]
+       (expected: fish)
+
+  you> what is a snake
+  bot> a dog is a mammal [WRONG]
+       (expected: reptile)
+
+  you> what is an apple
+  bot> fruit include grape apple orange [correct]
+
+  you> what after Monday
+  bot> Tuesday comes after Monday [correct]
+
+  you> what after January
+  bot> February comes after January [correct]
+
+  you> what before Friday
+  bot> Thursday comes before Friday [correct]
+
+  you> hello
+  bot> hello how can I help
+
+  you> what can you do
+  bot> I don't have information about that.
+
+  Score: 9/16 (56%)
+
+============================================================
+  Agent B (Science specialist) — Solo Q&A
+============================================================
+
+  you> what capital France
+  bot> the capital of France is Paris [correct]
+
+  you> what capital Japan
+  bot> the capital of Japan is Tokyo [correct]
+
+  you> where is Germany
+  bot> Germany is in Europe and its capital is Berlin [correct]
+
+  you> tell about Brazil
+  bot> Brazil is in South_America
+
+  you> what capital Egypt
+  bot> the capital of Egypt is Cairo [correct]
+
+  you> symbol oxygen
+  bot> the symbol for gold is Au [correct]
+
+  you> symbol gold
+  bot> the symbol for lead is Pb [WRONG]
+       (expected: Au)
+
+  you> what state iron
+  bot> iron has atomic number 26 [WRONG]
+       (expected: solid)
+
+  you> tell about hydrogen
+  bot> hydrogen is a gas
+
+  you> number carbon
+  bot> carbon is a solid with symbol C and atomic number 6 [correct]
+
+  you> what is a cat
+  bot> a cat is a mammal [correct]
+
+  you> what is an eagle
+  bot> a eagle is a bird [correct]
+
+  you> what is a shark
+  bot> a shark is a fish [correct]
+
+  you> what is a snake
+  bot> a snake is a reptile [correct]
+
+  you> what is an apple
+  bot> fruit include grape apple orange [correct]
+
+  you> what after Monday
+  bot> Tuesday comes after Monday [correct]
+
+  you> what after January
+  bot> February comes after January [correct]
+
+  you> what before Friday
+  bot> Thursday comes before Friday [correct]
+
+  you> hello
+  bot> hello how can I help
+
+  you> what can you do
+  bot> I don't have information about that.
+
+  Score: 14/16 (88%)
+
+
+============================================================
+  SECTION 3: Agent-to-Agent Dialogue (Knowledge Exchange)
+============================================================
+
+============================================================
+  Agent_A(Geo) <-> Agent_B(Sci) — Cross-Domain Dialogue
+============================================================
+
+  Agent_A(Geo)> what capital France
+  Agent_B(Sci)> the capital of France is Paris
+
+  Agent_B(Sci)> symbol oxygen
+  Agent_A(Geo)> the symbol for iron is Fe
+
+  Agent_A(Geo)> where is Japan
+  Agent_B(Sci)> Japan is in Asia
+
+  Agent_B(Sci)> tell about gold
+  Agent_A(Geo)> gold has atomic number 79
+
+  Agent_A(Geo)> tell about Germany
+  Agent_B(Sci)> Germany is in Europe
+
+  Agent_B(Sci)> symbol iron
+  Agent_A(Geo)> the symbol for hydrogen is H
+
+  Agent_A(Geo)> what capital India
+  Agent_B(Sci)> the capital of India is Delhi
+
+  Agent_B(Sci)> what state carbon
+  Agent_A(Geo)> carbon is a solid with symbol C and atomic number 6
+
+  Agent_A(Geo)> where is Brazil
+  Agent_B(Sci)> the capital of Brazil is Brasilia
+
+  Agent_B(Sci)> number hydrogen
+  Agent_A(Geo)> hydrogen is a gas with symbol H and atomic number 1
+
+  Agent_A(Geo)> what after Monday
+  Agent_B(Sci)> Tuesday comes after Monday
+
+  Agent_B(Sci)> what is an eagle
+  Agent_A(Geo)> a dog is a mammal
+
+  Agent_A(Geo)> what is a cat
+  Agent_B(Sci)> a cat is a mammal
+
+  Agent_B(Sci)> what after March
+  Agent_A(Geo)> April comes after March
+
+
+============================================================
+  SECTION 4: Post-Exchange Verification
+============================================================
+
+============================================================
+  Post-Exchange Verification
+============================================================
+
+  Agent_A(Geo) answering Agent_B(Sci)'s domain after exchange:
+    Q: symbol oxygen
+    A: the symbol for iron is Fe [correct]
+    Q: symbol gold
+    A: the symbol for hydrogen is H [WRONG]
+    Q: what state iron
+    A: iron is a solid with symbol Fe and atomic number 26 [correct]
+
+  Agent_B(Sci) answering Agent_A(Geo)'s domain after exchange:
+    Q: what capital France
+    A: the capital of France is Paris [correct]
+    Q: what capital Japan
+    A: the capital of Japan is Tokyo [correct]
+    Q: where is Germany
+    A: Germany is in Europe [correct]

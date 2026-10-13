@@ -20,7 +20,8 @@ Reverse chronological — newest first.
 - **Self-play (4 generations)**: Classic exploit/counter-exploit oscillation. Gen 2-3 find mutual cooperation (98.3%), Gen 3 exploits Gen 2, Gen 4 collapses to defection (22.3%). **Confirms reputation is essential** — without it, cooperation is unstable in self-play.
 - **Three cooperation dynamics validated**: (1) Unconditional exchange: +83.4% benefit, resilient to 75% deception. (2) Trust game with reputation: cooperation is dominant strategy. (3) Self-play without reputation: oscillates and collapses. Reputation is the mechanism that stabilizes cooperation.
 - **P1 Multi-format teaching expansion**: Attempted adding raw subsequences to geography/science/taxonomy. **Negative result** — creates positional co-occurrence edges that interfere with temporal sequences in unified WM. MSI dropped 5.31→3.25. Reverted. Multi-format only works for inherently sequential domains. Relational domains need relation triples.
-- Next: P2 cycle (confidence-gated write-back, tool-use) or P1 learned query decomposition.
+- **P1 Raw sentence teaching test**: Built `experiments/raw_teaching_test.py` — tests 5 conditions (structured, raw 1x/3x/5x/10x) at 200 and 1000 eps. **Result: 100% across ALL conditions.** FactsQA is too easy — entity tokens create strong co-occurrence signal even with function word noise. Need harder benchmarks (MSI multi-domain) to find where raw teaching degrades.
+- Next: P2 cycle. P1 raw teaching needs MSI-level stress test.
 
 ---
 

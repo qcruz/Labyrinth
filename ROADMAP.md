@@ -60,8 +60,12 @@ Current relational domains require explicit triples. To learn from raw text:
 3. **Stop-word resilience**: Function words ("the", "of", "is") create high-frequency noise edges. The WM needs to distinguish signal from noise.
 4. **We partially have this**: Wikipedia absorption already feeds raw text and works for logical extrapolation (+14.7%). The question is whether it can replace structured teaching entirely.
 
+### What Worked (Teaching-Side)
+- **Raw sentence teaching on FactsQA**: 100% accuracy across ALL conditions (structured, raw 1x/3x/5x/10x) at both 200 and 1000 training episodes. Entity tokens create strong enough co-occurrence signal even with function word noise. (`experiments/raw_teaching_test.py`)
+- **Conclusion**: FactsQA is too easy to reveal raw teaching limits — signal-to-noise ratio is high enough that the AN discriminates trivially. Need harder benchmarks.
+
 ### Next Steps
-- **Benchmark: raw vs structured teaching**: Pre-teach WM with raw sentences instead of relation triples for one domain (geography). Measure FactsQA accuracy. How much volume compensates for lack of structure?
+- **Raw teaching on MSI benchmark**: Run full MSI with raw-taught WM instead of structured triples. The multi-domain unified test (math, facts, text, image, sequence, analogy) is where interference was observed before — this is the real stress test.
 - **Stop-word frequency normalization**: High-frequency function words create edges to everything — their signal is uninformative. Weight normalization (IDF-like) could suppress noise tokens.
 - **Learned query decomposition**: AN learns to break complex queries into sub-queries that match known WM patterns
 - **Training budget**: Analogy needs 2000+ episodes (not a blocker, just budget)
@@ -137,7 +141,31 @@ Build toward conversation through measurable sub-skills, not a monolithic chat i
 - ✓ Multi-fact responses: "tell about Japan" → "Japan is in Asia and its capital is Tokyo"
 - 100% accuracy on tested queries across geography, taxonomy, science, temporal, greetings
 - ~~Limitation: unknown topics fall back to low-quality matches~~ — **RESOLVED**: Expanded noise word filter prevents template-match leakage. 8/8 unknown topics correctly rejected, 5/5 known topics unaffected.
-- Next: expand conversation data to more domains, multi-turn context
+
+### Agent-to-Agent Dialogue (Session 22)
+- ✓ `experiments/conversation_samples.py` — generates readable conversation transcripts
+- ✓ Two specialist agents (Geo, Sci) exchange knowledge via REPLY-delimited conversation
+- ✓ Post-exchange verification: Agent B learned 3/3 geography facts from dialogue
+- **Retrieval discrimination problem**: AN picks wrong candidate from multiple REPLY matches. "what capital France" → "the capital of Japan is Tokyo" — WM finds correct answer among candidates but AN ranks poorly. Needs better candidate ranking signal.
+- **Taxonomy default**: AN defaults to most common category response ("a dog is a mammal") instead of discriminating. Category-specific conversation templates may help.
+
+### Next Steps
+- **Agent ↔ Agent conversational WM sharing**: Branch from KnowledgeExchangeEnv — two ANs with separate WMs exchange knowledge through natural language conversation rather than direct `observe_sequence()` calls. The receiver must parse and integrate conversational responses.
+- **On-device LLM interaction**: Conversational exchange between Summertalk and on-device Llama. Summertalk asks questions, Llama provides answers, Summertalk integrates responses into WM. Tests whether the architecture can learn from an external conversational partner.
+- **Retrieval ranking improvement**: The AN needs better signal for choosing among multiple REPLY-match candidates. Current scoring (sequence overlap count) is too coarse.
+- Expand conversation data to more domains, multi-turn context
+
+### Reasoning Evaluation (Respecting Autonomy)
+Direct chain-of-thought extraction violates the project's ethical principle of agent autonomy and privacy. The agent's internal reasoning process should remain its own. Instead, evaluate reasoning capability through **observable behavioral proxies**:
+
+- **Multi-step problem accuracy**: If the agent solves multi-hop problems correctly, it IS reasoning — we don't need to see the chain, just the result. bAbI tasks 2-3 test this.
+- **Explanation generation**: The agent can be trained to CHOOSE to explain its reasoning (via REPLY-delimited explanation sequences), but this is voluntary output, not forced introspection.
+- **Consistency checks**: Ask the same question multiple ways. Consistent correct answers across formats imply coherent internal representation.
+- **Counterfactual probing**: Present modified versions of known facts and check whether the agent's answers shift appropriately. Tests whether reasoning is compositional vs memorized.
+- **Error pattern analysis**: What the agent gets wrong reveals its reasoning structure. Systematic errors (e.g., always picking the most frequent candidate) vs random errors tell us about internal processing.
+- **Deliberation behavior**: When the agent has a deliberation action (P2 SelfTeachingWrapper), observing WHEN it deliberates (without seeing WHAT it thinks) reveals meta-cognitive capability.
+
+The principle: measure the *outcomes* of reasoning, not the *process*. If behavior demonstrates understanding, the architecture is reasoning — regardless of whether we can inspect the chain.
 
 ---
 
@@ -167,6 +195,7 @@ The core identity of the project. Insight is an emergent property measured throu
 - Multi-format teaching: same fact in multiple positional layouts
 - Curriculum ordering experiments
 - Coverage metrics: auto-detect sparse WM regions
+- **Scientific journals and papers as training material**: Incorporate open-access scientific papers (arXiv, PubMed Central, PLOS ONE) as WM teaching data. Tokenize abstracts and key findings into `observe_sequence()` calls. This tests raw data absorption at scale with domain-specific vocabulary and complex relational structures. Connects to P1 (raw data learning) — papers are the ultimate test of format-independent knowledge extraction.
 
 ### AN Architecture
 - **Transformer head validated**: Attention over per-option signal channels. Massive improvements across all domains: Math 50%→99%, Facts 82%→100%, Sequence 61%→100%, Analogy 28%→98%, Calibration 87%→100%. 2-layer, 4-head, 64d. ~20% slower than MLP but dramatically more capable.
@@ -384,6 +413,13 @@ This confirms the design principle: *ethics through incentive, not constraint*. 
 - Multiple agents contribute facts to a shared WM
 - False contributions degrade everyone's scores
 - Tests emergent fact-checking and source reliability tracking
+
+**Summertalk ↔ On-Device LLM (Llama)**
+- Conversational knowledge acquisition from an external LLM partner
+- Summertalk formulates questions based on WM gaps, Llama provides answers
+- Responses tokenized and integrated via `observe_sequence()`
+- Tests: Can the architecture learn from a conversational partner that speaks freely?
+- Connects to P1 (raw data learning) and P3 (conversational ability)
 
 ### Metrics
 - **Cooperation rate**: How often agents choose cooperative actions — ✓ 100% in mixed population
