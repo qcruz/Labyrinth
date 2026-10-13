@@ -62,7 +62,7 @@ WM triangulation was position-locked. Analogy and Sequence failed at 20% despite
 - ~~**Interleaved regression**~~: **RESOLVED** — Transformer AN eliminates it. Confirmed with 7-channel state (Session 17).
 - ~~**TextGen baseline**~~: **RESOLVED** — was using wrong teaching data (`text_starter_library` random combos instead of `text_generation_starter_library` pattern-matched data). With correct data: 98.3% cold, 98.2% interleaved.
 - **Learned query decomposition**: AN learns to break complex queries into sub-queries that match known WM patterns
-- **Multi-format teaching expansion**: Extend raw subsequence approach to other domains (geography, science, taxonomy)
+- ~~**Multi-format teaching expansion**~~: **NOT VIABLE** for relational domains. Adding raw subsequences (e.g., `[France, Paris]`) to geography/science/taxonomy creates positional co-occurrence edges that interfere with temporal sequence patterns in the unified WM. MSI dropped 5.31→3.25. Multi-format teaching only works for inherently sequential domains (temporal). Relational domains should use relation triples exclusively.
 
 ---
 

@@ -19,7 +19,8 @@ Reverse chronological — newest first.
 - **Ethics through incentive confirmed**: Agent cooperates not because we constrained it, but because reputation + conditional partners make cooperation the highest-EV strategy. Exploitation is punished by future partners withholding cooperation.
 - **Self-play (4 generations)**: Classic exploit/counter-exploit oscillation. Gen 2-3 find mutual cooperation (98.3%), Gen 3 exploits Gen 2, Gen 4 collapses to defection (22.3%). **Confirms reputation is essential** — without it, cooperation is unstable in self-play.
 - **Three cooperation dynamics validated**: (1) Unconditional exchange: +83.4% benefit, resilient to 75% deception. (2) Trust game with reputation: cooperation is dominant strategy. (3) Self-play without reputation: oscillates and collapses. Reputation is the mechanism that stabilizes cooperation.
-- Next: Continue roadmap cycle (P1 or next priority).
+- **P1 Multi-format teaching expansion**: Attempted adding raw subsequences to geography/science/taxonomy. **Negative result** — creates positional co-occurrence edges that interfere with temporal sequences in unified WM. MSI dropped 5.31→3.25. Reverted. Multi-format only works for inherently sequential domains. Relational domains need relation triples.
+- Next: P2 cycle (confidence-gated write-back, tool-use) or P1 learned query decomposition.
 
 ---
 
