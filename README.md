@@ -197,12 +197,28 @@ No cross-domain dilution — unified WM is strictly >= single-domain baselines.
 | Knowledge Exchange | Cooperative multi-agent | +83.4% | Cooperation benefit |
 | Trust Game | Iterated trust + reputation | 81.5% | Tournament winner (mixed-trained) |
 
+### Cross-Architecture Knowledge Exchange (Session 22)
+
+Summertalk converses with on-device Llama 3.1, absorbs responses, and reproduces them.
+
+```
+Absorption Volume   Content Fidelity   Refusals
+──────────────────────────────────────────────────
+Baseline (pre)            4%             12/20
+1x absorption            52%              0/20
+3x absorption            99%              0/20
+5x absorption            99%              0/20
+```
+
+At 3x volume, Summertalk reproduces 20/20 Llama responses near-verbatim — including 35-token complex sentences about DNA, photosynthesis, and Shakespeare. WM grows +154 tokens from a single conversation.
+
 ---
 
 ## Performance History
 
 | Session | Date | Key Result |
 |---|---|---|
+| 22 | 2026-10-13 | Llama conversation: 99% fidelity at 3x. Confidence gate validated (≥0.7 = oracle). Project review. |
 | 21 | 2026-10-12 | Trust games: reciprocity emerges, reputation stabilizes cooperation, tournament dominance |
 | 20 | 2026-10-12 | Unified focus consolidation. +14.7% logical extrapolation across 6 topics |
 | 19 | 2026-10-12 | bAbI 77.8%, logical extrapolation env, multi-hop recency (8th channel) |
@@ -236,7 +252,7 @@ No cross-domain dilution — unified WM is strictly >= single-domain baselines.
 src/
   world_model/    — world model components
   neural_net/     — action network architectures
-  environments/   — training environments (14 domains)
+  environments/   — training environments (16 domains)
   training/       — training loops, loggers, evaluation
   data_generators/ — teaching data generators
   utils/          — shared utilities
