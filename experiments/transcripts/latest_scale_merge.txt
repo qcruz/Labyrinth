@@ -1,0 +1,65 @@
+=================================================================
+  SCALE MERGE TEST — P7 (Shakespeare + Facts)
+=================================================================
+
+  Shakespeare: 805 dialogues, 3538 unique tokens, 5075 sequences
+
+─────────────────────────────────────────────────────────────────
+  AGENT A: Facts-only WM
+─────────────────────────────────────────────────────────────────
+  WM-A: 180 nodes, 1316 edges
+  Training AN on geography (200 eps)...
+
+─────────────────────────────────────────────────────────────────
+  AGENT B: Shakespeare-only WM
+─────────────────────────────────────────────────────────────────
+  WM-B: 3553 nodes, 127560 edges
+
+─────────────────────────────────────────────────────────────────
+  BASELINE (before merge)
+─────────────────────────────────────────────────────────────────
+  Agent A on geography: 100.0%
+  Shakespeare retrieval (Agent A, no Shakespeare data):
+    Romeo's lines: (none)
+    Juliet's lines: (none)
+    Prologue: (none)
+    Balcony scene: (none)
+
+─────────────────────────────────────────────────────────────────
+  MERGE (absorb Shakespeare into facts WM)
+─────────────────────────────────────────────────────────────────
+  WM-A after merge: 3714 nodes, 128876 edges
+  Growth: +3534 nodes, +127560 edges
+  Scale ratio: 20.6x nodes
+
+─────────────────────────────────────────────────────────────────
+  POST-MERGE — NO AN RETRAINING
+─────────────────────────────────────────────────────────────────
+  Geography: 100.0% (was 100.0%, delta +0.0%)
+  Fact pivot retrieval: 4/4
+  Shakespeare retrieval (post-merge):
+    Romeo's lines: i, and, that
+    Juliet's lines: i, o, thou
+    Prologue: in, both, alike
+    Balcony scene: have
+
+=================================================================
+  SCALE MERGE SUMMARY
+=================================================================
+  Metric                                    Value
+  ────────────────────────────────────────────────
+  Facts WM (pre-merge)                     180 nodes
+  Shakespeare WM                          3553 nodes
+  Merged WM                               3714 nodes
+  Scale ratio                             20.6x
+  Geography (pre-merge)                   100.0%
+  Geography (post-merge, no retrain)      100.0%
+  Fact retention (pivot)               4/       4
+  Shak pivots pre-merge                         0
+  Shak pivots post-merge                       15
+  Dilution                                 +0.0%
+
+  Zero/minimal dilution at 21x scale
+  Shakespeare knowledge accessible after merge (+15 pivots)
+
+=================================================================
