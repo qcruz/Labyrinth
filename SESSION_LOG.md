@@ -4,6 +4,16 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-13 (Session 23) — P4: Creativity Benchmark (Compositional Novelty)
+
+- **Creativity benchmark built** (`experiments/creativity_benchmark.py`): Tests transitive inference — agent must compose independently taught fact chains (A→B + B→C → A→C). Three chain types: Capital→Continent, Symbol→State, Member→Super-category. Verified no data leakage (test relations never taught).
+- **Key finding — direct training kills composition**: Direct-only training → 100% direct recall but 18.1% transitive (below random 20%). The AN over-specializes on taught relation patterns. Untrained baseline was 56.2% — the WM has the information, but direct training makes the AN ignore it.
+- **Mixed training unlocks creativity**: Training on both direct and transitive questions → **76.9% transitive + 100% direct**. Extended direct-only (400 eps) partially recovers to 40.6%. The AN can compose when given compositional training signal.
+- **Roadmap rework committed**: Strategic reprioritization (corpus expansion, benchmark difficulty, automation, new domains). Creativity benchmark added to P4 with 6 observable proxies. Unexplored areas section added.
+- Next: P5 cycle. Improve zero-shot transitive inference (AN needs to use pivots without explicit compositional training). Consider multi-hop state tensor for creativity questions.
+
+---
+
 ### 2026-10-13 (Session 22) — P2/P3: Confidence Gate + Conversational Development
 
 - **P2 Confidence-gated write-back (Transformer AN)**: Strong confidence-correctness correlation confirmed (gap +0.425 facts, +0.443 sequence). Thresholds ≥0.7 match oracle performance. Low thresholds (0.0, 0.3) regress — too much noise. Baseline already 100% at 200 eps so write-back can't improve, but confidence gating is validated as safe proxy for oracle filtering.

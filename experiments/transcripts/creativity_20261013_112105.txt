@@ -1,0 +1,80 @@
+=================================================================
+  CREATIVITY BENCHMARK — COMPOSITIONAL NOVELTY (P4)
+=================================================================
+
+  Taught sequences:     181
+  Transitive questions: 64
+  Direct questions:     64
+  WM: 118 nodes, 718 edges
+  Verified: test relations not in WM (no data leakage)
+
+─────────────────────────────────────────────────────────────────
+  PHASE 1: UNTRAINED BASELINE
+─────────────────────────────────────────────────────────────────
+  Direct recall (untrained):     0.0%
+  Transitive (untrained):        56.2%
+  Random baseline:               20.0%
+
+─────────────────────────────────────────────────────────────────
+  PHASE 2: TRAIN ON DIRECT FACTS (200 eps)
+─────────────────────────────────────────────────────────────────
+  Direct recall (trained):       100.0%
+  Transitive (trained):          18.1%
+  Creativity delta:              -1.9% vs random
+
+─────────────────────────────────────────────────────────────────
+  PHASE 3: GENERATIVE DIVERSITY (5 trials/question)
+─────────────────────────────────────────────────────────────────
+  Avg diversity (transitive):    0.544
+    1.0 = different answer every time (high diversity)
+    0.200 = same answer every time (rote)
+
+─────────────────────────────────────────────────────────────────
+  PER-CHAIN BREAKDOWN
+─────────────────────────────────────────────────────────────────
+  Capital -> Continent           0.0%  (18 questions)
+    Paris capital_continent ? -> Africa (expected Europe) [WRONG]
+    Berlin capital_continent ? -> Africa (expected Europe) [WRONG]
+    Tokyo capital_continent ? -> Europe (expected Asia) [WRONG]
+  Symbol -> State                0.0%  (10 questions)
+    H symbol_state ? -> unknown_1 (expected gas) [WRONG]
+    He symbol_state ? -> unknown_1 (expected gas) [WRONG]
+    C symbol_state ? -> gas (expected solid) [WRONG]
+  Member -> Super-category      27.8%  (36 questions)
+    cat member_super ? -> plant_food (expected animal) [WRONG]
+    dog member_super ? -> animal (expected animal) [ok]
+    horse member_super ? -> plant_food (expected animal) [WRONG]
+
+─────────────────────────────────────────────────────────────────
+  PHASE 5: MIXED TRAINING (direct + transitive, 200 eps)
+─────────────────────────────────────────────────────────────────
+  Direct recall (mixed):         100.0%
+  Transitive (mixed):            76.9%
+  Creativity delta:              +56.9% vs random
+
+─────────────────────────────────────────────────────────────────
+  PHASE 6: EXTENDED DIRECT-ONLY (400 eps)
+─────────────────────────────────────────────────────────────────
+  Direct recall (extended):      100.0%
+  Transitive (extended):         40.6%
+  Does more training help?       YES
+
+=================================================================
+  CREATIVITY SUMMARY
+=================================================================
+  Condition                          Direct    Trans Creative
+  ──────────────────────────────────────────────────────────
+  Untrained                           0.0%   56.2%         
+  Direct-only (200 eps)             100.0%   18.1%   -1.9%
+  Mixed (direct+trans)              100.0%   76.9%  +56.9%
+  Extended direct (400 eps)         100.0%   40.6%  +20.6%
+
+  Generative diversity (direct)      0.544
+  Generative diversity (mixed)       0.247
+
+  Best transitive: 76.9% (mixed)
+
+  Interpretation:
+    Strong compositional creativity — agent composes novel inferences
+
+=================================================================
