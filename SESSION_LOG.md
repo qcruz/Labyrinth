@@ -4,6 +4,16 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-13 (Session 22) — P2/P3: Confidence Gate + Conversational Development
+
+- **P2 Confidence-gated write-back (Transformer AN)**: Strong confidence-correctness correlation confirmed (gap +0.425 facts, +0.443 sequence). Thresholds ≥0.7 match oracle performance. Low thresholds (0.0, 0.3) regress — too much noise. Baseline already 100% at 200 eps so write-back can't improve, but confidence gating is validated as safe proxy for oracle filtering.
+- **P3 Agent-to-Agent conversation**: Built `experiments/conversation_samples.py`. Two specialist agents (Geo, Sci) exchange knowledge via REPLY-delimited dialogue. Post-exchange: Agent B learned 3/3 geography facts from conversation. Retrieval discrimination is the main bottleneck (AN picks wrong candidate from multiple REPLY matches).
+- **P3 Summertalk ↔ Llama**: Built `experiments/llama_conversation.py`. Summertalk asks Llama 15 novel questions, absorbs responses, verification test. **64% retention** (9/14) from single conversation, no retraining. WM grew +154 nodes, +154 vocab tokens. CFI (fluency index) grew 0.39→32.74. Complex sentences absorbed and echoed back nearly verbatim.
+- **Roadmap updates**: Added reasoning evaluation (respecting autonomy), scientific papers as training data, Llama integration, absorption fidelity test. Confidence-gated write-back validated for P2 next steps.
+- Next: Absorption fidelity test (Summertalk reproducing Llama responses), retrieval ranking improvement, confidence gating on harder domains (analogy, extrapolation).
+
+---
+
 ### 2026-10-12 (Session 21) — P10: Self-Play Games (Cooperation & Integrity)
 
 - **Knowledge Exchange Game**: Built `KnowledgeExchangeEnv` — two-agent cooperative game with non-overlapping knowledge domains. Player has geography, partner has science. Actions: answer (0-4) + share (5). Share writes teaching sequences to partner's WM via `observe_sequence()`. Two-phase step: answer then share decision.

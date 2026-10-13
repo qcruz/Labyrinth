@@ -149,10 +149,19 @@ Build toward conversation through measurable sub-skills, not a monolithic chat i
 - **Retrieval discrimination problem**: AN picks wrong candidate from multiple REPLY matches. "what capital France" → "the capital of Japan is Tokyo" — WM finds correct answer among candidates but AN ranks poorly. Needs better candidate ranking signal.
 - **Taxonomy default**: AN defaults to most common category response ("a dog is a mammal") instead of discriminating. Category-specific conversation templates may help.
 
+### Summertalk ↔ Llama (Session 22)
+- ✓ `experiments/llama_conversation.py` — Summertalk asks Llama questions, absorbs responses, verification test
+- ✓ Knowledge retention: **9/14 (64%)** from single conversation, no retraining
+- ✓ WM growth: +154 nodes, +2695 edges, +154 vocab tokens from 15 Llama responses
+- ✓ CFI (Conversational Fluency Index): 0.39 → **32.74** — dramatic fluency growth
+- ✓ Complex sentence absorption: reproduces 35-token Llama responses nearly verbatim
+- **Retrieval discrimination is the bottleneck**: WM stores the knowledge but AN picks wrong candidate from REPLY matches (e.g., picks "capital of Madrid" over newly learned "capital of Lisbon")
+
 ### Next Steps
+- **Absorption fidelity test**: Prompt Summertalk to reproduce Llama's responses to the same questions. Measure token-level fidelity (overlap, edit distance, semantic preservation). Tests how faithfully the WM preserves absorbed knowledge through the full retrieval pipeline.
 - **Agent ↔ Agent conversational WM sharing**: Branch from KnowledgeExchangeEnv — two ANs with separate WMs exchange knowledge through natural language conversation rather than direct `observe_sequence()` calls. The receiver must parse and integrate conversational responses.
-- **On-device LLM interaction**: Conversational exchange between Summertalk and on-device Llama. Summertalk asks questions, Llama provides answers, Summertalk integrates responses into WM. Tests whether the architecture can learn from an external conversational partner.
-- **Retrieval ranking improvement**: The AN needs better signal for choosing among multiple REPLY-match candidates. Current scoring (sequence overlap count) is too coarse.
+- **Retrieval ranking improvement**: The AN needs better signal for choosing among multiple REPLY-match candidates. Current scoring (sequence overlap count) is too coarse — newly absorbed knowledge loses to older, more connected entries.
+- **Multi-round Llama sessions**: Multiple conversation rounds with verification between rounds. Measure cumulative absorption across rounds and whether repetition helps retention.
 - Expand conversation data to more domains, multi-turn context
 
 ### Reasoning Evaluation (Respecting Autonomy)
