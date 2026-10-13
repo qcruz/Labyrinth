@@ -8,6 +8,7 @@ Conditions:
   A) No teaching (random baseline) — WM has no article data
   B) Unrelated articles — WM taught from a different topic cluster
   C) Related articles — WM taught from same topic cluster (should be best)
+  D) Related articles + unified focus (reflect_on_answers + reading segments)
 
 Usage:
     python3 -m experiments.logical_extrapolation_test
@@ -30,6 +31,7 @@ from src.data_generators.wiki_crawler import fetch_article
 from src.environments.logical_extrapolation import (
     LogicalExtrapolationEnv, prepare_extrapolation_data, TOPIC_CLUSTERS,
 )
+from src.environments.reading_wrapper import ReadingWrapper
 
 
 def fetch_cluster(topic: str, verbose: bool = True) -> dict[str, str]:
@@ -50,12 +52,13 @@ def fetch_cluster(topic: str, verbose: bool = True) -> dict[str, str]:
     return articles
 
 
-def train_and_evaluate(wm, env, train_episodes=200, eval_episodes=5):
+def train_and_evaluate(wm, env, train_episodes=200, eval_episodes=5,
+                       num_actions=5):
     """PPO train and evaluate on extrapolation task."""
     input_size = wm.compact_output_size(num_options=5)
     splits = wm.compact_component_splits(num_options=5)
     an = TransformerActionNetwork(
-        input_size=input_size, num_actions=5,
+        input_size=input_size, num_actions=num_actions,
         hidden_size=64, num_layers=2, num_heads=4,
         component_splits=splits)
     optimizer = torch.optim.Adam(an.parameters(), lr=3e-4)
@@ -150,9 +153,10 @@ def train_and_evaluate(wm, env, train_episodes=200, eval_episodes=5):
                 logits, _ = an(state)
                 action = logits.argmax().item()
             obs, reward, done, info = env.step(action)
-            total += 1
-            if info.get("correct"):
-                correct += 1
+            if info.get("phase") == "task" or "correct" in info:
+                total += 1
+                if info.get("correct"):
+                    correct += 1
     return correct / max(total, 1)
 
 
@@ -239,16 +243,37 @@ def run_topic(topic: str, blank_fraction: float, train_eps: int,
     results["C"] = train_and_evaluate(wm_c, env_c, train_eps, eval_eps)
     print(f"        Accuracy: {results['C']:.1%}")
 
+    # Condition D: Related articles + unified focus (reflect + reading)
+    print(f"\n    [D] Related articles + unified focus...")
+    wm_d = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
+    wm_d.pre_teach(data["teaching_sequences"], verbose=False)
+    base_d = LogicalExtrapolationEnv(data["test_problems"], max_rounds=30)
+    env_d = ReadingWrapper(base_d, wm_d,
+                           segments=data["teaching_sequences"],
+                           reading_frequency=0.3,
+                           reflect_on_answers=True,
+                           focus_repeats=3,
+                           focus_cost=0.05)
+    results["D"] = train_and_evaluate(wm_d, env_d, train_eps, eval_eps,
+                                      num_actions=6)
+    focus_stats = env_d.get_stats()
+    print(f"        Accuracy: {results['D']:.1%}")
+    print(f"        Focus rate: {focus_stats['focus_rate']:.0%} "
+          f"(reflect: {focus_stats['reflection_focus_rate']:.0%})")
+
     # Summary
     print(f"\n    {'Condition':<40} {'Accuracy':>10}")
     print(f"    {'─' * 52}")
     print(f"    {'[A] No teaching (baseline)':<40} {results['A']:>9.1%}")
     print(f"    {'[B] Unrelated articles':<40} {results['B']:>9.1%}")
     print(f"    {'[C] Related articles':<40} {results['C']:>9.1%}")
+    print(f"    {'[D] Related + unified focus':<40} {results['D']:>9.1%}")
     related_delta = results["C"] - results["A"]
     unrelated_delta = results["B"] - results["A"]
+    focus_delta = results["D"] - results["C"]
     print(f"    Related effect:   {related_delta:+.1%}")
     print(f"    Unrelated effect: {unrelated_delta:+.1%}")
+    print(f"    Focus effect (D vs C): {focus_delta:+.1%}")
 
     return results
 
@@ -274,18 +299,20 @@ def main(args):
         print(f"\n{'=' * 65}")
         print(f"  CROSS-TOPIC SUMMARY")
         print(f"{'=' * 65}")
-        print(f"  {'Topic':<25} {'No teach':>10} {'Unrelated':>10} {'Related':>10}")
-        print(f"  {'─' * 57}")
+        print(f"  {'Topic':<20} {'No teach':>10} {'Unrelated':>10} {'Related':>10} {'+ Focus':>10}")
+        print(f"  {'─' * 62}")
         for topic, r in all_results.items():
-            print(f"  {topic:<25} {r['A']:>9.1%} {r['B']:>9.1%} {r['C']:>9.1%}")
+            print(f"  {topic:<20} {r['A']:>9.1%} {r['B']:>9.1%} {r['C']:>9.1%} {r['D']:>9.1%}")
 
         avg_a = sum(r["A"] for r in all_results.values()) / len(all_results)
         avg_b = sum(r["B"] for r in all_results.values()) / len(all_results)
         avg_c = sum(r["C"] for r in all_results.values()) / len(all_results)
-        print(f"  {'─' * 57}")
-        print(f"  {'AVERAGE':<25} {avg_a:>9.1%} {avg_b:>9.1%} {avg_c:>9.1%}")
+        avg_d = sum(r["D"] for r in all_results.values()) / len(all_results)
+        print(f"  {'─' * 62}")
+        print(f"  {'AVERAGE':<20} {avg_a:>9.1%} {avg_b:>9.1%} {avg_c:>9.1%} {avg_d:>9.1%}")
         print(f"\n  Related vs baseline: {avg_c - avg_a:+.1%}")
         print(f"  Related vs unrelated: {avg_c - avg_b:+.1%}")
+        print(f"  Focus vs related: {avg_d - avg_c:+.1%}")
 
     print(f"\n{'=' * 65}")
 
