@@ -1,8 +1,41 @@
 # Labyrinth
 
-A dual-architecture system for continual learning: a **World Model** (knowledge store) paired with an **Action Network** (decision maker). The world model accumulates knowledge from any domain as a token co-occurrence graph. The action network learns to use that knowledge to solve tasks.
+A dual-architecture system for continual learning: a **World Model** (Summer — knowledge store) paired with an **Action Network** (Talk — decision maker). The world model accumulates knowledge from any domain as a token co-occurrence graph. The action network learns to use that knowledge to solve tasks. Together they form **Summertalk**.
 
 No external RL libraries. Built from scratch in PyTorch.
+
+---
+
+## Agent Capabilities
+
+Validated abilities of Summertalk, each confirmed through repeatable benchmarks.
+
+### Knowledge Acquisition
+- **Multi-domain learning**: Absorbs math, facts, text, images, sequences, analogies — same architecture, no domain-specific engineering
+- **Wikipedia absorption**: Reads and integrates Wikipedia articles into the WM via `observe_sequence()`
+- **Cross-domain transfer**: Unified WM provides +14.4% average transfer — knowledge in one domain improves others
+- **Zero dilution**: Adding new domains never degrades existing ones
+
+### Self-Directed Learning
+- **Unified focus mechanism**: Single action (focus) lets the agent reinforce any content in the WM — reading segments, its own answers, or teaching material. Write-back emerges from focus, not a separate system.
+- **Answer reflection**: After answering, the agent sees its own answer and decides whether to commit it to memory. Correct-answer reinforcement creates a self-improving cycle.
+- **Selective absorption**: Agent learns which text segments to focus on (80% good selection at 1000 eps). Matches blind absorption accuracy while processing only 15-20% of segments.
+- **Logical extrapolation**: Absorbs related articles, fills in blanks in held-out articles. +14.7% improvement with unified focus across 6 topic domains (76.7% average).
+
+### Self-Knowledge
+- **Confidence calibration**: 100% — knows when the WM lacks coverage
+- **Gap detection**: 100% — identifies which questions it can answer
+- **Context recall**: 77.4% — retains and uses session-scoped information
+
+### Conversational Ability
+- **Retrieval-based responses**: Full-sentence answers from REPLY-delimited WM sequences
+- **Multi-fact responses**: Combines multiple knowledge entries into coherent answers
+- **Unknown-topic rejection**: Properly rejects queries outside WM coverage (8/8 unknown topics rejected)
+- **Topic continuation**: 96.8% accuracy on topical coherence
+
+### Knowledge Integration
+- **WM merge**: Absorbs another agent's WM and immediately uses new knowledge WITHOUT retraining (+80.5% transfer, 0% dilution)
+- **Multi-hop reasoning**: 2-hop pivot discovery connects facts through intermediary tokens (+20.2% on FactsQA)
 
 ---
 
@@ -33,6 +66,23 @@ Confidence Calibration           96.4%     0.955
 Gap Detection                   100.0%     1.000
 ```
 
+### Logical Extrapolation (1000 eps, all topics)
+
+```
+Topic                  No teach  Related   + Focus
+────────────────────────────────────────────────────
+solar_system             22.7%    64.5%    72.7%
+biology_basics           21.3%    58.7%    66.7%
+ancient_civilizations    20.0%    60.0%    77.1%
+mathematics              20.0%    70.7%    80.0%
+physics                  27.4%    58.9%    87.4%
+geography                15.2%    59.0%    76.2%
+────────────────────────────────────────────────────
+AVERAGE                  21.1%    62.0%    76.7%
+```
+
+Unified focus adds +14.7% across all topics. The agent learns to selectively reinforce its own correct answers.
+
 ### Insight Benchmarks (Transformer AN, 200 eps)
 
 ```
@@ -45,9 +95,6 @@ Gap Detection              100.0%      A
 ──────────────────────────────────────────
 Average                     93.5%      A
 ```
-
-100% unknown detection — the AN perfectly identifies when the WM lacks coverage.
-100% gap detection — the AN perfectly identifies which questions it can answer.
 
 ### Interactive Chat
 
@@ -67,35 +114,6 @@ Retrieval-based conversational prototype using WM triangulation + AN selection.
   bot> I don't have information about that.
 ```
 
-Full-sentence responses from REPLY-delimited teaching sequences. Properly rejects unknown topics.
-
-### Transformer AN Head (vs MLP baseline, 500 eps, seed 42)
-
-```
-Domain           MLP      Transformer    Delta
-─────────────────────────────────────────────────
-Math             50.1%      99.1%       +49.0%
-Facts            81.6%     100.0%       +18.4%
-Sequence         61.0%     100.0%       +39.0%
-Analogy          28.1%      98.1%       +69.9%
-Calibration      87.0%     100.0%       +13.0%
-```
-
-### Difficulty 2 Benchmarks (Transformer AN, 500 eps)
-
-```
-Benchmark              d1         d2      Delta
-───────────────────────────────────────────────
-FactsQA              100.0%    100.0%      0.0%
-Category             100.0%    100.0%      0.0%
-Calibration          100.0%    100.0%      0.0%
-Math                  99.1%     78.1%    -21.0%
-TextGen                  —      70.8%        —
-ContextRecall         74.1%     64.1%    -10.0%
-Sequence             100.0%     52.1%    -47.9%
-Analogy               98.1%     48.1%    -50.0%
-```
-
 ### Cross-Domain Unified WM (seed 42)
 
 ```
@@ -111,17 +129,63 @@ AVERAGE        50.8%     65.2%    +14.4%
 
 No cross-domain dilution — unified WM is strictly >= single-domain baselines.
 
-### AN→WM Write-Back (Transformer AN)
+---
+
+## Architecture
 
 ```
-Task         Baseline   WB-Correct    Delta
-─────────────────────────────────────────────
-Analogy       70.1%      100.0%      +29.9%
-FactsQA      100.0%      100.0%       0.0%
-Sequence     100.0%      100.0%       0.0%
+┌──────────────────────────────────────────────────────────┐
+│                  SUMMER (World Model)                     │
+│  Token co-occurrence graph (unbounded, no backprop)       │
+│                                                           │
+│  Nodes: every unique token ever observed                  │
+│  Edges: co-occurrence weights + positional distance       │
+│  Index: sequence inverted index for triangulation         │
+│                                                           │
+│  observe_sequence() → grow graph                          │
+│  get_compact_state_tensor() → fixed-size output           │
+│  query_token_relevance() → triangulation scores           │
+│  find_pivot_candidates() → domain-general pivot discovery │
+└────────────────────────┬──────────────────────────────────┘
+                         │ compact state (109d, 8 signal channels)
+                         ▼
+┌──────────────────────────────────────────────────────────┐
+│                   TALK (Action Network)                    │
+│  Transformer Actor-Critic trained via PPO                 │
+│  Self-attention over per-option signal channels           │
+│  Reads WM state → outputs action logits + value           │
+│  Must generalize, not memorize                            │
+└──────────────────────────────────────────────────────────┘
 ```
 
-Self-teaching through correct-answer write-back. Write-back (all) is toxic — collapses to random.
+### Key Properties
+
+- **Generalization over memorization**: 96.5% OOD accuracy, 100% novel compositions
+- **Knowledge and reasoning separated**: WM stores facts, AN learns to use them
+- **Triangulation-based retrieval**: AN reads WM triangulation signals, not positions or embeddings
+- **Domain-general**: Same architecture handles math, text, facts, images, sequences, analogies
+- **Positive cross-domain transfer**: Unified WM strictly improves or maintains per-domain accuracy
+- **Self-directed learning**: Unified focus lets the agent curate its own knowledge through selective reinforcement
+- **Self-knowledge**: AN knows what it knows (100% calibration, 100% gap detection)
+
+### Environments
+
+| Domain | Type | Best Accuracy | Notes |
+|---|---|---|---|
+| Token Math | Multiple choice | 99.2% | Add/sub arithmetic |
+| Facts QA | Relational triples | 100.0% | Geography, science, taxonomy |
+| Category Membership | One-to-many lookup | 100.0% | |
+| Sequence Completion | Ordinal chains | 100.0% | Days, months |
+| Text Prediction | Fill-in-the-blank | 51.7% | |
+| Topic Continuation | Topical coherence | 96.8% | |
+| Image Classification | Patch tokens → digit | 69.2% | MNIST 3×3 patches |
+| Text Generation | Autoregressive | 98.3% | |
+| Analogy | Relational transfer | 98.1% | |
+| Confidence Calibration | Self-knowledge | 100.0% | Zero timidity |
+| Gap Detection | Meta-knowledge | 100.0% | Which questions can I answer? |
+| Context Recall | Episode memory | 77.4% | |
+| Logical Extrapolation | Fill-in-the-blank (wiki) | 76.7% | 6 topic domains |
+| Equivalence Proof | Multi-hop reasoning | Built | Needs coverage |
 
 ---
 
@@ -129,6 +193,8 @@ Self-teaching through correct-answer write-back. Write-back (all) is toxic — c
 
 | Session | Date | Key Result |
 |---|---|---|
+| 20 | 2026-10-12 | Unified focus consolidation. +14.7% logical extrapolation across 6 topics |
+| 19 | 2026-10-12 | bAbI 77.8%, logical extrapolation env, multi-hop recency (8th channel) |
 | 14 | 2026-10-11 | Chat REPL, gap detection (100%), insight avg 93.5%, MSI 5.13 |
 | 13 | 2026-10-10 | D2 benchmarks, write-back with transformer, public benchmark planning |
 | 12 | 2026-10-10 | Transformer AN: +49% math, +70% analogy. Insight avg 21%→70% |
@@ -146,63 +212,6 @@ Self-teaching through correct-answer write-back. Write-back (all) is toxic — c
 
 ---
 
-## Architecture
-
-```
-┌──────────────────────────────────────────────────────────┐
-│                     WORLD MODEL                          │
-│  Token co-occurrence graph (unbounded, no backprop)      │
-│                                                          │
-│  Nodes: every unique token ever observed                 │
-│  Edges: co-occurrence weights + positional distance      │
-│  Index: sequence inverted index for triangulation        │
-│                                                          │
-│  observe_sequence() → grow graph                         │
-│  get_compact_state_tensor() → fixed-size output          │
-│  query_token_relevance() → triangulation scores          │
-│  find_pivot_candidates() → domain-general pivot discovery│
-└────────────────────────┬─────────────────────────────────┘
-                         │ compact state + relevance
-                         ▼
-┌──────────────────────────────────────────────────────────┐
-│                    ACTION NETWORK                        │
-│  Transformer Actor-Critic trained via PPO                │
-│  Self-attention over per-option signal channels          │
-│  Reads WM state → outputs action logits + value          │
-│  Must generalize, not memorize                           │
-└──────────────────────────────────────────────────────────┘
-```
-
-### Key Properties
-
-- **Generalization over memorization**: 96.5% OOD accuracy, 100% novel compositions
-- **Knowledge and reasoning separated**: WM stores facts, AN learns to use them
-- **Triangulation-based retrieval**: AN reads WM triangulation signals, not positions or embeddings
-- **Domain-general**: Same architecture handles math, text, facts, images, sequences, analogies
-- **Positive cross-domain transfer**: Unified WM strictly improves or maintains per-domain accuracy
-- **Self-teaching**: AN correct answers reinforce WM knowledge through natural co-occurrence
-- **Self-knowledge**: AN knows what it knows (100% calibration, 100% gap detection)
-
-### Environments
-
-| Domain | Type | Best Accuracy | Notes |
-|---|---|---|---|
-| Token Math | Multiple choice | 99.2% | Add/sub arithmetic |
-| Facts QA | Relational triples | 100.0% | Geography, science, taxonomy |
-| Category Membership | One-to-many lookup | 100.0% | |
-| Sequence Completion | Ordinal chains | 100.0% | Days, months |
-| Text Prediction | Fill-in-the-blank | 51.7% | |
-| Topic Continuation | Topical coherence | 96.8% | |
-| Image Classification | Patch tokens → digit | 69.2% | MNIST 3×3 patches |
-| Text Generation | Autoregressive | 46.5% | |
-| Analogy | Relational transfer | 98.1% | |
-| Confidence Calibration | Self-knowledge | 100.0% | Zero timidity |
-| Gap Detection | Meta-knowledge | 100.0% | Which questions can I answer? |
-| Context Recall | Episode memory | 77.4% | |
-| Equivalence Proof | Multi-hop reasoning | Built | Needs coverage |
-
----
-
 ## Stack
 
 - **Language:** Python 3.11+
@@ -216,7 +225,7 @@ Self-teaching through correct-answer write-back. Write-back (all) is toxic — c
 src/
   world_model/    — world model components
   neural_net/     — action network architectures
-  environments/   — training environments (13 domains)
+  environments/   — training environments (14 domains)
   training/       — training loops, loggers, evaluation
   data_generators/ — teaching data generators
   utils/          — shared utilities

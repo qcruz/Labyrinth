@@ -319,14 +319,15 @@ def run_pipeline(args):
 
         random.shuffle(segments)
 
-        # Create reading wrapper with new segments
+        # Create reading wrapper with new segments + answer reflection
         task_env = FactsQAEnv(difficulty=1)
         reading_env = ReadingWrapper(
             task_env, wm, segments,
             reading_frequency=0.3,
             focus_repeats=3,
-            focus_cost=0.1,
-            abstain_cost=0.5)
+            focus_cost=0.05,
+            abstain_cost=0.5,
+            reflect_on_answers=True)
 
         # Train for this round
         ppo_train(wm, an, reading_env, args.train_per_round)
@@ -357,6 +358,8 @@ def run_pipeline(args):
             "segments": len(segments),
             "focused": stats["focused"],
             "skipped": stats["skipped"],
+            "reflection_focused": stats.get("reflection_focused", 0),
+            "reflection_skipped": stats.get("reflection_skipped", 0),
         })
 
         prev_acc = acc
@@ -379,9 +382,13 @@ def run_pipeline(args):
     total_focused = sum(h["focused"] for h in history)
     total_skipped = sum(h["skipped"] for h in history)
     total_segs = sum(h["segments"] for h in history)
+    total_refl_focused = sum(h.get("reflection_focused", 0) for h in history)
+    total_refl_skipped = sum(h.get("reflection_skipped", 0) for h in history)
     print(f"\n  Total segments seen: {total_segs}")
     print(f"  Total focused: {total_focused} ({total_focused/max(total_focused+total_skipped,1):.0%})")
     print(f"  Total skipped: {total_skipped}")
+    print(f"  Answer reflections: {total_refl_focused} focused, {total_refl_skipped} skipped "
+          f"({total_refl_focused/max(total_refl_focused+total_refl_skipped,1):.0%})")
 
     # Save history
     if args.save:

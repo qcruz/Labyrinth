@@ -4,14 +4,17 @@ Reverse chronological — newest first.
 
 ---
 
-### 2026-10-12 (Session 20) — P2: Unified Focus — Write-Back Consolidation
+### 2026-10-12 (Session 20) — P2→P9→P3: Unified Focus, Extrapolation, Absorption
 
 - **Write-back decomposition**: Isolated what drives write-back improvement. Context-only rehearsal: +1-6%. Option-only: mixed. Full (ctx+opt): +8-19%. **Correct-only: 100%** on both topics — self-reinforcing virtuous cycle confirmed.
 - **Focus + write-back scaling (1000 eps)**: Focus rate increases with training (16%→53%), combined F+WB reaches 87.9% solar (+22.7% over baseline). Agent learns to use focus as training progresses.
 - **Consolidated focus mechanism**: Identified that focus (ReadingWrapper) and write-back (WriteBackWrapper) are functionally identical — both call `observe_sequence()`. Consolidated into unified ReadingWrapper with `reflect_on_answers=True`. After each task answer, agent sees its own answer and decides whether to focus (reinforce) or skip.
-- **Unified focus results (1000 eps)**: Focus+reflection 86.4-86.7% vs blind write-back 81.3-87.3% — **matches or beats** blind write-back with learned discrimination. Full (read+reflect) reaches **91.8%** on solar system. Agent uses focus strategically during training (100% at some checkpoints, 0% at others).
+- **Unified focus results (1000 eps)**: Focus+reflection 86.4-86.7% vs blind write-back 81.3-87.3% — **matches or beats** blind write-back with learned discrimination. Full (read+reflect) reaches **91.8%** on solar system.
+- **Logical extrapolation all topics (1000 eps)**: Unified focus adds **+14.7% average** across all 6 topic domains. Physics +28.4%, ancient civilizations +17.1%, geography +17.1%. Average: 21.1% (no teach) → 62.0% (related) → **76.7%** (+ focus).
+- **Absorption pipeline with unified focus**: Continuous reading pipeline updated with `reflect_on_answers=True`. Wikipedia absorption: WM 46→812 nodes, FactsQA maintained (61→62%), coherence improved (bigram 0%→16%, discrimination 40%→50%). Agent focuses selectively (13% of segments, 14% of reflections).
+- **README updated**: Added Agent Capabilities section with milestones for knowledge acquisition, self-directed learning, self-knowledge, conversational ability, and knowledge integration.
 - **Design principle confirmed**: One mechanism (focus) replaces two separate ones (focus + write-back). Discrimination ability emerges from training, not from engineered filtering.
-- Next: Self-directed knowledge exploration pipeline, conversational performance testing, game/self-play environments (parallel track).
+- Next: Games and self-play environments (P10), higher-difficulty benchmarks, self-directed exploration.
 
 ---
 
