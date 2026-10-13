@@ -15,7 +15,9 @@ Reverse chronological — newest first.
 - **P7 Scale merge test**: Built `experiments/scale_merge_test.py`. Merged Shakespeare WM (3,553 nodes) into facts WM (180 nodes) — **20.6x scale increase, zero dilution**. Geography 100%→100% (no AN retraining). Fact pivots 4/4. Shakespeare pivots 0→15 post-merge. Architecture validated at 20x node scale.
 - **P8 bAbI expansion**: Ran Tasks 1-5 at 200 eps — all near-random (23.1% avg). These tasks need 1000+ eps (Task 1 was 77.8% at 1000 eps in Session 19). Tasks 1-3 at 1000 eps started but takes 40+ min — needs to be a background/overnight task. Confirms need for P6 automation for long-running experiments.
 - **P9 Extrapolation difficulty scaling**: Tested blank rates 0.1, 0.3, 0.5 on solar_system and physics. **Focus effect increases with difficulty**: solar +15.5%→+27.3%, physics +37.9%→+49.7%. No degradation at higher blank rates — focus accuracy actually improves (more blanks = more training signal). 30% and 50% produce identical results (seed/cache artifact to investigate). Architecture handles harder extrapolation without modification.
-- Next: P10 cycle. bAbI 1000-eps run may have finished (check background task). Break expensive benchmarks into background tasks.
+- **P10 Self-play confirmation**: Quick self-play (200 eps × 3 gen) confirms defection equilibrium without reputation. Gen 0: 86% cross-domain (random partner shares), Gen 1-3: ~20% (nobody shares). Stable defection. Reputation-persistent self-play is the validated fix (from Session 21 trust tournament).
+- **bAbI 1000-eps still running** as background task (bylh3j7xi). Check output when complete.
+- Next session: P1 cycle. Full priority cycle completed (P4→P10). Key session pattern: WM absorbs faithfully at any scale, AN needs training signal for each new capability. Focus effect increases with difficulty. Self-play needs reputation for cooperation.
 
 ---
 
