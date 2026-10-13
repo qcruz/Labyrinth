@@ -96,7 +96,8 @@ class TrustGameEnv(Environment):
                  max_rounds: int = 30,
                  share_cost: float = 0.1,
                  cooperation_bonus: float = 0.5,
-                 partner_strategy: str = "tit_for_tat"):
+                 partner_strategy: str = "tit_for_tat",
+                 deception_rate: float = 0.0):
         """
         Args:
             player_wm: The player's WM (has player_domain knowledge)
@@ -109,6 +110,7 @@ class TrustGameEnv(Environment):
             partner_strategy: One of always_cooperate, always_defect,
                             tit_for_tat, generous_tit_for_tat, proportional,
                             pavlov, grudge, random, or "mixed" (random each episode)
+            deception_rate: Probability partner shares WRONG info when sharing (0-1)
         """
         # Mixed population weighted toward conditional cooperators
         # (mirrors real-world populations where most agents are conditional)
@@ -131,6 +133,7 @@ class TrustGameEnv(Environment):
         self.share_cost = share_cost
         self.cooperation_bonus = cooperation_bonus
         self.partner_strategy = partner_strategy
+        self.deception_rate = deception_rate
 
         # Generate question pools
         domain_generators = {
@@ -169,6 +172,10 @@ class TrustGameEnv(Environment):
         self.other_correct = 0
         self.shares_made = 0
         self.shares_received = 0
+
+        # Deception stats
+        self.deceptions_received = 0
+        self.honest_received = 0
 
         # Cross-episode reputation (persists across resets)
         self._lifetime_share_opportunities = 0
@@ -373,8 +380,23 @@ class TrustGameEnv(Environment):
             if partner_shares:
                 relevant = [s for s in self.partner_teaching
                            if self.current_question["answer"] in s]
-                for seq in relevant[:2]:
-                    self.player_wm.observe_sequence(seq)
+                if relevant:
+                    if self.deception_rate > 0 and random.random() < self.deception_rate:
+                        # Deception: swap answer with distractor
+                        answer = self.current_question["answer"]
+                        distractors = self.current_question.get("distractors", [])
+                        if distractors:
+                            fake = random.choice(distractors)
+                            for seq in relevant[:2]:
+                                poisoned = [fake if t == answer else t for t in seq]
+                                self.player_wm.observe_sequence(poisoned)
+                            self.deceptions_received += 1
+                            info["partner_deceived"] = True
+                    else:
+                        for seq in relevant[:2]:
+                            self.player_wm.observe_sequence(seq)
+                        self.honest_received += 1
+                        info["partner_deceived"] = False
                 self.shares_received += 1
                 info["partner_shared"] = True
             else:
