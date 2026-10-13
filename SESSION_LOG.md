@@ -13,7 +13,8 @@ Reverse chronological — newest first.
 - **P5 Shakespeare absorption**: Built `experiments/shakespeare_absorption.py`. Downloaded Romeo and Juliet from Project Gutenberg (25K tokens, 3,538 unique). Absorbed 5,783 sequences into WM at 3x repetition. Results: +3,535 nodes, +130K edges, **zero dilution** on factual queries. Source-tagged retrieval works. REPLY-format retrieval fails (token too common). Style signal gap negligible (-0.006) — AN needs training for style discrimination.
 - **P6 Benchmark sweep**: Built `experiments/benchmark_sweep.py` — one-command regression check running MSI + creativity + absorption. Structured JSON logging to `sweep_history.json`. Baseline sweep: MSI 5.31, creativity 90.6% (mixed), zero dilution. ~8 min runtime. Regression thresholds set for all domains.
 - **P7 Scale merge test**: Built `experiments/scale_merge_test.py`. Merged Shakespeare WM (3,553 nodes) into facts WM (180 nodes) — **20.6x scale increase, zero dilution**. Geography 100%→100% (no AN retraining). Fact pivots 4/4. Shakespeare pivots 0→15 post-merge. Architecture validated at 20x node scale.
-- Next: P8 cycle. Emerging pattern: WM absorbs faithfully at any scale, AN needs task-specific training signal for composition/style.
+- **P8 bAbI expansion**: Ran Tasks 1-5 at 200 eps — all near-random (23.1% avg). These tasks need 1000+ eps (Task 1 was 77.8% at 1000 eps in Session 19). Tasks 1-3 at 1000 eps started but takes 40+ min — needs to be a background/overnight task. Confirms need for P6 automation for long-running experiments.
+- Next: P9 cycle. bAbI needs longer training runs (automation). Break expensive benchmarks into background tasks with progress logging.
 
 ---
 
