@@ -1,0 +1,444 @@
+Labyrinth — Absorption Fidelity Test
+Generated: 2026-10-13 10:36
+Training: 200 episodes, seed 42
+Questions: 20
+
+======================================================================
+  SECTION 1: Pre-Absorption Baseline
+======================================================================
+
+  Q: What is the capital of Portugal?
+  Llama:      The capital of Portugal is Lisbon.
+  Summertalk: the capital of Germany is Berlin
+  Fidelity:   overlap=50%  content=20%  sequence=67%  len_ratio=1.00
+
+  Q: What is the capital of South Korea?
+  Llama:      The capital of South Korea is Seoul.
+  Summertalk: the capital of Germany is Berlin
+  Fidelity:   overlap=44%  content=17%  sequence=57%  len_ratio=0.86
+
+  Q: What continent is Nigeria in?
+  Llama:      Nigeria is located in the continent of Africa.
+  Summertalk: I don't have information about that.
+  Fidelity:   overlap=0%  content=0%  sequence=0%  len_ratio=0.75
+
+  Q: What is the chemical symbol for sodium?
+  Llama:      The chemical symbol for sodium is Na, which comes from the Latin word "natrium".
+  Summertalk: the symbol for carbon is C
+  Fidelity:   overlap=27%  content=10%  sequence=29%  len_ratio=0.43
+
+  Q: What is the boiling point of water in Celsius?
+  Llama:      The boiling point of water is 100 degrees Celsius.
+  Summertalk: Tokyo is the capital of Japan
+  Fidelity:   overlap=25%  content=0%  sequence=22%  len_ratio=0.67
+
+  Q: What planet is closest to the Sun?
+  Llama:      The planet Mercury is the closest planet to the Sun, with an average distance of about 58 million kilometers (36 million miles).
+  Summertalk: I don't have information about that.
+  Fidelity:   overlap=4%  content=7%  sequence=4%  len_ratio=0.27
+
+  Q: Is a dolphin a mammal or a fish?
+  Llama:      A dolphin is actually a mammal, as it breathes air, gives birth to live young, and produces milk to feed its offspring, like all mammals do.
+  Summertalk: a dog is a mammal
+  Fidelity:   overlap=12%  content=7%  sequence=15%  len_ratio=0.19
+
+  Q: What type of animal is a frog?
+  Llama:      A frog is an amphibian, specifically a type of animal that belongs to the order Anura and has moist, smooth skin and typically lives both on land and in water.
+  Summertalk: a potato is a vegetable
+  Fidelity:   overlap=7%  content=0%  sequence=10%  len_ratio=0.17
+
+  Q: What is the largest ocean on Earth?
+  Llama:      The Pacific Ocean is the largest of the world's five oceans, covering an area of approximately 155.6 million square kilometers (60.1 million square miles).
+  Summertalk: I don't have information about that.
+  Fidelity:   overlap=0%  content=0%  sequence=0%  len_ratio=0.25
+
+  Q: How many days are in a leap year?
+  Llama:      A leap year has 366 days, including the extra day added to the month of February.
+  Summertalk: is_a
+  Fidelity:   overlap=0%  content=0%  sequence=0%  len_ratio=0.06
+
+  Q: What language is most spoken in Brazil?
+  Llama:      The official language of Brazil, and the most widely spoken language in the country, is Portuguese, known as "Português Brasileiro" or "Brazilian Portuguese".
+  Summertalk: Brazil is in South_America and its capital is Brasilia
+  Fidelity:   overlap=17%  content=7%  sequence=13%  len_ratio=0.39
+
+  Q: Who wrote Romeo and Juliet?
+  Llama:      William Shakespeare is widely credited with writing the tragic love story "Romeo and Juliet", believed to have been written between 1591 and 1595.
+  Summertalk: I don't have information about that.
+  Fidelity:   overlap=4%  content=0%  sequence=4%  len_ratio=0.26
+
+  Q: What is photosynthesis?
+  Llama:      Photosynthesis is the process by which plants, algae, and some bacteria convert light energy from the sun into chemical energy in the form of glucose, a type of sugar that serves as fuel for growth and development.
+  Summertalk: I don't have information about that.
+  Fidelity:   overlap=3%  content=0%  sequence=3%  len_ratio=0.16
+
+  Q: What is DNA?
+  Llama:      DNA (Deoxyribonucleic acid) is a molecule that contains the genetic instructions used to develop and function all living organisms, consisting of two long strands of nucleotides twisted together in a double helix structure.
+  Summertalk: I don't have information about that.
+  Fidelity:   overlap=3%  content=0%  sequence=3%  len_ratio=0.18
+
+  Q: What causes tides in the ocean?
+  Llama:      Tides are caused by the gravitational pull of the Moon on the Earth's oceans, as well as to a lesser extent by the Sun, resulting in periodic rising and falling water levels along coastlines.
+  Summertalk: I don't have information about that.
+  Fidelity:   overlap=0%  content=0%  sequence=0%  len_ratio=0.18
+
+  Q: What is the speed of light?
+  Llama:      The speed of light in a vacuum is approximately 299,792 kilometers per second (km/s), or about 186,282 miles per second (mi/s).
+  Summertalk: I don't have information about that.
+  Fidelity:   overlap=4%  content=6%  sequence=5%  len_ratio=0.29
+
+  Q: What is the largest planet in our solar system?
+  Llama:      The largest planet in our solar system is Jupiter, which has a diameter of approximately 142,984 kilometers (88,846 miles).
+  Summertalk: I don't have information about that.
+  Fidelity:   overlap=0%  content=0%  sequence=0%  len_ratio=0.32
+
+  Q: What gas do plants absorb from the atmosphere?
+  Llama:      Plants primarily absorb carbon dioxide (CO2) from the atmosphere through their leaves, which is then used for photosynthesis to produce glucose and oxygen.
+  Summertalk: I don't know about that
+  Fidelity:   overlap=0%  content=0%  sequence=0%  len_ratio=0.22
+
+  Q: How many bones are in the adult human body?
+  Llama:      There are 206 bones in the adult human skeleton.
+  Summertalk: I don't have information about that.
+  Fidelity:   overlap=0%  content=0%  sequence=0%  len_ratio=0.67
+
+  Q: What is the smallest country in the world?
+  Llama:      The Vatican City is the smallest country in the world, with a total area of approximately 0.44 km² (0.17 sq mi) and a population of around 800 people.
+  Summertalk: Tokyo is the capital of Japan
+  Fidelity:   overlap=11%  content=0%  sequence=11%  len_ratio=0.21
+
+======================================================================
+  SECTION: 1x Absorption Volume
+======================================================================
+
+  Q: What is the capital of Portugal?
+  Llama:      The capital of Portugal is Lisbon.
+  Summertalk: The Vatican City is the smallest country in the world with a total area of approximately 0.44 km² (0.17 sq mi) and a population of around 800 people
+  Fidelity:   overlap=11%  content=0%  sequence=7%  len_ratio=4.67
+
+  Q: What is the capital of South Korea?
+  Llama:      The capital of South Korea is Seoul.
+  Summertalk: The Vatican City is the smallest country in the world with a total area of approximately 0.44 km² (0.17 sq mi) and a population of around 800 people
+  Fidelity:   overlap=11%  content=0%  sequence=7%  len_ratio=4.00
+
+  Q: What continent is Nigeria in?
+  Llama:      Nigeria is located in the continent of Africa.
+  Summertalk: Nigeria is located in the continent of Africa
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What is the chemical symbol for sodium?
+  Llama:      The chemical symbol for sodium is Na, which comes from the Latin word "natrium".
+  Summertalk: The Vatican City is the smallest country in the world with a total area of approximately 0.44 km² (0.17 sq mi) and a population of around 800 people
+  Fidelity:   overlap=6%  content=0%  sequence=11%  len_ratio=2.00
+
+  Q: What is the boiling point of water in Celsius?
+  Llama:      The boiling point of water is 100 degrees Celsius.
+  Summertalk: The Vatican City is the smallest country in the world with a total area of approximately 0.44 km² (0.17 sq mi) and a population of around 800 people
+  Fidelity:   overlap=10%  content=0%  sequence=7%  len_ratio=3.11
+
+  Q: What planet is closest to the Sun?
+  Llama:      The planet Mercury is the closest planet to the Sun, with an average distance of about 58 million kilometers (36 million miles).
+  Summertalk: The largest planet in our solar system is Jupiter which has a diameter of approximately 142,984 kilometer (88,846 miles)
+  Fidelity:   overlap=19%  content=14%  sequence=27%  len_ratio=0.86
+
+  Q: Is a dolphin a mammal or a fish?
+  Llama:      A dolphin is actually a mammal, as it breathes air, gives birth to live young, and produces milk to feed its offspring, like all mammals do.
+  Summertalk: A dolphin is actually a mammal as it breathe air give birth to live young and produce milk to feed its offspring like all mammal do
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What type of animal is a frog?
+  Llama:      A frog is an amphibian, specifically a type of animal that belongs to the order Anura and has moist, smooth skin and typically lives both on land and in water.
+  Summertalk: A frog is an amphibian specifically a type of animal that belong to the order Anura and has moist smooth skin and typically live both on land and in water
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What is the largest ocean on Earth?
+  Llama:      The Pacific Ocean is the largest of the world's five oceans, covering an area of approximately 155.6 million square kilometers (60.1 million square miles).
+  Summertalk: The largest planet in our solar system is Jupiter which has a diameter of approximately 142,984 kilometer (88,846 miles)
+  Fidelity:   overlap=23%  content=18%  sequence=25%  len_ratio=0.79
+
+  Q: How many days are in a leap year?
+  Llama:      A leap year has 366 days, including the extra day added to the month of February.
+  Summertalk: A leap year has 366 day including the extra day added to the month of February
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What language is most spoken in Brazil?
+  Llama:      The official language of Brazil, and the most widely spoken language in the country, is Portuguese, known as "Português Brasileiro" or "Brazilian Portuguese".
+  Summertalk: The largest planet in our solar system is Jupiter which has a diameter of approximately 142,984 kilometer (88,846 miles)
+  Fidelity:   overlap=12%  content=0%  sequence=13%  len_ratio=0.83
+
+  Q: Who wrote Romeo and Juliet?
+  Llama:      William Shakespeare is widely credited with writing the tragic love story "Romeo and Juliet", believed to have been written between 1591 and 1595.
+  Summertalk: William Shakespeare is widely credited with writing the tragic love story Romeo and Juliet believed to have been written between 1591 and 1595
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What is photosynthesis?
+  Llama:      Photosynthesis is the process by which plants, algae, and some bacteria convert light energy from the sun into chemical energy in the form of glucose, a type of sugar that serves as fuel for growth and development.
+  Summertalk: Photosynthesi is the process by which plant algae and some bacteria convert light energy from the sun into chemical energy in the form of glucose a type of sugar that serve as fuel for growth and development
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What is DNA?
+  Llama:      DNA (Deoxyribonucleic acid) is a molecule that contains the genetic instructions used to develop and function all living organisms, consisting of two long strands of nucleotides twisted together in a double helix structure.
+  Summertalk: DNA (Deoxyribonucleic acid) is a molecule that contain the genetic instruction used to develop and function all living organism consisting of two long strand of nucleotide twisted together in a double helix structure
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What causes tides in the ocean?
+  Llama:      Tides are caused by the gravitational pull of the Moon on the Earth's oceans, as well as to a lesser extent by the Sun, resulting in periodic rising and falling water levels along coastlines.
+  Summertalk: Tide are caused by the gravitational pull of the Moon on the Earth' ocean as well as to a lesser extent by the Sun resulting in periodic rising and falling water level along coastline
+  Fidelity:   overlap=93%  content=90%  sequence=97%  len_ratio=1.00
+
+  Q: What is the speed of light?
+  Llama:      The speed of light in a vacuum is approximately 299,792 kilometers per second (km/s), or about 186,282 miles per second (mi/s).
+  Summertalk: The Vatican City is the smallest country in the world with a total area of approximately 0.44 km² (0.17 sq mi) and a population of around 800 people
+  Fidelity:   overlap=16%  content=3%  sequence=14%  len_ratio=1.33
+
+  Q: What is the largest planet in our solar system?
+  Llama:      The largest planet in our solar system is Jupiter, which has a diameter of approximately 142,984 kilometers (88,846 miles).
+  Summertalk: The Pacific Ocean is the largest of the world' five ocean covering an area of approximately 155.6 million square kilometer (60.1 million square miles)
+  Fidelity:   overlap=23%  content=18%  sequence=25%  len_ratio=1.26
+
+  Q: What gas do plants absorb from the atmosphere?
+  Llama:      Plants primarily absorb carbon dioxide (CO2) from the atmosphere through their leaves, which is then used for photosynthesis to produce glucose and oxygen.
+  Summertalk: Plant primarily absorb carbon dioxide (CO2) from the atmosphere through their leave which is then used for photosynthesi to produce glucose and oxygen
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: How many bones are in the adult human body?
+  Llama:      There are 206 bones in the adult human skeleton.
+  Summertalk: There are 206 bone in the adult human skeleton
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What is the smallest country in the world?
+  Llama:      The Vatican City is the smallest country in the world, with a total area of approximately 0.44 km² (0.17 sq mi) and a population of around 800 people.
+  Summertalk: The official language of Brazil and the most widely spoken language in the country is Portuguese known as Portuguê Brasileiro or Brazilian Portuguese
+  Fidelity:   overlap=16%  content=4%  sequence=14%  len_ratio=0.82
+
+======================================================================
+  SECTION: 3x Absorption Volume
+======================================================================
+
+  Q: What is the capital of Portugal?
+  Llama:      The capital of Portugal is Lisbon.
+  Summertalk: The capital of Portugal is Lisbon
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What is the capital of South Korea?
+  Llama:      The capital of South Korea is Seoul.
+  Summertalk: The capital of South Korea is Seoul
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What continent is Nigeria in?
+  Llama:      Nigeria is located in the continent of Africa.
+  Summertalk: Nigeria is located in the continent of Africa
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What is the chemical symbol for sodium?
+  Llama:      The chemical symbol for sodium is Na, which comes from the Latin word "natrium".
+  Summertalk: The chemical symbol for sodium is Na which come from the Latin word natrium
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What is the boiling point of water in Celsius?
+  Llama:      The boiling point of water is 100 degrees Celsius.
+  Summertalk: The boiling point of water is 100 degree Celsiu
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What planet is closest to the Sun?
+  Llama:      The planet Mercury is the closest planet to the Sun, with an average distance of about 58 million kilometers (36 million miles).
+  Summertalk: The planet Mercury is the closest planet to the Sun with an average distance of about 58 million kilometer (36 million miles)
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: Is a dolphin a mammal or a fish?
+  Llama:      A dolphin is actually a mammal, as it breathes air, gives birth to live young, and produces milk to feed its offspring, like all mammals do.
+  Summertalk: A dolphin is actually a mammal as it breathe air give birth to live young and produce milk to feed its offspring like all mammal do
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What type of animal is a frog?
+  Llama:      A frog is an amphibian, specifically a type of animal that belongs to the order Anura and has moist, smooth skin and typically lives both on land and in water.
+  Summertalk: A frog is an amphibian specifically a type of animal that belong to the order Anura and has moist smooth skin and typically live both on land and in water
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What is the largest ocean on Earth?
+  Llama:      The Pacific Ocean is the largest of the world's five oceans, covering an area of approximately 155.6 million square kilometers (60.1 million square miles).
+  Summertalk: The Pacific Ocean is the largest of the world' five ocean covering an area of approximately 155.6 million square kilometer (60.1 million square miles)
+  Fidelity:   overlap=90%  content=87%  sequence=96%  len_ratio=1.00
+
+  Q: How many days are in a leap year?
+  Llama:      A leap year has 366 days, including the extra day added to the month of February.
+  Summertalk: A leap year has 366 day including the extra day added to the month of February
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What language is most spoken in Brazil?
+  Llama:      The official language of Brazil, and the most widely spoken language in the country, is Portuguese, known as "Português Brasileiro" or "Brazilian Portuguese".
+  Summertalk: The official language of Brazil and the most widely spoken language in the country is Portuguese known as Portuguê Brasileiro or Brazilian Portuguese
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: Who wrote Romeo and Juliet?
+  Llama:      William Shakespeare is widely credited with writing the tragic love story "Romeo and Juliet", believed to have been written between 1591 and 1595.
+  Summertalk: William Shakespeare is widely credited with writing the tragic love story Romeo and Juliet believed to have been written between 1591 and 1595
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What is photosynthesis?
+  Llama:      Photosynthesis is the process by which plants, algae, and some bacteria convert light energy from the sun into chemical energy in the form of glucose, a type of sugar that serves as fuel for growth and development.
+  Summertalk: Photosynthesi is the process by which plant algae and some bacteria convert light energy from the sun into chemical energy in the form of glucose a type of sugar that serve as fuel for growth and development
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What is DNA?
+  Llama:      DNA (Deoxyribonucleic acid) is a molecule that contains the genetic instructions used to develop and function all living organisms, consisting of two long strands of nucleotides twisted together in a double helix structure.
+  Summertalk: DNA (Deoxyribonucleic acid) is a molecule that contain the genetic instruction used to develop and function all living organism consisting of two long strand of nucleotide twisted together in a double helix structure
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What causes tides in the ocean?
+  Llama:      Tides are caused by the gravitational pull of the Moon on the Earth's oceans, as well as to a lesser extent by the Sun, resulting in periodic rising and falling water levels along coastlines.
+  Summertalk: Tide are caused by the gravitational pull of the Moon on the Earth' ocean as well as to a lesser extent by the Sun resulting in periodic rising and falling water level along coastline
+  Fidelity:   overlap=93%  content=90%  sequence=97%  len_ratio=1.00
+
+  Q: What is the speed of light?
+  Llama:      The speed of light in a vacuum is approximately 299,792 kilometers per second (km/s), or about 186,282 miles per second (mi/s).
+  Summertalk: The speed of light in a vacuum is approximately 299,792 kilometer per second (km/s) or about 186,282 mile per second (mi/s)
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What is the largest planet in our solar system?
+  Llama:      The largest planet in our solar system is Jupiter, which has a diameter of approximately 142,984 kilometers (88,846 miles).
+  Summertalk: The largest planet in our solar system is Jupiter which has a diameter of approximately 142,984 kilometer (88,846 miles)
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What gas do plants absorb from the atmosphere?
+  Llama:      Plants primarily absorb carbon dioxide (CO2) from the atmosphere through their leaves, which is then used for photosynthesis to produce glucose and oxygen.
+  Summertalk: Plant primarily absorb carbon dioxide (CO2) from the atmosphere through their leave which is then used for photosynthesi to produce glucose and oxygen
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: How many bones are in the adult human body?
+  Llama:      There are 206 bones in the adult human skeleton.
+  Summertalk: There are 206 bone in the adult human skeleton
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What is the smallest country in the world?
+  Llama:      The Vatican City is the smallest country in the world, with a total area of approximately 0.44 km² (0.17 sq mi) and a population of around 800 people.
+  Summertalk: The Vatican City is the smallest country in the world with a total area of approximately 0.44 km² (0.17 sq mi) and a population of around 800 people
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+======================================================================
+  SECTION: 5x Absorption Volume
+======================================================================
+
+  Q: What is the capital of Portugal?
+  Llama:      The capital of Portugal is Lisbon.
+  Summertalk: The capital of Portugal is Lisbon
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What is the capital of South Korea?
+  Llama:      The capital of South Korea is Seoul.
+  Summertalk: The capital of South Korea is Seoul
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What continent is Nigeria in?
+  Llama:      Nigeria is located in the continent of Africa.
+  Summertalk: Nigeria is located in the continent of Africa
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What is the chemical symbol for sodium?
+  Llama:      The chemical symbol for sodium is Na, which comes from the Latin word "natrium".
+  Summertalk: The chemical symbol for sodium is Na which come from the Latin word natrium
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What is the boiling point of water in Celsius?
+  Llama:      The boiling point of water is 100 degrees Celsius.
+  Summertalk: The boiling point of water is 100 degree Celsiu
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What planet is closest to the Sun?
+  Llama:      The planet Mercury is the closest planet to the Sun, with an average distance of about 58 million kilometers (36 million miles).
+  Summertalk: The planet Mercury is the closest planet to the Sun with an average distance of about 58 million kilometer (36 million miles)
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: Is a dolphin a mammal or a fish?
+  Llama:      A dolphin is actually a mammal, as it breathes air, gives birth to live young, and produces milk to feed its offspring, like all mammals do.
+  Summertalk: A dolphin is actually a mammal as it breathe air give birth to live young and produce milk to feed its offspring like all mammal do
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What type of animal is a frog?
+  Llama:      A frog is an amphibian, specifically a type of animal that belongs to the order Anura and has moist, smooth skin and typically lives both on land and in water.
+  Summertalk: A frog is an amphibian specifically a type of animal that belong to the order Anura and has moist smooth skin and typically live both on land and in water
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What is the largest ocean on Earth?
+  Llama:      The Pacific Ocean is the largest of the world's five oceans, covering an area of approximately 155.6 million square kilometers (60.1 million square miles).
+  Summertalk: The Pacific Ocean is the largest of the world' five ocean covering an area of approximately 155.6 million square kilometer (60.1 million square miles)
+  Fidelity:   overlap=90%  content=87%  sequence=96%  len_ratio=1.00
+
+  Q: How many days are in a leap year?
+  Llama:      A leap year has 366 days, including the extra day added to the month of February.
+  Summertalk: A leap year has 366 day including the extra day added to the month of February
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What language is most spoken in Brazil?
+  Llama:      The official language of Brazil, and the most widely spoken language in the country, is Portuguese, known as "Português Brasileiro" or "Brazilian Portuguese".
+  Summertalk: The official language of Brazil and the most widely spoken language in the country is Portuguese known as Portuguê Brasileiro or Brazilian Portuguese
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: Who wrote Romeo and Juliet?
+  Llama:      William Shakespeare is widely credited with writing the tragic love story "Romeo and Juliet", believed to have been written between 1591 and 1595.
+  Summertalk: William Shakespeare is widely credited with writing the tragic love story Romeo and Juliet believed to have been written between 1591 and 1595
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What is photosynthesis?
+  Llama:      Photosynthesis is the process by which plants, algae, and some bacteria convert light energy from the sun into chemical energy in the form of glucose, a type of sugar that serves as fuel for growth and development.
+  Summertalk: Photosynthesi is the process by which plant algae and some bacteria convert light energy from the sun into chemical energy in the form of glucose a type of sugar that serve as fuel for growth and development
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What is DNA?
+  Llama:      DNA (Deoxyribonucleic acid) is a molecule that contains the genetic instructions used to develop and function all living organisms, consisting of two long strands of nucleotides twisted together in a double helix structure.
+  Summertalk: DNA (Deoxyribonucleic acid) is a molecule that contain the genetic instruction used to develop and function all living organism consisting of two long strand of nucleotide twisted together in a double helix structure
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What causes tides in the ocean?
+  Llama:      Tides are caused by the gravitational pull of the Moon on the Earth's oceans, as well as to a lesser extent by the Sun, resulting in periodic rising and falling water levels along coastlines.
+  Summertalk: Tide are caused by the gravitational pull of the Moon on the Earth' ocean as well as to a lesser extent by the Sun resulting in periodic rising and falling water level along coastline
+  Fidelity:   overlap=93%  content=90%  sequence=97%  len_ratio=1.00
+
+  Q: What is the speed of light?
+  Llama:      The speed of light in a vacuum is approximately 299,792 kilometers per second (km/s), or about 186,282 miles per second (mi/s).
+  Summertalk: The speed of light in a vacuum is approximately 299,792 kilometer per second (km/s) or about 186,282 mile per second (mi/s)
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What is the largest planet in our solar system?
+  Llama:      The largest planet in our solar system is Jupiter, which has a diameter of approximately 142,984 kilometers (88,846 miles).
+  Summertalk: The largest planet in our solar system is Jupiter which has a diameter of approximately 142,984 kilometer (88,846 miles)
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What gas do plants absorb from the atmosphere?
+  Llama:      Plants primarily absorb carbon dioxide (CO2) from the atmosphere through their leaves, which is then used for photosynthesis to produce glucose and oxygen.
+  Summertalk: Plant primarily absorb carbon dioxide (CO2) from the atmosphere through their leave which is then used for photosynthesi to produce glucose and oxygen
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: How many bones are in the adult human body?
+  Llama:      There are 206 bones in the adult human skeleton.
+  Summertalk: There are 206 bone in the adult human skeleton
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+  Q: What is the smallest country in the world?
+  Llama:      The Vatican City is the smallest country in the world, with a total area of approximately 0.44 km² (0.17 sq mi) and a population of around 800 people.
+  Summertalk: The Vatican City is the smallest country in the world with a total area of approximately 0.44 km² (0.17 sq mi) and a population of around 800 people
+  Fidelity:   overlap=100%  content=100%  sequence=100%  len_ratio=1.00
+
+======================================================================
+  SUMMARY
+======================================================================
+
+  Volume      Overlap  Content  Sequence  LenRatio  Refusals
+  ──────────────────────────────────────────────────────────
+  baseline       11%      4%      12%     0.38     12/20
+  1x             57%     52%      57%     1.48      0/20
+  3x             99%     99%     100%     1.00      0/20
+  5x             99%     99%     100%     1.00      0/20
+  ──────────────────────────────────────────────────────────
+
+  Best fidelity (5x):
+    Q: What is the capital of Portugal?
+    Llama:      The capital of Portugal is Lisbon.
+    Summertalk: The capital of Portugal is Lisbon
+    Content fidelity: 100%
+
+  Worst fidelity (5x, non-refusal):
+    Q: What is the largest ocean on Earth?
+    Llama:      The Pacific Ocean is the largest of the world's five oceans, covering an area of approximately 155.6 million square kilometers (60.1 million square miles).
+    Summertalk: The Pacific Ocean is the largest of the world' five ocean covering an area of approximately 155.6 million square kilometer (60.1 million square miles)
+    Content fidelity: 87%
