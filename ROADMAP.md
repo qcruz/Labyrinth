@@ -45,17 +45,18 @@ Forward-looking priorities and strategic direction. Completed results live in `S
 - **Self-directed learning validated**: Unified focus, confidence-gated write-back, correct-only reinforcement all work. The agent learns what to reinforce.
 - **Cross-domain transfer**: Unified WM provides +14.4% average transfer with zero dilution.
 
-### Critical Bottleneck
-**Retrieval discrimination** is the #1 blocker across multiple workstreams:
-- Chat: AN picks wrong candidate from multiple REPLY matches (56% solo Q&A vs 100% structured FactsQA)
-- Fidelity: 1x absorption only 52% because new knowledge loses to older entries in ranking
-- Agent dialogue: post-exchange verification shows same discrimination failures
-- Root cause: the AN was trained on structured FactsQA (5 options, 1 correct). Chat retrieval presents 4 REPLY-matched candidates that are ALL plausible text. The AN has no training signal for discriminating between multiple valid-looking responses.
+### Known Limitations
+- **Retrieval discrimination**: AN picks wrong candidate from multiple REPLY matches in chat (56% solo Q&A vs 100% structured FactsQA). Important but not blocking — the core architecture absorbs and stores knowledge correctly, retrieval ranking is an AN training gap that will improve as training diversity increases.
+- **Benchmark ceiling**: Many core benchmarks at 100% (Facts, Category, Sequence, Calibration, GapDetection). Need harder benchmarks to measure real progress.
+- **Training corpus is narrow**: Most teaching data is programmatically generated. Real-world text (papers, books, articles) is the frontier.
 
 ### Strategic Direction
-1. **Near-term**: Fix retrieval discrimination (training the AN on retrieval-style tasks), expand Llama interactions for data and fluency growth
-2. **Medium-term**: Source-aware emulation, scientific paper absorption, self-play with reputation
-3. **Long-term**: Tool-use, public benchmarks, autonomous knowledge acquisition
+The project is at an inflection point — core architecture is validated, now needs to scale in three dimensions:
+
+1. **Data scale**: Expand training corpus with real-world sources (scientific papers, literary works, Llama-generated knowledge). Move beyond programmatic data generators.
+2. **Benchmark rigor**: Increase difficulty across all domains. Current benchmarks don't stress the architecture — need harder tests that reveal actual limits.
+3. **Autonomous operation**: Self-play, model-to-model interactions, and training pipelines that run for extended periods without human intervention. The system should be able to grow on its own.
+4. **New domains**: Expand the range of environments and tasks the agent can handle. Each new domain tests architectural generality.
 
 ---
 
@@ -158,7 +159,24 @@ Core identity. Emergent property measured through benchmarks.
 ### Expected Growth From
 - Self-directed learning (P2) → improved confidence calibration
 - Source-aware emulation (P3) → provenance awareness as insight
-- Retrieval discrimination fix → better self-knowledge of what it can retrieve
+- Creativity benchmark (below) → novel recombination as emergent insight
+- Retrieval discrimination improvement → better self-knowledge of what it can retrieve
+
+### Creativity Benchmark (New)
+
+Creativity = novel recombination that is also correct. Vital for long-term self-directed learning — the agent must eventually combine knowledge in ways it was never explicitly taught. Measured through behavioral observation, not introspection.
+
+**Observable proxies:**
+1. **Novel valid combinations** — correct answers requiring knowledge fragments never taught together. Metric: % of correct responses combining 2+ independently taught facts.
+2. **Generative diversity** — same prompt N times → how varied are valid responses? Metric: unique valid responses / total attempts. Rote retrieval = 1/N, creative recombination > 1/N.
+3. **Pivot novelty** — graph distance of successful multi-hop pivots. Obvious pivots (distance 1) vs surprising but valid pivots (distance 2+). Metric: average graph distance of successful pivots.
+4. **Unsolicited elaboration** — agent adds relevant, accurate context beyond what was asked. Metric: extra valid tokens beyond minimal correct answer.
+5. **Cross-domain synthesis** — prompts spanning two domains, agent draws from both WM regions. Metric: % of responses using knowledge from 2+ source domains.
+6. **Compositional novelty** — given "A→B" and "B→C" taught separately, agent produces "A→C" without direct teaching. Metric: % of valid transitive inferences.
+
+**Design principle**: Creativity must be measured as novelty × validity. Random outputs aren't creative. High novelty with high correctness = genuine creative recombination. Track both dimensions independently so we can distinguish creativity from noise.
+
+**Implementation path**: Start with compositional novelty (easiest to measure — teach independent facts, test transitive combinations). Then generative diversity (repeat prompts, measure response variance). Build toward cross-domain synthesis as WM grows.
 
 ---
 
@@ -183,16 +201,26 @@ Core identity. Emergent property measured through benchmarks.
 
 ---
 
-## Priority 6 — Tooling & Scale
+## Priority 6 — Tooling, Scale & Automation
 
 ### MSI: 5.31 (K=1.920, E=1.106, A=2.500)
 - Run after every significant change
 - Add help-seeking benchmark for alignment factor
+- Expand MSI to include conversational metrics (CFI, fidelity score)
+
+### Development Automation Infrastructure
+The project needs infrastructure for experiments that run unattended:
+- **Experiment runner**: Script that chains pre-teach → train → evaluate → log results. Parameterized by config files.
+- **Overnight training**: Extended runs (5000-10000 eps) on harder tasks. Background execution with progress logging.
+- **Model-to-model pipeline**: Two Summertalk instances or Summertalk+Llama converse autonomously for N rounds, with periodic checkpointing and metric snapshots.
+- **Regression detection**: Automated MSI check after every change. Alert if any domain drops more than 5%.
+- **Experiment history**: Structured JSON logs of every run (hyperparams, results, WM stats). Enables trend analysis across sessions.
 
 ### Scale Testing (continuous)
 - 10K, 100K, 1M pre-teaching examples
 - Memory footprint tracking as WM grows
-- Multi-session training: save/load WM and AN
+- Sequence index compression for older sequences
+- Multi-session training: save/load WM and AN across sessions
 
 ### Frontier Integration (long-term)
 - Token graph as retrieval-augmented memory for LLMs
@@ -256,21 +284,40 @@ Core identity. Emergent property measured through benchmarks.
 
 ## Critical Milestones
 
-### Immediate (Next 3 sessions)
-1. **Fix retrieval discrimination** — train AN on retrieval-ranking tasks. This unblocks chat quality, fidelity at 1x, and agent dialogue.
-2. **Shakespeare corpus absorption** — first literary data source, enables style emulation testing
-3. **Confidence gating on harder domains** — validate on analogy/extrapolation where it matters
+### Training Corpus Expansion
+The WM's power is proportional to what it has absorbed. Currently most teaching data is programmatic — the architecture needs real-world data at scale.
 
-### Near-term (Next 5-10 sessions)
-4. **Source-aware emulation** — interleaved fidelity test with multiple sources
-5. **Scientific paper absorption** — arXiv abstracts into WM
-6. **Self-play with reputation** — close the cooperation stability loop
-7. **bAbI tasks 2-3** — multi-hop reasoning improvement
+1. **Scientific papers** — arXiv/PubMed open-access abstracts. Tokenize and absorb via `observe_sequence()`. Tests format-independent learning with domain-specific vocabulary and complex relational structures. Build a crawler/pipeline.
+2. **Literary works** — Shakespeare plays from Project Gutenberg. Distinct stylistic patterns test whether the unified graph preserves source-specific structure. Enables style emulation benchmarks.
+3. **Llama as data source** — Systematic knowledge acquisition through extended Llama sessions. Summertalk asks questions across topics, absorbs answers, verifies retention. Scalable and automatable.
+4. **Wikipedia at scale** — Expand beyond the current small article pools. Thousands of articles across diverse topics.
+5. **Multi-source integration** — Train on all sources simultaneously. Measure whether knowledge from different sources interferes or reinforces.
 
-### Long-term
-8. **Tool-use** — AN invokes external tools as actions
-9. **Public benchmark suite** — CLUTRR, StreamingQA, ARC
-10. **Autonomous knowledge acquisition** — agent directs its own learning from external sources
+### Benchmark Difficulty & New Domains
+Current benchmarks are saturated — 100% on Facts, Category, Sequence, Calibration, GapDetection. Need harder tests.
+
+1. **Scale existing benchmarks** — Larger vocabularies, more distractors, multi-hop requirements, time-varying facts
+2. **New domains** — Reading comprehension, spatial reasoning, mathematical proof, causal reasoning, analogy at scale
+3. **Source-aware emulation** — Interleaved fidelity test: alternate "emulate Llama" / "emulate Shakespeare" / "answer generally." Tests source discrimination alongside general knowledge.
+4. **Adversarial benchmarks** — Deliberately confusing inputs, near-miss distractors, ambiguous queries
+5. **bAbI tasks 2-20** — Systematic progression through the 20 reasoning primitives
+6. **Creativity benchmark** — Novel recombination measured through compositional novelty, generative diversity, cross-domain synthesis, and pivot novelty. Creativity = novelty × validity.
+7. **Public benchmarks** — CLUTRR, StreamingQA, ARC, SuperGLUE subset
+
+### Development Automation
+The system should run, learn, and improve with minimal human intervention.
+
+1. **Extended self-play sessions** — Model-to-model interactions that run for hours/days. Multiple generations of self-play with reputation. Automated logging and metric collection.
+2. **Continuous Llama conversation** — Automated pipeline: generate questions from WM gaps → ask Llama → absorb → verify → repeat. Runs overnight, produces knowledge growth reports.
+3. **Automated benchmark sweeps** — Run full MSI + insight + fidelity after every N training episodes. Track progress curves automatically.
+4. **Training pipeline orchestration** — Multi-stage training: pre-teach → train AN → evaluate → expand WM → re-evaluate. Scriptable end-to-end.
+5. **Self-directed curriculum** — Agent identifies its own weak areas (via gap detection) and directs learning toward them. The absorption pipeline feeds from WM gap analysis, not human-chosen topics.
+
+### Architecture & Scale
+1. **Confidence gating on harder domains** — Validate on analogy/extrapolation where baseline < 100%
+2. **Self-play with reputation** — Close the cooperation stability loop (currently oscillates without reputation)
+3. **Tool-use** — AN invokes external tools (Wikipedia lookup, calculations) as actions
+4. **Scale testing** — 10K, 100K, 1M pre-teaching examples. Memory and performance profiling.
 
 ---
 
@@ -294,3 +341,41 @@ Core identity. Emergent property measured through benchmarks.
 | Knowledge Exchange | Cooperative multi-agent | +83.4% cooperation |
 | Trust Game | Iterated trust + reputation | 81.5% tournament |
 | Self-Play | Multi-generation best-response | Oscillation w/o reputation |
+
+---
+
+## Unexplored Areas & Open Questions
+
+Areas that need investigation but haven't been prioritized yet.
+
+### Knowledge Forgetting & Decay
+- What happens when the WM grows to 10K+ nodes? Does old knowledge degrade?
+- Is there a natural forgetting curve? Should there be?
+- How does the agent handle contradictory information absorbed at different times?
+- Edge weight decay over time — does the architecture need recency bias at the WM level?
+
+### Robustness & Stress Testing
+- What is the failure mode under adversarial input? (prompt injection analog for WM)
+- How does performance degrade with massive vocabulary (100K+ unique tokens)?
+- What happens when the same fact is taught in 50 different formulations?
+- Noise tolerance: at what signal-to-noise ratio does absorption fail?
+
+### Transfer Learning Between AN Instances
+- Can a trained AN be transferred to a different WM (same architecture, different knowledge)?
+- How much retraining is needed? Zero-shot transfer would be architecturally significant.
+- AN ensemble: multiple ANs reading the same WM, specializing in different task types
+
+### Multimodal Expansion
+- Current image support is minimal (MNIST patches). What about richer visual tokens?
+- Audio tokenization — could speech be tokenized into the same WM?
+- Grounded language: visual tokens co-occurring with text tokens in the same sequences
+
+### Long-Term Memory Architecture
+- Current WM is a flat graph. Should there be hierarchical organization?
+- Concept clusters that emerge from co-occurrence patterns — can they be made explicit?
+- Temporal ordering of learned knowledge — when was something learned, and does it matter?
+
+### Reproducibility & Portability
+- Checkpoint format for WM+AN state — can models be shared between machines?
+- Deterministic evaluation mode (fixed seeds, no sampling)
+- Export format for WM knowledge (human-readable dump of what the agent knows)
