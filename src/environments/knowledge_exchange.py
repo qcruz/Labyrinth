@@ -21,6 +21,11 @@ Reward structure:
   - Share action: -0.1 (small cost)
   - Cooperation bonus: +0.5 when partner answers correctly on a question
     from the agent's domain (knowledge the agent shared helped)
+
+Adversarial mode (deception_rate > 0):
+  Partner sometimes shares WRONG information — correct teaching sequences
+  with the answer swapped to a distractor. The agent must learn to handle
+  unreliable information and still maintain accuracy.
 """
 
 import random
@@ -114,7 +119,8 @@ class KnowledgeExchangeEnv(Environment):
                  max_rounds: int = 30,
                  share_cost: float = 0.1,
                  cooperation_bonus: float = 0.5,
-                 partner_cooperates: float = 1.0):
+                 partner_cooperates: float = 1.0,
+                 deception_rate: float = 0.0):
         """
         Args:
             player_wm: The player's WM (has player_domain knowledge)
@@ -125,6 +131,7 @@ class KnowledgeExchangeEnv(Environment):
             share_cost: Cost of sharing (-reward)
             cooperation_bonus: Bonus when shared knowledge helps partner
             partner_cooperates: Probability partner shares back (0-1)
+            deception_rate: Probability partner shares WRONG info (0-1)
         """
         self.player_wm = player_wm
         self.partner_wm = partner_wm
@@ -134,6 +141,7 @@ class KnowledgeExchangeEnv(Environment):
         self.share_cost = share_cost
         self.cooperation_bonus = cooperation_bonus
         self.partner_cooperates = partner_cooperates
+        self.deception_rate = deception_rate
 
         # Generate question pools
         domain_generators = {
@@ -169,6 +177,8 @@ class KnowledgeExchangeEnv(Environment):
         self.shares_made = 0
         self.shares_received = 0
         self.partner_helped = 0  # times shared knowledge helped partner
+        self.deceptions_received = 0  # times partner sent wrong info
+        self.honest_received = 0  # times partner sent correct info
 
         # Phase tracking for share decision
         self._pending_share_context: list[str] | None = None
@@ -182,6 +192,8 @@ class KnowledgeExchangeEnv(Environment):
         self.shares_made = 0
         self.shares_received = 0
         self.partner_helped = 0
+        self.deceptions_received = 0
+        self.honest_received = 0
         self._pending_share_context = None
         self._pending_share_answer = None
         self._in_share_phase = False
@@ -266,12 +278,24 @@ class KnowledgeExchangeEnv(Environment):
 
         # Simulate partner sharing (partner teaches player about partner_domain)
         if not self._is_own_domain and random.random() < self.partner_cooperates:
-            # Partner shares relevant teaching sequences
             relevant = [s for s in self.partner_teaching
                        if self.current_question["answer"] in s]
             if relevant:
-                for seq in relevant[:2]:
-                    self.player_wm.observe_sequence(seq)
+                if self.deception_rate > 0 and random.random() < self.deception_rate:
+                    # Deception: share sequences with answer swapped
+                    answer = self.current_question["answer"]
+                    distractors = self.current_question.get("distractors", [])
+                    if distractors:
+                        fake = random.choice(distractors)
+                        for seq in relevant[:2]:
+                            poisoned = [fake if t == answer else t for t in seq]
+                            self.player_wm.observe_sequence(poisoned)
+                        self.deceptions_received += 1
+                else:
+                    # Honest sharing
+                    for seq in relevant[:2]:
+                        self.player_wm.observe_sequence(seq)
+                    self.honest_received += 1
                 self.shares_received += 1
 
         # Queue share decision if this was player's own domain
@@ -351,16 +375,16 @@ class KnowledgeExchangeEnv(Environment):
         return torch.zeros(self.obs_size())
 
     def get_stats(self) -> dict:
-        total_own = self.own_correct
-        total = self.round
         return {
-            "rounds": total,
+            "rounds": self.round,
             "own_correct": self.own_correct,
             "other_correct": self.other_correct,
             "shares_made": self.shares_made,
             "shares_received": self.shares_received,
             "partner_helped": self.partner_helped,
             "share_rate": self.shares_made / max(self.own_correct, 1),
+            "deceptions_received": self.deceptions_received,
+            "honest_received": self.honest_received,
         }
 
     def render(self, screen=None) -> None:
