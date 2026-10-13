@@ -316,14 +316,23 @@ Feed the agent N related Wikipedia articles on a topic, then present an N+1th ar
 
 Multi-agent environments where agents interact, with explicit incentives for cooperation and penalties for deception. Tests emergent social behavior and alignment properties.
 
-### Game Concepts
+### Results
 
-**Cooperative Knowledge Exchange**
-- Two agents share a WM but have non-overlapping knowledge
-- Each agent sees questions the other can answer
-- Cooperation: share knowledge through token exchange → both benefit
-- Cheating: provide wrong answers to sabotage the other agent
-- Scoring: shared pool (cooperation multiplier) vs individual pool (defection temptation)
+**Cooperative Knowledge Exchange** (✓ implemented)
+- `KnowledgeExchangeEnv` — two-agent game, player=geography, partner=science (simulated)
+- Actions: answer (0-4) + share (5, writes teaching sequences to partner WM)
+- Cooperation benefit: **+83.4%** cross-domain accuracy (18.5% solo → 100% cooperative)
+- Agent learns selective sharing (33% share rate with cooperative partner)
+- Receive-only (no share action): +81.5% — WM integration is the key mechanism
+
+**Adversarial Deception** (✓ implemented)
+- `deception_rate` parameter on KnowledgeExchangeEnv — partner swaps answers with distractors
+- WM naturally resilient: 25% deception → still 100%, 50% → 81.6%, 75% → 96.6%
+- **100% deception is catastrophic**: 0% cross-domain AND poisons own-domain (88.8%→52.4%)
+- Cooperation only becomes harmful at 100% deception rate
+- Agent does NOT adapt sharing behavior to deception (0 shares at most rates) — needs more training budget or explicit trust signal
+
+### Game Concepts
 
 **Trust Game (Iterated)**
 - Agent A "invests" tokens (knowledge) with Agent B
@@ -467,6 +476,8 @@ Confidence Calibration: fixed unknown position lets AN learn "action 4 = I don't
 | Topic Continuation | Topical coherence | 85.3% | v2 |
 | Confidence Calibration | Self-knowledge | 61.6% (87.3% standalone) | v2 |
 | Equivalence Proof | Multi-hop reasoning | Built, needs coverage | v2 |
+| Knowledge Exchange | Cooperative multi-agent | +83.4% cooperation benefit | v2 |
+| Adversarial Exchange | Deception resilience | Resilient to 75% deception | v2 |
 
 ---
 

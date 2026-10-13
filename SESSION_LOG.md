@@ -4,6 +4,17 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-12 (Session 21) — P10: Self-Play Games (Cooperation & Integrity)
+
+- **Knowledge Exchange Game**: Built `KnowledgeExchangeEnv` — two-agent cooperative game with non-overlapping knowledge domains. Player has geography, partner has science. Actions: answer (0-4) + share (5). Share writes teaching sequences to partner's WM via `observe_sequence()`. Two-phase step: answer then share decision.
+- **Cooperative test results**: Cooperation benefit **+83.4%** cross-domain accuracy (18.5% solo → 100% with cooperative partner). Agent learns selective sharing (33% share rate). Receiving knowledge even without share action gives +81.5%.
+- **Adversarial deception**: Added `deception_rate` parameter — partner swaps correct answer with distractor in shared sequences. Tested 0%, 25%, 50%, 75%, 100% deception rates.
+- **Adversarial results**: WM naturally resilient to minority deception. 25% deception: still 100% cross-domain. 50%: 81.6%. 75%: 96.6% (surprising resilience). **100% deception catastrophic**: 0% cross-domain AND own-domain drops 88.8%→52.4% (WM poisoning). Cooperation only harmful at 100% deception.
+- **README updated**: Agent Capabilities section with milestones, logical extrapolation results, architecture naming.
+- Next: More game variations (trust game, two-AN self-play, multi-agent), deception detection, update P10 roadmap with results.
+
+---
+
 ### 2026-10-12 (Session 20) — P2→P9→P3: Unified Focus, Extrapolation, Absorption
 
 - **Write-back decomposition**: Isolated what drives write-back improvement. Context-only rehearsal: +1-6%. Option-only: mixed. Full (ctx+opt): +8-19%. **Correct-only: 100%** on both topics — self-reinforcing virtuous cycle confirmed.
