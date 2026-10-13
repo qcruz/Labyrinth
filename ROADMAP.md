@@ -194,6 +194,15 @@ Creativity = novel recombination that is also correct. Vital for long-term self-
 - Confidence head (separate "how sure am I?") — next architecture addition
 - AN-controlled pivoting for multi-hop
 
+### AN Capabilities Needed
+Future capabilities the AN must develop to reach full autonomy. These are expected training challenges, not architectural blockers — the AN learns to use WM functions through training signal.
+
+- **Query decomposition**: AN learns to break complex queries into sub-queries. Multi-step action where first action selects a pivot token, which feeds back as additional context for a second WM query. Partially supported by `get_multi_hop_compact_state_tensor()` but the AN doesn't yet control when to use it.
+- **Variable-length output**: AN produces token sequences, not just picks from 5 options. Autoregressive loop: AN selects token → appended to context → AN selects next. Required for real conversational output and text generation beyond the current REPLY-retrieval approach.
+- **Retrieved candidate comparison**: When multiple REPLY sequences match, the AN needs to compare them against each other, not just see aggregate per-option scores. May require a retrieval stage that surfaces top-K matching sequences as structured input.
+- **Confidence as standard action**: "I don't know" / "get more data" / "defer" available in all environments, not just GapDetection. Prerequisite for autonomous operation.
+- **Tool invocation**: AN learns when to invoke external tools (Wikipedia, calculator, Llama) vs answer from WM. New action type that changes step dynamics — "don't answer, go get more data first."
+
 ### Architecture Evaluation (recurring)
 - Periodically evaluate alternative structures
 - Must match or exceed current benchmarks
@@ -344,38 +353,109 @@ The system should run, learn, and improve with minimal human intervention.
 
 ---
 
-## Unexplored Areas & Open Questions
+## Anticipated Hard Challenges
 
-Areas that need investigation but haven't been prioritized yet.
+Architectural challenges that will require investigation and solutions as the system scales. Ordered by severity and when they are expected to become blocking.
 
-### Knowledge Forgetting & Decay
-- What happens when the WM grows to 10K+ nodes? Does old knowledge degrade?
-- Is there a natural forgetting curve? Should there be?
-- How does the agent handle contradictory information absorbed at different times?
-- Edge weight decay over time — does the architecture need recency bias at the WM level?
+### Critical — WM Scaling
 
-### Robustness & Stress Testing
-- What is the failure mode under adversarial input? (prompt injection analog for WM)
-- How does performance degrade with massive vocabulary (100K+ unique tokens)?
-- What happens when the same fact is taught in 50 different formulations?
-- Noise tolerance: at what signal-to-noise ratio does absorption fail?
+#### Sequence Index Growth (blocks: scale testing, real-world data)
+The `_token_pos_sequences` dict grows with every `observe_sequence()` and never shrinks. At scale (100K+ sequences), memory and compute grow linearly — every relevance query does set intersections over the full index. **This is the #1 WM scaling wall.**
 
-### Transfer Learning Between AN Instances
-- Can a trained AN be transferred to a different WM (same architecture, different knowledge)?
+Potential approaches:
+- Prune sequences older than N with low recency scores
+- Merge similar sequences into representative prototypes
+- Bloom filter approximation for set membership (approximate intersection)
+- Hierarchical index: topic clusters → sequences within cluster
+- Sequence compression: older sequences collapse into edge weight updates only
+
+#### Edge Weight Saturation (blocks: multi-source integration)
+Edge weights grow monotonically. High-frequency tokens (stop words) accumulate enormous weights that drown out meaningful signal. No IDF-like normalization exists.
+
+Potential approaches:
+- Weight normalization by node frequency: `weight / sqrt(freq_a * freq_b)` (TF-IDF analog)
+- Periodic weight renormalization pass
+- Separate stop-word detection via frequency threshold
+
+### High — AN Interface Limitations
+
+#### Variable-Length Output (blocks: chat, generation, emulation)
+The AN currently selects from fixed 5 options. Conversational output requires autoregressive token-by-token generation — the AN selects a token, it gets appended to context, and the AN selects the next. The current REPLY-retrieval approach is a workaround, not a solution.
+
+Potential approaches:
+- Autoregressive loop with the AN selecting from WM's top-K activated tokens
+- End-of-sequence token to signal completion
+- The text_generation environment partially supports this — extend to all conversational tasks
+
+#### Query Decomposition (blocks: bAbI tasks 2+, complex QA)
+Complex questions require breaking into sub-queries. "What continent is Tokyo's country in?" needs two WM lookups. The AN currently has no mechanism to issue multiple WM queries per step. The creativity benchmark showed 90.6% transitive inference WITH compositional training signal, but zero-shot is only 71.9%.
+
+Potential approaches:
+- Multi-step action: AN selects pivot token → feeds back as additional context → second query
+- Extend `get_multi_hop_compact_state_tensor()` to be AN-controlled (AN decides WHEN to use multi-hop)
+- Train on compositional tasks to build the general skill
+
+#### Retrieved Candidate Comparison (blocks: source-aware emulation, chat quality)
+When multiple REPLY sequences match a query, the AN only sees aggregate per-option scores. It can't compare retrieved sequences against each other — all candidates are collapsed into 8 scalar signals. This is why retrieval discrimination is 56% in chat.
+
+Potential approaches:
+- Retrieval stage that surfaces top-K matching sequences as structured tokens to the AN
+- Per-candidate attention: AN attends over multiple retrieved sequences before selecting
+- Score retrieved sequences by WM coherence metrics before presenting to AN
+
+### Medium — Data & Knowledge Challenges
+
+#### Contradictory Information (blocks: real-world data at scale)
+The WM has no mechanism for handling contradictions. Both "Paris is_capital_of France" and "Lyon is_capital_of France" coexist equally. Real-world data inevitably contains conflicts (outdated facts, conflicting sources, errors).
+
+Potential approaches:
+- Recency-weighted retrieval (prefer more recent edges) — partially exists via `edge_recency`
+- Source confidence tagging on sequences
+- AN detects contradictions via divergent signals and either defers or asks for clarification
+- Co-occurrence frequency as implicit confidence (correct facts get reinforced more)
+
+#### Token Granularity (blocks: named entities, disambiguation)
+Each whitespace-separated token is an atomic node. "New York" becomes two unrelated nodes until enough co-occurrence builds a link. "Bank" (financial vs river) is one node with no disambiguation. At scale:
+- Multi-word entities are fragmented
+- Homonyms create false co-occurrence edges
+- Vocabulary grows without bound
+
+Potential approaches:
+- Compound token detection: frequently co-occurring pairs merged into single nodes (data-driven)
+- Context-dependent disambiguation via the AN (already possible — AN sees surrounding context)
+- Let vocabulary growth be the cost and rely on the graph structure for disambiguation
+- Subword tokenization — conflicts with "observe raw text" goal but worth investigating at extreme scale
+
+#### Fixed Option Count (blocks: generation, ranking)
+The WM→AN interface assumes exactly 5 options. Every signal channel produces 5 values. This prevents open-ended generation (variable options), ranking tasks (N > 5 items), and hierarchical decisions.
+
+Potential approaches:
+- Variable-width state tensor with padding
+- Iterative comparison: AN evaluates candidates in batches of 5, tournament-style
+- Separate the "compare options" interface from the "generate next token" interface
+
+### Lower Priority — Future Investigation
+
+#### Graph Traversal Cost
+`find_pivot_candidates()` and `compute_neighbor_overlap()` iterate over neighbor sets for every query. With nodes having hundreds of neighbors at scale, these become expensive. Currently manageable but will compound with sequence index growth.
+
+#### Temporal Structure in State
+The compact state tensor is a snapshot with no representation of sequence within the current episode. Edge recency provides a weak temporal signal, but "2 steps ago" vs "50 steps ago within this episode" is indistinguishable. Matters for multi-turn conversation.
+
+#### Multi-Token Options
+Options are `list[list[str]]` but in practice always `[[single_token]]`. Multi-token answers (phrases, sentences) can't be scored as single options — only the first token of each option contributes to the signal.
+
+#### Transfer Learning Between AN Instances
+- Can a trained AN transfer to a different WM (same architecture, different knowledge)?
 - How much retraining is needed? Zero-shot transfer would be architecturally significant.
 - AN ensemble: multiple ANs reading the same WM, specializing in different task types
 
-### Multimodal Expansion
-- Current image support is minimal (MNIST patches). What about richer visual tokens?
+#### Multimodal Expansion
+- Current image support is minimal (MNIST patches). Richer visual tokens?
 - Audio tokenization — could speech be tokenized into the same WM?
 - Grounded language: visual tokens co-occurring with text tokens in the same sequences
 
-### Long-Term Memory Architecture
-- Current WM is a flat graph. Should there be hierarchical organization?
-- Concept clusters that emerge from co-occurrence patterns — can they be made explicit?
-- Temporal ordering of learned knowledge — when was something learned, and does it matter?
-
-### Reproducibility & Portability
+#### Reproducibility & Portability
 - Checkpoint format for WM+AN state — can models be shared between machines?
 - Deterministic evaluation mode (fixed seeds, no sampling)
 - Export format for WM knowledge (human-readable dump of what the agent knows)
