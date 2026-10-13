@@ -203,6 +203,7 @@ No cross-domain dilution — unified WM is strictly >= single-domain baselines.
 
 | Session | Date | Key Result |
 |---|---|---|
+| 21 | 2026-10-12 | Trust games: reciprocity emerges, reputation stabilizes cooperation, tournament dominance |
 | 20 | 2026-10-12 | Unified focus consolidation. +14.7% logical extrapolation across 6 topics |
 | 19 | 2026-10-12 | bAbI 77.8%, logical extrapolation env, multi-hop recency (8th channel) |
 | 14 | 2026-10-11 | Chat REPL, gap detection (100%), insight avg 93.5%, MSI 5.13 |

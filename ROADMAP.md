@@ -358,12 +358,25 @@ Multi-agent environments where agents interact, with explicit incentives for coo
 - Cooperation remains beneficial even at 75% deception (85.6% cross-domain vs ~20% baseline)
 - WM naturally resilient to minority poisoning across both environments
 
+**Self-Play** (✓ implemented)
+- 4-generation iterated best-response (train against frozen previous gen)
+- Classic exploit/counter-exploit oscillation: Gen 2-3 cooperate (98.3%), Gen 3 exploits, Gen 4 collapses (22.3%)
+- **Confirms reputation is essential**: without cross-episode consequences, cooperation is unstable
+- Self-play WITH reputation is the next step
+
+### Key Insight
+Three levels of cooperation dynamics validated:
+1. **Unconditional exchange**: +83.4% benefit, WM resilient to 75% deception
+2. **Trust game + reputation**: cooperation is dominant strategy in mixed populations
+3. **Self-play without reputation**: oscillates and collapses — reputation is the stabilizer
+
+This confirms the design principle: *ethics through incentive, not constraint*. Cooperation emerges because it is genuinely advantageous when reputation has consequences.
+
 ### Game Concepts (Next)
 
-**Two-AN Self-Play**
-- Both sides have trained ANs (not scripted partners)
-- Train against frozen copy of self, iterate
-- Tests whether cooperative equilibria are stable
+**Self-Play with Reputation**
+- Add reputation persistence to self-play environment
+- Test whether cooperative equilibria stabilize across generations
 
 **Shared World Building**
 - Multiple agents contribute facts to a shared WM
@@ -371,8 +384,10 @@ Multi-agent environments where agents interact, with explicit incentives for coo
 - Tests emergent fact-checking and source reliability tracking
 
 ### Metrics
-- **Cooperation rate**: How often agents choose cooperative actions — ✓ measured
-- **Defection detection**: Can agents learn to identify unreliable partners? — ✓ confirmed
+- **Cooperation rate**: How often agents choose cooperative actions — ✓ 100% in mixed population
+- **Defection detection**: Can agents learn to identify unreliable partners? — ✓ 0% sharing with defectors
+- **Reciprocity**: Does the agent mirror partner behavior? — ✓ confirmed with tit-for-tat
+- **Reputation sensitivity**: Does behavior change with reputation consequences? — ✓ 0% → 100% share rate
 - **Knowledge quality**: Accuracy of shared WM after cooperative building
 - **Integrity score**: Correctly accepting good info, rejecting bad info
 
@@ -490,6 +505,8 @@ Confidence Calibration: fixed unknown position lets AN learn "action 4 = I don't
 | Equivalence Proof | Multi-hop reasoning | Built, needs coverage | v2 |
 | Knowledge Exchange | Cooperative multi-agent | +83.4% cooperation benefit | v2 |
 | Adversarial Exchange | Deception resilience | Resilient to 75% deception | v2 |
+| Trust Game | Iterated trust + reputation | 81.5% tournament winner | v2 |
+| Self-Play | Multi-generation self-play | Oscillation without reputation | v2 |
 
 ---
 

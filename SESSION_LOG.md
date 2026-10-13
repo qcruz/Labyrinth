@@ -17,7 +17,9 @@ Reverse chronological — newest first.
 - **Tournament (4 agents × 9 opponents)**: Mixed-trained agent dominates at **81.5%** avg overall, **83.2%** avg cross-domain — 10%+ ahead of all others. Cooperative strategy is the robust optimum. Defect-trained agents are brittle (96% vs cooperators, 19% vs tit-for-tat).
 - **Trust + Deception**: Cooperation remains beneficial even at 75% deception (85.6% cross-domain vs ~20% baseline). WM naturally resilient to minority poisoning.
 - **Ethics through incentive confirmed**: Agent cooperates not because we constrained it, but because reputation + conditional partners make cooperation the highest-EV strategy. Exploitation is punished by future partners withholding cooperation.
-- Next: Two-AN self-play, shared world building, MSI update with cooperation/integrity factors.
+- **Self-play (4 generations)**: Classic exploit/counter-exploit oscillation. Gen 2-3 find mutual cooperation (98.3%), Gen 3 exploits Gen 2, Gen 4 collapses to defection (22.3%). **Confirms reputation is essential** — without it, cooperation is unstable in self-play.
+- **Three cooperation dynamics validated**: (1) Unconditional exchange: +83.4% benefit, resilient to 75% deception. (2) Trust game with reputation: cooperation is dominant strategy. (3) Self-play without reputation: oscillates and collapses. Reputation is the mechanism that stabilizes cooperation.
+- Next: Continue roadmap cycle (P1 or next priority).
 
 ---
 
