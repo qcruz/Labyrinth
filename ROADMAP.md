@@ -16,7 +16,7 @@ Forward-looking priorities and strategic direction. Completed results live in `S
 │  Index: sequence inverted index for triangulation         │
 │                                                           │
 │  observe_sequence() → grow graph                          │
-│  get_compact_state_tensor() → fixed-size output (109d)    │
+│  get_compact_state_tensor() → fixed-size output (114d)    │
 │  query_token_relevance() → triangulation scores           │
 │  find_pivot_candidates() → domain-general pivot discovery │
 └────────────────────────┬──────────────────────────────────┘
@@ -355,8 +355,11 @@ Metrics: knowledge growth rate, accuracy over time, action distribution, emergen
 - **Sandbox environment built** (`src/environments/sandbox.py`): 5 page types (home, reading, game, converse, writing). Free-roaming with zero rewards. Agent behavior logged for analysis.
 - **Navigation + novelty training envs**: `room_navigation.py` (6-room graph, exploration reward) and `novelty_search.py` (absorb novel content). Both reach target performance in 200 eps.
 - **Sandbox baseline observed** (Session 27): Stochastic policy → agent goes to game page, attempts 198 games, 30 unique actions. Baseline (no nav) → agent absorbs conversation on loop. Greedy → stays on home. Navigation skills don't transfer to sandbox yet — abstract exploration not learned. This is the starting behavioral snapshot.
+- **Book absorption validated** (Session 28): 5 Gutenberg books (439,655 tokens), WM grew 180→6,282 nodes, zero dilution (4/4 facts). Book-enriched WM did NOT change sandbox behavior — agent still gravitates to game (greedy) or reading (stochastic). AN behavior reflects training domains, not WM richness.
 
 ### Next Steps
+- **WM-AN coupling isolation** (CURRENT FOCUS): Measure precisely how WM content changes affect sandbox behavior while holding the AN fixed. Vary WM levels (empty, facts-only, books, books+facts) and combinations across identical sandbox sessions. Goal: quantify WM's causal impact on agent behavior.
+- **AN training domain impact analysis**: Identify which AN training domains (FactsQA, TokenMath, RoomNav, NoveltySearch) most influence sandbox behavior. Train AN on subsets, run sandbox, compare activity profiles. Goal: expand the domains that produce the most behavioral diversity.
 - **Periodic sandbox observation**: Re-run sandbox after every few sessions of development. Track whether behavioral complexity increases as WM grows and AN trains on more domains.
 - **Richer WM content**: Ingest books, stories, articles to give the AN more signal variety across sandbox pages. Richer content = more differentiated page experiences = more basis for navigation choices.
 - **Confidence gating as standard training parameter**: Make confidence threshold configurable in the main Trainer class

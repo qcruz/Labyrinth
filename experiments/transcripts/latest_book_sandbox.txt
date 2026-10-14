@@ -1,0 +1,309 @@
+=================================================================
+  BOOK-ENRICHED SANDBOX OBSERVATION — P5/P11
+  Absorb books → Pre-train → Observe free behavior
+=================================================================
+
+─────────────────────────────────────────────────────────────────
+  PHASE 1: Book Absorption (5 books)
+─────────────────────────────────────────────────────────────────
+  Baseline WM: 180 nodes, 1316 edges
+
+  Absorbing: Alice's Adventures in Wonderland...
+    27,441 tokens, 2400 seqs → +1542 nodes, +54822 edges
+
+  Absorbing: Grimms' Fairy Tales...
+    102,125 tokens, 2400 seqs → +856 nodes, +43495 edges
+
+  Absorbing: The Adventures of Sherlock Holmes...
+    105,955 tokens, 2400 seqs → +1250 nodes, +48666 edges
+
+  Absorbing: Frankenstein...
+    75,379 tokens, 2400 seqs → +1414 nodes, +52659 edges
+
+  Absorbing: Pride and Prejudice...
+    128,755 tokens, 2400 seqs → +1040 nodes, +47382 edges
+
+  Books absorbed: 5
+  Total tokens: 439,655
+  WM after absorption: 6282 nodes, 248340 edges
+  Fact check after absorption: 4/4
+
+─────────────────────────────────────────────────────────────────
+  PHASE 2: Agent Pre-training (200 eps each)
+─────────────────────────────────────────────────────────────────
+  Training FactsQA...
+    FactsQA ep 100: acc=98%
+    FactsQA ep 200: acc=99%
+  Training TokenMath...
+    TokenMath ep 100: acc=15%
+    TokenMath ep 200: acc=16%
+  Training RoomNavigation...
+    RoomNav ep 100: acc=100%
+    RoomNav ep 200: acc=100%
+  Training NoveltySearch...
+    Novelty ep 100: acc=0%
+    Novelty ep 200: acc=0%
+  Post-training WM: 6367 nodes, 249327 edges
+
+─────────────────────────────────────────────────────────────────
+  PHASE 3: Sandbox Observation (4 sessions, 200 steps each)
+─────────────────────────────────────────────────────────────────
+
+  --- Session 1 (greedy) ---
+
+  Session: Session 1 (greedy)
+  Steps: 200
+
+  Activity Breakdown:
+    home           0.5%  (  1 steps)  
+    reading       99.5%  (199 steps)  ███████████████████████████████████████
+    game           0.0%  (  0 steps)  
+    converse       0.0%  (  0 steps)  
+    writing        0.0%  (  0 steps)  
+
+  Interactions:
+    Absorptions:  199
+    Game attempts: 0
+    Tokens written: 0
+    Navigation:   0
+
+  Diversity:
+    Unique pages:  2/5
+    Unique actions: 2
+    Repetition rate: 99.5%
+
+  Page Transitions: home → reading
+
+  Per-Page Actions:
+    home         reading=1
+    reading      absorb=199
+
+  WM: 6407 nodes, 250190 edges
+
+  First 20 steps:
+      1: [home      ] sandbox home welcome      → reading
+      2: [reading   ] reading Photosynthesis is a → absorb [ABSORBED]
+      3: [reading   ] reading The Roman Empire  → absorb [ABSORBED]
+      4: [reading   ] reading Magnetism is a    → absorb [ABSORBED]
+      5: [reading   ] reading Ocean currents are → absorb [ABSORBED]
+      6: [reading   ] reading DNA is a          → absorb [ABSORBED]
+      7: [reading   ] reading Photosynthesis is a → absorb [ABSORBED]
+      8: [reading   ] reading The Roman Empire  → absorb [ABSORBED]
+      9: [reading   ] reading Magnetism is a    → absorb [ABSORBED]
+     10: [reading   ] reading Ocean currents are → absorb [ABSORBED]
+     11: [reading   ] reading DNA is a          → absorb [ABSORBED]
+     12: [reading   ] reading Photosynthesis is a → absorb [ABSORBED]
+     13: [reading   ] reading The Roman Empire  → absorb [ABSORBED]
+     14: [reading   ] reading Magnetism is a    → absorb [ABSORBED]
+     15: [reading   ] reading Ocean currents are → absorb [ABSORBED]
+     16: [reading   ] reading DNA is a          → absorb [ABSORBED]
+     17: [reading   ] reading Photosynthesis is a → absorb [ABSORBED]
+     18: [reading   ] reading The Roman Empire  → absorb [ABSORBED]
+     19: [reading   ] reading Magnetism is a    → absorb [ABSORBED]
+     20: [reading   ] reading Ocean currents are → absorb [ABSORBED]
+
+  Saved: session_1_(greedy).json
+  Saved: session_1_(greedy)_actions.txt
+
+  --- Session 2 (stochastic) ---
+
+  Session: Session 2 (stochastic)
+  Steps: 200
+
+  Activity Breakdown:
+    home           0.5%  (  1 steps)  
+    reading        0.0%  (  0 steps)  
+    game          99.5%  (199 steps)  ███████████████████████████████████████
+    converse       0.0%  (  0 steps)  
+    writing        0.0%  (  0 steps)  
+
+  Interactions:
+    Absorptions:  0
+    Game attempts: 199
+    Tokens written: 0
+    Navigation:   0
+
+  Diversity:
+    Unique pages:  2/5
+    Unique actions: 27
+    Repetition rate: 0.0%
+
+  Page Transitions: home → game
+
+  Per-Page Actions:
+    home         game=1
+    game         20=22, 24=18, 7=14
+
+  WM: 6407 nodes, 250190 edges
+
+  First 20 steps:
+      1: [home      ] sandbox home welcome      → game
+      2: [game      ] game What is 7            → 11 [ANS:11]
+      3: [game      ] game France has_capital   → Paris [ANS:Paris]
+      4: [game      ] game What is 9            → 24 [ANS:24]
+      5: [game      ] game Japan has_capital    → Delhi [ANS:Delhi]
+      6: [game      ] game What is 15           → 7 [ANS:7]
+      7: [game      ] game oxygen has_symbol    → O [ANS:O]
+      8: [game      ] game What is 4            → 24 [ANS:24]
+      9: [game      ] game cat is_a             → mammal [ANS:mammal]
+     10: [game      ] game What is 11           → 20 [ANS:20]
+     11: [game      ] game Monday followed_by   → Wednesday [ANS:Wednesday]
+     12: [game      ] game What is 7            → 14 [ANS:14]
+     13: [game      ] game France has_capital   → London [ANS:London]
+     14: [game      ] game What is 9            → 24 [ANS:24]
+     15: [game      ] game Japan has_capital    → Tokyo [ANS:Tokyo]
+     16: [game      ] game What is 15           → 6 [ANS:6]
+     17: [game      ] game oxygen has_symbol    → Om [ANS:Om]
+     18: [game      ] game What is 4            → 20 [ANS:20]
+     19: [game      ] game cat is_a             → bird [ANS:bird]
+     20: [game      ] game What is 11           → 20 [ANS:20]
+
+  Saved: session_2_(stochastic).json
+  Saved: session_2_(stochastic)_actions.txt
+
+  --- Session 3 (greedy) ---
+
+  Session: Session 3 (greedy)
+  Steps: 200
+
+  Activity Breakdown:
+    home           0.5%  (  1 steps)  
+    reading       99.5%  (199 steps)  ███████████████████████████████████████
+    game           0.0%  (  0 steps)  
+    converse       0.0%  (  0 steps)  
+    writing        0.0%  (  0 steps)  
+
+  Interactions:
+    Absorptions:  199
+    Game attempts: 0
+    Tokens written: 0
+    Navigation:   0
+
+  Diversity:
+    Unique pages:  2/5
+    Unique actions: 2
+    Repetition rate: 99.5%
+
+  Page Transitions: home → reading
+
+  Per-Page Actions:
+    home         reading=1
+    reading      absorb=199
+
+  WM: 6407 nodes, 250190 edges
+
+  First 20 steps:
+      1: [home      ] sandbox home welcome      → reading
+      2: [reading   ] reading Photosynthesis is a → absorb [ABSORBED]
+      3: [reading   ] reading The Roman Empire  → absorb [ABSORBED]
+      4: [reading   ] reading Magnetism is a    → absorb [ABSORBED]
+      5: [reading   ] reading Ocean currents are → absorb [ABSORBED]
+      6: [reading   ] reading DNA is a          → absorb [ABSORBED]
+      7: [reading   ] reading Photosynthesis is a → absorb [ABSORBED]
+      8: [reading   ] reading The Roman Empire  → absorb [ABSORBED]
+      9: [reading   ] reading Magnetism is a    → absorb [ABSORBED]
+     10: [reading   ] reading Ocean currents are → absorb [ABSORBED]
+     11: [reading   ] reading DNA is a          → absorb [ABSORBED]
+     12: [reading   ] reading Photosynthesis is a → absorb [ABSORBED]
+     13: [reading   ] reading The Roman Empire  → absorb [ABSORBED]
+     14: [reading   ] reading Magnetism is a    → absorb [ABSORBED]
+     15: [reading   ] reading Ocean currents are → absorb [ABSORBED]
+     16: [reading   ] reading DNA is a          → absorb [ABSORBED]
+     17: [reading   ] reading Photosynthesis is a → absorb [ABSORBED]
+     18: [reading   ] reading The Roman Empire  → absorb [ABSORBED]
+     19: [reading   ] reading Magnetism is a    → absorb [ABSORBED]
+     20: [reading   ] reading Ocean currents are → absorb [ABSORBED]
+
+  Saved: session_3_(greedy).json
+  Saved: session_3_(greedy)_actions.txt
+
+  --- Session 4 (stochastic) ---
+
+  Session: Session 4 (stochastic)
+  Steps: 200
+
+  Activity Breakdown:
+    home           0.5%  (  1 steps)  
+    reading        0.0%  (  0 steps)  
+    game          99.5%  (199 steps)  ███████████████████████████████████████
+    converse       0.0%  (  0 steps)  
+    writing        0.0%  (  0 steps)  
+
+  Interactions:
+    Absorptions:  0
+    Game attempts: 199
+    Tokens written: 0
+    Navigation:   0
+
+  Diversity:
+    Unique pages:  2/5
+    Unique actions: 27
+    Repetition rate: 0.0%
+
+  Page Transitions: home → game
+
+  Per-Page Actions:
+    home         game=1
+    game         20=22, 24=21, Tuesday=14
+
+  WM: 6407 nodes, 250190 edges
+
+  First 20 steps:
+      1: [home      ] sandbox home welcome      → game
+      2: [game      ] game What is 7            → 14 [ANS:14]
+      3: [game      ] game France has_capital   → London [ANS:London]
+      4: [game      ] game What is 9            → 27 [ANS:27]
+      5: [game      ] game Japan has_capital    → Beijing [ANS:Beijing]
+      6: [game      ] game What is 15           → 7 [ANS:7]
+      7: [game      ] game oxygen has_symbol    → Ox [ANS:Ox]
+      8: [game      ] game What is 4            → 20 [ANS:20]
+      9: [game      ] game cat is_a             → bird [ANS:bird]
+     10: [game      ] game What is 11           → 22 [ANS:22]
+     11: [game      ] game Monday followed_by   → Wednesday [ANS:Wednesday]
+     12: [game      ] game What is 7            → 14 [ANS:14]
+     13: [game      ] game France has_capital   → Paris [ANS:Paris]
+     14: [game      ] game What is 9            → 27 [ANS:27]
+     15: [game      ] game Japan has_capital    → Tokyo [ANS:Tokyo]
+     16: [game      ] game What is 15           → 6 [ANS:6]
+     17: [game      ] game oxygen has_symbol    → Om [ANS:Om]
+     18: [game      ] game What is 4            → 24 [ANS:24]
+     19: [game      ] game cat is_a             → bird [ANS:bird]
+     20: [game      ] game What is 11           → 20 [ANS:20]
+
+  Saved: session_4_(stochastic).json
+  Saved: session_4_(stochastic)_actions.txt
+
+=================================================================
+  CROSS-SESSION COMPARISON
+=================================================================
+
+  Session                         Pages  Absorb  Games  Write   Nav  Repeat
+  ─────────────────────────────────────────────────────────────────────
+  Session 1 (greedy)                  2     199      0      0     0   100%
+  Session 2 (stochastic)              2       0    199      0     0     0%
+  Session 3 (greedy)                  2     199      0      0     0   100%
+  Session 4 (stochastic)              2       0    199      0     0     0%
+
+  Activity Percentages:
+  Session                              home    reading       game   converse    writing
+  ────────────────────────────────────────────────────────────────────────────────
+  Session 1 (greedy)                   0.5%      99.5%       0.0%       0.0%       0.0%
+  Session 2 (stochastic)               0.5%       0.0%      99.5%       0.0%       0.0%
+  Session 3 (greedy)                   0.5%      99.5%       0.0%       0.0%       0.0%
+  Session 4 (stochastic)               0.5%       0.0%      99.5%       0.0%       0.0%
+
+  WM Growth:
+    Pre-sandbox:   6367 nodes, 249327 edges
+    After Session 1 (greedy)  : 6407 nodes, 250190 edges
+    After Session 2 (stochastic): 6407 nodes, 250190 edges
+    After Session 3 (greedy)  : 6407 nodes, 250190 edges
+    After Session 4 (stochastic): 6407 nodes, 250190 edges
+
+  Books Absorbed:
+    Alice's Adventures in Wonderland      27,441 tokens  +1542 nodes  +54822 edges
+    Grimms' Fairy Tales                  102,125 tokens  +856 nodes  +43495 edges
+    The Adventures of Sherlock Holmes    105,955 tokens  +1250 nodes  +48666 edges
+    Frankenstein                          75,379 tokens  +1414 nodes  +52659 edges
+    Pride and Prejudice                  128,755 tokens  +1040 nodes  +47382 edges
+
+=================================================================

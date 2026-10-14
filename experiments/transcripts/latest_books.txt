@@ -1,0 +1,97 @@
+=================================================================
+  BOOK ABSORPTION PIPELINE — P5/P11
+  Expanding WM with open-access literature
+=================================================================
+
+  Books to absorb: 5
+    Alice's Adventures in Wonderland (Lewis Carroll) — fiction
+    Grimms' Fairy Tales (Brothers Grimm) — fairy_tales
+    The Adventures of Sherlock Holmes (Arthur Conan Doyle) — detective
+    Frankenstein (Mary Shelley) — gothic
+    Pride and Prejudice (Jane Austen) — romance
+
+  Baseline WM: 180 nodes, 1316 edges
+  Baseline facts: 4/4
+
+─────────────────────────────────────────────────────────────────
+  ABSORBING: Alice's Adventures in Wonderland
+─────────────────────────────────────────────────────────────────
+    Raw tokens: 27441
+    Unique tokens: 2690
+    Sequences: 2400
+    Nodes: +1542 (1722 total)
+    Edges: +54822 (56138 total)
+    Retrieval test: was beginning to → [very, get]
+    Fact dilution: NONE (4/4)
+
+─────────────────────────────────────────────────────────────────
+  ABSORBING: Grimms' Fairy Tales
+─────────────────────────────────────────────────────────────────
+    Raw tokens: 102125
+    Unique tokens: 4758
+    Sequences: 2400
+    Nodes: +856 (2578 total)
+    Edges: +43495 (99633 total)
+    Retrieval test: nuts 2 how → [partlet, to, and, went, chanticleer]
+    Fact dilution: NONE (4/4)
+
+─────────────────────────────────────────────────────────────────
+  ABSORBING: The Adventures of Sherlock Holmes
+─────────────────────────────────────────────────────────────────
+    Raw tokens: 105955
+    Unique tokens: 7917
+    Sequences: 2400
+    Nodes: +1250 (3828 total)
+    Edges: +48666 (148299 total)
+    Retrieval test: have seldom heard → [him, mention, under]
+    Fact dilution: NONE (4/4)
+
+─────────────────────────────────────────────────────────────────
+  ABSORBING: Frankenstein
+─────────────────────────────────────────────────────────────────
+    Raw tokens: 75379
+    Unique tokens: 7037
+    Sequences: 2400
+    Nodes: +1414 (5242 total)
+    Edges: +52659 (200958 total)
+    Retrieval test: evil forebodings i → [yesterday, here, and, arrived]
+    Fact dilution: NONE (4/4)
+
+─────────────────────────────────────────────────────────────────
+  ABSORBING: Pride and Prejudice
+─────────────────────────────────────────────────────────────────
+    Raw tokens: 128755
+    Unique tokens: 7027
+    Sequences: 2400
+    Nodes: +1040 (6282 total)
+    Edges: +47382 (248340 total)
+    Retrieval test: personal love this → [applies, books, as, distinction]
+    Fact dilution: NONE (4/4)
+
+=================================================================
+  ABSORPTION SUMMARY
+=================================================================
+
+  Book                                  Tokens   Nodes    Edges Dilution
+  ────────────────────────────────────────────────────────────────────
+  Alice's Adventures in Wonderland      27,441   +1542   +54822     NONE
+  Grimms' Fairy Tales                  102,125    +856   +43495     NONE
+  The Adventures of Sherlock Holmes    105,955   +1250   +48666     NONE
+  Frankenstein                          75,379   +1414   +52659     NONE
+  Pride and Prejudice                  128,755   +1040   +47382     NONE
+
+  Total tokens absorbed: 439,655
+  WM growth: +6102 nodes, +247024 edges
+  Final WM: 6282 nodes, 248340 edges
+  Final fact check: 4/4
+
+  Genres covered: detective, fairy_tales, fiction, gothic, romance
+
+  Cross-book retrieval samples:
+    alice rabbit         → [chapter, hole, sends]  (Alice in Wonderland)
+    holmes watson        → []  (Sherlock Holmes)
+    monster creature     → []  (Frankenstein)
+    whale sea            → []  (Moby Dick)
+    species natural      → []  (Origin of Species)
+
+=================================================================

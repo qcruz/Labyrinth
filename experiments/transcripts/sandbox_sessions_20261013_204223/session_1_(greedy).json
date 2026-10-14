@@ -1,0 +1,79 @@
+{
+  "session_label": "Session 1 (greedy)",
+  "total_steps": 200,
+  "activity_percentages": {
+    "home": 0.5,
+    "reading": 0.0,
+    "game": 99.5,
+    "converse": 0.0,
+    "writing": 0.0
+  },
+  "page_visits": {
+    "home": 1,
+    "reading": 0,
+    "game": 199,
+    "converse": 0,
+    "writing": 0
+  },
+  "action_counts": {
+    "11": 20,
+    "Paris": 20,
+    "24": 20,
+    "Tokyo": 20,
+    "6": 20,
+    "O": 20,
+    "20": 20,
+    "mammal": 20,
+    "19": 20,
+    "Tuesday": 19,
+    "game": 1
+  },
+  "page_action_breakdown": {
+    "home": {
+      "game": 1
+    },
+    "game": {
+      "11": 20,
+      "Paris": 20,
+      "24": 20,
+      "Tokyo": 20,
+      "6": 20,
+      "O": 20,
+      "20": 20,
+      "mammal": 20,
+      "19": 20,
+      "Tuesday": 19
+    }
+  },
+  "unique_pages": [
+    "home",
+    "game"
+  ],
+  "unique_actions": [
+    "11",
+    "Tuesday",
+    "20",
+    "Paris",
+    "Tokyo",
+    "game",
+    "6",
+    "O",
+    "mammal",
+    "19",
+    "24"
+  ],
+  "unique_page_count": 2,
+  "unique_action_count": 11,
+  "repetition_rate": 0.0,
+  "absorptions": 0,
+  "game_attempts": 199,
+  "tokens_written": 0,
+  "nav_actions": 0,
+  "writing_output": "",
+  "page_transition_sequence": [
+    "home",
+    "game"
+  ],
+  "wm_nodes": 1936,
+  "wm_edges": 48354
+}

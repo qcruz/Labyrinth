@@ -4,6 +4,17 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-13 (Session 28) — P5/P11 Book Absorption + Sandbox Observation
+
+- **Book absorption pipeline** (`experiments/book_absorption.py`): Downloaded 5 Project Gutenberg books (Alice, Grimm, Sherlock, Frankenstein, Pride & Prejudice). 439,655 tokens absorbed, WM grew 180→6,282 nodes, 1,316→248,340 edges. **Zero fact dilution** (4/4 preserved).
+- **Integrated book-sandbox observation** (`experiments/book_sandbox_observation.py`): Absorbs books → pre-trains agent (FactsQA, TokenMath, RoomNav, NoveltySearch) → runs 4 sandbox sessions with detailed behavioral logging. Per-session JSON records + full action logs saved.
+- **Sandbox behavior (book-enriched WM)**: Greedy → game page (99.5%), answers facts correctly (Paris, Tokyo, O, mammal, Tuesday). Stochastic → Session 2 reading (100 absorptions), Sessions 3-4 game. **Only 2/5 pages visited**. No converse/writing/home exploration. Book-enriched WM didn't change sandbox behavior — sandbox content doesn't leverage book vocabulary.
+- **Key insight**: Agent sandbox behavior reflects AN training domains, not WM richness. The AN gravitates to familiar task patterns (game ≈ FactsQA). WM content enrichment alone is insufficient — need to measure WM impact on behavior with controlled experiments.
+- **New focus**: WM-AN coupling — isolate WM's effect on sandbox behavior by varying WM content while holding AN fixed, then identify which AN training domains impact sandbox behavior most.
+- Next session: Build WM-impact isolation experiment, update roadmap with WM-AN coupling focus.
+
+---
+
 ### 2026-10-13 (Session 27) — P10 Research + P1 Query Decomposition + P11 Integration & Sandbox
 
 - **P10 External research scouting**: COOPER (learned reputation), IDF-aware sparse retrieval (validates our approach), catastrophic forgetting immunity confirmed. **User directive: no pruning/forgetting — only additive research.**
