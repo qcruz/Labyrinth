@@ -275,7 +275,7 @@ The project needs infrastructure for experiments that run unattended:
 ## Priority 8 — Public Benchmarks
 
 ### Near-term
-- **CLUTRR**: Compositional generalization → maps to pivot discovery
+- **CLUTRR-style kinship reasoning**: TESTED (Session 28). `kinship_reasoning.py` — 1-hop 100%, 2-hop 68.3%, 3-hop 63.7% (OOD, trained on d2). Compositional generalization confirmed via WM pivot discovery. Next: test with full CLUTRR dataset from HuggingFace.
 - **StreamingQA**: Continual learning — perfect fit
 
 ### Paused
@@ -425,7 +425,7 @@ The system should run, learn, and improve with minimal human intervention.
 
 ---
 
-## Environments (30 domains)
+## Environments (31 domains)
 
 | Domain | Type | Best Result |
 |---|---|---|
@@ -459,6 +459,7 @@ The system should run, learn, and improve with minimal human intervention.
 | Advanced Math | Multi-step arithmetic, algebra | NEW |
 | Logic Puzzles | Syllogisms, conditionals, ordering | NEW |
 | Trivia Quiz | General knowledge + JSON loader | NEW |
+| Kinship Reasoning | CLUTRR-style composition (1-3 hop) | 100%/68%/64% |
 
 ---
 

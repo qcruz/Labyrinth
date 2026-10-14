@@ -26,7 +26,8 @@ Reverse chronological — newest first.
 - **P6 MSI sweep**: MSI 5.32 (K=1.925, E=1.106, A=2.500). No regression from variable-width or confidence head. Creativity 100% in sweep (up from 76.9%). All domains within expected ranges.
 - **P7 Adversarial confidence gating** (`experiments/adversarial_confidence_test.py`): Confidence gate doesn't filter novel-domain deception (gate trained on geo, tested on sci — no discrimination signal). Geo retention 100% despite adversarial absorption (zero dilution). Finding: confidence gating needs same-domain training or diverse-domain pre-training to generalize.
 - **Multi-agent research**: Identified interaction targets — ollama models (Mistral, Gemma, Phi), HuggingFace local models, PettingZoo RL agents, self-play with divergent WMs.
-- Next session: Continue priority cycle (P8+). Integrate BCE confidence training as standard parameter.
+- **P8 Kinship reasoning** (CLUTRR-style): `kinship_reasoning.py` — 15 composition rules, 13 relations, 3 hop levels. Trained on d2 (1+2 hop), tested on d3 (3 hop OOD). **1-hop 100%, 2-hop 68.3%, 3-hop 63.7%** — compositional generalization via WM pivots. 31 environments total.
+- Next session: Continue priority cycle (P9+). Integrate BCE confidence training as standard parameter.
 
 ---
 
