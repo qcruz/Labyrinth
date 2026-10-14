@@ -21,7 +21,9 @@ Reverse chronological — newest first.
 - **Multi-round Llama** (Session 28 earlier): 3 rounds, R1=60%, R2=60%, R3=80%, cumulative=67%, R1 retroactive=60% (zero dilution).
 - **Roadmap updated**: "Fixed Option Count" challenge marked RESOLVED. Architecture diagram updated. Environments now 27 domains.
 - **P4 Cross-domain synthesis benchmark** (`experiments/cross_domain_synthesis.py`): Tests whether the AN can combine knowledge from 2+ WM domains (geo × taxo, geo × sci, sci × taxo). **100% emergent cross-domain synthesis** — unified WM bridges domains without cross-domain training. Single-domain: 30-55%. All domains: 100% direct AND 100% cross. Creativity delta: **+80.0%** over random. Strongest creativity signal measured. Validates unified WM as natural domain bridge.
-- Next session: Continue priority cycle (P5). TrueFalse needs context-level WM meta signals for verification tasks (not option-level signals).
+- **P5 Confidence head** added to TransformerActionNetwork. Dedicated `nn.Linear → Sigmoid` outputs P(correct), trained via BCE. Backward compatible: `logits, value = an(state)` still works; confidence cached in `an.last_confidence`. Explicit: `an.forward_with_confidence()` returns 3-tuple.
+- **Confidence head calibration test** (`experiments/confidence_head_test.py`): 4 conditions. BCE training cuts ECE from 0.564→0.078 (mixed domains). Confidence gap doubles (+0.246→+0.655). Math correlation +0.873. No accuracy regression. **BCE weight 0.5 + mixed domains = best calibration.**
+- Next session: Continue priority cycle (P6). Integrate BCE confidence training as standard parameter.
 
 ---
 

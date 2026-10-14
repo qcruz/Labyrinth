@@ -210,7 +210,7 @@ Creativity = novel recombination that is also correct. Vital for long-term self-
 - 9-channel compact state, variable-width: context (69d) + N options × 9 signals
 - Variable-width AN: sinusoidal PE, handles 2-10+ options from same trained model
 - Flat format (114d for 5 options) preserved for backward compatibility
-- Confidence head (separate "how sure am I?") — next architecture addition
+- **Confidence head validated**: Dedicated P(correct) output, BCE-trained. ECE 0.564→0.078 with mixed-domain training. BCE weight 0.5 optimal. Zero accuracy regression. Replaces value-head proxy for confidence gating.
 - AN-controlled pivoting for multi-hop
 
 ### AN Capabilities Needed

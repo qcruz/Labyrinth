@@ -20,13 +20,18 @@ Sequence layout: [context_token, option_0, option_1, ..., option_N]
 - context_token: context embeddings (2x32d) + meta (4d) + coverage (1d) = 69d
 - option_i: per-option signals (9 channels x 1d each) = 9d
 
-Same API as ActionNetwork: forward(state) -> (logits, value)
+Outputs: forward(state) -> (logits, value) or (logits, value, confidence)
+  - logits: per-option action scores
+  - value: estimated return (PPO critic)
+  - confidence: P(correct) estimate, trained via BCE against ground truth
 """
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import math
+
+
 
 
 def _sinusoidal_pe(n_positions: int, d_model: int, device: torch.device) -> torch.Tensor:
@@ -42,10 +47,14 @@ def _sinusoidal_pe(n_positions: int, d_model: int, device: torch.device) -> torc
 
 class TransformerActionNetwork(nn.Module):
     """
-    Transformer-based Actor-Critic: world_model_state -> (action_logits, state_value).
+    Transformer-based Actor-Critic with confidence head.
 
+    forward(state) -> (logits, value)           — backward compatible
+    forward_with_confidence(state) -> (logits, value, confidence)
+    an.last_confidence                          — cached from last forward()
+
+    Confidence head: P(correct) trained via BCE against ground truth.
     Supports variable option counts via structured (context, options) input.
-    Also accepts flat tensor input for backward compatibility.
     """
 
     def __init__(self, input_size: int, num_actions: int, hidden_size: int = 64,
@@ -105,6 +114,14 @@ class TransformerActionNetwork(nn.Module):
             nn.Linear(self.d_model, 1),
         )
 
+        # Confidence head: P(correct) from context token
+        self.confidence_head = nn.Sequential(
+            nn.Linear(self.d_model, self.d_model),
+            nn.ReLU(),
+            nn.Linear(self.d_model, 1),
+            nn.Sigmoid(),
+        )
+
     def _parse_flat_state(self, state: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Parse flat state into context token and option tokens (legacy format)."""
         parts = torch.split(state, self.component_splits, dim=-1)
@@ -157,7 +174,10 @@ class TransformerActionNetwork(nn.Module):
 
     def _forward_from_parsed(self, context: torch.Tensor, options: torch.Tensor,
                              is_batched_original: bool) -> tuple[torch.Tensor, torch.Tensor]:
-        """Core forward pass from parsed context and option tensors."""
+        """Core forward pass from parsed context and option tensors.
+
+        Returns (logits, value). Confidence cached in self.last_confidence.
+        """
         batch_size = context.shape[0]
         num_options = options.shape[1]
         device = context.device
@@ -198,11 +218,22 @@ class TransformerActionNetwork(nn.Module):
         ctx_output = output[:, 0, :]
         value = self.value_head(ctx_output).squeeze(-1)
 
+        # Confidence: P(correct) from context token — cached for retrieval
+        confidence = self.confidence_head(ctx_output).squeeze(-1)
+
         if not is_batched_original:
             logits = logits.squeeze(0)
             value = value.squeeze(0)
+            confidence = confidence.squeeze(0)
 
+        self.last_confidence = confidence
         return logits, value
+
+    def forward_with_confidence(self, world_state, option_tensor=None
+                                ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Returns (logits, value, confidence) — explicit 3-tuple version."""
+        logits, value = self.forward(world_state, option_tensor)
+        return logits, value, self.last_confidence
 
     def select_action(self, world_state, epsilon: float = 0.1,
                       option_tensor=None) -> int:
