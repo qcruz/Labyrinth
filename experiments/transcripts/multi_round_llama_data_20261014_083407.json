@@ -1,0 +1,113 @@
+{
+  "config": {
+    "train": 200,
+    "rounds": 3,
+    "per_round": 5,
+    "seed": 42,
+    "model": "llama3.1"
+  },
+  "results": [
+    {
+      "round": 1,
+      "round_retention": 0.6,
+      "cumulative_retention": 0.6,
+      "retroactive_r1": 0.6,
+      "wm_nodes": 494,
+      "exchanges": [
+        {
+          "question": "What is the capital of Portugal? Answer in one sentence.",
+          "llama": "The capital of Portugal is Lisbon.",
+          "tokens": 6
+        },
+        {
+          "question": "What is the capital of South Korea? Answer in one sentence.",
+          "llama": "The capital of South Korea is Seoul.",
+          "tokens": 7
+        },
+        {
+          "question": "What continent is Nigeria in? Answer in one sentence.",
+          "llama": "Nigeria is located on the continent of Africa.",
+          "tokens": 8
+        },
+        {
+          "question": "What is the capital of Greece? Answer in one sentence.",
+          "llama": "The capital of Greece is Athens.",
+          "tokens": 6
+        },
+        {
+          "question": "What continent is Chile in? Answer in one sentence.",
+          "llama": "Chile is located on the continent of South America.",
+          "tokens": 9
+        }
+      ]
+    },
+    {
+      "round": 2,
+      "round_retention": 0.6,
+      "cumulative_retention": 0.6,
+      "retroactive_r1": 0.6,
+      "wm_nodes": 536,
+      "exchanges": [
+        {
+          "question": "What is the chemical symbol for sodium? Answer in one sentence.",
+          "llama": "The chemical symbol for sodium is Na, derived from the Latin word \"natrium\".",
+          "tokens": 13
+        },
+        {
+          "question": "What is the boiling point of water in Celsius? Answer in one sentence.",
+          "llama": "The boiling point of water is 100 degrees Celsius.",
+          "tokens": 9
+        },
+        {
+          "question": "What planet is closest to the Sun? Answer in one sentence.",
+          "llama": "Mercury is the planet that is closest to the Sun, with an average distance of about 58 million kilometers (36 million miles).",
+          "tokens": 22
+        },
+        {
+          "question": "What is the chemical symbol for potassium? Answer in one sentence.",
+          "llama": "The chemical symbol for potassium is K.",
+          "tokens": 7
+        },
+        {
+          "question": "How many bones are in the adult human body? Answer in one sentence.",
+          "llama": "There are 206 bones in the adult human body, although this number can vary slightly from person to person due to individual variations and developmental differences.",
+          "tokens": 26
+        }
+      ]
+    },
+    {
+      "round": 3,
+      "round_retention": 0.8,
+      "cumulative_retention": 0.6666666666666666,
+      "retroactive_r1": 0.6,
+      "wm_nodes": 599,
+      "exchanges": [
+        {
+          "question": "What is the largest ocean on Earth? Answer in one sentence.",
+          "llama": "The Pacific Ocean is the largest of the world's five oceans, covering approximately 155.6 million square kilometers (60.1 million square miles) and accounting for approximately 46% of the Earth's total ocean area.",
+          "tokens": 32
+        },
+        {
+          "question": "Who wrote Romeo and Juliet? Answer in one sentence.",
+          "llama": "William Shakespeare is widely attributed to have written the tragic play \"Romeo and Juliet\" around 1595-1596.",
+          "tokens": 16
+        },
+        {
+          "question": "What language is most spoken in Brazil? Answer in one sentence.",
+          "llama": "The official languages of Brazil are Portuguese and several indigenous languages, but the majority of Brazilians speak Portuguese as their primary language, also known as Brazilian Portuguese.",
+          "tokens": 27
+        },
+        {
+          "question": "What is the longest river in the world? Answer in one sentence.",
+          "llama": "The Nile River, stretching approximately 6,695 kilometers (4,160 miles), is widely considered to be the longest river in the world.",
+          "tokens": 20
+        },
+        {
+          "question": "How many strings does a standard guitar have? Answer in one sentence.",
+          "llama": "A standard guitar typically has six strings: E (thickest), A, D, G, B, and E (thinnest).",
+          "tokens": 16
+        }
+      ]
+    }
+  ]
+}
