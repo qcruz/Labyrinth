@@ -89,6 +89,84 @@ FACT_PROMPTS = [
     {"tokens": ["Monday", "followed_by"], "options": ["Tuesday", "Wednesday", "Sunday", "Thursday", "Friday"]},
 ]
 
+# ── Home screen explainer ──
+# Brief text the agent observes on the home page describing the sandbox
+HOME_EXPLAINER = [
+    "Welcome", "to", "the", "sandbox", "You", "can", "explore", "freely",
+    "Read", "articles", "to", "learn", "new", "things",
+    "Play", "games", "to", "test", "your", "knowledge",
+    "Have", "conversations", "to", "exchange", "ideas",
+    "Write", "to", "express", "your", "thoughts",
+    "Navigate", "between", "pages", "using", "the", "options", "below",
+]
+
+# ── News / world summary ──
+# General info snippets — refreshed from news_bulletin.json if available
+_NEWS_BULLETIN_PATH = None  # Set by load_news_bulletin()
+_cached_news: list[dict] | None = None
+
+def load_news_bulletin() -> list[dict]:
+    """Load news snippets from the bulletin file, falling back to defaults."""
+    global _cached_news, _NEWS_BULLETIN_PATH
+    import os, json
+    if _NEWS_BULLETIN_PATH is None:
+        _NEWS_BULLETIN_PATH = os.path.join(
+            os.path.dirname(__file__), "..", "..", "data", "news_bulletin.json"
+        )
+    if _cached_news is not None:
+        return _cached_news
+    try:
+        with open(_NEWS_BULLETIN_PATH) as f:
+            _cached_news = json.load(f)
+        return _cached_news
+    except (FileNotFoundError, json.JSONDecodeError):
+        return DEFAULT_NEWS
+
+def refresh_news_cache():
+    """Force reload of news bulletin from disk."""
+    global _cached_news
+    _cached_news = None
+
+DEFAULT_NEWS = [
+    {
+        "topic": "weather",
+        "tokens": ["Today", "weather", "partly", "cloudy", "temperatures",
+                    "around", "72", "degrees", "Fahrenheit", "with", "light",
+                    "winds", "from", "the", "west"],
+    },
+    {
+        "topic": "science",
+        "tokens": ["Scientists", "discovered", "a", "new", "species", "of",
+                    "deep", "sea", "fish", "in", "the", "Pacific", "Ocean",
+                    "near", "hydrothermal", "vents"],
+    },
+    {
+        "topic": "world",
+        "tokens": ["The", "United", "Nations", "reported", "global", "population",
+                    "has", "reached", "eight", "billion", "people", "with",
+                    "growth", "slowing", "in", "developed", "nations"],
+    },
+    {
+        "topic": "technology",
+        "tokens": ["Renewable", "energy", "sources", "now", "account", "for",
+                    "over", "thirty", "percent", "of", "global", "electricity",
+                    "generation", "led", "by", "solar", "and", "wind"],
+    },
+    {
+        "topic": "nature",
+        "tokens": ["The", "Amazon", "rainforest", "produces", "approximately",
+                    "twenty", "percent", "of", "the", "world", "oxygen",
+                    "and", "is", "home", "to", "millions", "of", "species"],
+    },
+    {
+        "topic": "history",
+        "tokens": ["On", "this", "day", "in", "history", "explorers", "first",
+                    "mapped", "the", "coastline", "of", "Antarctica", "during",
+                    "an", "expedition", "in", "the", "early", "1800s"],
+    },
+]
+
+
 CONVERSATION_STUBS = [
     {"prompt": "What is the largest planet?",
      "response_tokens": ["The", "largest", "planet", "in", "our", "solar", "system",
@@ -137,6 +215,7 @@ class SandboxEnv(Environment):
         self._article_idx = 0
         self._convo_idx = 0
         self._game_idx = 0
+        self._news_idx = 0
 
     def reset(self) -> torch.Tensor:
         self.step_count = 0
@@ -149,6 +228,8 @@ class SandboxEnv(Environment):
         self._article_idx = 0
         self._convo_idx = 0
         self._game_idx = 0
+        self._news_idx = 0
+        refresh_news_cache()  # Pick up any new bulletin
         self._setup_page(HOME)
         return self._get_obs()
 
@@ -157,7 +238,14 @@ class SandboxEnv(Environment):
         self.current_page = page
 
         if page == HOME:
-            self.context_tokens = ["sandbox", "home", "welcome"]
+            # Explainer + rotating news snippet
+            news_items = load_news_bulletin()
+            news = news_items[self._news_idx % len(news_items)]
+            self._news_idx += 1
+            self.context_tokens = (
+                HOME_EXPLAINER[:15]  # First chunk of explainer
+                + ["news", news["topic"]] + news["tokens"][:10]
+            )
             self.options = ["reading", "game", "converse", "writing", "stay"]
 
         elif page == READING:

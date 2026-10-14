@@ -24,7 +24,9 @@ Reverse chronological — newest first.
   - +8+ConfChoice: 3/5 pages, 45 actions — ConfChoice at 100 eps doesn't help, may need more
 - **Writing output**: "the the the the the the and the and the the the the and the and" (16 tokens, steps 35-50). Repetitive but agent chose to produce output — emergent from game training transfer.
 - **5 games at 200 eps is the validated sweet spot**: all 5 sandbox pages, maximum behavioral diversity, no interference.
-- Next session: Continue priority cycle. Game library expansion (continuous). Investigate 8-game interference mitigation at higher eps.
+- **Sandbox home page enriched**: Added explainer text (agent sees what sandbox is) + rotating news bulletin. News fetcher script (`scripts/fetch_news.py`) pulls real BBC headlines + date into `data/news_bulletin.json`. Agent sees different news each home visit.
+- **Coding domain planned**: Added to roadmap as PLANNED item — coding envs for training/benchmarks + sandbox coding page. Start with expression evaluation, build toward code completion.
+- Next session: Continue priority cycle. Game library expansion (continuous). Investigate 8-game interference mitigation at higher eps. Coding domain implementation.
 
 ---
 

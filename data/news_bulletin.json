@@ -1,0 +1,107 @@
+[
+  {
+    "topic": "date",
+    "tokens": [
+      "Today",
+      "is",
+      "Wednesday",
+      "October",
+      "14",
+      "2026"
+    ]
+  },
+  {
+    "topic": "world",
+    "tokens": [
+      "Starlink",
+      "restrictions",
+      "affecting",
+      "Ukraine's",
+      "front",
+      "line",
+      "operations",
+      "Kyiv",
+      "says"
+    ]
+  },
+  {
+    "topic": "world",
+    "tokens": [
+      "Pope",
+      "diagnosed",
+      "with",
+      "lung",
+      "cancer",
+      "but",
+      "had",
+      "successful",
+      "surgery",
+      "Vatican",
+      "says"
+    ]
+  },
+  {
+    "topic": "science",
+    "tokens": [
+      "More",
+      "tea",
+      "How",
+      "Scotland's",
+      "crops",
+      "of",
+      "the",
+      "future",
+      "could",
+      "be",
+      "set",
+      "to",
+      "change"
+    ]
+  },
+  {
+    "topic": "science",
+    "tokens": [
+      "World's",
+      "oldest",
+      "shipwreck",
+      "found",
+      "off",
+      "coast",
+      "of",
+      "Turkey"
+    ]
+  },
+  {
+    "topic": "technology",
+    "tokens": [
+      "'I",
+      "applied",
+      "for",
+      "200",
+      "jobs'",
+      "-",
+      "How",
+      "'spray",
+      "and",
+      "pray'",
+      "AI",
+      "job",
+      "applications",
+      "can",
+      "backfire"
+    ]
+  },
+  {
+    "topic": "technology",
+    "tokens": [
+      "How",
+      "long",
+      "will",
+      "humans",
+      "be",
+      "needed",
+      "for",
+      "translation"
+    ]
+  }
+]
