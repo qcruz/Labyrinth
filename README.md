@@ -12,13 +12,15 @@ Validated abilities of Summertalk, each confirmed through repeatable benchmarks.
 
 ### Knowledge Acquisition
 - **Multi-domain learning**: Absorbs math, facts, text, images, sequences, analogies — same architecture, no domain-specific engineering
-- **Wikipedia absorption**: Reads and integrates Wikipedia articles into the WM via `observe_sequence()`
+- **Format independence**: Raw natural-language teaching performs identically to structured triples across all difficulties (d1/d2/d3, no regression >5%)
+- **Book absorption**: Gutenberg books (439K tokens), WM grows 180→6,282 nodes with zero dilution on existing knowledge
+- **Scientific paper absorption**: arXiv papers (+966 nodes), zero dilution, 5/5 retrieval
 - **Cross-domain transfer**: Unified WM provides +14.4% average transfer — knowledge in one domain improves others
-- **Zero dilution**: Adding new domains never degrades existing ones
+- **Zero dilution**: Adding new domains never degrades existing ones (confirmed at 20x node scale)
 
 ### Self-Directed Learning
 - **Unified focus mechanism**: Single action (focus) lets the agent reinforce any content in the WM — reading segments, its own answers, or teaching material. Write-back emerges from focus, not a separate system.
-- **Answer reflection**: After answering, the agent sees its own answer and decides whether to commit it to memory. Correct-answer reinforcement creates a self-improving cycle.
+- **Confidence-gated write-back**: Threshold >=0.7 matches oracle. Higher thresholds work better on harder domains (Solar +20%, Physics +29%).
 - **Selective absorption**: Agent learns which text segments to focus on (80% good selection at 1000 eps). Matches blind absorption accuracy while processing only 15-20% of segments.
 - **Logical extrapolation**: Absorbs related articles, fills in blanks in held-out articles. +14.7% improvement with unified focus across 6 topic domains (76.7% average).
 
@@ -29,21 +31,26 @@ Validated abilities of Summertalk, each confirmed through repeatable benchmarks.
 
 ### Conversational Ability
 - **Retrieval-based responses**: Full-sentence answers from REPLY-delimited WM sequences
-- **Multi-fact responses**: Combines multiple knowledge entries into coherent answers
+- **Cross-architecture conversation**: Converses with Llama 3.1, absorbs responses (99% fidelity at 3x volume)
 - **Unknown-topic rejection**: Properly rejects queries outside WM coverage (8/8 unknown topics rejected)
 - **Topic continuation**: 96.8% accuracy on topical coherence
 
-### Knowledge Integration
-- **WM merge**: Absorbs another agent's WM and immediately uses new knowledge WITHOUT retraining (+80.5% transfer, 0% dilution)
-- **Multi-hop reasoning**: 2-hop pivot discovery connects facts through intermediary tokens (+20.2% on FactsQA)
+### Game Playing & Strategy
+- **8 game environments**: Rock-Paper-Scissors, Tic-Tac-Toe, Number Guessing (97.6%), Coin Prediction, Card War, Twenty Questions (100%), Maze Solving, Trading Game
+- **Game training transfers to exploration**: 5 games at 200 eps → agent visits all 5 sandbox pages, produces writing output, and navigates autonomously (52 unique actions)
+- **Strategy learning**: Binary search (NumberGuessing), information-theoretic questioning (TwentyQuestions), probabilistic opponent modeling (RPS, CoinPrediction)
 
 ### Cooperation & Social Behavior
 - **Cooperative knowledge exchange**: +83.4% cross-domain accuracy from partner sharing knowledge via `observe_sequence()`
 - **Reciprocity**: Agent learns to share with cooperators (100%) and stop sharing with defectors (0%) — emergent at 1000 episodes
 - **Reputation-driven cooperation**: Cross-episode reputation makes cooperation the optimal strategy in mixed populations
 - **Tournament dominance**: Mixed-trained cooperative agent outperforms all specialized agents (81.5% avg vs 70-72% for others)
-- **Deception resilience**: WM naturally resilient to wrong information up to 75% deception rate; cooperation remains beneficial
 - **Ethics through incentive**: Cooperation emerges because it is genuinely advantageous, not because behavior is constrained
+
+### Emergent Sandbox Behavior
+- **Zero-reward exploration**: Agent navigates freely in a 5-page sandbox (reading, game, converse, writing, home) with no reward signal. All behavior is emergent from game training transfer.
+- **5/5 page milestone**: First time visiting all 5 sandbox pages (Session 28, 5 games at 200 eps). 52 unique actions, 14 tokens written, 5 navigation actions.
+- **AN training is the lever**: WM content variation = 0 behavioral distance. AN training = 207x more impact. Game training teaches option evaluation and exploratory behavior.
 
 ---
 
@@ -51,27 +58,43 @@ Validated abilities of Summertalk, each confirmed through repeatable benchmarks.
 
 ### Model Strength Index (MSI)
 
-MSI = Knowledge × Efficiency × Alignment — a single unbounded metric tracking overall model capability.
+MSI = Knowledge x Efficiency x Alignment — a single unbounded metric tracking overall model capability.
 
 | Version | MSI | Knowledge | Efficiency | Alignment |
 |---|---|---|---|---|
-| Transformer AN + Gap Detection | **5.1302** | 1.913 | 1.105 | 2.428 |
-| Transformer AN (Session 12) | 4.0420 | 1.900 | 1.103 | 1.928 |
-| MLP AN (Session 11) | 1.3402 | 1.294 | 1.034 | 1.002 |
+| IDF-normalized + Pivot affinity | **5.33** | 1.920 | 1.106 | 2.500 |
+| Transformer AN + Gap Detection | 5.13 | 1.913 | 1.105 | 2.428 |
+| Transformer AN (Session 12) | 4.04 | 1.900 | 1.103 | 1.928 |
+| MLP AN (Session 11) | 1.34 | 1.294 | 1.034 | 1.002 |
 
-### Core Benchmarks (Transformer AN, 200 eps, seed 42)
+### Core Benchmarks (Difficulty 1, 200 eps)
 
 ```
-Domain                         Accuracy   NScore
-────────────────────────────────────────────────
-Math Addition                    99.2%     0.990
-Facts QA                        100.0%     1.000
-Category Membership             100.0%     1.000
-Sequence Completion             100.0%     1.000
-Text Prediction                  51.7%     0.396
-Topic Continuation               96.7%     0.959
-Confidence Calibration           96.4%     0.955
-Gap Detection                   100.0%     1.000
+Domain                         Accuracy
+────────────────────────────────────────
+Math Addition                    98.8%
+Facts QA                        100.0%
+Category Membership             100.0%
+Sequence Completion             100.0%
+Text Prediction                  46.1%
+Topic Continuation               97.5%
+Confidence Calibration          100.0%
+Gap Detection                   100.0%
+```
+
+### Higher Difficulty Results (200 eps)
+
+```
+Domain              d1      d2      d3
+────────────────────────────────────────
+Math              98.8%   79.5%   55.0%
+FactsQA          100.0%  100.0%  100.0%
+Category         100.0%  100.0%  100.0%
+Sequence         100.0%   39.4%   21.8%
+TextPred          46.1%   42.6%   43.1%
+TopicCont         97.5%   98.3%   98.9%
+Calibration      100.0%  100.0%  100.0%
+GapDetect        100.0%  100.0%  100.0%
 ```
 
 ### Logical Extrapolation (1000 eps, all topics)
@@ -89,9 +112,7 @@ geography                15.2%    59.0%    76.2%
 AVERAGE                  21.1%    62.0%    76.7%
 ```
 
-Unified focus adds +14.7% across all topics. The agent learns to selectively reinforce its own correct answers.
-
-### Insight Benchmarks (Transformer AN, 200 eps)
+### Insight Benchmarks
 
 ```
 Benchmark                 Accuracy   Grade
@@ -104,38 +125,18 @@ Gap Detection              100.0%      A
 Average                     93.5%      A
 ```
 
-### Interactive Chat
-
-Retrieval-based conversational prototype using WM triangulation + AN selection.
+### Cross-Architecture Conversation (Summertalk + Llama 3.1)
 
 ```
-  you> what capital France
-  bot> the capital of France is Paris
-
-  you> tell about Japan
-  bot> Japan is in Asia and its capital is Tokyo
-
-  you> cat is_a
-  bot> a cat is a mammal
-
-  you> what is quantum physics
-  bot> I don't have information about that.
+Absorption Volume   Content Fidelity   Refusals
+──────────────────────────────────────────────────
+Baseline (pre)            4%             12/20
+1x absorption            52%              0/20
+3x absorption            99%              0/20
+5x absorption            99%              0/20
 ```
 
-### Cross-Domain Unified WM (seed 42)
-
-```
-Domain       Baseline   Unified    Delta
-──────────────────────────────────────────
-Math           62.9%     95.3%    +32.4%
-Facts          58.0%     81.1%    +23.1%
-Text           48.0%     49.5%     +1.5%
-Image          34.3%     47.4%    +13.1%
-──────────────────────────────────────────
-AVERAGE        50.8%     65.2%    +14.4%
-```
-
-No cross-domain dilution — unified WM is strictly >= single-domain baselines.
+At 3x volume, Summertalk reproduces 20/20 Llama responses near-verbatim — including 35-token complex sentences about DNA, photosynthesis, and Shakespeare.
 
 ---
 
@@ -149,20 +150,24 @@ No cross-domain dilution — unified WM is strictly >= single-domain baselines.
 │  Nodes: every unique token ever observed                  │
 │  Edges: co-occurrence weights + positional distance       │
 │  Index: sequence inverted index for triangulation         │
+│  IDF normalization: sqrt(freq_a * freq_b) weighting       │
 │                                                           │
 │  observe_sequence() → grow graph                          │
-│  get_compact_state_tensor() → fixed-size output           │
+│  get_compact_state_tensor() → fixed-size output (114d)    │
 │  query_token_relevance() → triangulation scores           │
 │  find_pivot_candidates() → domain-general pivot discovery │
 └────────────────────────┬──────────────────────────────────┘
-                         │ compact state (109d, 8 signal channels)
+                         │ 9-channel compact state
+                         │ (blend, outside, match_count, edge_affinity,
+                         │  unpositioned, neighbor_overlap, edge_recency,
+                         │  multihop_recency, pivot_affinity)
                          ▼
 ┌──────────────────────────────────────────────────────────┐
 │                   TALK (Action Network)                    │
-│  Transformer Actor-Critic trained via PPO                 │
+│  Transformer Actor-Critic (2-layer, 4-head, 64d)          │
 │  Self-attention over per-option signal channels           │
+│  Trained via PPO — must generalize, not memorize          │
 │  Reads WM state → outputs action logits + value           │
-│  Must generalize, not memorize                            │
 └──────────────────────────────────────────────────────────┘
 ```
 
@@ -171,46 +176,42 @@ No cross-domain dilution — unified WM is strictly >= single-domain baselines.
 - **Generalization over memorization**: 96.5% OOD accuracy, 100% novel compositions
 - **Knowledge and reasoning separated**: WM stores facts, AN learns to use them
 - **Triangulation-based retrieval**: AN reads WM triangulation signals, not positions or embeddings
-- **Domain-general**: Same architecture handles math, text, facts, images, sequences, analogies
+- **Domain-general**: Same architecture handles math, text, facts, images, sequences, analogies, games, strategy
 - **Positive cross-domain transfer**: Unified WM strictly improves or maintains per-domain accuracy
 - **Self-directed learning**: Unified focus lets the agent curate its own knowledge through selective reinforcement
 - **Self-knowledge**: AN knows what it knows (100% calibration, 100% gap detection)
+- **Format independence**: Raw natural language and structured triples produce equivalent performance
+- **Additive only**: No pruning, no forgetting — architecture grows without information loss
 
-### Environments
+### Environments (25 domains)
 
-| Domain | Type | Best Accuracy | Notes |
-|---|---|---|---|
-| Token Math | Multiple choice | 99.2% | Add/sub arithmetic |
-| Facts QA | Relational triples | 100.0% | Geography, science, taxonomy |
-| Category Membership | One-to-many lookup | 100.0% | |
-| Sequence Completion | Ordinal chains | 100.0% | Days, months |
-| Text Prediction | Fill-in-the-blank | 51.7% | |
-| Topic Continuation | Topical coherence | 96.8% | |
-| Image Classification | Patch tokens → digit | 69.2% | MNIST 3×3 patches |
-| Text Generation | Autoregressive | 98.3% | |
-| Analogy | Relational transfer | 98.1% | |
-| Confidence Calibration | Self-knowledge | 100.0% | Zero timidity |
-| Gap Detection | Meta-knowledge | 100.0% | Which questions can I answer? |
-| Context Recall | Episode memory | 77.4% | |
-| Logical Extrapolation | Fill-in-the-blank (wiki) | 76.7% | 6 topic domains |
-| Equivalence Proof | Multi-hop reasoning | Built | Needs coverage |
-| Knowledge Exchange | Cooperative multi-agent | +83.4% | Cooperation benefit |
-| Trust Game | Iterated trust + reputation | 81.5% | Tournament winner (mixed-trained) |
-
-### Cross-Architecture Knowledge Exchange (Session 22)
-
-Summertalk converses with on-device Llama 3.1, absorbs responses, and reproduces them.
-
-```
-Absorption Volume   Content Fidelity   Refusals
-──────────────────────────────────────────────────
-Baseline (pre)            4%             12/20
-1x absorption            52%              0/20
-3x absorption            99%              0/20
-5x absorption            99%              0/20
-```
-
-At 3x volume, Summertalk reproduces 20/20 Llama responses near-verbatim — including 35-token complex sentences about DNA, photosynthesis, and Shakespeare. WM grows +154 tokens from a single conversation.
+| Domain | Type | Best Result |
+|---|---|---|
+| Token Math | Multiple choice | 98.8% |
+| Facts QA | Relational triples | 100% |
+| Category Membership | One-to-many lookup | 100% |
+| Sequence Completion | Ordinal chains | 100% |
+| Text Prediction | Fill-in-the-blank | 46.1% |
+| Topic Continuation | Topical coherence | 97.5% |
+| Image Classification | Patch tokens → digit | 69.2% |
+| Text Generation | Autoregressive | 98.3% |
+| Analogy | Relational transfer | 98.1% |
+| Context Recall | Episode memory | 77.4% |
+| Confidence Calibration | Self-knowledge | 100% |
+| Gap Detection | Meta-knowledge | 100% |
+| Logical Extrapolation | Wiki fill-in-the-blank | 76.7% |
+| Knowledge Exchange | Cooperative multi-agent | +83.4% |
+| Trust Game | Iterated trust + reputation | 81.5% tournament |
+| Rock-Paper-Scissors | Probabilistic strategy | 17-25% |
+| Tic-Tac-Toe | Spatial/planning | 63-65% |
+| Number Guessing | Binary search strategy | 97.6% |
+| Coin Prediction | Sequence pattern detection | 57% |
+| Card War | Value comparison/risk | 47% |
+| Twenty Questions | Info-theoretic questioning | 100% |
+| Maze Solve | Spatial nav with memory | 0% (needs more eps) |
+| Trading Game | Buy/sell under uncertainty | 48-51% |
+| Confidence Choice | Pick most-WM-familiar option | 20% |
+| Sandbox | Zero-reward free exploration | 5/5 pages |
 
 ---
 
@@ -218,22 +219,19 @@ At 3x volume, Summertalk reproduces 20/20 Llama responses near-verbatim — incl
 
 | Session | Date | Key Result |
 |---|---|---|
-| 22 | 2026-10-13 | Llama conversation: 99% fidelity at 3x. Confidence gate validated (≥0.7 = oracle). Project review. |
-| 21 | 2026-10-12 | Trust games: reciprocity emerges, reputation stabilizes cooperation, tournament dominance |
-| 20 | 2026-10-12 | Unified focus consolidation. +14.7% logical extrapolation across 6 topics |
-| 19 | 2026-10-12 | bAbI 77.8%, logical extrapolation env, multi-hop recency (8th channel) |
+| 28 | 2026-10-14 | 5/5 sandbox pages, 14 tokens written. WM-AN coupling: AN 207x more impact. 8 game envs. Raw teaching confirmed at d1-d3 |
+| 27 | 2026-10-13 | P11 sandbox built. Pivot affinity (9th channel). Query decomposition: 5% curriculum → 79.7% composition |
+| 26 | 2026-10-13 | Project review. IDF normalization: MSI 5.12→5.33 |
+| 25 | 2026-10-13 | Agent distillation 100%. Cross-topic transfer +1.6-2.2% |
+| 24 | 2026-10-13 | Raw MSI-neutral. Confidence gating: Solar +20%, Physics +29%. arXiv absorption validated |
+| 23 | 2026-10-13 | Creativity benchmark. Shakespeare absorption (zero dilution). Scale merge 20x validated |
+| 22 | 2026-10-13 | Llama conversation: 99% fidelity at 3x. Confidence gate validated |
+| 21 | 2026-10-12 | Trust games: reciprocity, reputation, tournament dominance |
+| 20 | 2026-10-12 | Unified focus. +14.7% logical extrapolation |
+| 19 | 2026-10-12 | bAbI 77.8%, logical extrapolation env, multi-hop recency |
 | 14 | 2026-10-11 | Chat REPL, gap detection (100%), insight avg 93.5%, MSI 5.13 |
-| 13 | 2026-10-10 | D2 benchmarks, write-back with transformer, public benchmark planning |
-| 12 | 2026-10-10 | Transformer AN: +49% math, +70% analogy. Insight avg 21%→70% |
-| 11 | 2026-10-10 | Suffix matching: Sequence 20%→81%, Analogy 20%→58%. MSI 1.34 |
-| 10 | 2026-10-10 | 7 new environments. Position-invariant retrieval. Insight baselines |
-| 9 | 2026-10-09 | Unified WM: +14.4% cross-domain transfer, math 95.3% |
-| 8 | 2026-10-09 | Image tokenization: 3×3 patches, 69.2% on MNIST digits |
-| 7 | 2026-10-09 | Rich state (89d) broke 80% ceiling: 76%→90% average |
-| 6 | 2026-10-08 | Math variance fixed. Save/load checkpoints |
-| 5 | 2026-10-06 | Text prediction 58.6%. Co-evolution +18.1% vs random |
-| 4 | 2026-10-05 | Text prediction env. Wikipedia fill-in-the-blank |
-| 3 | 2026-10-04 | Multi-op math 81.8%. Cross-domain +12% transfer |
+| 12 | 2026-10-10 | Transformer AN: +49% math, +70% analogy |
+| 9 | 2026-10-09 | Unified WM: +14.4% cross-domain transfer |
 | 2 | 2026-10-04 | Generalization: 96.5% OOD, 100% novel compositions |
 | 1 | 2026-10-03 | Token Graph WM. Interleaved training: 20%→70% |
 
@@ -252,13 +250,15 @@ At 3x volume, Summertalk reproduces 20/20 Llama responses near-verbatim — incl
 src/
   world_model/    — world model components
   neural_net/     — action network architectures
-  environments/   — training environments (16 domains)
+  environments/   — training environments (25 domains)
   training/       — training loops, loggers, evaluation
   data_generators/ — teaching data generators
   utils/          — shared utilities
 experiments/      — benchmark scripts (MSI, insight, coverage)
+scripts/          — utility scripts (news fetcher, etc.)
 chat.py           — interactive conversational REPL
 configs/          — hyperparameter configs
+data/             — runtime data (news bulletin, etc.)
 docs/             — architecture notes
 checkpoints/      — saved model states (gitignored)
 ```

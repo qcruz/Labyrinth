@@ -74,7 +74,7 @@ The agent must learn from raw, unformatted data — not engineered relation trip
 - Raw MSI benchmark: MSI-neutral (+0.15). Knowledge domains unaffected. TextPred -6.9% from function word competition — points at edge weight saturation.
 
 ### Next Steps
-- **Raw teaching at higher difficulty**: Test raw teaching with harder benchmarks (difficulty 2+, more distractors)
+- **Raw teaching at higher difficulty**: VALIDATED (Session 28). No regression >5% at any difficulty (d1/d2/d3). TextPred shows consistent small drag (-1 to -3%) from function words but doesn't worsen with difficulty. Format independence confirmed under stress.
 - **IDF refinement**: IDF normalization implemented (`_idf_weight`). MSI improved 5.12→5.33. Raw TextPred regression reduced -6.9%→-4.9%. Further refinement: sublinear TF, length normalization (BM25-style).
 - **Pivot-augmented state integration**: WM pivot discovery achieves 84.4% on transitive inference. Pivot affinity channel + 5% curriculum unlocks 79.7% composition. 25% curriculum → 90.6% (exceeds raw pivot ceiling). Consider making pivot affinity a standard compact state channel.
 

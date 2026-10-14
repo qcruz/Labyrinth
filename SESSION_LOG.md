@@ -26,7 +26,9 @@ Reverse chronological — newest first.
 - **5 games at 200 eps is the validated sweet spot**: all 5 sandbox pages, maximum behavioral diversity, no interference.
 - **Sandbox home page enriched**: Added explainer text (agent sees what sandbox is) + rotating news bulletin. News fetcher script (`scripts/fetch_news.py`) pulls real BBC headlines + date into `data/news_bulletin.json`. Agent sees different news each home visit.
 - **Coding domain planned**: Added to roadmap as PLANNED item — coding envs for training/benchmarks + sandbox coding page. Start with expression evaluation, build toward code completion.
-- Next session: Continue priority cycle. Game library expansion (continuous). Investigate 8-game interference mitigation at higher eps. Coding domain implementation.
+- **P1 Raw teaching at higher difficulty** (`experiments/raw_difficulty_test.py`): Tested raw vs structured at d1/d2/d3 across 8 domains. **No regression >5% at any difficulty.** TextPred shows consistent small drag (-1 to -3%) from function words but doesn't worsen with difficulty. Format independence confirmed under stress. Key finding: Math drops 98.8→55.0% and Sequence drops 100→21.8% at d3 — real difficulty scaling that affects both formats equally.
+- **README fully updated**: Architecture (114d/9ch), MSI 5.33, 25 environments, all Sessions 23-28, game library, sandbox milestone, format independence.
+- Next session: Continue priority cycle (P2). Game library expansion (continuous). Coding domain implementation.
 
 ---
 
