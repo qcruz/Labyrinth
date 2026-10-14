@@ -355,11 +355,14 @@ Metrics: knowledge growth rate, accuracy over time, action distribution, emergen
 - **Sandbox environment built** (`src/environments/sandbox.py`): 5 page types (home, reading, game, converse, writing). Free-roaming with zero rewards. Agent behavior logged for analysis.
 - **Navigation + novelty training envs**: `room_navigation.py` (6-room graph, exploration reward) and `novelty_search.py` (absorb novel content). Both reach target performance in 200 eps.
 - **Sandbox baseline observed** (Session 27): Stochastic policy → agent goes to game page, attempts 198 games, 30 unique actions. Baseline (no nav) → agent absorbs conversation on loop. Greedy → stays on home. Navigation skills don't transfer to sandbox yet — abstract exploration not learned. This is the starting behavioral snapshot.
-- **Book absorption validated** (Session 28): 5 Gutenberg books (439,655 tokens), WM grew 180→6,282 nodes, zero dilution (4/4 facts). Book-enriched WM did NOT change sandbox behavior — agent still gravitates to game (greedy) or reading (stochastic). AN behavior reflects training domains, not WM richness.
+- **Book absorption validated** (Session 28): 5 Gutenberg books (439,655 tokens), WM grew 180→6,282 nodes, zero dilution (4/4 facts). Book-enriched WM did NOT change sandbox behavior — AN behavior reflects training domains, not WM richness.
+- **WM-AN coupling measured** (Session 28): WM variation = 0 behavioral distance. AN training variation = 20.7 distance. **AN training is 207x more impactful than WM content** on sandbox behavior.
+- **Game library effect** (Session 28): Game training increases sandbox action diversity 14→49 unique actions. Extended signals (12ch) unlock converse page (7%) and 5 nav actions. Games are the bigger lever; signals help with exploration breadth.
 
 ### Next Steps
-- **WM-AN coupling isolation** (CURRENT FOCUS): Measure precisely how WM content changes affect sandbox behavior while holding the AN fixed. Vary WM levels (empty, facts-only, books, books+facts) and combinations across identical sandbox sessions. Goal: quantify WM's causal impact on agent behavior.
-- **AN training domain impact analysis**: Identify which AN training domains (FactsQA, TokenMath, RoomNav, NoveltySearch) most influence sandbox behavior. Train AN on subsets, run sandbox, compare activity profiles. Goal: expand the domains that produce the most behavioral diversity.
+- **Game library expansion** (CONTINUOUS): Build diverse game environments for AN training. Games naturally teach option evaluation, state-dependent decisions, and probabilistic reasoning. Current: RPS, TicTacToe, NumberGuessing, CoinPrediction, CardWar. Add: checkers, sudoku, 20 questions, battleship, maze solving, trading games, etc.
+- **Extended signal channels**: 3 new channels (per-option coverage, absolute affinity, option familiarity) unlock page exploration (converse access, 4/5 pages). Test at scale and integrate if no regressions.
+- **Confidence-discriminated training (signal D)**: Environment where correct action = "pick the option the WM is most confident about." Forces AN to read signal magnitudes, not just patterns.
 - **Periodic sandbox observation**: Re-run sandbox after every few sessions of development. Track whether behavioral complexity increases as WM grows and AN trains on more domains.
 - **Richer WM content**: Ingest books, stories, articles to give the AN more signal variety across sandbox pages. Richer content = more differentiated page experiences = more basis for navigation choices.
 - **Confidence gating as standard training parameter**: Make confidence threshold configurable in the main Trainer class
@@ -429,6 +432,11 @@ The system should run, learn, and improve with minimal human intervention.
 | Knowledge Exchange | Cooperative multi-agent | +83.4% cooperation |
 | Trust Game | Iterated trust + reputation | 81.5% tournament |
 | Self-Play | Multi-generation best-response | Oscillation w/o reputation |
+| Rock-Paper-Scissors | Probabilistic strategy | Training domain |
+| Tic-Tac-Toe | Spatial/planning | Training domain |
+| Number Guessing | Binary search strategy | Training domain |
+| Coin Prediction | Sequence pattern detection | Training domain |
+| Card War | Value comparison/risk | Training domain |
 
 ---
 

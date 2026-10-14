@@ -879,6 +879,103 @@ class TokenGraphWorldModel(nn.Module):
 
         return scores
 
+    def compute_option_coverage(self, option_tokens: list[list[str]]) -> list[float]:
+        """Per-option coverage: fraction of WM sequences containing each option token.
+
+        Unlike context_coverage (global), this tells the AN how much the WM
+        knows about EACH specific option. Options the WM has rich data for
+        will have higher coverage than unfamiliar options.
+        """
+        total_seqs = self._sequence_counter if hasattr(self, '_sequence_counter') else 0
+        if total_seqs == 0:
+            # Fall back to vocab presence
+            return [1.0 if (opt and opt[0] in self.vocab) else 0.0
+                    for opt in option_tokens]
+
+        scores = []
+        for opt_toks in option_tokens:
+            token = opt_toks[0] if opt_toks else ""
+            if token not in self.vocab:
+                scores.append(0.0)
+                continue
+            tid = self.vocab[token]
+            # Count sequences containing this token at any position
+            seq_count = 0
+            for pos in range(20):  # check up to position 20
+                seqs = self._token_pos_sequences.get((tid, pos), set())
+                seq_count += len(seqs)
+            # Normalize by total sequences (capped at 1.0)
+            scores.append(min(seq_count / max(total_seqs, 1), 1.0))
+
+        return scores
+
+    def compute_absolute_affinity(self, context_tokens: list[str],
+                                   option_tokens: list[list[str]]) -> list[float]:
+        """Absolute (unnormalized) edge affinity between context and options.
+
+        Unlike compute_edge_affinity which normalizes to [0,1], this returns
+        log-scaled raw weights. The AN can see absolute WM richness —
+        an option with 100x more co-occurrence data will have a visibly
+        different signal than a sparse option.
+        """
+        import math
+        context_ids = [self.vocab[t] for t in context_tokens if t in self.vocab]
+        if not context_ids:
+            return [0.0] * len(option_tokens)
+
+        scores = []
+        for opt_toks in option_tokens:
+            token = opt_toks[0] if opt_toks else ""
+            if token not in self.vocab:
+                scores.append(0.0)
+                continue
+            opt_id = self.vocab[token]
+            total_w = 0.0
+            for ctx_id in context_ids:
+                raw_w = self._get_raw_edge_weight(ctx_id, opt_id)
+                if raw_w > 0:
+                    total_w += raw_w
+            # Log scale to prevent extreme values
+            scores.append(math.log1p(total_w))
+
+        # Scale to reasonable range (0-1) using sigmoid-like transform
+        # but preserve relative magnitudes
+        max_s = max(scores) if scores else 0.0
+        if max_s > 0:
+            scores = [s / (max_s + 1.0) for s in scores]
+
+        return scores
+
+    def compute_option_familiarity(self, option_tokens: list[list[str]]) -> list[float]:
+        """Per-option familiarity: fraction of each option's neighbors in the WM.
+
+        High familiarity = the WM has rich context around this token.
+        Low familiarity = this token is isolated or unknown.
+        Inverse of novelty — helps the AN learn explore/exploit tradeoffs.
+        """
+        scores = []
+        for opt_toks in option_tokens:
+            token = opt_toks[0] if opt_toks else ""
+            if token not in self.vocab:
+                scores.append(0.0)
+                continue
+            tid = self.vocab[token]
+            neighbors = self._neighbors.get(tid, set())
+            if not neighbors:
+                scores.append(0.0)
+                continue
+            # Familiarity = neighbor count / max reasonable neighbors
+            # Log scale to handle high-degree nodes
+            import math
+            scores.append(math.log1p(len(neighbors)) / 10.0)
+
+        # Normalize
+        max_s = max(scores) if scores else 0.0
+        if max_s > 0:
+            scores = [s / max_s for s in scores]
+
+        return scores
+
     def score_sequence_coherence(self, tokens: list[str]) -> dict:
         """Score how well a token sequence's internal ordering matches WM patterns.
 

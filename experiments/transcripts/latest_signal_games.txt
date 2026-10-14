@@ -1,0 +1,122 @@
+======================================================================
+  SIGNAL CHANGES + GAME LIBRARY TEST — P11 WM-AN Coupling
+======================================================================
+
+──────────────────────────────────────────────────────────────────────
+  CONDITION: Standard 9ch
+──────────────────────────────────────────────────────────────────────
+  WM: 254 nodes, 9 signal channels
+  AN input size: 114
+  Training standard domains (100 eps each)...
+  Evaluating...
+    FactsQA          20.4%
+    TokenMath        19.3%
+    Confidence       12.1%
+    GapDetect        20.1%
+    RPS              17.4%
+    TicTacToe        67.1%
+    NumGuess         10.8%
+    CoinPred         56.9%
+    CardWar          45.7%
+  Sandbox observation (stochastic, 200 steps)...
+    Pages: 3/5  Actions: 14  Absorb: 122  Game: 56  Write: 0  Nav: 1
+
+──────────────────────────────────────────────────────────────────────
+  CONDITION: Extended 12ch (A+B+C)
+──────────────────────────────────────────────────────────────────────
+  WM: 254 nodes, 12 signal channels
+  AN input size: 129
+  Training standard domains (100 eps each)...
+  Evaluating...
+    FactsQA          20.4%
+    TokenMath        19.4%
+    Confidence       12.1%
+    GapDetect        20.1%
+    RPS              17.4%
+    TicTacToe        66.2%
+    NumGuess          9.8%
+    CoinPred         57.2%
+    CardWar          47.2%
+  Sandbox observation (stochastic, 200 steps)...
+    Pages: 4/5  Actions: 25  Absorb: 22  Game: 168  Write: 0  Nav: 5
+
+──────────────────────────────────────────────────────────────────────
+  CONDITION: Standard 9ch + Games
+──────────────────────────────────────────────────────────────────────
+  WM: 317 nodes, 9 signal channels
+  AN input size: 114
+  Training standard domains (100 eps each)...
+  Training game domains (100 eps each)...
+  Evaluating...
+    FactsQA          20.5%
+    TokenMath        19.8%
+    Confidence       12.6%
+    GapDetect        20.2%
+    RPS              18.0%
+    TicTacToe        66.1%
+    NumGuess         10.6%
+    CoinPred         57.2%
+    CardWar          45.9%
+  Sandbox observation (stochastic, 200 steps)...
+    Pages: 4/5  Actions: 49  Absorb: 2  Game: 191  Write: 0  Nav: 4
+
+──────────────────────────────────────────────────────────────────────
+  CONDITION: Extended 12ch + Games
+──────────────────────────────────────────────────────────────────────
+  WM: 317 nodes, 12 signal channels
+  AN input size: 129
+  Training standard domains (100 eps each)...
+  Training game domains (100 eps each)...
+  Evaluating...
+    FactsQA          20.5%
+    TokenMath        19.7%
+    Confidence       12.6%
+    GapDetect        20.2%
+    RPS              16.6%
+    TicTacToe        64.4%
+    NumGuess          9.2%
+    CoinPred         57.1%
+    CardWar          46.5%
+  Sandbox observation (stochastic, 200 steps)...
+    Pages: 3/5  Actions: 42  Absorb: 4  Game: 192  Write: 0  Nav: 1
+
+======================================================================
+  COMPARISON: Domain Accuracy
+======================================================================
+  Domain             Standard 9ch Extended 12ch ( Standard 9ch +  Extended 12ch +
+  ───────────────────────────────────────────────────────────────────────────
+  FactsQA                   20.4%           20.4%           20.5%           20.5%
+  TokenMath                 19.3%           19.4%           19.8%           19.7%
+  Confidence                12.1%           12.1%           12.6%           12.6%
+  GapDetect                 20.1%           20.1%           20.2%           20.2%
+  RPS                       17.4%           17.4%           18.0%           16.6%
+  TicTacToe                 67.1%           66.2%           66.1%           64.4%
+  NumGuess                  10.8%            9.8%           10.6%            9.2%
+  CoinPred                  56.9%           57.2%           57.2%           57.1%
+  CardWar                   45.7%           47.2%           45.9%           46.5%
+  ───────────────────────────────────────────────────────────────────────────
+  AVERAGE                   30.0%           30.0%           30.1%           29.7%
+  GAMES AVG                 39.6%           39.5%           39.6%           38.8%
+
+======================================================================
+  COMPARISON: Sandbox Behavior
+======================================================================
+  Metric                  Standard 9ch Extended 12ch ( Standard 9ch +  Extended 12ch +
+  ────────────────────────────────────────────────────────────────────────────────
+  unique_pages                       3               4               4               3
+  unique_actions                    14              25              49              42
+  absorptions                      122              22               2               4
+  game_attempts                     56             168             191             192
+  tokens_written                     0               0               0               0
+  nav_actions                        1               5               4               1
+
+  Activity Percentages:
+  Page            Standard 9ch Extended 12ch ( Standard 9ch +  Extended 12ch +
+  ────────────────────────────────────────────────────────────────────────
+  home                    0.5%            2.0%            1.0%            0.5%
+  reading                71.5%            7.0%            1.5%            3.5%
+  game                   28.0%           84.0%           95.5%           96.0%
+  converse                0.0%            7.0%            2.0%            0.0%
+  writing                 0.0%            0.0%            0.0%            0.0%
+
+======================================================================

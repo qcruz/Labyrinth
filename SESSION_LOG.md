@@ -4,14 +4,18 @@ Reverse chronological — newest first.
 
 ---
 
-### 2026-10-13 (Session 28) — P5/P11 Book Absorption + Sandbox Observation
+### 2026-10-13 (Session 28) — P5/P11 Book Absorption + WM-AN Coupling + Game Library
 
-- **Book absorption pipeline** (`experiments/book_absorption.py`): Downloaded 5 Project Gutenberg books (Alice, Grimm, Sherlock, Frankenstein, Pride & Prejudice). 439,655 tokens absorbed, WM grew 180→6,282 nodes, 1,316→248,340 edges. **Zero fact dilution** (4/4 preserved).
-- **Integrated book-sandbox observation** (`experiments/book_sandbox_observation.py`): Absorbs books → pre-trains agent (FactsQA, TokenMath, RoomNav, NoveltySearch) → runs 4 sandbox sessions with detailed behavioral logging. Per-session JSON records + full action logs saved.
-- **Sandbox behavior (book-enriched WM)**: Greedy → game page (99.5%), answers facts correctly (Paris, Tokyo, O, mammal, Tuesday). Stochastic → Session 2 reading (100 absorptions), Sessions 3-4 game. **Only 2/5 pages visited**. No converse/writing/home exploration. Book-enriched WM didn't change sandbox behavior — sandbox content doesn't leverage book vocabulary.
-- **Key insight**: Agent sandbox behavior reflects AN training domains, not WM richness. The AN gravitates to familiar task patterns (game ≈ FactsQA). WM content enrichment alone is insufficient — need to measure WM impact on behavior with controlled experiments.
-- **New focus**: WM-AN coupling — isolate WM's effect on sandbox behavior by varying WM content while holding AN fixed, then identify which AN training domains impact sandbox behavior most.
-- Next session: Build WM-impact isolation experiment, update roadmap with WM-AN coupling focus.
+- **Book absorption pipeline** (`experiments/book_absorption.py`): 5 Gutenberg books, 439,655 tokens, WM grew 180→6,282 nodes. **Zero fact dilution** (4/4).
+- **WM-AN coupling isolation** (`experiments/wm_an_coupling_test.py`): **Landmark finding**: WM content variation produces **zero behavioral change** (distance 0.0). AN training produces **207x more impact** (distance 20.7). Math training → most diverse stochastic behavior (4 pages, 46 actions). Novelty training → teaches absorption. RoomNav → no transfer.
+- **Game library built** (5 new environments): RockPaperScissors, TicTacToe, NumberGuessing, CoinPrediction, CardWar. All use standard 5-option WM compact state interface.
+- **3 new WM signal channels**: Per-option coverage (A), absolute affinity (B), option familiarity (C). Added to `token_graph_world_model.py`.
+- **Signal + games experiment** (`experiments/signal_games_test.py`): 4 conditions tested.
+  - Extended signals (12ch) **unlock converse page** (7%) and more navigation (5 nav actions vs 1)
+  - Game training **massively increases action diversity** (14→49 unique actions)
+  - Game training shifts behavior: reading 71%→1.5%, game 28%→96% — active engagement over passive absorption
+  - Games are the bigger lever; extended signals help with page exploration
+- Next session: Expand game library (continuous roadmap item). Test at higher training episodes. Explore confidence-discriminated training (signal D).
 
 ---
 
