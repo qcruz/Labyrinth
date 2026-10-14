@@ -23,7 +23,8 @@ Reverse chronological — newest first.
 - **P4 Cross-domain synthesis benchmark** (`experiments/cross_domain_synthesis.py`): Tests whether the AN can combine knowledge from 2+ WM domains (geo × taxo, geo × sci, sci × taxo). **100% emergent cross-domain synthesis** — unified WM bridges domains without cross-domain training. Single-domain: 30-55%. All domains: 100% direct AND 100% cross. Creativity delta: **+80.0%** over random. Strongest creativity signal measured. Validates unified WM as natural domain bridge.
 - **P5 Confidence head** added to TransformerActionNetwork. Dedicated `nn.Linear → Sigmoid` outputs P(correct), trained via BCE. Backward compatible: `logits, value = an(state)` still works; confidence cached in `an.last_confidence`. Explicit: `an.forward_with_confidence()` returns 3-tuple.
 - **Confidence head calibration test** (`experiments/confidence_head_test.py`): 4 conditions. BCE training cuts ECE from 0.564→0.078 (mixed domains). Confidence gap doubles (+0.246→+0.655). Math correlation +0.873. No accuracy regression. **BCE weight 0.5 + mixed domains = best calibration.**
-- Next session: Continue priority cycle (P6). Integrate BCE confidence training as standard parameter.
+- **P6 MSI sweep**: MSI 5.32 (K=1.925, E=1.106, A=2.500). No regression from variable-width or confidence head. Creativity 100% in sweep (up from 76.9%). All domains within expected ranges.
+- Next session: Continue priority cycle (P7+). Integrate BCE confidence training as standard parameter.
 
 ---
 

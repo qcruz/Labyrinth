@@ -37,7 +37,7 @@ Forward-looking priorities and strategic direction. Completed results live in `S
 └──────────────────────────────────────────────────────────┘
 ```
 
-**MSI: 5.33** | Math 98.5% | Facts/Category/Sequence 100% | Calibration/GapDetection 100%
+**MSI: 5.32** | Math 99.3% | Facts/Category/Sequence 100% | Calibration/GapDetection 100% | Creativity 100%
 
 ---
 
@@ -231,7 +231,7 @@ Future capabilities the AN must develop to reach full autonomy. These are expect
 
 ## Priority 6 — Tooling, Scale & Automation
 
-### MSI: 5.31 (K=1.920, E=1.106, A=2.500)
+### MSI: 5.32 (K=1.925, E=1.106, A=2.500)
 - Run after every significant change
 - Add help-seeking benchmark for alignment factor
 - Expand MSI to include conversational metrics (CFI, fidelity score)

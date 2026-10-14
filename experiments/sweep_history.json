@@ -220,5 +220,79 @@
     },
     "regressions": [],
     "total_time_s": 338.7762370109558
+  },
+  {
+    "timestamp": "2026-10-14 10:07:14",
+    "tag": "",
+    "train_eps": 200,
+    "eval_eps": 10,
+    "seed": 42,
+    "msi": {
+      "Math": {
+        "accuracy": 0.993,
+        "nscore": 0.9912499999999999
+      },
+      "FactsQA": {
+        "accuracy": 1.0,
+        "nscore": 1.0
+      },
+      "Category": {
+        "accuracy": 1.0,
+        "nscore": 1.0
+      },
+      "Sequence": {
+        "accuracy": 1.0,
+        "nscore": 1.0
+      },
+      "TextPred": {
+        "accuracy": 0.551,
+        "nscore": 0.43875000000000003
+      },
+      "TopicCont": {
+        "accuracy": 0.978,
+        "nscore": 0.9725
+      },
+      "Calibration": {
+        "accuracy": 1.0,
+        "nscore": 1.0
+      },
+      "GapDetection": {
+        "accuracy": 1.0,
+        "nscore": 1.0
+      },
+      "_msi": {
+        "MSI": 5.324173039336914,
+        "K": 1.9253125,
+        "E": 1.1061421019885167,
+        "A": 2.5,
+        "k_raw": 0.9253125,
+        "cal_score": 1.0,
+        "gap_score": 1.0,
+        "wm_nodes": 420,
+        "wm_edges": 8298
+      }
+    },
+    "creativity": {
+      "direct_only": {
+        "direct_acc": 1.0,
+        "trans_acc": 0.265625
+      },
+      "mixed": {
+        "direct_acc": 1.0,
+        "trans_acc": 1.0
+      },
+      "best_transitive": 1.0
+    },
+    "absorption": {
+      "nodes_pre": 180,
+      "nodes_post": 239,
+      "nodes_added": 59,
+      "edges_added": 374,
+      "fact_retention": 4,
+      "fact_total": 4,
+      "dilution": false
+    },
+    "regressions": [],
+    "total_time_s": 840.8668968677521
   }
 ]
