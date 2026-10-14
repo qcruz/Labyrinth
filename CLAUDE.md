@@ -66,6 +66,30 @@
 - **No training data from Claude** — Summertalk must learn from independent sources, not from the assistant building it
 - This applies to all WM teaching data, environment content, and absorption sources
 
+## Leading Model
+
+There is ONE leading model — a fully trained WM+AN checkpoint that represents the current best version of Summertalk with all validated improvements integrated.
+
+- **Checkpoint**: `checkpoints/leading_model.pt` — saved via `scripts/train_leading_model.py`
+- **Train**: `python3 -u scripts/train_leading_model.py --eps 200` — builds WM, trains AN across all domains, saves checkpoint. Can run in background for longer runs.
+- **Observe**: `python3 -u scripts/observe_sandbox.py` — loads checkpoint, runs sandbox instantly (no training).
+- **MSI**: Run MSI sweep on the leading model to measure overall capability.
+
+### Rules
+- The leading model must include ALL validated architectural improvements (signal channels, confidence head, etc.). Experimental features stay in `experiments/` until validated, then get integrated into `src/` and the training script.
+- Never train from scratch per experiment. Train once, checkpoint, then observe/evaluate on that checkpoint.
+- When integrating a new improvement: update `src/`, update `train_leading_model.py`, retrain, confirm MSI >= previous, then observe sandbox.
+- Sandbox observation is read-only — zero reward, no training. Behavioral complexity must be emergent from the trained model, not engineered.
+
+### Integration & Update Sessions
+When the user requests an Integration & Update session (or one is triggered by accumulated validated improvements):
+1. Integrate all validated improvements into `src/` and the training script
+2. Update `docs/ARCHITECTURE_SPEC.md` with the current full WM and AN spec
+3. Train the leading model
+4. Run MSI across all domains, record performance
+5. Observe sandbox, record behavior
+6. Commit and push
+
 ## Architecture Rules
 - The world model exposes a FIXED-FORMAT tensor interface to the action network
 - The world model's internal structure can evolve, but its output shape cannot change mid-phase

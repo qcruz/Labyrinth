@@ -1,0 +1,110 @@
+# Labyrinth Architecture Spec
+
+Full specification of the World Model (Summer) and Action Network (Talk).
+Updated after each Integration & Update session.
+
+Last updated: 2026-10-14 (Session 29)
+
+---
+
+## World Model (Summer)
+
+**Core:** Token co-occurrence graph. Unbounded, no backprop. Grows via `observe_sequence()`.
+
+### Data Structures
+- **Nodes:** Every unique token ever observed (`self.vocab`)
+- **Edges:** Co-occurrence weights + positional distance (`self._edges`, `self._neighbors`)
+- **Index:** Sequence inverted index for triangulation (`self._token_pos_sequences`)
+- **IDF normalization:** `_idf_weight()` reduces stop-word dominance
+
+### Output Interface — 12-Channel Compact State
+
+| # | Channel | Method | Description |
+|---|---------|--------|-------------|
+| 1 | Blended relevance | `query_token_relevance_rich()` | 0.8x outside + 0.2x any |
+| 2 | Outside-only relevance | `query_token_relevance_rich()` | Precision at result positions |
+| 3 | Match confidence | `query_token_relevance_rich()` | Normalized raw match counts |
+| 4 | Edge affinity | `compute_edge_affinity()` | Direct co-occurrence strength (normalized) |
+| 5 | Unpositioned relevance | `query_token_relevance_unpositioned()` | Position-invariant matching |
+| 6 | Neighbor overlap | `compute_neighbor_overlap()` | Structural graph similarity |
+| 7 | Edge recency | `compute_edge_recency()` | Episodic memory signal |
+| 8 | Multihop recency | `compute_multihop_edge_recency()` | 2-hop chain recency |
+| 9 | Pivot affinity | `compute_pivot_affinity()` | Multi-hop reachability via pivots |
+| 10 | Option coverage | `compute_option_coverage()` | Fraction of WM sequences per option |
+| 11 | Absolute affinity | `compute_absolute_affinity()` | Log-scaled raw edge weight |
+| 12 | Option familiarity | `compute_option_familiarity()` | Neighbor density per option |
+
+### Context Vector
+69d total: 32d plain mean + 32d weighted mean + 4d graph meta + 1d context coverage
+
+### Output Formats
+- **Flat:** `get_compact_state_tensor()` -> single tensor (129d for 5 options)
+- **Structured:** `get_compact_state_structured()` -> `(context[69], options[N, 12])` for variable N
+
+### Additional Capabilities
+- `find_pivot_candidates()` — domain-general multi-hop pivot discovery
+- `score_sequence_coherence()` — bigram/order/coverage scoring for sequence evaluation
+- `observe_sequence()` — grow graph from token sequences (universal absorption interface)
+- `observe_tokens()` — read-only observation (activates nodes without growing graph)
+- `state_dict()` / `load_state_dict()` — checkpoint save/load
+- `get_diagnostics()` — node/edge counts, graph stats
+
+---
+
+## Action Network (Talk)
+
+**Core:** Transformer Actor-Critic. 2-layer, 4-head, 64d hidden. PPO-trained.
+
+### Input
+Sequence of `[context_token, option_0, ..., option_N]`:
+- Context projected from 69d -> 64d via `context_proj`
+- Options projected from 12d -> 64d via `option_proj`
+- Learned type embeddings (context vs option) via `type_embedding`
+- Sinusoidal positional encoding for options (variable-width, not learned)
+
+### Heads
+
+| Head | Output | Purpose | Training |
+|------|--------|---------|----------|
+| Policy | 1 logit per option | Action selection | PPO (clipped ratio) |
+| Value | scalar from context token | Expected return (critic) | PPO (smooth L1) |
+| Confidence | sigmoid scalar from context token | P(correct) estimate | BCE vs ground truth |
+| Extra action | logits from context token | Focus/defer actions | PPO |
+
+### Forward Signatures
+- `forward(state)` -> `(logits, value)` — backward compatible, confidence cached in `self.last_confidence`
+- `forward_with_confidence(state)` -> `(logits, value, confidence)` — explicit 3-tuple
+- `select_action(state, epsilon)` -> `int` — epsilon-greedy action selection
+
+### Input Formats (all supported)
+- **Flat tensor:** Single 129d tensor, parsed via `component_splits`
+- **Structured tuple:** `(context_tensor, option_tensor)` — preferred
+- **Two-arg:** `forward(context, options)` — explicit
+
+### Variable-Width Support
+Same trained network handles 2, 3, 5, 10+ options. Option count inferred from input shape. Sinusoidal PE (not learned embeddings) enables generalization to unseen option counts.
+
+---
+
+## Checkpoint Format
+
+Saved via `src/training/checkpoint.py` to `checkpoints/leading_model.pt`.
+
+Contents:
+- `world_model`: WM `state_dict()` (full graph, vocab, sequences)
+- `action_net`: AN `state_dict()` (all weights)
+- `an_config`: `{num_actions, hidden_size, num_signals, context_size, input_size, component_splits}`
+- `wm_config`: `{node_dim, max_window_nodes}`
+- `optimizer`: optimizer state (optional)
+- `metadata`: training config, domain list, metrics (optional)
+
+---
+
+## Training Configuration (Leading Model)
+
+Script: `scripts/train_leading_model.py`
+
+- **PPO hyperparameters:** lr=3e-4, gamma=0.99, lambda=0.95, clip=0.2, entropy_coef=0.05, epochs=4, batch=5
+- **Confidence BCE:** weight=0.5, trained jointly with PPO loss
+- **WM pre-teach:** `facts_starter_library` (lite) or `starter_library + facts_starter_library` (full)
+- **Observation:** `scripts/observe_sandbox.py` loads checkpoint, runs sandbox with zero reward
