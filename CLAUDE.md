@@ -28,7 +28,8 @@
 3. Identify the next work item:
    - Check which priority tier the last session worked on
    - Start with the **first item in the next priority tier** (cycle P1→P2→...→P11→P1)
-   - If a tier is empty or all items are blocked, skip to the next tier
+   - **Always work the next item** — do not skip or cherry-pick based on difficulty or convenience. Make progress on the item even if only through research, brainstorming, or design work. Then rotate the item to the bottom and continue to the next priority.
+   - If a tier is empty or all items are genuinely blocked (not just hard), skip to the next tier
 4. Roadmap maintenance (every session, at session end):
    - **Remove completed items** from the roadmap — they belong in the session log, not the roadmap
    - **Add new items** discovered during the session (new tasks, ideas, blockers identified)
