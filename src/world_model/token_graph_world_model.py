@@ -1364,8 +1364,88 @@ class TokenGraphWorldModel(nn.Module):
 
         return torch.cat(parts)
 
+    def get_compact_state_structured(self, option_tokens: list[list[str]] | None = None,
+                                      context_tokens: list[str] | None = None
+                                      ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """
+        Structured compact state — variable-width option support.
+
+        Returns:
+            context_tensor: shape (context_dim,) — embeddings + meta + coverage
+            option_tensor:  shape (N, 9) where N = len(option_tokens), or None
+        """
+        plain_mean, weighted_mean, meta = self._build_embedding_parts()
+
+        if option_tokens is None:
+            context = torch.cat([plain_mean, weighted_mean, meta,
+                                 torch.zeros(1)])
+            return context, None
+
+        flat_options = [t[0] for t in option_tokens if t]
+        num_options = len(flat_options)
+
+        rich = self.query_token_relevance_rich(
+            flat_options, context_tokens=context_tokens)
+
+        # Build per-option signal matrix: (N, 9)
+        blended = torch.tensor(rich["blended"], dtype=torch.float32)
+        if blended.max() > 0:
+            blended = blended / (blended.max() + 1e-8)
+
+        outside = torch.tensor(rich["outside"], dtype=torch.float32)
+        if outside.max() > 0:
+            outside = outside / (outside.max() + 1e-8)
+
+        match_count = torch.tensor(rich["match_count"], dtype=torch.float32)
+
+        affinity = self.compute_edge_affinity(
+            context_tokens or [], option_tokens)
+        affinity_t = torch.tensor(affinity, dtype=torch.float32)
+
+        unpos = self.query_token_relevance_unpositioned(
+            flat_options, context_tokens=context_tokens)
+        unpos_t = torch.tensor(unpos, dtype=torch.float32)
+        if unpos_t.max() > 0:
+            unpos_t = unpos_t / (unpos_t.max() + 1e-8)
+
+        nb_overlap = self.compute_neighbor_overlap(
+            context_tokens or [], option_tokens)
+        nb_overlap_t = torch.tensor(nb_overlap, dtype=torch.float32)
+
+        edge_rec = self.compute_edge_recency(
+            context_tokens or [], option_tokens)
+        edge_rec_t = torch.tensor(edge_rec, dtype=torch.float32)
+
+        multihop_rec = self.compute_multihop_edge_recency(
+            context_tokens or [], option_tokens)
+        multihop_rec_t = torch.tensor(multihop_rec, dtype=torch.float32)
+
+        pivot_aff = self.compute_pivot_affinity(
+            context_tokens or [], option_tokens)
+        pivot_aff_t = torch.tensor(pivot_aff, dtype=torch.float32)
+
+        # Stack signals: (N, 9)
+        option_tensor = torch.stack([
+            blended, outside, match_count, affinity_t,
+            unpos_t, nb_overlap_t, edge_rec_t, multihop_rec_t, pivot_aff_t
+        ], dim=-1)
+
+        # Context: embeddings + meta + coverage
+        coverage = torch.tensor([rich["context_coverage"]], dtype=torch.float32)
+        context = torch.cat([plain_mean, weighted_mean, meta, coverage])
+
+        return context, option_tensor
+
+    def compact_context_size(self) -> int:
+        """Size of the context portion of the compact state."""
+        return self.node_dim * 2 + 4 + 1  # embeddings + meta + coverage
+
+    def compact_num_signals(self) -> int:
+        """Number of per-option signal channels."""
+        return 9
+
     def compact_output_size(self, num_options: int = 5) -> int:
-        """Size of the compact state tensor."""
+        """Size of the compact state tensor (flat format)."""
         # embeddings(2*node_dim) + meta(4) + 9 signal channels(N each) + coverage(1)
         return self.node_dim * 2 + 4 + num_options * 9 + 1
 

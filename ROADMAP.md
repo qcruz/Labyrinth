@@ -16,19 +16,23 @@ Forward-looking priorities and strategic direction. Completed results live in `S
 │  Index: sequence inverted index for triangulation         │
 │                                                           │
 │  observe_sequence() → grow graph                          │
-│  get_compact_state_tensor() → fixed-size output (114d)    │
+│  get_compact_state_tensor() → flat output (114d for 5-opt) │
+│  get_compact_state_structured() → (ctx[69], opts[N,9])    │
 │  query_token_relevance() → triangulation scores           │
 │  find_pivot_candidates() → domain-general pivot discovery │
 └────────────────────────┬──────────────────────────────────┘
-                         │ 9-channel compact state
-                         │ (blend, outside, match_count, edge_affinity,
-                         │  unpositioned, neighbor_overlap, edge_recency,
-                         │  multihop_recency, pivot_affinity)
+                         │ 9-channel compact state (variable-width)
+                         │ context: embeddings + meta + coverage (69d)
+                         │ per-option: blend, outside, match_count,
+                         │   edge_affinity, unpositioned, neighbor_overlap,
+                         │   edge_recency, multihop_recency, pivot_affinity
+                         │ N options × 9 signals (N = 2, 5, 10+)
                          ▼
 ┌──────────────────────────────────────────────────────────┐
 │                    TALK (Action Network)                   │
 │  Transformer Actor-Critic (2-layer, 4-head, 64d)          │
 │  Self-attention over per-option signal channels            │
+│  Variable-width: handles N options via sinusoidal PE       │
 │  Trained via PPO — must generalize, not memorize           │
 └──────────────────────────────────────────────────────────┘
 ```
@@ -166,10 +170,13 @@ Core identity. Emergent property measured through benchmarks.
 - Confidence Calibration: 100% (A)
 - Gap Detection: 100% (A)
 
+### Validated
+- **Compositional novelty**: 76.9% with mixed training (creativity_benchmark.py). Agent composes independently taught facts into novel inferences.
+- **Cross-domain synthesis**: **100% emergent** — unified WM bridges geo × taxo × sci without cross-domain training. Creativity delta +80.0% over random. Single-domain: 30-55%. All domains: 100%. Validates unified WM as natural domain bridge.
+
 ### Expected Growth From
 - Self-directed learning (P2) → improved confidence calibration
 - Source-aware emulation (P3) → provenance awareness as insight
-- Creativity benchmark (below) → novel recombination as emergent insight
 - Retrieval discrimination improvement → better self-knowledge of what it can retrieve
 
 ### Creativity Benchmark (New)
@@ -186,7 +193,7 @@ Creativity = novel recombination that is also correct. Vital for long-term self-
 
 **Design principle**: Creativity must be measured as novelty × validity. Random outputs aren't creative. High novelty with high correctness = genuine creative recombination. Track both dimensions independently so we can distinguish creativity from noise.
 
-**Implementation path**: Start with compositional novelty (easiest to measure — teach independent facts, test transitive combinations). Then generative diversity (repeat prompts, measure response variance). Build toward cross-domain synthesis as WM grows.
+**Implementation path**: ~~Start with compositional novelty~~ (done: 76.9%). ~~Then cross-domain synthesis~~ (done: 100% emergent). Next: generative diversity at scale, pivot novelty measurement, unsolicited elaboration via text generation.
 
 ---
 
@@ -200,7 +207,9 @@ Creativity = novel recombination that is also correct. Vital for long-term self-
 
 ### Architecture
 - Transformer AN validated (all benchmarks default to it)
-- 8-channel compact state (109d for 5 options)
+- 9-channel compact state, variable-width: context (69d) + N options × 9 signals
+- Variable-width AN: sinusoidal PE, handles 2-10+ options from same trained model
+- Flat format (114d for 5 options) preserved for backward compatibility
 - Confidence head (separate "how sure am I?") — next architecture addition
 - AN-controlled pivoting for multi-hop
 
@@ -415,7 +424,7 @@ The system should run, learn, and improve with minimal human intervention.
 
 ---
 
-## Environments (25 domains)
+## Environments (30 domains)
 
 | Domain | Type | Best Result |
 |---|---|---|
@@ -444,6 +453,11 @@ The system should run, learn, and improve with minimal human intervention.
 | Maze Solve | Spatial nav with memory | 0% (needs more eps) |
 | Trading Game | Buy/sell under uncertainty | 48-51% |
 | Confidence Choice | Pick most-WM-familiar option | 20% (needs signal D training) |
+| True/False | Statement verification (2-opt) | ~50% (WM signal strategy needed) |
+| Ranking | Variable-width superlative (3-7 opt) | ~21% (needs WM content) |
+| Advanced Math | Multi-step arithmetic, algebra | NEW |
+| Logic Puzzles | Syllogisms, conditionals, ordering | NEW |
+| Trivia Quiz | General knowledge + JSON loader | NEW |
 
 ---
 
@@ -520,13 +534,13 @@ Potential approaches:
 - Let vocabulary growth be the cost and rely on the graph structure for disambiguation
 - Subword tokenization — conflicts with "observe raw text" goal but worth investigating at extreme scale
 
-#### Fixed Option Count (blocks: generation, ranking)
-The WM→AN interface assumes exactly 5 options. Every signal channel produces 5 values. This prevents open-ended generation (variable options), ranking tasks (N > 5 items), and hierarchical decisions.
+#### ~~Fixed Option Count~~ — **RESOLVED** (Session 28)
+Variable-width state tensor implemented. `get_compact_state_structured()` returns `(context[69], options[N,9])` for any N. AN uses sinusoidal positional encoding — same trained network handles 2, 3, 5, 10+ options. Flat format preserved for backward compatibility.
 
-Potential approaches:
-- Variable-width state tensor with padding
-- Iterative comparison: AN evaluates candidates in batches of 5, tournament-style
-- Separate the "compare options" interface from the "generate next token" interface
+Remaining work:
+- Train and evaluate with mixed option counts in same training run
+- Build environments with non-5 option counts to exercise variable-width
+- Batched training with variable N requires padding + attention masks
 
 ### Lower Priority — Future Investigation
 

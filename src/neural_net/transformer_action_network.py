@@ -6,9 +6,19 @@ restructures it into a sequence of tokens (context + per-option) and
 applies self-attention. This lets the network compare options against
 each other and against the context simultaneously.
 
+Supports VARIABLE option counts: the same trained network handles 2, 5, 10+
+options by inferring N from structured input. Uses sinusoidal positional
+encoding so option count doesn't need to be fixed at init time.
+
+Input formats:
+  Structured (preferred): tuple of (context_tensor, option_tensor)
+    - context_tensor: shape (ctx_dim,) or (B, ctx_dim)
+    - option_tensor:  shape (N, num_signals) or (B, N, num_signals)
+  Flat (backward compat): single tensor parsed via component_splits
+
 Sequence layout: [context_token, option_0, option_1, ..., option_N]
-- context_token: context embeddings (2×32d) + meta (4d) + coverage (1d) = 69d
-- option_i: per-option signals (6 channels × 1d each) = 6d
+- context_token: context embeddings (2x32d) + meta (4d) + coverage (1d) = 69d
+- option_i: per-option signals (9 channels x 1d each) = 9d
 
 Same API as ActionNetwork: forward(state) -> (logits, value)
 """
@@ -19,47 +29,57 @@ import torch.nn.functional as F
 import math
 
 
+def _sinusoidal_pe(n_positions: int, d_model: int, device: torch.device) -> torch.Tensor:
+    """Generate sinusoidal positional encoding for n_positions."""
+    pe = torch.zeros(n_positions, d_model, device=device)
+    position = torch.arange(0, n_positions, dtype=torch.float32, device=device).unsqueeze(1)
+    div_term = torch.exp(torch.arange(0, d_model, 2, dtype=torch.float32, device=device)
+                         * -(math.log(10000.0) / d_model))
+    pe[:, 0::2] = torch.sin(position * div_term)
+    pe[:, 1::2] = torch.cos(position * div_term)
+    return pe
+
+
 class TransformerActionNetwork(nn.Module):
     """
     Transformer-based Actor-Critic: world_model_state -> (action_logits, state_value).
 
-    Parses the flat WM state tensor into structured tokens using component_splits,
-    then applies self-attention across context + option tokens.
+    Supports variable option counts via structured (context, options) input.
+    Also accepts flat tensor input for backward compatibility.
     """
 
     def __init__(self, input_size: int, num_actions: int, hidden_size: int = 64,
                  num_layers: int = 2, num_heads: int = 4,
-                 component_splits: list[int] | None = None):
+                 component_splits: list[int] | None = None,
+                 context_size: int | None = None,
+                 num_signals: int | None = None):
         super().__init__()
         self.num_actions = num_actions
         self.d_model = hidden_size
+
+        # New structured format params
+        self._context_size = context_size
+        self._num_signals = num_signals or 9
+
+        # Legacy flat format params
         self.component_splits = component_splits or [32, 32, 4] + [num_actions] * 9 + [1]
-
-        # Parse splits to determine dimensions
-        # Layout: [emb_plain(32), emb_weighted(32), meta(4),
-        #          blended(N), outside(N), match(N), edge_aff(N),
-        #          unpositioned(N), neighbor(N), coverage(1)]
-        self.ctx_dims = self.component_splits[:3]  # emb_plain, emb_weighted, meta
-        self.num_signal_groups = len(self.component_splits) - 4  # everything between meta and coverage
-        self.coverage_dim = self.component_splits[-1]  # 1
-
-        # Number of options in WM state (may differ from num_actions)
+        self.ctx_dims = self.component_splits[:3]
+        self.num_signal_groups = len(self.component_splits) - 4
+        self.coverage_dim = self.component_splits[-1]
         self.num_options = self.component_splits[3] if len(self.component_splits) > 3 else num_actions
         self.num_extra_actions = max(0, num_actions - self.num_options)
 
-        # Context token: emb_plain + emb_weighted + meta + coverage
-        ctx_input_dim = sum(self.ctx_dims) + self.coverage_dim
-        # Option token: one value from each signal group
-        opt_input_dim = self.num_signal_groups
-
+        # Context projection — handles both structured and flat
+        ctx_input_dim = (context_size if context_size
+                         else sum(self.ctx_dims) + self.coverage_dim)
         self.context_proj = nn.Linear(ctx_input_dim, self.d_model)
+
+        # Option projection — handles both structured and flat
+        opt_input_dim = self._num_signals if context_size else self.num_signal_groups
         self.option_proj = nn.Linear(opt_input_dim, self.d_model)
 
         # Learned token type embeddings (context vs option)
         self.type_embedding = nn.Embedding(2, self.d_model)
-
-        # Positional embedding for options (so AN can learn option-position patterns)
-        self.option_pos_embedding = nn.Embedding(self.num_options, self.d_model)
 
         # Transformer encoder
         encoder_layer = nn.TransformerEncoderLayer(
@@ -85,17 +105,12 @@ class TransformerActionNetwork(nn.Module):
             nn.Linear(self.d_model, 1),
         )
 
-    def _parse_state(self, state: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Parse flat state into context token and option tokens."""
+    def _parse_flat_state(self, state: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Parse flat state into context token and option tokens (legacy format)."""
         parts = torch.split(state, self.component_splits, dim=-1)
-
-        # Context: emb_plain + emb_weighted + meta + coverage
         context = torch.cat([parts[0], parts[1], parts[2], parts[-1]], dim=-1)
-
-        # Signal groups: everything between meta and coverage
         signal_groups = parts[3:-1]
 
-        # Option tokens: for each option i, gather signal_i from each group
         option_list = []
         for i in range(self.num_options):
             signals = [sg[..., i:i+1] for sg in signal_groups]
@@ -110,15 +125,42 @@ class TransformerActionNetwork(nn.Module):
 
         return context, options
 
-    def forward(self, world_state: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Returns (action_logits, state_value)."""
-        is_batched = world_state.dim() > 1
-        if not is_batched:
-            world_state = world_state.unsqueeze(0)
+    def forward(self, world_state, option_tensor=None):
+        """
+        Returns (action_logits, state_value).
 
-        context, options = self._parse_state(world_state)
-        batch_size = world_state.shape[0]
-        device = world_state.device
+        Accepts either:
+          - world_state: flat tensor (backward compat, parsed via component_splits)
+          - world_state: context tensor, option_tensor: option signals tensor
+          - world_state: tuple of (context_tensor, option_tensor)
+        """
+        # Handle tuple input
+        if isinstance(world_state, tuple):
+            context_raw, options_raw = world_state
+        elif option_tensor is not None:
+            context_raw, options_raw = world_state, option_tensor
+        else:
+            # Legacy flat format
+            is_batched = world_state.dim() > 1
+            if not is_batched:
+                world_state = world_state.unsqueeze(0)
+            context_raw, options_raw = self._parse_flat_state(world_state)
+            return self._forward_from_parsed(context_raw, options_raw, is_batched)
+
+        # Structured format
+        is_batched = context_raw.dim() > 1
+        if not is_batched:
+            context_raw = context_raw.unsqueeze(0)
+            options_raw = options_raw.unsqueeze(0)
+
+        return self._forward_from_parsed(context_raw, options_raw, is_batched)
+
+    def _forward_from_parsed(self, context: torch.Tensor, options: torch.Tensor,
+                             is_batched_original: bool) -> tuple[torch.Tensor, torch.Tensor]:
+        """Core forward pass from parsed context and option tensors."""
+        batch_size = context.shape[0]
+        num_options = options.shape[1]
+        device = context.device
 
         # Project to d_model
         ctx_token = self.context_proj(context).unsqueeze(1)
@@ -128,11 +170,11 @@ class TransformerActionNetwork(nn.Module):
         ctx_token = ctx_token + self.type_embedding(
             torch.zeros(batch_size, 1, dtype=torch.long, device=device))
         opt_tokens = opt_tokens + self.type_embedding(
-            torch.ones(batch_size, self.num_options, dtype=torch.long, device=device))
+            torch.ones(batch_size, num_options, dtype=torch.long, device=device))
 
-        # Add option positional embeddings
-        pos_ids = torch.arange(self.num_options, device=device).unsqueeze(0).expand(batch_size, -1)
-        opt_tokens = opt_tokens + self.option_pos_embedding(pos_ids)
+        # Add sinusoidal positional encoding for options (variable-width safe)
+        pos_enc = _sinusoidal_pe(num_options, self.d_model, device)
+        opt_tokens = opt_tokens + pos_enc.unsqueeze(0)
 
         # Concatenate: [context, opt0, opt1, ..., optN]
         sequence = torch.cat([ctx_token, opt_tokens], dim=1)
@@ -156,16 +198,25 @@ class TransformerActionNetwork(nn.Module):
         ctx_output = output[:, 0, :]
         value = self.value_head(ctx_output).squeeze(-1)
 
-        if not is_batched:
+        if not is_batched_original:
             logits = logits.squeeze(0)
             value = value.squeeze(0)
 
         return logits, value
 
-    def select_action(self, world_state: torch.Tensor, epsilon: float = 0.1) -> int:
+    def select_action(self, world_state, epsilon: float = 0.1,
+                      option_tensor=None) -> int:
         """Epsilon-greedy action selection."""
+        if isinstance(world_state, tuple):
+            _, opts = world_state
+            n_actions = opts.shape[0] if opts.dim() == 2 else opts.shape[1]
+        elif option_tensor is not None:
+            n_actions = option_tensor.shape[0] if option_tensor.dim() == 2 else option_tensor.shape[1]
+        else:
+            n_actions = self.num_actions
+
         if torch.rand(1).item() < epsilon:
-            return torch.randint(0, self.num_actions, (1,)).item()
+            return torch.randint(0, n_actions, (1,)).item()
         with torch.no_grad():
-            logits, _ = self.forward(world_state)
+            logits, _ = self.forward(world_state, option_tensor)
             return logits.argmax().item()

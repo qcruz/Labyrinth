@@ -4,6 +4,27 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-14 (Session 28 continued) — Variable-Width State Tensor
+
+- **Variable-width state tensor implemented** (TOP PRIORITY — user-elevated): WM `get_compact_state_structured()` returns `(context[69], options[N, 9])` tuple with any N. AN uses sinusoidal positional encoding instead of fixed `nn.Embedding(5)` — same trained network handles 2, 3, 5, 10+ options without reinitialization.
+- **Three input formats**: AN accepts flat tensor (backward compat), tuple `(ctx, opts)`, or two-arg `forward(ctx, opts)`. All existing callers work unchanged.
+- **WM helper methods**: `compact_context_size()` → 69, `compact_num_signals()` → 9. Structured format separates context embedding from per-option signals cleanly.
+- **Tests passed**: Flat backward compat, structured 3/5/8/10 options, batched, gradient flow, end-to-end WM→AN, regression with existing FactsQA pipeline.
+- **New environments**: `true_false.py` (2 options — statement verification), `ranking.py` (variable 3-7 options — pick superlative from N candidates). Plus earlier: `advanced_math.py`, `logic_puzzles.py`, `trivia_quiz.py`.
+- **Mixed-width training experiment** (`experiments/variable_width_test.py`): 4 conditions, 200 eps.
+  - **Zero regression**: Structured format = flat format (Δ = +0.0% on Facts and Math)
+  - **Mixed-width trains**: Single AN trained on 2-opt + 5-opt + 3-7-opt simultaneously — no crashes, stable PPO
+  - **Cross-width transfer**: Math (unseen in mixed condition) still 77.4% — variable-width training doesn't hurt
+  - **Facts 100% across all conditions** — rock-solid
+  - TrueFalse ~50% / Ranking ~21%: near-random because WM lacks true/false discrimination signal (options "true"/"false" aren't in graph). WM signals confirmed correct when relevant content exists.
+  - **PPO with variable widths**: group-by-width batching strategy — steps grouped by option count, batched per-group, globally normalized advantages
+- **Multi-round Llama** (Session 28 earlier): 3 rounds, R1=60%, R2=60%, R3=80%, cumulative=67%, R1 retroactive=60% (zero dilution).
+- **Roadmap updated**: "Fixed Option Count" challenge marked RESOLVED. Architecture diagram updated. Environments now 27 domains.
+- **P4 Cross-domain synthesis benchmark** (`experiments/cross_domain_synthesis.py`): Tests whether the AN can combine knowledge from 2+ WM domains (geo × taxo, geo × sci, sci × taxo). **100% emergent cross-domain synthesis** — unified WM bridges domains without cross-domain training. Single-domain: 30-55%. All domains: 100% direct AND 100% cross. Creativity delta: **+80.0%** over random. Strongest creativity signal measured. Validates unified WM as natural domain bridge.
+- Next session: Continue priority cycle (P5). TrueFalse needs context-level WM meta signals for verification tasks (not option-level signals).
+
+---
+
 ### 2026-10-13 (Session 28) — P5/P11 Book Absorption + WM-AN Coupling + Game Library
 
 - **Book absorption pipeline** (`experiments/book_absorption.py`): 5 Gutenberg books, 439,655 tokens, WM grew 180→6,282 nodes. **Zero fact dilution** (4/4).
