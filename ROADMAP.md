@@ -360,7 +360,7 @@ Metrics: knowledge growth rate, accuracy over time, action distribution, emergen
 - **Game library effect** (Session 28): Game training increases sandbox action diversity 14→49 unique actions. Extended signals (12ch) unlock converse page (7%) and 5 nav actions. Games are the bigger lever; signals help with exploration breadth.
 
 ### Next Steps
-- **Game library expansion** (CONTINUOUS): Build diverse game environments for AN training. Games naturally teach option evaluation, state-dependent decisions, and probabilistic reasoning. Current: RPS, TicTacToe, NumberGuessing, CoinPrediction, CardWar. Add: checkers, sudoku, 20 questions, battleship, maze solving, trading games, etc.
+- **Game library expansion** (CONTINUOUS): Build diverse game environments for AN training. Games naturally teach option evaluation, state-dependent decisions, and probabilistic reasoning. Current (8): RPS, TicTacToe, NumberGuessing, CoinPrediction, CardWar, TwentyQuestions, MazeSolve, TradingGame. + ConfidenceChoice (Signal D). Add: checkers, sudoku, battleship, pattern matching, resource management, etc. 5 games = current sweet spot for sandbox diversity. 8 games need higher eps (interference at 100 eps).
 - **Extended signal channels**: 3 new channels (per-option coverage, absolute affinity, option familiarity) unlock page exploration (converse access, 4/5 pages). Test at scale and integrate if no regressions.
 - **Confidence-discriminated training (signal D)**: Environment where correct action = "pick the option the WM is most confident about." Forces AN to read signal magnitudes, not just patterns.
 - **Periodic sandbox observation**: Re-run sandbox after every few sessions of development. Track whether behavioral complexity increases as WM grows and AN trains on more domains.
@@ -437,6 +437,10 @@ The system should run, learn, and improve with minimal human intervention.
 | Number Guessing | Binary search strategy | Training domain |
 | Coin Prediction | Sequence pattern detection | Training domain |
 | Card War | Value comparison/risk | Training domain |
+| Twenty Questions | Info-theoretic questioning | 100% (structure) |
+| Maze Solve | Spatial nav with memory | 0% (needs more eps) |
+| Trading Game | Buy/sell under uncertainty | 48-51% |
+| Confidence Choice | Pick most-WM-familiar option | 20% (needs signal D training) |
 
 ---
 

@@ -15,7 +15,9 @@ Reverse chronological — newest first.
   - Game training **massively increases action diversity** (14→49 unique actions)
   - Game training shifts behavior: reading 71%→1.5%, game 28%→96% — active engagement over passive absorption
   - Games are the bigger lever; extended signals help with page exploration
-- Next session: Expand game library (continuous roadmap item). Test at higher training episodes. Explore confidence-discriminated training (signal D).
+- **Expanded game library** to 8 games + ConfidenceChoice: Added TwentyQuestions (info-theoretic), MazeSolve (spatial nav), TradingGame (buy/sell). ConfidenceChoice env (Signal D) trains AN to pick most-WM-familiar option.
+- **Expanded games test** (`experiments/expanded_games_test.py`): 4 conditions (standard, +5 games, +8 games, +8+conf). NumGuess 97.6% with 8 games. GapDetect jumps 20→39% with more game diversity. **5 games is current sweet spot** for sandbox diversity (4 pages, 43 actions, 9% converse). 8 games causes interference at 100 eps. Writing page accessed (2%) for first time with 8 games.
+- Next session: Higher episode training for 8+ games. Game library expansion (continuous). Investigate interference mitigation.
 
 ---
 
