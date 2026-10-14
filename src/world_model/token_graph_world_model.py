@@ -838,6 +838,47 @@ class TokenGraphWorldModel(nn.Module):
             recencies = [r / max_val for r in recencies]
         return recencies
 
+    def compute_pivot_affinity(self, context_tokens: list[str],
+                               option_tokens: list[list[str]],
+                               k_pivots: int = 3) -> list[float]:
+        """Multi-hop affinity via WM-discovered pivots.
+
+        For each option, computes: sum over top pivots of
+            pivot_confidence × idf_edge_weight(pivot, option)
+
+        This tells the AN which options are reachable through intermediate
+        tokens — enabling transitive reasoning (A→B→C) without requiring
+        the AN to have seen the full chain during training.
+        """
+        pivots = self.find_pivot_candidates(context_tokens, k=k_pivots)
+        if not pivots:
+            return [0.0] * len(option_tokens)
+
+        num_options = len(option_tokens)
+        scores = [0.0] * num_options
+
+        for pivot_token, pivot_confidence in pivots:
+            if pivot_token not in self.vocab:
+                continue
+            pivot_id = self.vocab[pivot_token]
+
+            for i, opt_toks in enumerate(option_tokens):
+                if not opt_toks or opt_toks[0] not in self.vocab:
+                    continue
+                opt_id = self.vocab[opt_toks[0]]
+
+                raw_w = self._get_raw_edge_weight(pivot_id, opt_id)
+                if raw_w > 0:
+                    w = self._idf_weight(pivot_id, opt_id, raw_w)
+                    scores[i] += pivot_confidence * w
+
+        # Normalize
+        max_s = max(scores) if scores else 0.0
+        if max_s > 0:
+            scores = [s / max_s for s in scores]
+
+        return scores
+
     def score_sequence_coherence(self, tokens: list[str]) -> dict:
         """Score how well a token sequence's internal ordering matches WM patterns.
 
@@ -1154,6 +1195,11 @@ class TokenGraphWorldModel(nn.Module):
           - Outside-only relevance (num_options) — precision at result positions
           - Match confidence (num_options) — normalized raw match counts
           - Edge affinity (num_options) — direct co-occurrence strength
+          - Unpositioned relevance (num_options) — position-invariant matching
+          - Neighbor overlap (num_options) — structural similarity
+          - Edge recency (num_options) — episodic memory signal
+          - Multi-hop edge recency (num_options) — 2-hop chain recency
+          - Pivot affinity (num_options) — multi-hop reachability via pivots
           - Context coverage (1) — fraction of WM sequences matching context
         """
         plain_mean, weighted_mean, meta = self._build_embedding_parts()
@@ -1210,6 +1256,11 @@ class TokenGraphWorldModel(nn.Module):
                 context_tokens or [], option_tokens)
             parts.append(torch.tensor(multihop_rec, dtype=torch.float32))
 
+            # Pivot affinity (multi-hop reachability via WM-discovered pivots)
+            pivot_aff = self.compute_pivot_affinity(
+                context_tokens or [], option_tokens)
+            parts.append(torch.tensor(pivot_aff, dtype=torch.float32))
+
             # Context coverage
             parts.append(torch.tensor([rich["context_coverage"]],
                                        dtype=torch.float32))
@@ -1218,16 +1269,15 @@ class TokenGraphWorldModel(nn.Module):
 
     def compact_output_size(self, num_options: int = 5) -> int:
         """Size of the compact state tensor."""
-        # embeddings(2*node_dim) + meta(4) + blended(N) + outside(N)
-        # + match_conf(N) + edge_affinity(N) + unpositioned(N)
-        # + neighbor_overlap(N) + edge_recency(N) + multihop_recency(N) + coverage(1)
-        return self.node_dim * 2 + 4 + num_options * 8 + 1
+        # embeddings(2*node_dim) + meta(4) + 9 signal channels(N each) + coverage(1)
+        return self.node_dim * 2 + 4 + num_options * 9 + 1
 
     def compact_component_splits(self, num_options: int = 5) -> list[int]:
         """Return the semantic component sizes for the compact state tensor."""
         return [self.node_dim, self.node_dim, 4,
                 num_options, num_options, num_options, num_options,
-                num_options, num_options, num_options, num_options, 1]
+                num_options, num_options, num_options, num_options,
+                num_options, 1]
 
     # ── Environment-compatible API ──
     # These methods match the WorldModel/GraphWorldModel interface

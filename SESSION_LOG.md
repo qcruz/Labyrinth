@@ -4,6 +4,20 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-13 (Session 27) — P10 Research + P1 Query Decomposition + P11 Integration & Sandbox
+
+- **P10 External research scouting**: COOPER (learned reputation), IDF-aware sparse retrieval (validates our approach), catastrophic forgetting immunity confirmed. **User directive: no pruning/forgetting — only additive research.**
+- **P1 Query decomposition**: Built `experiments/query_decomposition_test.py`. WM pivot discovery **84.4%** raw accuracy. AN ignores pivot channel with direct-only training (9.4%). **5% curriculum → 79.7%, 25% → 90.6%** (exceeds pivot ceiling). Tiny compositional signal unlocks general multi-hop.
+- **P11 Integration & Sandbox** (NEW priority tier):
+  - **Pivot affinity integrated** as 9th compact state channel in `get_compact_state_tensor()`. State now 114d (was 109d). MSI regression check: no domain >3% drop. Creativity improved to 95.3%.
+  - **Navigation + novelty envs built**: `room_navigation.py` (6-room graph, 100% exploration at 200 eps), `novelty_search.py` (absorb novel content, rewards unknown tokens).
+  - **Sandbox redesigned** as zero-reward observation environment. 5 page types (home, reading, game, converse, writing). Agent navigates freely, all actions logged.
+  - **Sandbox baseline observed**: Stochastic policy → agent goes to game page, plays 198 games (30 unique actions, some correct facts). Baseline (no nav training) → absorbs conversation on loop (199 absorptions). Greedy → stays home. **Navigation skills don't transfer** — room-specific patterns don't generalize to sandbox vocabulary. This is the starting behavioral snapshot. Will re-observe periodically as WM grows richer.
+- **Roadmap**: Added P11 with validated results + next steps. CLAUDE.md cycle updated to P1→P11. Rotated P1, P10 items.
+- Next session: P2 cycle. Sandbox observation periodic — richer WM content (books, stories) expected to improve behavioral complexity.
+
+---
+
 ### 2026-10-13 (Session 26) — Project Review + IDF Normalization
 
 - **Project review** (5 sessions since Session 22): Assessed all priority tiers. Key findings: P1 stop-word normalization is most impactful change, P3 is architecture-blocked (retrieval discrimination 20.2%), P9 extrapolation merged into P1 (same concept), bAbI paused (178 min with no output), P10→P9 and P11→P10 renumbered.

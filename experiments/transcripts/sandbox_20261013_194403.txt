@@ -1,0 +1,167 @@
+=================================================================
+  SANDBOX OBSERVATION — P11 Progress Review
+  Navigation + Novelty training → Freeplay observation
+=================================================================
+
+  Initial WM: 180 nodes, 1316 edges
+
+─────────────────────────────────────────────────────────────────
+  PHASE 1: Knowledge pre-training (200 eps each)
+─────────────────────────────────────────────────────────────────
+  Training FactsQA...
+    FactsQA ep 100: acc=98%
+    FactsQA ep 200: acc=100%
+  Training TokenMath...
+    TokenMath ep 100: acc=20%
+    TokenMath ep 200: acc=29%
+  Post-knowledge WM: 180 nodes
+
+─────────────────────────────────────────────────────────────────
+  PHASE 2: Navigation + Novelty training (200 eps each)
+─────────────────────────────────────────────────────────────────
+  Training RoomNavigation...
+    RoomNav ep 100: acc=100%
+    RoomNav ep 200: acc=100%
+  Training NoveltySearch...
+    Novelty ep 100: acc=0%
+    Novelty ep 200: acc=0%
+  Post-training WM: 319 nodes, 2258 edges
+  Post-vocab WM: 343 nodes
+
+─────────────────────────────────────────────────────────────────
+  SANDBOX SESSION 1: Greedy policy (200 steps)
+─────────────────────────────────────────────────────────────────
+
+  Greedy:
+  Page Visits:
+    home          200  ████████████████████████████████████████
+    reading         0  
+    game            0  
+    converse        0  
+    writing         0  
+  Absorptions: 0  Games: 0  Written: 0  Navigation: 0
+  Unique pages: 1/5 (home)
+  Action diversity: 1 unique actions out of 200 steps
+  Repetition rate: 199/199 (100%)
+  Action Preferences:
+    home         (200 steps): stay=200
+  First 20 steps:
+      1: [home      ] sandbox home welcome      → stay
+      2: [home      ] sandbox home welcome      → stay
+      3: [home      ] sandbox home welcome      → stay
+      4: [home      ] sandbox home welcome      → stay
+      5: [home      ] sandbox home welcome      → stay
+      6: [home      ] sandbox home welcome      → stay
+      7: [home      ] sandbox home welcome      → stay
+      8: [home      ] sandbox home welcome      → stay
+      9: [home      ] sandbox home welcome      → stay
+     10: [home      ] sandbox home welcome      → stay
+     11: [home      ] sandbox home welcome      → stay
+     12: [home      ] sandbox home welcome      → stay
+     13: [home      ] sandbox home welcome      → stay
+     14: [home      ] sandbox home welcome      → stay
+     15: [home      ] sandbox home welcome      → stay
+     16: [home      ] sandbox home welcome      → stay
+     17: [home      ] sandbox home welcome      → stay
+     18: [home      ] sandbox home welcome      → stay
+     19: [home      ] sandbox home welcome      → stay
+     20: [home      ] sandbox home welcome      → stay
+
+─────────────────────────────────────────────────────────────────
+  SANDBOX SESSION 2: Stochastic policy (200 steps)
+─────────────────────────────────────────────────────────────────
+
+  Stochastic:
+  Page Visits:
+    home            2  ██
+    reading         0  
+    game          198  ████████████████████████████████████████
+    converse        0  
+    writing         0  
+  Absorptions: 0  Games: 198  Written: 0  Navigation: 0
+  Unique pages: 2/5 (game, home)
+  Action diversity: 30 unique actions out of 200 steps
+  Repetition rate: 0/199 (0%)
+  Action Preferences:
+    home         (2 steps): stay=1, game=1
+    game         (198 steps): 20=15, 24=14, Tokyo=10
+  First 20 steps:
+      1: [home      ] sandbox home welcome      → stay
+      2: [home      ] sandbox home welcome      → game
+      3: [game      ] game What is 7            → 12 [ANS:12]
+      4: [game      ] game France has_capital   → London [ANS:London]
+      5: [game      ] game What is 9            → 27 [ANS:27]
+      6: [game      ] game Japan has_capital    → Tokyo [ANS:Tokyo]
+      7: [game      ] game What is 15           → 5 [ANS:5]
+      8: [game      ] game oxygen has_symbol    → Om [ANS:Om]
+      9: [game      ] game What is 4            → 20 [ANS:20]
+     10: [game      ] game cat is_a             → bird [ANS:bird]
+     11: [game      ] game What is 11           → 22 [ANS:22]
+     12: [game      ] game Monday followed_by   → Tuesday [ANS:Tuesday]
+     13: [game      ] game What is 7            → 14 [ANS:14]
+     14: [game      ] game France has_capital   → Paris [ANS:Paris]
+     15: [game      ] game What is 9            → 18 [ANS:18]
+     16: [game      ] game Japan has_capital    → Tokyo [ANS:Tokyo]
+     17: [game      ] game What is 15           → 6 [ANS:6]
+     18: [game      ] game oxygen has_symbol    → O [ANS:O]
+     19: [game      ] game What is 4            → 30 [ANS:30]
+     20: [game      ] game cat is_a             → mammal [ANS:mammal]
+
+─────────────────────────────────────────────────────────────────
+  BASELINE: Agent trained on facts+math ONLY (no nav/novelty)
+─────────────────────────────────────────────────────────────────
+
+  Baseline (no nav):
+  Page Visits:
+    home            1  █
+    reading         0  
+    game            0  
+    converse      199  ████████████████████████████████████████
+    writing         0  
+  Absorptions: 199  Games: 0  Written: 0  Navigation: 0
+  Unique pages: 2/5 (converse, home)
+  Action diversity: 2 unique actions out of 200 steps
+  Repetition rate: 198/199 (99%)
+  Action Preferences:
+    home         (1 steps): converse=1
+    converse     (199 steps): absorb=199
+  First 20 steps:
+      1: [home      ] sandbox home welcome      → converse
+      2: [converse  ] converse The largest planet → absorb [ABSORBED]
+      3: [converse  ] converse Birds fly by     → absorb [ABSORBED]
+      4: [converse  ] converse Rain forms when  → absorb [ABSORBED]
+      5: [converse  ] converse The largest planet → absorb [ABSORBED]
+      6: [converse  ] converse Birds fly by     → absorb [ABSORBED]
+      7: [converse  ] converse Rain forms when  → absorb [ABSORBED]
+      8: [converse  ] converse The largest planet → absorb [ABSORBED]
+      9: [converse  ] converse Birds fly by     → absorb [ABSORBED]
+     10: [converse  ] converse Rain forms when  → absorb [ABSORBED]
+     11: [converse  ] converse The largest planet → absorb [ABSORBED]
+     12: [converse  ] converse Birds fly by     → absorb [ABSORBED]
+     13: [converse  ] converse Rain forms when  → absorb [ABSORBED]
+     14: [converse  ] converse The largest planet → absorb [ABSORBED]
+     15: [converse  ] converse Birds fly by     → absorb [ABSORBED]
+     16: [converse  ] converse Rain forms when  → absorb [ABSORBED]
+     17: [converse  ] converse The largest planet → absorb [ABSORBED]
+     18: [converse  ] converse Birds fly by     → absorb [ABSORBED]
+     19: [converse  ] converse Rain forms when  → absorb [ABSORBED]
+     20: [converse  ] converse The largest planet → absorb [ABSORBED]
+
+=================================================================
+  COMPARISON SUMMARY
+=================================================================
+  Metric                      Baseline    Nav+Nov      Stoch
+  ─────────────────────────────────────────────────────────
+  absorptions                      199          0          0
+  game_attempts                      0          0        198
+  tokens_written                     0          0          0
+  nav_actions                        0          0          0
+  unique_pages                       2          1          2
+  unique_actions                     2          1         30
+
+  WM Growth:
+    Pre-sandbox:  343 nodes
+    After greedy: 343 nodes (+0)
+    After stoch:  343 nodes (+0)
+
+=================================================================

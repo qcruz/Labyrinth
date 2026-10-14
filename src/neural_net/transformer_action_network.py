@@ -33,7 +33,7 @@ class TransformerActionNetwork(nn.Module):
         super().__init__()
         self.num_actions = num_actions
         self.d_model = hidden_size
-        self.component_splits = component_splits or [32, 32, 4] + [num_actions] * 6 + [1]
+        self.component_splits = component_splits or [32, 32, 4] + [num_actions] * 9 + [1]
 
         # Parse splits to determine dimensions
         # Layout: [emb_plain(32), emb_weighted(32), meta(4),

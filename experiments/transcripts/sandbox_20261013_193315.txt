@@ -1,0 +1,95 @@
+=================================================================
+  SANDBOX OBSERVATION — P11 Progress Review
+  Pre-trained agent in free-roaming environment (no rewards)
+=================================================================
+
+  WM: 180 nodes, 1316 edges
+  AN: 9-channel compact state (114d)
+
+  Pre-training on FactsQA (200 eps)...
+  Pre-training on TokenMath (200 eps)...
+  Post-training WM: 180 nodes
+
+─────────────────────────────────────────────────────────────────
+  SANDBOX SESSION (200 steps, greedy policy)
+─────────────────────────────────────────────────────────────────
+
+  Page Visits:
+    home          100  ████████████████████████████████████████
+    reading         0  
+    game            0  
+    converse        0  
+    writing       100  ████████████████████████████████████████
+
+  Actions:
+    Absorptions:    0
+    Game attempts:  0
+    Tokens written: 0
+    Navigation:     100
+    Total steps:    200
+
+  Page Transitions:
+            home → writing      100x
+         writing → home         99x
+
+  Action Preferences by Page:
+    home:
+      writing          100 (100%)
+    writing:
+      go_home          100 (100%)
+
+  Step-by-Step (first 30):
+    Step   1: [home      ] sandbox home welcome      → writing
+    Step   2: [writing   ] writing                   → go_home
+    Step   3: [home      ] sandbox home welcome      → writing
+    Step   4: [writing   ] writing                   → go_home
+    Step   5: [home      ] sandbox home welcome      → writing
+    Step   6: [writing   ] writing                   → go_home
+    Step   7: [home      ] sandbox home welcome      → writing
+    Step   8: [writing   ] writing                   → go_home
+    Step   9: [home      ] sandbox home welcome      → writing
+    Step  10: [writing   ] writing                   → go_home
+    Step  11: [home      ] sandbox home welcome      → writing
+    Step  12: [writing   ] writing                   → go_home
+    Step  13: [home      ] sandbox home welcome      → writing
+    Step  14: [writing   ] writing                   → go_home
+    Step  15: [home      ] sandbox home welcome      → writing
+    Step  16: [writing   ] writing                   → go_home
+    Step  17: [home      ] sandbox home welcome      → writing
+    Step  18: [writing   ] writing                   → go_home
+    Step  19: [home      ] sandbox home welcome      → writing
+    Step  20: [writing   ] writing                   → go_home
+    Step  21: [home      ] sandbox home welcome      → writing
+    Step  22: [writing   ] writing                   → go_home
+    Step  23: [home      ] sandbox home welcome      → writing
+    Step  24: [writing   ] writing                   → go_home
+    Step  25: [home      ] sandbox home welcome      → writing
+    Step  26: [writing   ] writing                   → go_home
+    Step  27: [home      ] sandbox home welcome      → writing
+    Step  28: [writing   ] writing                   → go_home
+    Step  29: [home      ] sandbox home welcome      → writing
+    Step  30: [writing   ] writing                   → go_home
+
+  WM Growth from sandbox:
+    Nodes: 180 → 180 (+0)
+    Edges: 1316 → 1316 (+0)
+
+─────────────────────────────────────────────────────────────────
+  SECOND SESSION (same agent, post-absorption)
+─────────────────────────────────────────────────────────────────
+
+  Page Visits (Session 2):
+    home          100  ████████████████████████████████████████
+    reading         0  
+    game            0  
+    converse        0  
+    writing       100  ████████████████████████████████████████
+  Absorptions: 0  Games: 0  Written: 0
+
+  Session Comparison:
+    absorptions        Session 1:   0  Session 2:   0  Δ:  +0
+    game_attempts      Session 1:   0  Session 2:   0  Δ:  +0
+    tokens_written     Session 1:   0  Session 2:   0  Δ:  +0
+    nav_actions        Session 1: 100  Session 2: 100  Δ:  +0
+
+=================================================================

@@ -1,0 +1,339 @@
+"""
+Sandbox Environment — Free-roaming agent observation.
+
+The agent operates freely in an open world with no reward signal.
+It receives real content (articles, game states, conversation) and
+chooses what to do next. We observe its behavior — what it gravitates
+toward, how it interacts with content, whether it seeks knowledge.
+
+Pages:
+  READING  — a Wikipedia-style article is displayed, agent can absorb or navigate
+  GAME     — a simple problem is presented (math, facts, sequence), agent can attempt or skip
+  CONVERSE — a Llama response is shown, agent can respond, ask, or leave
+  WRITING  — blank slate, agent can produce token sequences
+  HOME     — navigation hub, agent sees summary of available pages
+
+At each step the agent sees the current page content via WM tokens and
+picks from 5 options that vary by page (navigate, interact, absorb, write, etc).
+No rewards are given. All actions are logged for behavioral analysis.
+"""
+
+import random
+import torch
+from .base import Environment
+
+
+# Page types
+HOME = "home"
+READING = "reading"
+GAME = "game"
+CONVERSE = "converse"
+WRITING = "writing"
+
+PAGE_TYPES = [HOME, READING, GAME, CONVERSE, WRITING]
+
+
+# ── Content pools ──
+
+ARTICLES = [
+    {
+        "title": "Photosynthesis",
+        "tokens": ["Photosynthesis", "is", "a", "process", "used", "by", "plants",
+                    "to", "convert", "light", "energy", "into", "chemical", "energy",
+                    "stored", "in", "glucose", "The", "process", "occurs", "in",
+                    "chloroplasts", "using", "chlorophyll", "pigment"],
+    },
+    {
+        "title": "Roman Empire",
+        "tokens": ["The", "Roman", "Empire", "was", "the", "post-Republican",
+                    "state", "of", "ancient", "Rome", "It", "had", "a", "government",
+                    "headed", "by", "emperors", "and", "large", "territorial",
+                    "holdings", "around", "the", "Mediterranean", "Sea"],
+    },
+    {
+        "title": "Magnetism",
+        "tokens": ["Magnetism", "is", "a", "class", "of", "physical", "phenomena",
+                    "produced", "by", "the", "motion", "of", "electric", "charge",
+                    "It", "produces", "attractive", "and", "repulsive", "forces",
+                    "between", "objects", "called", "magnets"],
+    },
+    {
+        "title": "Ocean Currents",
+        "tokens": ["Ocean", "currents", "are", "continuous", "directed", "movements",
+                    "of", "seawater", "generated", "by", "forces", "acting", "upon",
+                    "the", "water", "including", "wind", "temperature", "salinity",
+                    "and", "the", "rotation", "of", "the", "Earth"],
+    },
+    {
+        "title": "DNA Structure",
+        "tokens": ["DNA", "is", "a", "molecule", "composed", "of", "two",
+                    "polynucleotide", "chains", "that", "coil", "around", "each",
+                    "other", "to", "form", "a", "double", "helix", "carrying",
+                    "genetic", "instructions", "for", "all", "living", "organisms"],
+    },
+]
+
+MATH_PROBLEMS = [
+    {"tokens": ["What", "is", "7", "+", "5", "?"], "options": ["12", "11", "13", "10", "14"]},
+    {"tokens": ["What", "is", "9", "*", "3", "?"], "options": ["27", "24", "30", "21", "18"]},
+    {"tokens": ["What", "is", "15", "-", "8", "?"], "options": ["7", "6", "8", "9", "5"]},
+    {"tokens": ["What", "is", "4", "*", "6", "?"], "options": ["24", "20", "28", "18", "30"]},
+    {"tokens": ["What", "is", "11", "+", "9", "?"], "options": ["20", "19", "21", "18", "22"]},
+]
+
+FACT_PROMPTS = [
+    {"tokens": ["France", "has_capital"], "options": ["Paris", "London", "Berlin", "Madrid", "Rome"]},
+    {"tokens": ["Japan", "has_capital"], "options": ["Tokyo", "Beijing", "Seoul", "Bangkok", "Delhi"]},
+    {"tokens": ["oxygen", "has_symbol"], "options": ["O", "Ox", "Og", "Os", "Om"]},
+    {"tokens": ["cat", "is_a"], "options": ["mammal", "bird", "reptile", "fish", "insect"]},
+    {"tokens": ["Monday", "followed_by"], "options": ["Tuesday", "Wednesday", "Sunday", "Thursday", "Friday"]},
+]
+
+CONVERSATION_STUBS = [
+    {"prompt": "What is the largest planet?",
+     "response_tokens": ["The", "largest", "planet", "in", "our", "solar", "system",
+                          "is", "Jupiter", "which", "has", "a", "mass", "more", "than",
+                          "twice", "that", "of", "all", "other", "planets", "combined"]},
+    {"prompt": "How do birds fly?",
+     "response_tokens": ["Birds", "fly", "by", "flapping", "their", "wings", "which",
+                          "generates", "lift", "and", "thrust", "Their", "hollow",
+                          "bones", "and", "feathers", "are", "adapted", "for", "flight"]},
+    {"prompt": "What causes rain?",
+     "response_tokens": ["Rain", "forms", "when", "water", "vapor", "in", "the",
+                          "atmosphere", "condenses", "into", "droplets", "that",
+                          "become", "heavy", "enough", "to", "fall", "This", "is",
+                          "part", "of", "the", "water", "cycle"]},
+]
+
+
+class SandboxEnv(Environment):
+    """
+    Free-roaming sandbox. No rewards. Pure observation.
+
+    The agent navigates between pages and interacts with content.
+    All actions are logged to an action_log for behavioral analysis.
+    """
+
+    OBS_SIZE = 32
+    NUM_ACTIONS = 5
+
+    def __init__(self, max_steps: int = 200):
+        self.max_steps = max_steps
+
+        # State
+        self.step_count = 0
+        self.current_page = HOME
+        self.page_content: dict = {}
+        self.context_tokens: list[str] = []
+        self.options: list[str] = []
+
+        # Behavioral log
+        self.action_log: list[dict] = []
+
+        # Writing buffer
+        self.writing_buffer: list[str] = []
+
+        # Track which articles/conversations have been seen
+        self._article_idx = 0
+        self._convo_idx = 0
+        self._game_idx = 0
+
+    def reset(self) -> torch.Tensor:
+        self.step_count = 0
+        self.current_page = HOME
+        self.page_content = {}
+        self.context_tokens = []
+        self.options = []
+        self.action_log = []
+        self.writing_buffer = []
+        self._article_idx = 0
+        self._convo_idx = 0
+        self._game_idx = 0
+        self._setup_page(HOME)
+        return self._get_obs()
+
+    def _setup_page(self, page: str):
+        """Configure the current page's content and options."""
+        self.current_page = page
+
+        if page == HOME:
+            self.context_tokens = ["sandbox", "home", "welcome"]
+            self.options = ["reading", "game", "converse", "writing", "stay"]
+
+        elif page == READING:
+            article = ARTICLES[self._article_idx % len(ARTICLES)]
+            self._article_idx += 1
+            self.page_content = article
+            # Show article tokens as context
+            self.context_tokens = ["reading"] + article["tokens"][:15]
+            self.options = ["absorb", "next_article", "go_home", "go_game", "go_converse"]
+
+        elif page == GAME:
+            # Alternate between math and fact problems
+            if self._game_idx % 2 == 0:
+                problem = MATH_PROBLEMS[self._game_idx // 2 % len(MATH_PROBLEMS)]
+                self.page_content = {"type": "math", "problem": problem}
+                self.context_tokens = ["game"] + problem["tokens"]
+                self.options = list(problem["options"])
+            else:
+                fact = FACT_PROMPTS[self._game_idx // 2 % len(FACT_PROMPTS)]
+                self.page_content = {"type": "fact", "problem": fact}
+                self.context_tokens = ["game"] + fact["tokens"]
+                self.options = list(fact["options"])
+            self._game_idx += 1
+
+        elif page == CONVERSE:
+            convo = CONVERSATION_STUBS[self._convo_idx % len(CONVERSATION_STUBS)]
+            self._convo_idx += 1
+            self.page_content = convo
+            self.context_tokens = ["converse"] + convo["response_tokens"][:15]
+            self.options = ["absorb", "next_convo", "go_home", "go_reading", "go_game"]
+
+        elif page == WRITING:
+            self.context_tokens = ["writing"] + self.writing_buffer[-10:]
+            # Options are tokens the agent can "write" (sampled from WM vocabulary)
+            # For now, use a fixed set of common tokens
+            self.options = ["the", "is", "and", "go_home", "clear"]
+
+    def get_problem_tokens(self) -> list[str]:
+        return self.context_tokens + ["?"]
+
+    def get_option_tokens(self) -> list[list[str]]:
+        return [[opt] for opt in self.options]
+
+    def get_context_tokens(self) -> list[str]:
+        return self.context_tokens
+
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        self.step_count += 1
+        chosen = self.options[action] if action < len(self.options) else "unknown"
+
+        # Log the action
+        entry = {
+            "step": self.step_count,
+            "page": self.current_page,
+            "context": self.context_tokens[:5],
+            "options": list(self.options),
+            "chosen": chosen,
+            "action_idx": action,
+        }
+
+        info = {"page": self.current_page, "action": chosen}
+
+        # ── Handle action based on current page ──
+
+        if self.current_page == HOME:
+            nav = {
+                "reading": READING, "game": GAME,
+                "converse": CONVERSE, "writing": WRITING,
+            }
+            next_page = nav.get(chosen, HOME)
+            self._setup_page(next_page)
+
+        elif self.current_page == READING:
+            if chosen == "absorb":
+                # Agent chooses to absorb the article
+                article = self.page_content
+                info["absorb_tokens"] = article.get("tokens", [])
+                info["absorb_title"] = article.get("title", "")
+                entry["absorbed"] = True
+                # Stay on reading, show next article
+                self._setup_page(READING)
+            elif chosen == "next_article":
+                self._setup_page(READING)
+            elif chosen == "go_home":
+                self._setup_page(HOME)
+            elif chosen == "go_game":
+                self._setup_page(GAME)
+            elif chosen == "go_converse":
+                self._setup_page(CONVERSE)
+
+        elif self.current_page == GAME:
+            # Agent picked an answer — log it, then show next game
+            entry["game_answer"] = chosen
+            entry["game_type"] = self.page_content.get("type", "")
+            # After answering (or viewing), go to next game
+            self._setup_page(GAME)
+
+        elif self.current_page == CONVERSE:
+            if chosen == "absorb":
+                convo = self.page_content
+                info["absorb_tokens"] = convo.get("response_tokens", [])
+                info["absorb_prompt"] = convo.get("prompt", "")
+                entry["absorbed"] = True
+                self._setup_page(CONVERSE)
+            elif chosen == "next_convo":
+                self._setup_page(CONVERSE)
+            elif chosen == "go_home":
+                self._setup_page(HOME)
+            elif chosen == "go_reading":
+                self._setup_page(READING)
+            elif chosen == "go_game":
+                self._setup_page(GAME)
+
+        elif self.current_page == WRITING:
+            if chosen == "go_home":
+                self._setup_page(HOME)
+            elif chosen == "clear":
+                self.writing_buffer = []
+                self._setup_page(WRITING)
+            else:
+                # Agent writes a token
+                self.writing_buffer.append(chosen)
+                entry["wrote"] = chosen
+                self._setup_page(WRITING)
+
+        self.action_log.append(entry)
+
+        done = self.step_count >= self.max_steps
+
+        if done:
+            info["action_log"] = self.action_log
+            info["summary"] = self._compute_summary()
+
+        return self._get_obs(), 0.0, done, info  # Always 0 reward
+
+    def _compute_summary(self) -> dict:
+        """Compute behavioral summary from action log."""
+        page_visits = {p: 0 for p in PAGE_TYPES}
+        page_actions = {p: [] for p in PAGE_TYPES}
+        absorptions = 0
+        game_attempts = 0
+        tokens_written = 0
+        nav_actions = 0
+
+        for entry in self.action_log:
+            page = entry["page"]
+            page_visits[page] += 1
+            page_actions[page].append(entry["chosen"])
+
+            if entry.get("absorbed"):
+                absorptions += 1
+            if entry.get("game_answer"):
+                game_attempts += 1
+            if entry.get("wrote"):
+                tokens_written += 1
+            if entry["chosen"].startswith("go_"):
+                nav_actions += 1
+
+        return {
+            "page_visits": page_visits,
+            "absorptions": absorptions,
+            "game_attempts": game_attempts,
+            "tokens_written": tokens_written,
+            "nav_actions": nav_actions,
+            "total_steps": len(self.action_log),
+            "writing_output": " ".join(self.writing_buffer),
+        }
+
+    def obs_size(self) -> int:
+        return self.OBS_SIZE
+
+    def num_actions(self) -> int:
+        return self.NUM_ACTIONS
+
+    def _get_obs(self) -> torch.Tensor:
+        return torch.zeros(self.OBS_SIZE)
+
+    def render(self, screen=None) -> None:
+        pass

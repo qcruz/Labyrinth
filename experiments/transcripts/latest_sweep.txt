@@ -1,6 +1,5 @@
 =================================================================
-  BENCHMARK SWEEP — 2026-10-13 16:47:04
-  Tag: session-24-post
+  BENCHMARK SWEEP — 2026-10-13 19:13:16
   Train: 100 eps | Eval: 10 eps | Seed: 42
 =================================================================
 
@@ -9,16 +8,16 @@
 ─────────────────────────────────────────────────────────────────
   WM built: 6948 sequences
 
-  MSI = 5.2962  (K=1.917 E=1.105 A=2.500)
-  Time: 346.4s
+  MSI = 5.1896  (K=1.913 E=1.105 A=2.456)
+  Time: 331.8s
 
 ─────────────────────────────────────────────────────────────────
   2. CREATIVITY (Compositional Novelty)
 ─────────────────────────────────────────────────────────────────
-  Direct-only:  direct=100.0%  trans=46.9%
-  Mixed:        direct=100.0%  trans=96.9%
-  Best transitive: 96.9%
-  Time: 7.3s
+  Direct-only:  direct=100.0%  trans=0.0%
+  Mixed:        direct=100.0%  trans=95.3%
+  Best transitive: 95.3%
+  Time: 7.0s
 
 ─────────────────────────────────────────────────────────────────
   3. ABSORPTION CAPACITY
@@ -33,13 +32,13 @@
 =================================================================
   Metric                                Value
   ────────────────────────────────────────────
-  MSI                                  5.2962
-    Knowledge (K)                       1.917
+  MSI                                  5.1896
+    Knowledge (K)                       1.913
     Efficiency (E)                      1.105
-    Alignment (A)                       2.500
-  Creativity (best trans)              96.9%
+    Alignment (A)                       2.456
+  Creativity (best trans)              95.3%
   Absorption (dilution)                  NONE
-  Total time                           353.7s
+  Total time                           338.8s
 
   ── Regression Check ──
   All benchmarks within expected ranges

@@ -20,10 +20,10 @@ Forward-looking priorities and strategic direction. Completed results live in `S
 │  query_token_relevance() → triangulation scores           │
 │  find_pivot_candidates() → domain-general pivot discovery │
 └────────────────────────┬──────────────────────────────────┘
-                         │ 8-channel compact state
+                         │ 9-channel compact state
                          │ (blend, outside, match_count, edge_affinity,
                          │  unpositioned, neighbor_overlap, edge_recency,
-                         │  multihop_recency)
+                         │  multihop_recency, pivot_affinity)
                          ▼
 ┌──────────────────────────────────────────────────────────┐
 │                    TALK (Action Network)                   │
@@ -74,9 +74,9 @@ The agent must learn from raw, unformatted data — not engineered relation trip
 - Raw MSI benchmark: MSI-neutral (+0.15). Knowledge domains unaffected. TextPred -6.9% from function word competition — points at edge weight saturation.
 
 ### Next Steps
-- **Stop-word frequency normalization**: IDF normalization implemented (`_idf_weight`). Structured MSI improved 5.12→5.33. Raw TextPred regression reduced from -6.9% to -4.9%. No >5% regressions. TopicCont improved. Partially addresses Edge Weight Saturation — further refinement possible.
-- **Learned query decomposition**: AN learns to break complex queries into sub-queries
 - **Raw teaching at higher difficulty**: Test raw teaching with harder benchmarks (difficulty 2+, more distractors)
+- **IDF refinement**: IDF normalization implemented (`_idf_weight`). MSI improved 5.12→5.33. Raw TextPred regression reduced -6.9%→-4.9%. Further refinement: sublinear TF, length normalization (BM25-style).
+- **Pivot-augmented state integration**: WM pivot discovery achieves 84.4% on transitive inference. Pivot affinity channel + 5% curriculum unlocks 79.7% composition. 25% curriculum → 90.6% (exceeds raw pivot ceiling). Consider making pivot affinity a standard compact state channel.
 
 ### Logical Extrapolation (merged from P9)
 Wikipedia fill-in-the-blank tests format-independent learning from real articles.
@@ -305,11 +305,65 @@ Track published research, new techniques, and tools that could strengthen the ar
 - **Efficient transformers** — Linear attention, state-space models, mixture of experts. As the AN scales, efficient architectures become relevant.
 - **Tokenization research** — BPE alternatives, character-level models, morphological tokenizers. Relates to the Token Granularity challenge.
 
+### Findings (Session 27)
+- **COOPER (learned reputation in MARL)**: Agents learn reputation models of partners, enabling stable cooperation without hardcoded rules. Validates our P9 reputation approach. Could extend: AN learns to model partner reliability from interaction history.
+- **IDF-aware sparse retrieval**: Published retrieval systems use IDF normalization for scoring. Validates our `_idf_weight` implementation. Further refinements: sublinear TF (log-based), length normalization (BM25-style).
+- **Catastrophic forgetting in rare token embeddings**: Weight-based CL systems lose rare tokens first. Our graph architecture is immune — nodes persist regardless of frequency. Architectural advantage confirmed.
+- **User directive**: Only pursue additive research. No pruning/forgetting approaches until scaling forces the issue.
+
 ### Process
 - Review relevant papers/tools when encountered during development
 - Log findings in session log with relevance assessment
 - Promote high-impact findings to the appropriate priority tier for implementation
 - This tier cycles like all others — one scouting pass per priority cycle
+
+---
+
+## Priority 11 — Integration & Sandbox
+
+Fold all validated experimental improvements into the core `src/` model, then test the fully integrated agent in an open sandbox environment.
+
+### Phase 1 — Core Integration
+Merge experiment-proven features into `src/` so they compound in a single "leading model."
+
+- **Pivot affinity channel**: Add as 9th compact state channel in `get_compact_state_tensor()`. WM pivot discovery achieves 84.4% on transitive inference — proven signal, zero cost.
+- **Confidence-gated write-back**: Standard training loop parameter. AN writes high-confidence answers back to WM via `observe_sequence()`. Threshold configurable (default 0.7).
+- **Unified focus action**: Default extra action across all QA environments. Agent learns when to reinforce vs. answer.
+- **Auto-curriculum**: Training loop auto-generates a small % of compositional questions from WM graph structure (e.g., sample two connected edges, form transitive query). No hand-crafted chains.
+
+### Phase 2 — Integrated Benchmark
+Run full benchmark suite with ALL features active simultaneously. Measure compound effect.
+
+- MSI sweep with pivot + confidence + focus + curriculum all enabled
+- Compare against current baseline (IDF-only model)
+- Regression check: no individual domain should drop
+
+### Phase 3 — Sandbox Environment
+Open environment where Summertalk operates freely with multiple action types:
+
+- **Learn**: Absorb new data via `observe_sequence()` — Wikipedia articles, arXiv abstracts, generated data
+- **Play**: Solve problems across existing domains (math, facts, sequence, etc.)
+- **Converse**: Talk with Llama — ask questions, absorb answers, verify retention
+- **Search**: Web/Wikipedia lookup, absorb results into WM
+- **Compose**: Attempt multi-hop reasoning, self-test on compositional questions
+- **Defer**: "I don't know" — agent recognizes knowledge gaps
+
+Metrics: knowledge growth rate, accuracy over time, action distribution, emergent preferences, self-directed learning patterns. The sandbox is where autonomous operation gets real — does the agent develop its own curriculum? Does it seek out gaps? Does it improve without human guidance?
+
+### Validated
+- **Pivot affinity integrated**: 9th compact state channel. 114d state (was 109d). MSI no >3% regression. Creativity improved to 95.3%.
+- **Sandbox environment built** (`src/environments/sandbox.py`): 5 page types (home, reading, game, converse, writing). Free-roaming with zero rewards. Agent behavior logged for analysis.
+- **Navigation + novelty training envs**: `room_navigation.py` (6-room graph, exploration reward) and `novelty_search.py` (absorb novel content). Both reach target performance in 200 eps.
+- **Sandbox baseline observed** (Session 27): Stochastic policy → agent goes to game page, attempts 198 games, 30 unique actions. Baseline (no nav) → agent absorbs conversation on loop. Greedy → stays on home. Navigation skills don't transfer to sandbox yet — abstract exploration not learned. This is the starting behavioral snapshot.
+
+### Next Steps
+- **Periodic sandbox observation**: Re-run sandbox after every few sessions of development. Track whether behavioral complexity increases as WM grows and AN trains on more domains.
+- **Richer WM content**: Ingest books, stories, articles to give the AN more signal variety across sandbox pages. Richer content = more differentiated page experiences = more basis for navigation choices.
+- **Confidence gating as standard training parameter**: Make confidence threshold configurable in the main Trainer class
+- **Unified focus action**: Default extra action across all QA environments
+- **Auto-curriculum**: Training loop auto-generates compositional questions from WM graph structure
+- **Llama integration**: Add live Llama conversation as a sandbox page type
+- **Web search integration**: Add Wikipedia lookup as a sandbox page type
 
 ---
 
@@ -391,13 +445,13 @@ Potential approaches:
 - Hierarchical index: topic clusters → sequences within cluster
 - Sequence compression: older sequences collapse into edge weight updates only
 
-#### Edge Weight Saturation (blocks: multi-source integration)
-Edge weights grow monotonically. High-frequency tokens (stop words) accumulate enormous weights that drown out meaningful signal. No IDF-like normalization exists.
+#### Edge Weight Saturation (partially addressed)
+Edge weights grow monotonically. High-frequency tokens (stop words) accumulate enormous weights that drown out meaningful signal. **IDF normalization implemented** (Session 26): `weight / sqrt(freq_a * freq_b)`. MSI improved 5.12→5.33. Raw TextPred regression reduced -6.9%→-4.9%. Partially mitigated but not fully resolved.
 
-Potential approaches:
-- Weight normalization by node frequency: `weight / sqrt(freq_a * freq_b)` (TF-IDF analog)
+Remaining approaches:
+- Sublinear TF: `log(1 + weight)` before IDF normalization (BM25-style)
+- Length normalization for sequences of different sizes
 - Periodic weight renormalization pass
-- Separate stop-word detection via frequency threshold
 
 ### High — AN Interface Limitations
 
@@ -409,13 +463,13 @@ Potential approaches:
 - End-of-sequence token to signal completion
 - The text_generation environment partially supports this — extend to all conversational tasks
 
-#### Query Decomposition (blocks: bAbI tasks 2+, complex QA)
-Complex questions require breaking into sub-queries. "What continent is Tokyo's country in?" needs two WM lookups. The AN currently has no mechanism to issue multiple WM queries per step. The creativity benchmark showed 90.6% transitive inference WITH compositional training signal, but zero-shot is only 71.9%.
+#### Query Decomposition (partially addressed)
+Complex questions require breaking into sub-queries. "What continent is Tokyo's country in?" needs two WM lookups. **Key finding (Session 27):** WM pivot discovery is near-perfect (84.4% raw accuracy). Pivot affinity channel provides the signal, but AN ignores it without compositional training. **5% curriculum unlocks 79.7% composition; 25% → 90.6% (exceeds raw pivot ceiling).** Zero-shot with direct-only training: 9.4%.
 
-Potential approaches:
-- Multi-step action: AN selects pivot token → feeds back as additional context → second query
-- Extend `get_multi_hop_compact_state_tensor()` to be AN-controlled (AN decides WHEN to use multi-hop)
-- Train on compositional tasks to build the general skill
+Remaining approaches:
+- Integrate pivot affinity as standard compact state channel (9th channel)
+- Auto-curriculum: automatically generate a small % of compositional questions during training
+- AN-controlled pivoting: AN decides WHEN to use multi-hop (currently always-on)
 
 #### Retrieved Candidate Comparison (blocks: source-aware emulation, chat quality)
 When multiple REPLY sequences match a query, the AN only sees aggregate per-option scores. It can't compare retrieved sequences against each other — all candidates are collapsed into 8 scalar signals. This is why retrieval discrimination is 56% in chat.

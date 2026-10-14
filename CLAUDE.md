@@ -27,7 +27,7 @@
 2. Read `SESSION_LOG.md` — the most recent entry tells you where we left off
 3. Identify the next work item:
    - Check which priority tier the last session worked on
-   - Start with the **first item in the next priority tier** (cycle P1→P2→...→P10→P1)
+   - Start with the **first item in the next priority tier** (cycle P1→P2→...→P11→P1)
    - If a tier is empty or all items are blocked, skip to the next tier
 4. Roadmap maintenance (every session, at session end):
    - **Remove completed items** from the roadmap — they belong in the session log, not the roadmap
@@ -58,6 +58,8 @@
 - **Generalize across domains**: No domain-specific encoding in the WM or AN. Features that help one domain should help all domains.
 - **Ethics through incentive, not constraint**: Ethical behavior should emerge because the architecture rewards it long-term, not because we've restricted what the model can do. If honesty isn't the winning strategy, fix the environment, not the agent.
 - **Autonomy is the measure**: Features should reduce human involvement over time, not increase it. The system should increasingly direct its own learning.
+- **Additive only**: Do not pursue approaches that cut back information the model has gained (pruning, forgetting, sequence removal). Only pursue research that adds capability. Scaling problems are expected to be offset by architectural improvements, not information loss.
+- **Sandbox as progress review**: The sandbox environment (`src/environments/sandbox.py`) is a zero-reward observation tool, not a training environment. Periodically place the trained agent in the sandbox and observe its free behavior. Complexity should emerge from richer WM content and more diverse training — not from reward-shaping the sandbox itself. If behavioral complexity doesn't develop, enrich the WM (books, stories, articles) and add diverse training domains rather than engineering sandbox-specific rewards.
 
 ## Training Data Rules
 - All training data must come from **reliable online sources** (Wikipedia, open datasets, public APIs) or be **generated programmatically** (data generators, mathematical formulas, combinatorial generation)

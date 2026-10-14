@@ -1,0 +1,68 @@
+=================================================================
+  QUERY DECOMPOSITION TEST — P1
+  Does pivot signal enable transitive inference?
+=================================================================
+
+  Taught sequences:     181
+  Transitive questions: 64
+  Direct questions:     64
+  WM: 118 nodes, 718 edges
+
+─────────────────────────────────────────────────────────────────
+  PIVOT PROBE: Does the WM find useful intermediates?
+─────────────────────────────────────────────────────────────────
+  Paris capital_continent        pivots: ['France', 'is_capital_of']  found France
+    Pivot affinity for 'Europe': 1.000  (others: ['0.000', '0.000', '0.000', '0.000'])
+  Tokyo capital_continent        pivots: ['is_capital_of', 'Japan']  found Japan
+    Pivot affinity for 'Asia': 1.000  (others: ['0.000', '0.000', '0.000', '0.000'])
+  O symbol_state                 pivots: ['is_symbol_of', 'oxygen']  found oxygen
+    Pivot affinity for 'gas': 1.000  (others: ['0.000', '0.000', '0.000', '0.000'])
+  cat member_super               pivots: ['is_a', 'mammal']  found mammal
+    Pivot affinity for 'animal': 1.000  (others: ['0.000', '0.000', '0.000', '0.000'])
+
+─────────────────────────────────────────────────────────────────
+  CONDITION 0: RAW PIVOT SIGNAL (no AN)
+─────────────────────────────────────────────────────────────────
+  Raw pivot affinity accuracy on transitive: 84.4%
+  (This is the CEILING for what pivot signal can provide)
+
+─────────────────────────────────────────────────────────────────
+  CONDITION: STANDARD
+─────────────────────────────────────────────────────────────────
+  Untrained — Direct: 15.6%, Transitive: 37.5%
+  Training on direct facts (200 eps)...
+  Trained   — Direct: 100.0%, Transitive: 9.4%
+
+─────────────────────────────────────────────────────────────────
+  CONDITION: PIVOT
+─────────────────────────────────────────────────────────────────
+  Untrained — Direct: 0.0%, Transitive: 10.9%
+  Training on direct facts (200 eps)...
+  Trained   — Direct: 100.0%, Transitive: 9.4%
+
+─────────────────────────────────────────────────────────────────
+  CONDITION: PIVOT + MIXED TRAINING (ceiling reference)
+─────────────────────────────────────────────────────────────────
+  Mixed     — Direct: 100.0%, Transitive: 100.0%
+
+=================================================================
+  QUERY DECOMPOSITION SUMMARY
+=================================================================
+  Condition                      Direct    Trans  Trans Δ
+  ────────────────────────────────────────────────────────
+  Raw pivot (no AN)                   —   84.4%
+  Standard (baseline)           100.0%    9.4%   +0.0%
+  Pivot-augmented               100.0%    9.4%   +0.0%
+  Pivot + mixed training        100.0%  100.0%  +90.6%
+  Random baseline                 20.0%    20.0%
+
+  Raw pivot ceiling:  84.4%
+  Pivot signal effect: +0.0%
+  WM pivot discovery is STRONG — information is there
+  Pivot signal neutral — AN ignores pivot channel with direct-only training
+
+  Diagnosis: WM has the information but AN lacks training signal to use it.
+  The pivot channel is ignored because direct-fact training never rewards multi-hop.
+  Need: compositional training signal or curriculum that rewards pivot use.
+
+=================================================================

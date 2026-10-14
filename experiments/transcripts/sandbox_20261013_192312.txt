@@ -1,0 +1,66 @@
+=================================================================
+  SANDBOX INTEGRATION TEST — P11
+  Fully integrated model in open environment
+=================================================================
+
+  WM: 180 nodes, 1316 edges
+  AN: 9-channel compact state (114d)
+  Confidence gate: 0.7
+  Write-back: ON
+
+─────────────────────────────────────────────────────────────────
+  CONDITION A: Sandbox WITHOUT write-back (200 eps)
+─────────────────────────────────────────────────────────────────
+    Ep   50: quiz=80% compose=39% learned=34 | LEARN=10 QUIZ=5 COMPOSE=23 EXPLORE=24 DEFER=10
+    Ep  100: quiz=0% compose=77% learned=8 | LEARN=5 QUIZ=0 COMPOSE=44 EXPLORE=3 DEFER=5
+    Ep  150: quiz=100% compose=98% learned=2 | LEARN=0 QUIZ=3 COMPOSE=45 EXPLORE=2 DEFER=3
+    Ep  200: quiz=100% compose=100% learned=20 | LEARN=9 QUIZ=4 COMPOSE=34 EXPLORE=11 DEFER=5
+  Final WM: 180 nodes
+
+─────────────────────────────────────────────────────────────────
+  CONDITION B: Sandbox WITH write-back (gate=0.7)
+─────────────────────────────────────────────────────────────────
+    Ep   50: quiz=80% compose=39% learned=34 | LEARN=10 QUIZ=5 COMPOSE=23 EXPLORE=24 DEFER=10
+    Ep  100: quiz=57% compose=62% learned=15 | LEARN=5 QUIZ=7 COMPOSE=29 EXPLORE=10 DEFER=14
+    Ep  150: quiz=96% compose=47% learned=9 | LEARN=4 QUIZ=23 COMPOSE=19 EXPLORE=5 DEFER=7
+    Ep  200: quiz=89% compose=95% learned=3 | LEARN=1 QUIZ=28 COMPOSE=19 EXPLORE=2 DEFER=3
+  Final WM: 182 nodes
+
+=================================================================
+  SANDBOX SUMMARY
+=================================================================
+
+  No write-back:
+    Quiz accuracy:    100.0% (4 questions)
+    Compose accuracy: 100.0% (34 questions)
+    Sequences learned: 20
+    Defers: 5
+    Final WM: 180 nodes, 1316 edges
+    Activity evolution:
+      Early: {'LEARN': 10, 'QUIZ': 5, 'COMPOSE': 23, 'EXPLORE': 24, 'DEFER': 10}
+      Late:  {'LEARN': 9, 'QUIZ': 4, 'COMPOSE': 34, 'EXPLORE': 11, 'DEFER': 5}
+
+  Write-back (gate=0.7):
+    Quiz accuracy:    89.3% (28 questions)
+    Compose accuracy: 94.7% (19 questions)
+    Sequences learned: 3
+    Defers: 3
+    Final WM: 182 nodes, 1378 edges
+    Activity evolution:
+      Early: {'LEARN': 10, 'QUIZ': 5, 'COMPOSE': 23, 'EXPLORE': 24, 'DEFER': 10}
+      Late:  {'LEARN': 1, 'QUIZ': 28, 'COMPOSE': 19, 'EXPLORE': 2, 'DEFER': 3}
+
+  Accuracy Progression:
+  Episode    Quiz (no WB)    Quiz (WB) Compose (no WB) Compose (WB)
+  ─────────────────────────────────────────────────────────────────
+  50               80.0%       80.0%          39.1%       39.1%
+  100               0.0%       57.1%          77.3%       62.1%
+  150             100.0%       95.7%          97.8%       47.4%
+  200             100.0%       89.3%         100.0%       94.7%
+
+  Key Observations:
+    Agent learns to answer quiz questions accurately
+    Agent develops compositional reasoning ability
+    Agent prefers action over deferral
+
+=================================================================
