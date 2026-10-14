@@ -1,14 +1,14 @@
 """
 Train the leading model and save a checkpoint.
 
-Trains WM (pre-teach + domain vocab) + AN (PPO across all domains)
-and saves to checkpoints/leading_model.pt.
+Trains WM (pre-teach + domain vocab) + AN (PPO + BCE confidence)
+across all domains and saves to checkpoints/leading_model.pt.
 
 Run in background for longer training:
     python3 -u scripts/train_leading_model.py --eps 200 &
 
 Quick training for testing:
-    python3 -u scripts/train_leading_model.py --eps 50
+    python3 -u scripts/train_leading_model.py --eps 50 --lite
 """
 
 import argparse
@@ -38,10 +38,8 @@ from src.environments.tic_tac_toe import TicTacToeEnv
 from src.environments.number_guessing import NumberGuessingEnv
 from src.environments.coin_prediction import CoinPredictionEnv
 from src.environments.card_war import CardWarEnv
-from src.environments.kinship_reasoning import KinshipReasoningEnv
 from src.environments.logic_puzzles import LogicPuzzleEnv
 from src.environments.advanced_math import AdvancedMathEnv
-from src.environments.trivia_quiz import TriviaQuizEnv
 from src.environments.category_membership import CategoryMembershipEnv
 from src.environments.sequence_completion import SequenceCompletionEnv
 
@@ -89,13 +87,16 @@ def build_an(wm):
         component_splits=wm.compact_component_splits())
 
 
-def ppo_train(wm, an, env, episodes, batch_size=5):
-    """PPO training on a single environment."""
+def ppo_train(wm, an, env, episodes, batch_size=5, bce_weight=0.5):
+    """PPO + BCE confidence training on a single environment."""
     optimizer = torch.optim.Adam(an.parameters(), lr=3e-4)
     for _ in range(episodes // batch_size):
-        all_s, all_a, all_lp, all_adv, all_ret = [], [], [], [], []
+        all_s, all_a, all_lp, all_adv, all_ret, all_correct = \
+            [], [], [], [], [], []
+
         for _ in range(batch_size):
-            states, actions, lps, vals, rews = [], [], [], [], []
+            states, actions, lps, vals, rews, corrects = \
+                [], [], [], [], [], []
             env.reset(); wm.reset_memory(); done = False
             while not done:
                 tokens = env.get_problem_tokens()
@@ -112,6 +113,8 @@ def ppo_train(wm, an, env, episodes, batch_size=5):
                 vals.append(value.item())
                 obs, reward, done, info = env.step(action.item())
                 rews.append(reward)
+                corrects.append(1.0 if info.get("correct", False) else 0.0)
+
             if not rews: continue
             gae, nv = 0.0, 0.0; advs, rets = [], []
             for t in reversed(range(len(rews))):
@@ -120,22 +123,33 @@ def ppo_train(wm, an, env, episodes, batch_size=5):
                 advs.insert(0, gae); rets.insert(0, gae + vals[t]); nv = vals[t]
             all_s.extend(states); all_a.extend(actions); all_lp.extend(lps)
             all_adv.extend(advs); all_ret.extend(rets)
+            all_correct.extend(corrects)
+
         if not all_s: continue
         st = torch.stack(all_s)
         at = torch.tensor(all_a, dtype=torch.long)
         olp = torch.tensor(all_lp)
         advt = torch.tensor(all_adv)
         rt = torch.tensor(all_ret)
+        correct_t = torch.tensor(all_correct)
         advt = (advt - advt.mean()) / (advt.std() + 1e-8)
+
         for _ in range(4):
             logits, vals = an(st)
+            conf = an.last_confidence
+
             dist = torch.distributions.Categorical(F.softmax(logits, dim=-1))
             nlp = dist.log_prob(at)
             ratio = torch.exp(nlp - olp)
-            loss = (-torch.min(ratio * advt,
-                              torch.clamp(ratio, 0.8, 1.2) * advt).mean()
-                    + 0.5 * F.smooth_l1_loss(vals, rt)
-                    - 0.05 * dist.entropy().mean())
+
+            ppo_loss = (-torch.min(ratio * advt,
+                                  torch.clamp(ratio, 0.8, 1.2) * advt).mean()
+                        + 0.5 * F.smooth_l1_loss(vals, rt)
+                        - 0.05 * dist.entropy().mean())
+
+            bce_loss = F.binary_cross_entropy(conf, correct_t)
+            loss = ppo_loss + bce_weight * bce_loss
+
             optimizer.zero_grad(); loss.backward()
             torch.nn.utils.clip_grad_norm_(an.parameters(), 0.5)
             optimizer.step()
@@ -150,6 +164,8 @@ def main(args):
     an = build_an(wm)
     diag = wm.get_diagnostics()
     print(f"WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges", flush=True)
+    print(f"State: {wm.compact_output_size(5)}d flat, "
+          f"{wm.compact_num_signals()} channels", flush=True)
 
     # Training domains
     domains = [
@@ -174,7 +190,7 @@ def main(args):
 
     for name, env in domains:
         t0 = time.time()
-        ppo_train(wm, an, env, args.eps)
+        ppo_train(wm, an, env, args.eps, bce_weight=args.bce)
         print(f"  {name:<12} {args.eps} eps ({time.time()-t0:.1f}s)", flush=True)
 
     # Save checkpoint
@@ -185,6 +201,9 @@ def main(args):
         "num_domains": len(domains),
         "domain_names": [n for n, _ in domains],
         "seed": args.seed,
+        "bce_weight": args.bce,
+        "num_signals": wm.compact_num_signals(),
+        "state_size": wm.compact_output_size(5),
         "wm_nodes": diag["total_nodes"],
         "wm_edges": diag["total_edges"],
     })
@@ -201,5 +220,7 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--lite", action="store_true",
                         help="Use smaller WM (facts only, ~180 nodes) for faster training")
+    parser.add_argument("--bce", type=float, default=0.5,
+                        help="BCE confidence loss weight (0 = disabled)")
     args = parser.parse_args()
     main(args)

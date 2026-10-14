@@ -1297,6 +1297,9 @@ class TokenGraphWorldModel(nn.Module):
           - Edge recency (num_options) — episodic memory signal
           - Multi-hop edge recency (num_options) — 2-hop chain recency
           - Pivot affinity (num_options) — multi-hop reachability via pivots
+          - Option coverage (num_options) — fraction of WM sequences per option
+          - Absolute affinity (num_options) — unnormalized edge weight
+          - Option familiarity (num_options) — neighbor density per option
           - Context coverage (1) — fraction of WM sequences matching context
         """
         plain_mean, weighted_mean, meta = self._build_embedding_parts()
@@ -1357,6 +1360,19 @@ class TokenGraphWorldModel(nn.Module):
             pivot_aff = self.compute_pivot_affinity(
                 context_tokens or [], option_tokens)
             parts.append(torch.tensor(pivot_aff, dtype=torch.float32))
+
+            # Per-option coverage (how much WM knows about each option)
+            opt_cov = self.compute_option_coverage(option_tokens)
+            parts.append(torch.tensor(opt_cov, dtype=torch.float32))
+
+            # Absolute affinity (unnormalized edge weight — WM richness)
+            abs_aff = self.compute_absolute_affinity(
+                context_tokens or [], option_tokens)
+            parts.append(torch.tensor(abs_aff, dtype=torch.float32))
+
+            # Option familiarity (neighbor density per option)
+            familiarity = self.compute_option_familiarity(option_tokens)
+            parts.append(torch.tensor(familiarity, dtype=torch.float32))
 
             # Context coverage
             parts.append(torch.tensor([rich["context_coverage"]],
@@ -1424,10 +1440,24 @@ class TokenGraphWorldModel(nn.Module):
             context_tokens or [], option_tokens)
         pivot_aff_t = torch.tensor(pivot_aff, dtype=torch.float32)
 
-        # Stack signals: (N, 9)
+        # Per-option coverage
+        opt_cov = self.compute_option_coverage(option_tokens)
+        opt_cov_t = torch.tensor(opt_cov, dtype=torch.float32)
+
+        # Absolute affinity
+        abs_aff = self.compute_absolute_affinity(
+            context_tokens or [], option_tokens)
+        abs_aff_t = torch.tensor(abs_aff, dtype=torch.float32)
+
+        # Option familiarity
+        familiarity = self.compute_option_familiarity(option_tokens)
+        familiarity_t = torch.tensor(familiarity, dtype=torch.float32)
+
+        # Stack signals: (N, 12)
         option_tensor = torch.stack([
             blended, outside, match_count, affinity_t,
-            unpos_t, nb_overlap_t, edge_rec_t, multihop_rec_t, pivot_aff_t
+            unpos_t, nb_overlap_t, edge_rec_t, multihop_rec_t, pivot_aff_t,
+            opt_cov_t, abs_aff_t, familiarity_t
         ], dim=-1)
 
         # Context: embeddings + meta + coverage
@@ -1442,19 +1472,19 @@ class TokenGraphWorldModel(nn.Module):
 
     def compact_num_signals(self) -> int:
         """Number of per-option signal channels."""
-        return 9
+        return 12
 
     def compact_output_size(self, num_options: int = 5) -> int:
         """Size of the compact state tensor (flat format)."""
-        # embeddings(2*node_dim) + meta(4) + 9 signal channels(N each) + coverage(1)
-        return self.node_dim * 2 + 4 + num_options * 9 + 1
+        # embeddings(2*node_dim) + meta(4) + 12 signal channels(N each) + coverage(1)
+        return self.node_dim * 2 + 4 + num_options * 12 + 1
 
     def compact_component_splits(self, num_options: int = 5) -> list[int]:
         """Return the semantic component sizes for the compact state tensor."""
         return [self.node_dim, self.node_dim, 4,
                 num_options, num_options, num_options, num_options,
                 num_options, num_options, num_options, num_options,
-                num_options, 1]
+                num_options, num_options, num_options, num_options, 1]
 
     # ── Environment-compatible API ──
     # These methods match the WorldModel/GraphWorldModel interface

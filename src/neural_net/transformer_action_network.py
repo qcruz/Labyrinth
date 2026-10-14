@@ -18,7 +18,7 @@ Input formats:
 
 Sequence layout: [context_token, option_0, option_1, ..., option_N]
 - context_token: context embeddings (2x32d) + meta (4d) + coverage (1d) = 69d
-- option_i: per-option signals (9 channels x 1d each) = 9d
+- option_i: per-option signals (12 channels x 1d each) = 12d
 
 Outputs: forward(state) -> (logits, value) or (logits, value, confidence)
   - logits: per-option action scores
@@ -68,10 +68,10 @@ class TransformerActionNetwork(nn.Module):
 
         # New structured format params
         self._context_size = context_size
-        self._num_signals = num_signals or 9
+        self._num_signals = num_signals or 12
 
         # Legacy flat format params
-        self.component_splits = component_splits or [32, 32, 4] + [num_actions] * 9 + [1]
+        self.component_splits = component_splits or [32, 32, 4] + [num_actions] * 12 + [1]
         self.ctx_dims = self.component_splits[:3]
         self.num_signal_groups = len(self.component_splits) - 4
         self.coverage_dim = self.component_splits[-1]
