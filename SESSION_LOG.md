@@ -24,7 +24,9 @@ Reverse chronological — newest first.
 - **P5 Confidence head** added to TransformerActionNetwork. Dedicated `nn.Linear → Sigmoid` outputs P(correct), trained via BCE. Backward compatible: `logits, value = an(state)` still works; confidence cached in `an.last_confidence`. Explicit: `an.forward_with_confidence()` returns 3-tuple.
 - **Confidence head calibration test** (`experiments/confidence_head_test.py`): 4 conditions. BCE training cuts ECE from 0.564→0.078 (mixed domains). Confidence gap doubles (+0.246→+0.655). Math correlation +0.873. No accuracy regression. **BCE weight 0.5 + mixed domains = best calibration.**
 - **P6 MSI sweep**: MSI 5.32 (K=1.925, E=1.106, A=2.500). No regression from variable-width or confidence head. Creativity 100% in sweep (up from 76.9%). All domains within expected ranges.
-- Next session: Continue priority cycle (P7+). Integrate BCE confidence training as standard parameter.
+- **P7 Adversarial confidence gating** (`experiments/adversarial_confidence_test.py`): Confidence gate doesn't filter novel-domain deception (gate trained on geo, tested on sci — no discrimination signal). Geo retention 100% despite adversarial absorption (zero dilution). Finding: confidence gating needs same-domain training or diverse-domain pre-training to generalize.
+- **Multi-agent research**: Identified interaction targets — ollama models (Mistral, Gemma, Phi), HuggingFace local models, PettingZoo RL agents, self-play with divergent WMs.
+- Next session: Continue priority cycle (P8+). Integrate BCE confidence training as standard parameter.
 
 ---
 

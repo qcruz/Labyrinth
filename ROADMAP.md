@@ -267,7 +267,8 @@ The project needs infrastructure for experiments that run unattended:
 ### Next
 - Scale absorption to larger/noisier text pools
 - WM Recognition: identify compatible architecture from signals
-- Distillation from adversarial/deceptive agents — does confidence gating help filter bad outputs?
+- **Adversarial confidence gating**: TESTED (Session 28). Gate doesn't filter novel-domain deception — confidence head only discriminates on trained domains. Geo retention 100% despite adversarial absorption (zero dilution confirmed). Next: train confidence head on diverse domains before gating, or use WM-level signal (edge strength) instead.
+- **Multi-agent interaction targets**: Expand beyond Llama. Ollama models (Mistral, Gemma, Phi) available via same API — different knowledge biases. Self-play with divergent WM content. HuggingFace local models (GPT-2, Falcon). PettingZoo shared environments for RL agent interaction.
 
 ---
 
