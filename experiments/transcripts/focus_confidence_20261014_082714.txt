@@ -1,0 +1,111 @@
+======================================================================
+  FOCUS + CONFIDENCE-GATED WRITE-BACK — Full Self-Directed Loop
+  200 train eps, 5 eval eps
+======================================================================
+
+══════════════════════════════════════════════════════════════════════
+  TOPIC: solar_system
+══════════════════════════════════════════════════════════════════════
+    Fetching Solar_System...
+1204 chars
+    Fetching Sun...
+1205 chars
+    Fetching Mercury_(planet)...
+1205 chars
+    Fetching Venus...
+1205 chars
+    Fetching Earth...
+1208 chars
+    Fetching Mars...
+1204 chars
+    Fetching Jupiter...
+1214 chars
+    Fetching Saturn...
+1203 chars
+  Test: Saturn, 22 problems
+  [A] Baseline                    62.7%  focus=-  writes=-
+  [B] Focus only                  41.8%  focus=11%  writes=-
+  [C] Write-back (no gate)        60.9%  focus=-  writes=4400
+  [D] Write-back (gate=0.7)       65.5%  focus=-  writes=2127/2273
+  [E] Focus + write-back          71.8%  focus=13%  writes=4400
+  [F] Focus + gate=0.7            53.6%  focus=12%  writes=1481/2919
+  [G] Focus + gate=0.9            54.5%  focus=13%  writes=614/3786
+
+══════════════════════════════════════════════════════════════════════
+  TOPIC: biology_basics
+══════════════════════════════════════════════════════════════════════
+    Fetching Cell_(biology)...
+1204 chars
+    Fetching DNA...
+1204 chars
+    Fetching Photosynthesis...
+1204 chars
+    Fetching Evolution...
+1210 chars
+    Fetching Bacteria...
+1206 chars
+    Fetching Virus...
+1210 chars
+    Fetching Ecosystem...
+1203 chars
+    Fetching Mammal...
+1209 chars
+  Test: Mammal, 15 problems
+  [A] Baseline                    24.0%  focus=-  writes=-
+  [B] Focus only                  25.3%  focus=18%  writes=-
+  [C] Write-back (no gate)        29.3%  focus=-  writes=3000
+  [D] Write-back (gate=0.7)       24.0%  focus=-  writes=-/3000
+  [E] Focus + write-back          12.0%  focus=12%  writes=3000
+  [F] Focus + gate=0.7            25.3%  focus=18%  writes=-/3000
+  [G] Focus + gate=0.9            25.3%  focus=18%  writes=-/3000
+
+══════════════════════════════════════════════════════════════════════
+  TOPIC: ancient_civilizations
+══════════════════════════════════════════════════════════════════════
+    Fetching Ancient_Egypt...
+1207 chars
+    Fetching Roman_Empire...
+1205 chars
+    Fetching Ancient_Greece...
+1205 chars
+    Fetching Mesopotamia...
+1205 chars
+    Fetching Indus_Valley_Civilisation...
+1205 chars
+    Fetching Maya_civilization...
+1210 chars
+    Fetching Persian_Empire...
+SKIPPED
+    Fetching Han_dynasty...
+1211 chars
+  Test: Han_dynasty, 21 problems
+  [A] Baseline                    56.2%  focus=-  writes=-
+  [B] Focus only                  41.9%  focus=10%  writes=-
+  [C] Write-back (no gate)        72.4%  focus=-  writes=4200
+  [D] Write-back (gate=0.7)       81.0%  focus=-  writes=1861/2339
+  [E] Focus + write-back          82.9%  focus=6%  writes=4200
+  [F] Focus + gate=0.7            76.2%  focus=9%  writes=1282/2918
+  [G] Focus + gate=0.9            80.0%  focus=12%  writes=372/3828
+
+══════════════════════════════════════════════════════════════════════
+  SUMMARY ACROSS TOPICS
+══════════════════════════════════════════════════════════════════════
+  Condition                    solar_system biology_basi ancient_civi      AVG
+  ─────────────────────────────────────────────────────────────────────────────
+  [A] Baseline                       62.7%       24.0%       56.2%   47.6%
+  [B] Focus only                     41.8%       25.3%       41.9%   36.4%
+  [C] Write-back (no gate)           60.9%       29.3%       72.4%   54.2%
+  [D] Write-back (gate=0.7)          65.5%       24.0%       81.0%   56.8%
+  [E] Focus + write-back             71.8%       12.0%       82.9%   55.6%
+  [F] Focus + gate=0.7               53.6%       25.3%       76.2%   51.7%
+  [G] Focus + gate=0.9               54.5%       25.3%       80.0%   53.3%
+
+  Deltas vs Baseline:
+  [B] Focus only               avg -11.3%
+  [C] Write-back (no gate)     avg +6.6%
+  [D] Write-back (gate=0.7)    avg +9.2%
+  [E] Focus + write-back       avg +7.9%
+  [F] Focus + gate=0.7         avg +4.1%
+  [G] Focus + gate=0.9         avg +5.7%
+
+══════════════════════════════════════════════════════════════════════

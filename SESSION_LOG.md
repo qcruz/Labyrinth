@@ -28,7 +28,8 @@ Reverse chronological — newest first.
 - **Coding domain planned**: Added to roadmap as PLANNED item — coding envs for training/benchmarks + sandbox coding page. Start with expression evaluation, build toward code completion.
 - **P1 Raw teaching at higher difficulty** (`experiments/raw_difficulty_test.py`): Tested raw vs structured at d1/d2/d3 across 8 domains. **No regression >5% at any difficulty.** TextPred shows consistent small drag (-1 to -3%) from function words but doesn't worsen with difficulty. Format independence confirmed under stress. Key finding: Math drops 98.8→55.0% and Sequence drops 100→21.8% at d3 — real difficulty scaling that affects both formats equally.
 - **README fully updated**: Architecture (114d/9ch), MSI 5.33, 25 environments, all Sessions 23-28, game library, sandbox milestone, format independence.
-- Next session: Continue priority cycle (P2). Game library expansion (continuous). Coding domain implementation.
+- **P2 Focus + confidence-gated write-back** (`experiments/focus_confidence_combined.py`): 7 conditions across 3 topics. **Confidence-gated write-back (gate=0.7) is the best single mechanism** (+9.2% avg). Focus alone hurts (-11.3%). Focus + gate underperforms gate alone. Ancient civilizations: 56.2%→81.0%. Gate filters ~half of writes, keeping only high-confidence answers.
+- Next session: Continue priority cycle (P3). Integrate confidence-gated write-back as standard training parameter.
 
 ---
 

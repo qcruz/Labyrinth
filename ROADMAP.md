@@ -97,7 +97,7 @@ The AN enriches its own WM through selective write-back and confidence-gated fil
 - Confidence gating on harder domains: Solar system 70.5%→90.5% (gate=0.5), Physics 38.4%→67.5% (gate=0.9). Higher thresholds better on harder domains. Confidence-correctness gap +0.279 (solar) / +0.072 (physics) — correlation holds even when weak.
 
 ### Next Steps
-- **Focus + confidence combined**: Agent focuses selectively AND only writes back high-confidence answers — the full self-directed loop
+- **Focus + confidence combined**: TESTED (Session 28). Confidence-gated write-back (gate=0.7) is the best single mechanism (+9.2% avg vs baseline). Focus alone hurts (-11.3% — reading segments distract). Focus + gate combined (+4.1%) underperforms gate alone. **Recommendation: Use confidence-gated write-back as the standard self-directed mechanism, without focus wrapper.** Ancient civilizations: 56.2%→81.0% with gate=0.7.
 - **Error correction through reinforcement**: Write correct version more times, letting co-occurrence naturally favor truth
 - **Tool-use**: AN learns to invoke external tools (Wikipedia lookup, calculations) as actions, feeding results through `observe_sequence()`
 - **Confidence gating at scale**: Test gate=0.9 on 1000+ eps to see if the virtuous cycle compounds
