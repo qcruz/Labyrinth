@@ -4,6 +4,17 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-14 (Session 29) — P11 Leading Model Infrastructure
+
+- **Leading model workflow established**: Train once → save checkpoint → observe sandbox instantly. `scripts/train_leading_model.py` trains WM+AN across 13 domains, saves to `checkpoints/leading_model.pt`. `scripts/observe_sandbox.py` loads checkpoint and runs sandbox in 0.1s. No more retraining per experiment.
+- **Checkpoint module updated** (`src/training/checkpoint.py`): Now supports `TransformerActionNetwork` (was hard-coded to legacy `ActionNetwork`). Saves AN config (num_actions, hidden_size, num_signals, context_size, component_splits) for correct reconstruction on load.
+- **WM scaling bottleneck identified**: `get_compact_state_tensor()` cost scales with graph size. 180 nodes = ~5s/domain, 380 nodes = ~30s+/domain, 440 nodes = unusable for interactive. Kinship teaching alone adds ~200 nodes. Core bottleneck is neighbor set iteration in blend/overlap/pivot signals. Filed under existing "Graph Traversal Cost" challenge.
+- **Leading model sandbox observation** (200 eps, 13 domains, 284 WM nodes): 3/5 pages, 44 unique actions, 99% game page, 0 writing/converse. Below Session 28 baseline (5/5 pages, 52 actions) because standard 9ch state — extended signals needed for converse/writing access.
+- **User workflow directive**: Leading model = fully trained checkpoint. MSI measured on it. Sandbox observed on it. Updates = integrate changes → retrain → confirm MSI → observe. Don't retrain from scratch every experiment.
+- Next session: P1 — continue priority cycle. WM query optimization is becoming critical for scaling.
+
+---
+
 ### 2026-10-14 (Session 28 continued) — Variable-Width State Tensor
 
 - **Variable-width state tensor implemented** (TOP PRIORITY — user-elevated): WM `get_compact_state_structured()` returns `(context[69], options[N, 9])` tuple with any N. AN uses sinusoidal positional encoding instead of fixed `nn.Embedding(5)` — same trained network handles 2, 3, 5, 10+ options without reinitialization.

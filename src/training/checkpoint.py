@@ -3,19 +3,21 @@ Save/load checkpoints for WM + AN pairs.
 
 Bundles world model state, action network weights, optimizer state,
 and training metadata into a single file for multi-session training.
+
+Supports both legacy ActionNetwork and TransformerActionNetwork.
 """
 
 import os
 import torch
 
 from src.world_model.token_graph_world_model import TokenGraphWorldModel
-from src.neural_net import ActionNetwork
+from src.neural_net import TransformerActionNetwork
 
 
 def save_checkpoint(
     path: str,
     wm: TokenGraphWorldModel,
-    an: ActionNetwork,
+    an: TransformerActionNetwork,
     optimizer: torch.optim.Optimizer | None = None,
     metadata: dict | None = None,
 ) -> None:
@@ -25,9 +27,12 @@ def save_checkpoint(
         "world_model": wm.state_dict(),
         "action_net": an.state_dict(),
         "an_config": {
-            "input_size": an.fc1.in_features,
-            "num_actions": an.action_head.out_features,
-            "hidden_size": an.fc1.out_features,
+            "num_actions": an.num_actions,
+            "hidden_size": an.d_model,
+            "num_signals": an._num_signals,
+            "context_size": an._context_size,
+            "input_size": sum(an.component_splits) if an.component_splits else None,
+            "component_splits": an.component_splits,
         },
         "wm_config": {
             "node_dim": wm.node_dim,
@@ -44,7 +49,7 @@ def save_checkpoint(
 def load_checkpoint(
     path: str,
     wm: TokenGraphWorldModel | None = None,
-    an: ActionNetwork | None = None,
+    an: TransformerActionNetwork | None = None,
     optimizer: torch.optim.Optimizer | None = None,
 ) -> dict:
     """
@@ -69,10 +74,13 @@ def load_checkpoint(
     # Restore or create AN
     if an is None:
         cfg = ckpt["an_config"]
-        an = ActionNetwork(
-            input_size=cfg["input_size"],
+        an = TransformerActionNetwork(
+            input_size=cfg.get("input_size") or 114,
             num_actions=cfg["num_actions"],
             hidden_size=cfg["hidden_size"],
+            context_size=cfg.get("context_size"),
+            num_signals=cfg.get("num_signals", 9),
+            component_splits=cfg.get("component_splits"),
         )
     an.load_state_dict(ckpt["action_net"])
 

@@ -370,6 +370,7 @@ Metrics: knowledge growth rate, accuracy over time, action distribution, emergen
 - **Game library effect** (Session 28): Game training increases sandbox action diversity 14→49 unique actions. Extended signals (12ch) unlock converse page (7%) and 5 nav actions. Games are the bigger lever; signals help with exploration breadth.
 - **5/5 pages milestone** (Session 28): 5 games at 200 eps → agent visits ALL 5 sandbox pages for the first time. 52 unique actions, 14 tokens written ("the the the the the the and the and..."), 5 nav actions. Writing is emergent — zero reward in sandbox. 8 games causes interference at 100 eps (resolves partially at 200). **5 games / 200 eps = validated sweet spot.**
 - **Home page enriched** (Session 28): Explainer text + rotating news bulletin. Agent sees sandbox description and real-world news snippets. News fetcher script pulls BBC headlines + date. `data/news_bulletin.json` refreshable via `scripts/fetch_news.py`.
+- **Leading model infrastructure** (Session 29): `scripts/train_leading_model.py` trains 13 domains → saves checkpoint. `scripts/observe_sandbox.py` loads checkpoint → sandbox in 0.1s. Checkpoint module updated for TransformerActionNetwork. Train-once-observe-many workflow operational.
 
 ### Next Steps
 - **Game library expansion** (CONTINUOUS): Build diverse game environments for AN training. Games naturally teach option evaluation, state-dependent decisions, and probabilistic reasoning. Current (8): RPS, TicTacToe, NumberGuessing, CoinPrediction, CardWar, TwentyQuestions, MazeSolve, TradingGame. + ConfidenceChoice (Signal D). Add: checkers, sudoku, battleship, pattern matching, resource management, etc. 5 games = current sweet spot for sandbox diversity. 8 games need higher eps (interference at 100 eps).
@@ -546,8 +547,8 @@ Remaining work:
 
 ### Lower Priority — Future Investigation
 
-#### Graph Traversal Cost
-`find_pivot_candidates()` and `compute_neighbor_overlap()` iterate over neighbor sets for every query. With nodes having hundreds of neighbors at scale, these become expensive. Currently manageable but will compound with sequence index growth.
+#### Graph Traversal Cost (NOW BLOCKING)
+`find_pivot_candidates()` and `compute_neighbor_overlap()` iterate over neighbor sets for every query. With nodes having hundreds of neighbors at scale, these become expensive. **Measured (Session 29):** 180 nodes = ~5s/domain training, 380 nodes = ~30s+/domain, 440 nodes = unusable for interactive sessions. This is now blocking interactive WM expansion. Kinship teaching alone adds ~200 nodes, making combined WM too slow for standard training runs.
 
 #### Temporal Structure in State
 The compact state tensor is a snapshot with no representation of sequence within the current episode. Edge recency provides a weak temporal signal, but "2 steps ago" vs "50 steps ago within this episode" is indistinguishable. Matters for multi-turn conversation.
