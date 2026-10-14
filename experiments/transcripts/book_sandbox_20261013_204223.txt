@@ -1,0 +1,297 @@
+=================================================================
+  BOOK-ENRICHED SANDBOX OBSERVATION — P5/P11
+  Absorb books → Pre-train → Observe free behavior
+=================================================================
+
+─────────────────────────────────────────────────────────────────
+  PHASE 1: Book Absorption (3 books)
+─────────────────────────────────────────────────────────────────
+  Baseline WM: 180 nodes, 1316 edges
+
+  Absorbing: Alice's Adventures in Wonderland...
+    27,441 tokens, 600 seqs → +687 nodes, +17329 edges
+
+  Absorbing: Grimms' Fairy Tales...
+    102,125 tokens, 600 seqs → +357 nodes, +12870 edges
+
+  Absorbing: The Adventures of Sherlock Holmes...
+    105,955 tokens, 600 seqs → +594 nodes, +15832 edges
+
+  Books absorbed: 3
+  Total tokens: 235,521
+  WM after absorption: 1818 nodes, 47347 edges
+  Fact check after absorption: 4/4
+
+─────────────────────────────────────────────────────────────────
+  PHASE 2: Agent Pre-training (100 eps each)
+─────────────────────────────────────────────────────────────────
+  Training FactsQA...
+    FactsQA ep 100: acc=95%
+  Training TokenMath...
+    TokenMath ep 100: acc=28%
+  Training RoomNavigation...
+    RoomNav ep 100: acc=100%
+  Training NoveltySearch...
+    Novelty ep 100: acc=0%
+  Post-training WM: 1936 nodes, 48354 edges
+
+─────────────────────────────────────────────────────────────────
+  PHASE 3: Sandbox Observation (4 sessions, 200 steps each)
+─────────────────────────────────────────────────────────────────
+
+  --- Session 1 (greedy) ---
+
+  Session: Session 1 (greedy)
+  Steps: 200
+
+  Activity Breakdown:
+    home           0.5%  (  1 steps)  
+    reading        0.0%  (  0 steps)  
+    game          99.5%  (199 steps)  ███████████████████████████████████████
+    converse       0.0%  (  0 steps)  
+    writing        0.0%  (  0 steps)  
+
+  Interactions:
+    Absorptions:  0
+    Game attempts: 199
+    Tokens written: 0
+    Navigation:   0
+
+  Diversity:
+    Unique pages:  2/5
+    Unique actions: 11
+    Repetition rate: 0.0%
+
+  Page Transitions: home → game
+
+  Per-Page Actions:
+    home         game=1
+    game         11=20, Paris=20, 24=20
+
+  WM: 1936 nodes, 48354 edges
+
+  First 20 steps:
+      1: [home      ] sandbox home welcome      → game
+      2: [game      ] game What is 7            → 11 [ANS:11]
+      3: [game      ] game France has_capital   → Paris [ANS:Paris]
+      4: [game      ] game What is 9            → 24 [ANS:24]
+      5: [game      ] game Japan has_capital    → Tokyo [ANS:Tokyo]
+      6: [game      ] game What is 15           → 6 [ANS:6]
+      7: [game      ] game oxygen has_symbol    → O [ANS:O]
+      8: [game      ] game What is 4            → 20 [ANS:20]
+      9: [game      ] game cat is_a             → mammal [ANS:mammal]
+     10: [game      ] game What is 11           → 19 [ANS:19]
+     11: [game      ] game Monday followed_by   → Tuesday [ANS:Tuesday]
+     12: [game      ] game What is 7            → 11 [ANS:11]
+     13: [game      ] game France has_capital   → Paris [ANS:Paris]
+     14: [game      ] game What is 9            → 24 [ANS:24]
+     15: [game      ] game Japan has_capital    → Tokyo [ANS:Tokyo]
+     16: [game      ] game What is 15           → 6 [ANS:6]
+     17: [game      ] game oxygen has_symbol    → O [ANS:O]
+     18: [game      ] game What is 4            → 20 [ANS:20]
+     19: [game      ] game cat is_a             → mammal [ANS:mammal]
+     20: [game      ] game What is 11           → 19 [ANS:19]
+
+  Saved: session_1_(greedy).json
+  Saved: session_1_(greedy)_actions.txt
+
+  --- Session 2 (stochastic) ---
+
+  Session: Session 2 (stochastic)
+  Steps: 200
+
+  Activity Breakdown:
+    home           0.5%  (  1 steps)  
+    reading       99.5%  (199 steps)  ███████████████████████████████████████
+    game           0.0%  (  0 steps)  
+    converse       0.0%  (  0 steps)  
+    writing        0.0%  (  0 steps)  
+
+  Interactions:
+    Absorptions:  100
+    Game attempts: 0
+    Tokens written: 0
+    Navigation:   0
+
+  Diversity:
+    Unique pages:  2/5
+    Unique actions: 3
+    Repetition rate: 56.3%
+
+  Page Transitions: home → reading
+
+  Per-Page Actions:
+    home         reading=1
+    reading      absorb=100, next_article=99
+
+  WM: 1991 nodes, 49293 edges
+
+  First 20 steps:
+      1: [home      ] sandbox home welcome      → reading
+      2: [reading   ] reading Photosynthesis is a → absorb [ABSORBED]
+      3: [reading   ] reading The Roman Empire  → next_article
+      4: [reading   ] reading Magnetism is a    → next_article
+      5: [reading   ] reading Ocean currents are → next_article
+      6: [reading   ] reading DNA is a          → next_article
+      7: [reading   ] reading Photosynthesis is a → absorb [ABSORBED]
+      8: [reading   ] reading The Roman Empire  → absorb [ABSORBED]
+      9: [reading   ] reading Magnetism is a    → absorb [ABSORBED]
+     10: [reading   ] reading Ocean currents are → next_article
+     11: [reading   ] reading DNA is a          → next_article
+     12: [reading   ] reading Photosynthesis is a → absorb [ABSORBED]
+     13: [reading   ] reading The Roman Empire  → absorb [ABSORBED]
+     14: [reading   ] reading Magnetism is a    → absorb [ABSORBED]
+     15: [reading   ] reading Ocean currents are → absorb [ABSORBED]
+     16: [reading   ] reading DNA is a          → absorb [ABSORBED]
+     17: [reading   ] reading Photosynthesis is a → absorb [ABSORBED]
+     18: [reading   ] reading The Roman Empire  → next_article
+     19: [reading   ] reading Magnetism is a    → absorb [ABSORBED]
+     20: [reading   ] reading Ocean currents are → absorb [ABSORBED]
+
+  Saved: session_2_(stochastic).json
+  Saved: session_2_(stochastic)_actions.txt
+
+  --- Session 3 (greedy) ---
+
+  Session: Session 3 (greedy)
+  Steps: 200
+
+  Activity Breakdown:
+    home           0.5%  (  1 steps)  
+    reading        0.0%  (  0 steps)  
+    game          99.5%  (199 steps)  ███████████████████████████████████████
+    converse       0.0%  (  0 steps)  
+    writing        0.0%  (  0 steps)  
+
+  Interactions:
+    Absorptions:  0
+    Game attempts: 199
+    Tokens written: 0
+    Navigation:   0
+
+  Diversity:
+    Unique pages:  2/5
+    Unique actions: 11
+    Repetition rate: 0.0%
+
+  Page Transitions: home → game
+
+  Per-Page Actions:
+    home         game=1
+    game         11=20, Paris=20, 24=20
+
+  WM: 1991 nodes, 49293 edges
+
+  First 20 steps:
+      1: [home      ] sandbox home welcome      → game
+      2: [game      ] game What is 7            → 11 [ANS:11]
+      3: [game      ] game France has_capital   → Paris [ANS:Paris]
+      4: [game      ] game What is 9            → 24 [ANS:24]
+      5: [game      ] game Japan has_capital    → Tokyo [ANS:Tokyo]
+      6: [game      ] game What is 15           → 6 [ANS:6]
+      7: [game      ] game oxygen has_symbol    → O [ANS:O]
+      8: [game      ] game What is 4            → 20 [ANS:20]
+      9: [game      ] game cat is_a             → mammal [ANS:mammal]
+     10: [game      ] game What is 11           → 19 [ANS:19]
+     11: [game      ] game Monday followed_by   → Tuesday [ANS:Tuesday]
+     12: [game      ] game What is 7            → 11 [ANS:11]
+     13: [game      ] game France has_capital   → Paris [ANS:Paris]
+     14: [game      ] game What is 9            → 24 [ANS:24]
+     15: [game      ] game Japan has_capital    → Tokyo [ANS:Tokyo]
+     16: [game      ] game What is 15           → 6 [ANS:6]
+     17: [game      ] game oxygen has_symbol    → O [ANS:O]
+     18: [game      ] game What is 4            → 20 [ANS:20]
+     19: [game      ] game cat is_a             → mammal [ANS:mammal]
+     20: [game      ] game What is 11           → 19 [ANS:19]
+
+  Saved: session_3_(greedy).json
+  Saved: session_3_(greedy)_actions.txt
+
+  --- Session 4 (stochastic) ---
+
+  Session: Session 4 (stochastic)
+  Steps: 200
+
+  Activity Breakdown:
+    home           0.5%  (  1 steps)  
+    reading        0.0%  (  0 steps)  
+    game          99.5%  (199 steps)  ███████████████████████████████████████
+    converse       0.0%  (  0 steps)  
+    writing        0.0%  (  0 steps)  
+
+  Interactions:
+    Absorptions:  0
+    Game attempts: 199
+    Tokens written: 0
+    Navigation:   0
+
+  Diversity:
+    Unique pages:  2/5
+    Unique actions: 19
+    Repetition rate: 0.0%
+
+  Page Transitions: home → game
+
+  Per-Page Actions:
+    home         game=1
+    game         24=23, 20=16, mammal=15
+
+  WM: 1991 nodes, 49293 edges
+
+  First 20 steps:
+      1: [home      ] sandbox home welcome      → game
+      2: [game      ] game What is 7            → 12 [ANS:12]
+      3: [game      ] game France has_capital   → London [ANS:London]
+      4: [game      ] game What is 9            → 27 [ANS:27]
+      5: [game      ] game Japan has_capital    → Tokyo [ANS:Tokyo]
+      6: [game      ] game What is 15           → 7 [ANS:7]
+      7: [game      ] game oxygen has_symbol    → O [ANS:O]
+      8: [game      ] game What is 4            → 24 [ANS:24]
+      9: [game      ] game cat is_a             → mammal [ANS:mammal]
+     10: [game      ] game What is 11           → 19 [ANS:19]
+     11: [game      ] game Monday followed_by   → Tuesday [ANS:Tuesday]
+     12: [game      ] game What is 7            → 11 [ANS:11]
+     13: [game      ] game France has_capital   → Paris [ANS:Paris]
+     14: [game      ] game What is 9            → 27 [ANS:27]
+     15: [game      ] game Japan has_capital    → Beijing [ANS:Beijing]
+     16: [game      ] game What is 15           → 7 [ANS:7]
+     17: [game      ] game oxygen has_symbol    → O [ANS:O]
+     18: [game      ] game What is 4            → 24 [ANS:24]
+     19: [game      ] game cat is_a             → mammal [ANS:mammal]
+     20: [game      ] game What is 11           → 19 [ANS:19]
+
+  Saved: session_4_(stochastic).json
+  Saved: session_4_(stochastic)_actions.txt
+
+=================================================================
+  CROSS-SESSION COMPARISON
+=================================================================
+
+  Session                         Pages  Absorb  Games  Write   Nav  Repeat
+  ─────────────────────────────────────────────────────────────────────
+  Session 1 (greedy)                  2       0    199      0     0     0%
+  Session 2 (stochastic)              2     100      0      0     0    56%
+  Session 3 (greedy)                  2       0    199      0     0     0%
+  Session 4 (stochastic)              2       0    199      0     0     0%
+
+  Activity Percentages:
+  Session                              home    reading       game   converse    writing
+  ────────────────────────────────────────────────────────────────────────────────
+  Session 1 (greedy)                   0.5%       0.0%      99.5%       0.0%       0.0%
+  Session 2 (stochastic)               0.5%      99.5%       0.0%       0.0%       0.0%
+  Session 3 (greedy)                   0.5%       0.0%      99.5%       0.0%       0.0%
+  Session 4 (stochastic)               0.5%       0.0%      99.5%       0.0%       0.0%
+
+  WM Growth:
+    Pre-sandbox:   1936 nodes, 48354 edges
+    After Session 1 (greedy)  : 1936 nodes, 48354 edges
+    After Session 2 (stochastic): 1991 nodes, 49293 edges
+    After Session 3 (greedy)  : 1991 nodes, 49293 edges
+    After Session 4 (stochastic): 1991 nodes, 49293 edges
+
+  Books Absorbed:
+    Alice's Adventures in Wonderland      27,441 tokens  +687 nodes  +17329 edges
+    Grimms' Fairy Tales                  102,125 tokens  +357 nodes  +12870 edges
+    The Adventures of Sherlock Holmes    105,955 tokens  +594 nodes  +15832 edges
+
+=================================================================

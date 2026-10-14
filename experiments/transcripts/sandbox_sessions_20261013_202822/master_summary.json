@@ -1,0 +1,418 @@
+{
+  "timestamp": "20261013_202822",
+  "config": {
+    "books": 5,
+    "pretrain_eps": 200,
+    "sandbox_steps": 200,
+    "sessions": 4,
+    "max_seqs": 2000,
+    "reps": 2,
+    "seed": 42
+  },
+  "book_absorption": {
+    "books_absorbed": 5,
+    "total_tokens": 439655,
+    "wm_after_absorption": {
+      "nodes": 6282,
+      "edges": 248340
+    },
+    "fact_check": "4/4",
+    "per_book": [
+      {
+        "title": "Alice's Adventures in Wonderland",
+        "genre": "fiction",
+        "tokens": 27441,
+        "nodes_added": 1542,
+        "edges_added": 54822
+      },
+      {
+        "title": "Grimms' Fairy Tales",
+        "genre": "fairy_tales",
+        "tokens": 102125,
+        "nodes_added": 856,
+        "edges_added": 43495
+      },
+      {
+        "title": "The Adventures of Sherlock Holmes",
+        "genre": "detective",
+        "tokens": 105955,
+        "nodes_added": 1250,
+        "edges_added": 48666
+      },
+      {
+        "title": "Frankenstein",
+        "genre": "gothic",
+        "tokens": 75379,
+        "nodes_added": 1414,
+        "edges_added": 52659
+      },
+      {
+        "title": "Pride and Prejudice",
+        "genre": "romance",
+        "tokens": 128755,
+        "nodes_added": 1040,
+        "edges_added": 47382
+      }
+    ]
+  },
+  "sessions": [
+    {
+      "session_label": "Session 1 (greedy)",
+      "total_steps": 200,
+      "activity_percentages": {
+        "home": 0.5,
+        "reading": 99.5,
+        "game": 0.0,
+        "converse": 0.0,
+        "writing": 0.0
+      },
+      "page_visits": {
+        "home": 1,
+        "reading": 199,
+        "game": 0,
+        "converse": 0,
+        "writing": 0
+      },
+      "action_counts": {
+        "absorb": 199,
+        "reading": 1
+      },
+      "page_action_breakdown": {
+        "home": {
+          "reading": 1
+        },
+        "reading": {
+          "absorb": 199
+        }
+      },
+      "unique_pages": [
+        "reading",
+        "home"
+      ],
+      "unique_actions": [
+        "reading",
+        "absorb"
+      ],
+      "unique_page_count": 2,
+      "unique_action_count": 2,
+      "repetition_rate": 0.995,
+      "absorptions": 199,
+      "game_attempts": 0,
+      "tokens_written": 0,
+      "nav_actions": 0,
+      "writing_output": "",
+      "page_transition_sequence": [
+        "home",
+        "reading"
+      ],
+      "wm_nodes": 6407,
+      "wm_edges": 250190
+    },
+    {
+      "session_label": "Session 2 (stochastic)",
+      "total_steps": 200,
+      "activity_percentages": {
+        "home": 0.5,
+        "reading": 0.0,
+        "game": 99.5,
+        "converse": 0.0,
+        "writing": 0.0
+      },
+      "page_visits": {
+        "home": 1,
+        "reading": 0,
+        "game": 199,
+        "converse": 0,
+        "writing": 0
+      },
+      "action_counts": {
+        "20": 22,
+        "24": 18,
+        "7": 14,
+        "Paris": 12,
+        "Tokyo": 12,
+        "Wednesday": 11,
+        "27": 11,
+        "mammal": 10,
+        "bird": 9,
+        "11": 8,
+        "12": 8,
+        "Ox": 8,
+        "O": 7,
+        "London": 7,
+        "19": 7,
+        "Tuesday": 7,
+        "6": 6,
+        "Beijing": 6,
+        "14": 4,
+        "Om": 3,
+        "Delhi": 2,
+        "Os": 2,
+        "18": 2,
+        "game": 1,
+        "Friday": 1,
+        "Rome": 1,
+        "insect": 1
+      },
+      "page_action_breakdown": {
+        "home": {
+          "game": 1
+        },
+        "game": {
+          "20": 22,
+          "24": 18,
+          "7": 14,
+          "Paris": 12,
+          "Tokyo": 12,
+          "Wednesday": 11,
+          "27": 11,
+          "mammal": 10,
+          "bird": 9,
+          "11": 8,
+          "12": 8,
+          "Ox": 8,
+          "O": 7,
+          "London": 7,
+          "19": 7,
+          "Tuesday": 7,
+          "6": 6,
+          "Beijing": 6,
+          "14": 4,
+          "Om": 3,
+          "Delhi": 2,
+          "Os": 2,
+          "18": 2,
+          "Friday": 1,
+          "Rome": 1,
+          "insect": 1
+        }
+      },
+      "unique_pages": [
+        "home",
+        "game"
+      ],
+      "unique_actions": [
+        "7",
+        "Delhi",
+        "6",
+        "mammal",
+        "Om",
+        "London",
+        "Ox",
+        "Tokyo",
+        "O",
+        "Paris",
+        "18",
+        "27",
+        "24",
+        "insect",
+        "Rome",
+        "19",
+        "11",
+        "12",
+        "Tuesday",
+        "20",
+        "14",
+        "Wednesday",
+        "Beijing",
+        "Friday",
+        "game",
+        "bird",
+        "Os"
+      ],
+      "unique_page_count": 2,
+      "unique_action_count": 27,
+      "repetition_rate": 0.0,
+      "absorptions": 0,
+      "game_attempts": 199,
+      "tokens_written": 0,
+      "nav_actions": 0,
+      "writing_output": "",
+      "page_transition_sequence": [
+        "home",
+        "game"
+      ],
+      "wm_nodes": 6407,
+      "wm_edges": 250190
+    },
+    {
+      "session_label": "Session 3 (greedy)",
+      "total_steps": 200,
+      "activity_percentages": {
+        "home": 0.5,
+        "reading": 99.5,
+        "game": 0.0,
+        "converse": 0.0,
+        "writing": 0.0
+      },
+      "page_visits": {
+        "home": 1,
+        "reading": 199,
+        "game": 0,
+        "converse": 0,
+        "writing": 0
+      },
+      "action_counts": {
+        "absorb": 199,
+        "reading": 1
+      },
+      "page_action_breakdown": {
+        "home": {
+          "reading": 1
+        },
+        "reading": {
+          "absorb": 199
+        }
+      },
+      "unique_pages": [
+        "reading",
+        "home"
+      ],
+      "unique_actions": [
+        "reading",
+        "absorb"
+      ],
+      "unique_page_count": 2,
+      "unique_action_count": 2,
+      "repetition_rate": 0.995,
+      "absorptions": 199,
+      "game_attempts": 0,
+      "tokens_written": 0,
+      "nav_actions": 0,
+      "writing_output": "",
+      "page_transition_sequence": [
+        "home",
+        "reading"
+      ],
+      "wm_nodes": 6407,
+      "wm_edges": 250190
+    },
+    {
+      "session_label": "Session 4 (stochastic)",
+      "total_steps": 200,
+      "activity_percentages": {
+        "home": 0.5,
+        "reading": 0.0,
+        "game": 99.5,
+        "converse": 0.0,
+        "writing": 0.0
+      },
+      "page_visits": {
+        "home": 1,
+        "reading": 0,
+        "game": 199,
+        "converse": 0,
+        "writing": 0
+      },
+      "action_counts": {
+        "20": 22,
+        "24": 21,
+        "Tuesday": 14,
+        "Tokyo": 13,
+        "Paris": 11,
+        "12": 11,
+        "mammal": 11,
+        "6": 10,
+        "7": 9,
+        "Ox": 9,
+        "bird": 9,
+        "O": 9,
+        "27": 8,
+        "11": 7,
+        "London": 6,
+        "Beijing": 6,
+        "22": 5,
+        "Wednesday": 4,
+        "Rome": 3,
+        "19": 3,
+        "14": 2,
+        "Om": 2,
+        "game": 1,
+        "Friday": 1,
+        "Delhi": 1,
+        "5": 1,
+        "30": 1
+      },
+      "page_action_breakdown": {
+        "home": {
+          "game": 1
+        },
+        "game": {
+          "20": 22,
+          "24": 21,
+          "Tuesday": 14,
+          "Tokyo": 13,
+          "Paris": 11,
+          "12": 11,
+          "mammal": 11,
+          "6": 10,
+          "7": 9,
+          "Ox": 9,
+          "bird": 9,
+          "O": 9,
+          "27": 8,
+          "11": 7,
+          "London": 6,
+          "Beijing": 6,
+          "22": 5,
+          "Wednesday": 4,
+          "Rome": 3,
+          "19": 3,
+          "14": 2,
+          "Om": 2,
+          "Friday": 1,
+          "Delhi": 1,
+          "5": 1,
+          "30": 1
+        }
+      },
+      "unique_pages": [
+        "home",
+        "game"
+      ],
+      "unique_actions": [
+        "7",
+        "Delhi",
+        "6",
+        "mammal",
+        "Om",
+        "London",
+        "Ox",
+        "Tokyo",
+        "O",
+        "30",
+        "Paris",
+        "27",
+        "24",
+        "Rome",
+        "19",
+        "11",
+        "12",
+        "Tuesday",
+        "Beijing",
+        "14",
+        "20",
+        "Wednesday",
+        "Friday",
+        "game",
+        "5",
+        "bird",
+        "22"
+      ],
+      "unique_page_count": 2,
+      "unique_action_count": 27,
+      "repetition_rate": 0.0,
+      "absorptions": 0,
+      "game_attempts": 199,
+      "tokens_written": 0,
+      "nav_actions": 0,
+      "writing_output": "",
+      "page_transition_sequence": [
+        "home",
+        "game"
+      ],
+      "wm_nodes": 6407,
+      "wm_edges": 250190
+    }
+  ]
+}

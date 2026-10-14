@@ -1,0 +1,139 @@
+======================================================================
+  EXPANDED GAME LIBRARY + CONFIDENCE CHOICE TEST
+  100 eps/domain, 200 sandbox steps
+======================================================================
+
+──────────────────────────────────────────────────────────────────────
+  CONDITION: Standard (4 domains)
+──────────────────────────────────────────────────────────────────────
+  WM: 344 nodes
+  Training standard domains...
+  Evaluating...
+    FactsQA          20.5%
+    TokenMath        19.4%
+    Confidence       12.1%
+    GapDetect        20.1%
+    RPS              17.5%
+    TicTacToe        65.7%
+    NumGuess          8.6%
+    CoinPred         57.7%
+    CardWar          46.7%
+    TwentyQ         100.0%
+    Maze              0.0%
+    Trading          48.4%
+    ConfChoice       20.1%
+  Sandbox (stochastic)...
+    Pages: 3/5  Actions: 16  Absorb: 99  Game: 94  Write: 0  Nav: 1
+
+──────────────────────────────────────────────────────────────────────
+  CONDITION: Standard + 5 games
+──────────────────────────────────────────────────────────────────────
+  WM: 344 nodes
+  Training standard domains...
+  Training games: rps, ttt, numg, coin, war...
+  Evaluating...
+    FactsQA          20.4%
+    TokenMath        19.8%
+    Confidence       12.6%
+    GapDetect        20.2%
+    RPS              18.2%
+    TicTacToe        65.2%
+    NumGuess          9.6%
+    CoinPred         57.2%
+    CardWar          45.1%
+    TwentyQ         100.0%
+    Maze              0.0%
+    Trading          48.2%
+    ConfChoice       20.5%
+  Sandbox (stochastic)...
+    Pages: 4/5  Actions: 43  Absorb: 14  Game: 170  Write: 0  Nav: 6
+
+──────────────────────────────────────────────────────────────────────
+  CONDITION: Standard + 8 games
+──────────────────────────────────────────────────────────────────────
+  WM: 344 nodes
+  Training standard domains...
+  Training games: rps, ttt, numg, coin, war, 20q, maze, trade...
+  Evaluating...
+    FactsQA          19.9%
+    TokenMath        20.4%
+    Confidence       12.6%
+    GapDetect        39.4%
+    RPS              24.9%
+    TicTacToe        26.0%
+    NumGuess         97.6%
+    CoinPred         43.2%
+    CardWar           0.0%
+    TwentyQ          86.8%
+    Maze              0.0%
+    Trading          50.8%
+    ConfChoice       18.6%
+  Sandbox (stochastic)...
+    Pages: 4/5  Actions: 53  Absorb: 0  Game: 187  Write: 2  Nav: 3
+
+──────────────────────────────────────────────────────────────────────
+  CONDITION: Std + 8 games + ConfChoice
+──────────────────────────────────────────────────────────────────────
+  WM: 344 nodes
+  Training standard domains...
+  Training games: rps, ttt, numg, coin, war, 20q, maze, trade, conf...
+  Evaluating...
+    FactsQA          19.4%
+    TokenMath        20.5%
+    Confidence       12.8%
+    GapDetect        20.0%
+    RPS              18.1%
+    TicTacToe        65.0%
+    NumGuess          9.6%
+    CoinPred         57.3%
+    CardWar          47.4%
+    TwentyQ         100.0%
+    Maze              0.0%
+    Trading          37.8%
+    ConfChoice       19.6%
+  Sandbox (stochastic)...
+    Pages: 3/5  Actions: 45  Absorb: 0  Game: 198  Write: 0  Nav: 1
+
+======================================================================
+  DOMAIN ACCURACY COMPARISON
+======================================================================
+  Domain          Standard (4 do Standard + 5 g Standard + 8 g Std + 8 games 
+  ───────────────────────────────────────────────────────────────────────
+  FactsQA                  20.5%          20.4%          19.9%          19.4%
+  TokenMath                19.4%          19.8%          20.4%          20.5%
+  Confidence               12.1%          12.6%          12.6%          12.8%
+  GapDetect                20.1%          20.2%          39.4%          20.0%
+  RPS                      17.5%          18.2%          24.9%          18.1%
+  TicTacToe                65.7%          65.2%          26.0%          65.0%
+  NumGuess                  8.6%           9.6%          97.6%           9.6%
+  CoinPred                 57.7%          57.2%          43.2%          57.3%
+  CardWar                  46.7%          45.1%           0.0%          47.4%
+  TwentyQ                 100.0%         100.0%          86.8%         100.0%
+  Maze                      0.0%           0.0%           0.0%           0.0%
+  Trading                  48.4%          48.2%          50.8%          37.8%
+  ConfChoice               20.1%          20.5%          18.6%          19.6%
+  ───────────────────────────────────────────────────────────────────────
+  AVERAGE                  33.6%          33.6%          33.9%          32.9%
+
+======================================================================
+  SANDBOX BEHAVIOR COMPARISON
+======================================================================
+  Metric               Standard (4 do Standard + 5 g Standard + 8 g Std + 8 games 
+  ────────────────────────────────────────────────────────────────────────────
+  unique_pages                      3              4              4              3
+  unique_actions                   16             43             53             45
+  absorptions                      99             14              0              0
+  game_attempts                    94            170            187            198
+  tokens_written                    0              0              2              0
+  nav_actions                       1              6              3              1
+
+  Activity Percentages:
+  Page         Standard (4 do Standard + 5 g Standard + 8 g Std + 8 games 
+  ────────────────────────────────────────────────────────────────────
+  home                   0.5%           3.0%           3.0%           0.5%
+  reading               52.5%           3.0%           1.5%           0.0%
+  game                  47.0%          85.0%          93.5%          99.0%
+  converse               0.0%           9.0%           0.0%           0.5%
+  writing                0.0%           0.0%           2.0%           0.0%
+
+======================================================================

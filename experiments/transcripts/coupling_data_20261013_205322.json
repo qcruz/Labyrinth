@@ -1,0 +1,153 @@
+{
+  "timestamp": "20261013_205322",
+  "config": {
+    "pretrain": 100,
+    "steps": 200,
+    "seed": 42
+  },
+  "wm_impact": {
+    "facts": {
+      "name": "Facts only",
+      "nodes": 180,
+      "greedy": {
+        "home": 0.5,
+        "reading": 0.0,
+        "game": 99.5,
+        "converse": 0.0,
+        "writing": 0.0
+      },
+      "stochastic": {
+        "home": 0.5,
+        "reading": 0.0,
+        "game": 99.5,
+        "converse": 0.0,
+        "writing": 0.0
+      }
+    },
+    "facts_books": {
+      "name": "Facts + 3 books",
+      "nodes": 1818,
+      "greedy": {
+        "home": 0.5,
+        "reading": 0.0,
+        "game": 99.5,
+        "converse": 0.0,
+        "writing": 0.0
+      },
+      "stochastic": {
+        "home": 0.5,
+        "reading": 0.0,
+        "game": 99.5,
+        "converse": 0.0,
+        "writing": 0.0
+      }
+    },
+    "facts_books_vocab": {
+      "name": "Facts + books + sandbox vocab",
+      "nodes": 1872,
+      "greedy": {
+        "home": 0.5,
+        "reading": 0.0,
+        "game": 99.5,
+        "converse": 0.0,
+        "writing": 0.0
+      },
+      "stochastic": {
+        "home": 0.5,
+        "reading": 0.0,
+        "game": 99.5,
+        "converse": 0.0,
+        "writing": 0.0
+      }
+    }
+  },
+  "an_impact": {
+    "facts_only": {
+      "name": "FactsQA only",
+      "greedy": {
+        "home": 0.5,
+        "reading": 0.0,
+        "game": 99.5,
+        "converse": 0.0,
+        "writing": 0.0
+      },
+      "stochastic": {
+        "home": 0.5,
+        "reading": 0.0,
+        "game": 91.5,
+        "converse": 8.0,
+        "writing": 0.0
+      }
+    },
+    "facts_math": {
+      "name": "Facts + Math",
+      "greedy": {
+        "home": 0.5,
+        "reading": 0.0,
+        "game": 0.0,
+        "converse": 99.5,
+        "writing": 0.0
+      },
+      "stochastic": {
+        "home": 1.5,
+        "reading": 1.5,
+        "game": 96.0,
+        "converse": 1.0,
+        "writing": 0.0
+      }
+    },
+    "facts_nav": {
+      "name": "Facts + RoomNav",
+      "greedy": {
+        "home": 0.5,
+        "reading": 0.0,
+        "game": 99.5,
+        "converse": 0.0,
+        "writing": 0.0
+      },
+      "stochastic": {
+        "home": 0.5,
+        "reading": 0.0,
+        "game": 99.5,
+        "converse": 0.0,
+        "writing": 0.0
+      }
+    },
+    "facts_novelty": {
+      "name": "Facts + Novelty",
+      "greedy": {
+        "home": 0.5,
+        "reading": 99.5,
+        "game": 0.0,
+        "converse": 0.0,
+        "writing": 0.0
+      },
+      "stochastic": {
+        "home": 1.5,
+        "reading": 6.0,
+        "game": 92.5,
+        "converse": 0.0,
+        "writing": 0.0
+      }
+    },
+    "all": {
+      "name": "All four domains",
+      "greedy": {
+        "home": 0.5,
+        "reading": 99.5,
+        "game": 0.0,
+        "converse": 0.0,
+        "writing": 0.0
+      },
+      "stochastic": {
+        "home": 0.5,
+        "reading": 0.0,
+        "game": 99.5,
+        "converse": 0.0,
+        "writing": 0.0
+      }
+    }
+  },
+  "wm_spread": 0.0,
+  "an_spread": 20.73041244162788
+}

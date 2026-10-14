@@ -17,7 +17,14 @@ Reverse chronological — newest first.
   - Games are the bigger lever; extended signals help with page exploration
 - **Expanded game library** to 8 games + ConfidenceChoice: Added TwentyQuestions (info-theoretic), MazeSolve (spatial nav), TradingGame (buy/sell). ConfidenceChoice env (Signal D) trains AN to pick most-WM-familiar option.
 - **Expanded games test** (`experiments/expanded_games_test.py`): 4 conditions (standard, +5 games, +8 games, +8+conf). NumGuess 97.6% with 8 games. GapDetect jumps 20→39% with more game diversity. **5 games is current sweet spot** for sandbox diversity (4 pages, 43 actions, 9% converse). 8 games causes interference at 100 eps. Writing page accessed (2%) for first time with 8 games.
-- Next session: Higher episode training for 8+ games. Game library expansion (continuous). Investigate interference mitigation.
+- **200 eps results** (expanded_games_test at 200 eps/domain):
+  - Standard (4 domains): 3/5 pages, 16 actions, 0 tokens written
+  - **+5 games: 5/5 pages (FIRST TIME), 52 actions, 14 tokens written**, 5 nav actions
+  - +8 games: 4/5 pages, 53 actions, 2 tokens written — interference persists (TicTacToe 65→26%, CardWar→0%)
+  - +8+ConfChoice: 3/5 pages, 45 actions — ConfChoice at 100 eps doesn't help, may need more
+- **Writing output**: "the the the the the the and the and the the the the and the and" (16 tokens, steps 35-50). Repetitive but agent chose to produce output — emergent from game training transfer.
+- **5 games at 200 eps is the validated sweet spot**: all 5 sandbox pages, maximum behavioral diversity, no interference.
+- Next session: Continue priority cycle. Game library expansion (continuous). Investigate 8-game interference mitigation at higher eps.
 
 ---
 

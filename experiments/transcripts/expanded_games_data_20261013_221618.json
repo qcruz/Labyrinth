@@ -1,0 +1,141 @@
+{
+  "timestamp": "20261013_221618",
+  "config": {
+    "pretrain": 100,
+    "steps": 200
+  },
+  "results": {
+    "standard": {
+      "name": "Standard (4 domains)",
+      "eval": {
+        "FactsQA": 20.48,
+        "TokenMath": 19.42,
+        "Confidence": 12.06,
+        "GapDetect": 20.1,
+        "RPS": 17.52,
+        "TicTacToe": 65.7,
+        "NumGuess": 8.6,
+        "CoinPred": 57.72,
+        "CardWar": 46.66666666666667,
+        "TwentyQ": 100.0,
+        "Maze": 0.0,
+        "Trading": 48.4,
+        "ConfChoice": 20.12
+      },
+      "sandbox": {
+        "unique_pages": 3,
+        "unique_actions": 16,
+        "absorptions": 99,
+        "game_attempts": 94,
+        "tokens_written": 0,
+        "nav_actions": 1,
+        "activity_pct": {
+          "home": 0.5,
+          "reading": 52.5,
+          "game": 47.0,
+          "converse": 0.0,
+          "writing": 0.0
+        }
+      }
+    },
+    "games5": {
+      "name": "Standard + 5 games",
+      "eval": {
+        "FactsQA": 20.42,
+        "TokenMath": 19.76,
+        "Confidence": 12.58,
+        "GapDetect": 20.18,
+        "RPS": 18.2,
+        "TicTacToe": 65.2,
+        "NumGuess": 9.6,
+        "CoinPred": 57.24,
+        "CardWar": 45.13333333333334,
+        "TwentyQ": 100.0,
+        "Maze": 0.0,
+        "Trading": 48.2,
+        "ConfChoice": 20.52
+      },
+      "sandbox": {
+        "unique_pages": 4,
+        "unique_actions": 43,
+        "absorptions": 14,
+        "game_attempts": 170,
+        "tokens_written": 0,
+        "nav_actions": 6,
+        "activity_pct": {
+          "home": 3.0,
+          "reading": 3.0,
+          "game": 85.0,
+          "converse": 9.0,
+          "writing": 0.0
+        }
+      }
+    },
+    "games8": {
+      "name": "Standard + 8 games",
+      "eval": {
+        "FactsQA": 19.92,
+        "TokenMath": 20.42,
+        "Confidence": 12.58,
+        "GapDetect": 39.36,
+        "RPS": 24.88,
+        "TicTacToe": 26.0,
+        "NumGuess": 97.6,
+        "CoinPred": 43.16,
+        "CardWar": 0.0,
+        "TwentyQ": 86.8,
+        "Maze": 0.0,
+        "Trading": 50.8,
+        "ConfChoice": 18.56
+      },
+      "sandbox": {
+        "unique_pages": 4,
+        "unique_actions": 53,
+        "absorptions": 0,
+        "game_attempts": 187,
+        "tokens_written": 2,
+        "nav_actions": 3,
+        "activity_pct": {
+          "home": 3.0,
+          "reading": 1.5,
+          "game": 93.5,
+          "converse": 0.0,
+          "writing": 2.0
+        }
+      }
+    },
+    "games8_conf": {
+      "name": "Std + 8 games + ConfChoice",
+      "eval": {
+        "FactsQA": 19.44,
+        "TokenMath": 20.52,
+        "Confidence": 12.8,
+        "GapDetect": 19.98,
+        "RPS": 18.08,
+        "TicTacToe": 65.0,
+        "NumGuess": 9.6,
+        "CoinPred": 57.32,
+        "CardWar": 47.4,
+        "TwentyQ": 100.0,
+        "Maze": 0.0,
+        "Trading": 37.8,
+        "ConfChoice": 19.6
+      },
+      "sandbox": {
+        "unique_pages": 3,
+        "unique_actions": 45,
+        "absorptions": 0,
+        "game_attempts": 198,
+        "tokens_written": 0,
+        "nav_actions": 1,
+        "activity_pct": {
+          "home": 0.5,
+          "reading": 0.0,
+          "game": 99.0,
+          "converse": 0.5,
+          "writing": 0.0
+        }
+      }
+    }
+  }
+}

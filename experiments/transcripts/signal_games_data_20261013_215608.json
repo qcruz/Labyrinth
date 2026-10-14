@@ -1,0 +1,126 @@
+{
+  "timestamp": "20261013_215608",
+  "config": {
+    "pretrain": 100,
+    "steps": 200,
+    "seed": 42
+  },
+  "results": {
+    "standard": {
+      "name": "Standard 9ch",
+      "eval": {
+        "FactsQA": 20.4,
+        "TokenMath": 19.34,
+        "Confidence": 12.08,
+        "GapDetect": 20.08,
+        "RPS": 17.36,
+        "TicTacToe": 67.1,
+        "NumGuess": 10.8,
+        "CoinPred": 56.92,
+        "CardWar": 45.73333333333334
+      },
+      "sandbox": {
+        "unique_pages": 3,
+        "unique_actions": 14,
+        "absorptions": 122,
+        "game_attempts": 56,
+        "tokens_written": 0,
+        "nav_actions": 1,
+        "activity_pct": {
+          "home": 0.5,
+          "reading": 71.5,
+          "game": 28.0,
+          "converse": 0.0,
+          "writing": 0.0
+        }
+      }
+    },
+    "extended": {
+      "name": "Extended 12ch (A+B+C)",
+      "eval": {
+        "FactsQA": 20.38,
+        "TokenMath": 19.38,
+        "Confidence": 12.06,
+        "GapDetect": 20.1,
+        "RPS": 17.36,
+        "TicTacToe": 66.2,
+        "NumGuess": 9.8,
+        "CoinPred": 57.16,
+        "CardWar": 47.2
+      },
+      "sandbox": {
+        "unique_pages": 4,
+        "unique_actions": 25,
+        "absorptions": 22,
+        "game_attempts": 168,
+        "tokens_written": 0,
+        "nav_actions": 5,
+        "activity_pct": {
+          "home": 2.0,
+          "reading": 7.0,
+          "game": 84.0,
+          "converse": 7.0,
+          "writing": 0.0
+        }
+      }
+    },
+    "games": {
+      "name": "Standard 9ch + Games",
+      "eval": {
+        "FactsQA": 20.48,
+        "TokenMath": 19.84,
+        "Confidence": 12.62,
+        "GapDetect": 20.18,
+        "RPS": 18.0,
+        "TicTacToe": 66.1,
+        "NumGuess": 10.6,
+        "CoinPred": 57.24,
+        "CardWar": 45.86666666666667
+      },
+      "sandbox": {
+        "unique_pages": 4,
+        "unique_actions": 49,
+        "absorptions": 2,
+        "game_attempts": 191,
+        "tokens_written": 0,
+        "nav_actions": 4,
+        "activity_pct": {
+          "home": 1.0,
+          "reading": 1.5,
+          "game": 95.5,
+          "converse": 2.0,
+          "writing": 0.0
+        }
+      }
+    },
+    "extended_games": {
+      "name": "Extended 12ch + Games",
+      "eval": {
+        "FactsQA": 20.48,
+        "TokenMath": 19.74,
+        "Confidence": 12.62,
+        "GapDetect": 20.24,
+        "RPS": 16.56,
+        "TicTacToe": 64.4,
+        "NumGuess": 9.2,
+        "CoinPred": 57.12,
+        "CardWar": 46.533333333333324
+      },
+      "sandbox": {
+        "unique_pages": 3,
+        "unique_actions": 42,
+        "absorptions": 4,
+        "game_attempts": 192,
+        "tokens_written": 0,
+        "nav_actions": 1,
+        "activity_pct": {
+          "home": 0.5,
+          "reading": 3.5,
+          "game": 96.0,
+          "converse": 0.0,
+          "writing": 0.0
+        }
+      }
+    }
+  }
+}

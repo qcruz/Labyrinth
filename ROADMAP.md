@@ -358,6 +358,7 @@ Metrics: knowledge growth rate, accuracy over time, action distribution, emergen
 - **Book absorption validated** (Session 28): 5 Gutenberg books (439,655 tokens), WM grew 180→6,282 nodes, zero dilution (4/4 facts). Book-enriched WM did NOT change sandbox behavior — AN behavior reflects training domains, not WM richness.
 - **WM-AN coupling measured** (Session 28): WM variation = 0 behavioral distance. AN training variation = 20.7 distance. **AN training is 207x more impactful than WM content** on sandbox behavior.
 - **Game library effect** (Session 28): Game training increases sandbox action diversity 14→49 unique actions. Extended signals (12ch) unlock converse page (7%) and 5 nav actions. Games are the bigger lever; signals help with exploration breadth.
+- **5/5 pages milestone** (Session 28): 5 games at 200 eps → agent visits ALL 5 sandbox pages for the first time. 52 unique actions, 14 tokens written ("the the the the the the and the and..."), 5 nav actions. Writing is emergent — zero reward in sandbox. 8 games causes interference at 100 eps (resolves partially at 200). **5 games / 200 eps = validated sweet spot.**
 
 ### Next Steps
 - **Game library expansion** (CONTINUOUS): Build diverse game environments for AN training. Games naturally teach option evaluation, state-dependent decisions, and probabilistic reasoning. Current (8): RPS, TicTacToe, NumberGuessing, CoinPrediction, CardWar, TwentyQuestions, MazeSolve, TradingGame. + ConfidenceChoice (Signal D). Add: checkers, sudoku, battleship, pattern matching, resource management, etc. 5 games = current sweet spot for sandbox diversity. 8 games need higher eps (interference at 100 eps).
@@ -412,7 +413,7 @@ The system should run, learn, and improve with minimal human intervention.
 
 ---
 
-## Environments (16 domains)
+## Environments (25 domains)
 
 | Domain | Type | Best Result |
 |---|---|---|
@@ -432,11 +433,11 @@ The system should run, learn, and improve with minimal human intervention.
 | Knowledge Exchange | Cooperative multi-agent | +83.4% cooperation |
 | Trust Game | Iterated trust + reputation | 81.5% tournament |
 | Self-Play | Multi-generation best-response | Oscillation w/o reputation |
-| Rock-Paper-Scissors | Probabilistic strategy | Training domain |
-| Tic-Tac-Toe | Spatial/planning | Training domain |
-| Number Guessing | Binary search strategy | Training domain |
-| Coin Prediction | Sequence pattern detection | Training domain |
-| Card War | Value comparison/risk | Training domain |
+| Rock-Paper-Scissors | Probabilistic strategy | 17-25% (opponent-dependent) |
+| Tic-Tac-Toe | Spatial/planning | 63-65% |
+| Number Guessing | Binary search strategy | 97.6% (8 games) |
+| Coin Prediction | Sequence pattern detection | 57% |
+| Card War | Value comparison/risk | 47% |
 | Twenty Questions | Info-theoretic questioning | 100% (structure) |
 | Maze Solve | Spatial nav with memory | 0% (needs more eps) |
 | Trading Game | Buy/sell under uncertainty | 48-51% |

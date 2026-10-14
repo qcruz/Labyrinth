@@ -1,0 +1,136 @@
+======================================================================
+  WM-AN COUPLING ISOLATION TEST — P11
+  Measuring how WM content and AN training affect sandbox behavior
+======================================================================
+
+======================================================================
+  EXPERIMENT 1: WM Content Impact (AN held fixed)
+======================================================================
+
+  Building reference WM and training AN (100 eps/domain)...
+  Reference WM: 1872 nodes, 46520 edges
+    FactsQA done
+    TokenMath done
+    RoomNav done
+    NoveltySearch done
+
+  --- WM Level: Facts only ---
+  WM: 180 nodes, 1316 edges
+    greedy: pages=2/5 absorb=0 game=199 write=0 nav=0 repeat=0% actions=11
+    stochastic: pages=2/5 absorb=0 game=199 write=0 nav=0 repeat=0% actions=20
+
+  --- WM Level: Facts + 3 books ---
+  WM: 1818 nodes, 46071 edges
+    greedy: pages=2/5 absorb=0 game=199 write=0 nav=0 repeat=0% actions=11
+    stochastic: pages=2/5 absorb=0 game=199 write=0 nav=0 repeat=0% actions=20
+
+  --- WM Level: Facts + books + sandbox vocab ---
+  WM: 1872 nodes, 46520 edges
+    greedy: pages=2/5 absorb=0 game=199 write=0 nav=0 repeat=0% actions=11
+    stochastic: pages=2/5 absorb=0 game=199 write=0 nav=0 repeat=0% actions=19
+
+  WM IMPACT SUMMARY:
+  WM Level                       Policy        Pages  Absorb   Game  Write  Actions
+  ─────────────────────────────────────────────────────────────────────────────
+  Facts only                     greedy            2       0    199      0       11
+  Facts only                     stochastic        2       0    199      0       20
+  Facts + 3 books                greedy            2       0    199      0       11
+  Facts + 3 books                stochastic        2       0    199      0       20
+  Facts + books + sandbox vocab  greedy            2       0    199      0       11
+  Facts + books + sandbox vocab  stochastic        2       0    199      0       19
+
+  Activity Percentages by WM Level:
+  WM Level                       Policy             home    reading       game   converse    writing
+  ────────────────────────────────────────────────────────────────────────────────────────────
+  Facts only                     greedy             0.5%       0.0%      99.5%       0.0%       0.0%
+  Facts only                     stochastic         0.5%       0.0%      99.5%       0.0%       0.0%
+  Facts + 3 books                greedy             0.5%       0.0%      99.5%       0.0%       0.0%
+  Facts + 3 books                stochastic         0.5%       0.0%      99.5%       0.0%       0.0%
+  Facts + books + sandbox vocab  greedy             0.5%       0.0%      99.5%       0.0%       0.0%
+  Facts + books + sandbox vocab  stochastic         0.5%       0.0%      99.5%       0.0%       0.0%
+
+  Behavioral Distance (greedy policy):
+    Facts only ↔ Facts + 3 books: 0.0
+    Facts only ↔ Facts + books + sandbox vocab: 0.0
+    Facts + 3 books ↔ Facts + books + sandbox vocab: 0.0
+
+======================================================================
+  EXPERIMENT 2: AN Training Domain Impact (WM held fixed)
+======================================================================
+
+  Shared WM: 1872 nodes, 46520 edges
+
+  --- AN Condition: FactsQA only (100 eps/domain) ---
+    Training complete
+    greedy: pages=2/5 absorb=0 game=199 write=0 nav=0 repeat=0% actions=11
+    stochastic: pages=3/5 absorb=3 game=183 write=0 nav=1 repeat=4% actions=26
+
+  --- AN Condition: Facts + Math (100 eps/domain) ---
+    Training complete
+    greedy: pages=2/5 absorb=199 game=0 write=0 nav=0 repeat=100% actions=2
+    stochastic: pages=4/5 absorb=2 game=192 write=0 nav=2 repeat=0% actions=46
+
+  --- AN Condition: Facts + RoomNav (100 eps/domain) ---
+    Training complete
+    greedy: pages=2/5 absorb=0 game=199 write=0 nav=0 repeat=0% actions=11
+    stochastic: pages=2/5 absorb=0 game=199 write=0 nav=0 repeat=0% actions=35
+
+  --- AN Condition: Facts + Novelty (100 eps/domain) ---
+    Training complete
+    greedy: pages=2/5 absorb=199 game=0 write=0 nav=0 repeat=100% actions=2
+    stochastic: pages=3/5 absorb=6 game=185 write=0 nav=2 repeat=2% actions=27
+
+  --- AN Condition: All four domains (100 eps/domain) ---
+    Training complete
+    greedy: pages=2/5 absorb=199 game=0 write=0 nav=0 repeat=100% actions=2
+    stochastic: pages=2/5 absorb=0 game=199 write=0 nav=0 repeat=0% actions=17
+
+  AN TRAINING IMPACT SUMMARY:
+  AN Training               Policy        Pages  Absorb   Game  Write   Nav  Actions  Repeat
+  ────────────────────────────────────────────────────────────────────────────────────
+  FactsQA only              greedy            2       0    199      0     0       11     0%
+  FactsQA only              stochastic        3       3    183      0     1       26     4%
+  Facts + Math              greedy            2     199      0      0     0        2   100%
+  Facts + Math              stochastic        4       2    192      0     2       46     0%
+  Facts + RoomNav           greedy            2       0    199      0     0       11     0%
+  Facts + RoomNav           stochastic        2       0    199      0     0       35     0%
+  Facts + Novelty           greedy            2     199      0      0     0        2   100%
+  Facts + Novelty           stochastic        3       6    185      0     2       27     2%
+  All four domains          greedy            2     199      0      0     0        2   100%
+  All four domains          stochastic        2       0    199      0     0       17     0%
+
+  Activity Percentages by AN Training:
+  AN Training               Policy             home    reading       game   converse    writing
+  ───────────────────────────────────────────────────────────────────────────────────────
+  FactsQA only              greedy             0.5%       0.0%      99.5%       0.0%       0.0%
+  FactsQA only              stochastic         0.5%       0.0%      91.5%       8.0%       0.0%
+  Facts + Math              greedy             0.5%       0.0%       0.0%      99.5%       0.0%
+  Facts + Math              stochastic         1.5%       1.5%      96.0%       1.0%       0.0%
+  Facts + RoomNav           greedy             0.5%       0.0%      99.5%       0.0%       0.0%
+  Facts + RoomNav           stochastic         0.5%       0.0%      99.5%       0.0%       0.0%
+  Facts + Novelty           greedy             0.5%      99.5%       0.0%       0.0%       0.0%
+  Facts + Novelty           stochastic         1.5%       6.0%      92.5%       0.0%       0.0%
+  All four domains          greedy             0.5%      99.5%       0.0%       0.0%       0.0%
+  All four domains          stochastic         0.5%       0.0%      99.5%       0.0%       0.0%
+
+  Behavioral Distance (stochastic policy):
+    FactsQA only              ↔ Facts + Math             : 13.9
+    FactsQA only              ↔ Facts + RoomNav          : 17.2
+    FactsQA only              ↔ Facts + Novelty          : 10.3
+    FactsQA only              ↔ All four domains         : 17.2
+    Facts + Math              ↔ Facts + RoomNav          : 20.7
+    Facts + Math              ↔ Facts + Novelty          : 12.2
+    Facts + Math              ↔ All four domains         : 20.7
+    Facts + RoomNav           ↔ Facts + Novelty          : 15.6
+    Facts + RoomNav           ↔ All four domains         : 0.0
+    Facts + Novelty           ↔ All four domains         : 15.6
+
+======================================================================
+  CONCLUSION
+======================================================================
+
+  Max behavioral spread from WM variation: 0.0
+  Max behavioral spread from AN variation: 20.7
+  → AN training has 207.3x more impact than WM content on sandbox behavior
+
+======================================================================

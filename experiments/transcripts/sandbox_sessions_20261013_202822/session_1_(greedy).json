@@ -1,0 +1,52 @@
+{
+  "session_label": "Session 1 (greedy)",
+  "total_steps": 200,
+  "activity_percentages": {
+    "home": 0.5,
+    "reading": 99.5,
+    "game": 0.0,
+    "converse": 0.0,
+    "writing": 0.0
+  },
+  "page_visits": {
+    "home": 1,
+    "reading": 199,
+    "game": 0,
+    "converse": 0,
+    "writing": 0
+  },
+  "action_counts": {
+    "absorb": 199,
+    "reading": 1
+  },
+  "page_action_breakdown": {
+    "home": {
+      "reading": 1
+    },
+    "reading": {
+      "absorb": 199
+    }
+  },
+  "unique_pages": [
+    "reading",
+    "home"
+  ],
+  "unique_actions": [
+    "reading",
+    "absorb"
+  ],
+  "unique_page_count": 2,
+  "unique_action_count": 2,
+  "repetition_rate": 0.995,
+  "absorptions": 199,
+  "game_attempts": 0,
+  "tokens_written": 0,
+  "nav_actions": 0,
+  "writing_output": "",
+  "page_transition_sequence": [
+    "home",
+    "reading"
+  ],
+  "wm_nodes": 6407,
+  "wm_edges": 250190
+}
