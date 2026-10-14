@@ -4,14 +4,15 @@ Reverse chronological — newest first.
 
 ---
 
-### 2026-10-14 (Session 29) — P11 Leading Model Infrastructure
+### 2026-10-14 (Session 29) — P11 Integration & Update
 
-- **Leading model workflow established**: Train once → save checkpoint → observe sandbox instantly. `scripts/train_leading_model.py` trains WM+AN across 13 domains, saves to `checkpoints/leading_model.pt`. `scripts/observe_sandbox.py` loads checkpoint and runs sandbox in 0.1s. No more retraining per experiment.
-- **Checkpoint module updated** (`src/training/checkpoint.py`): Now supports `TransformerActionNetwork` (was hard-coded to legacy `ActionNetwork`). Saves AN config (num_actions, hidden_size, num_signals, context_size, component_splits) for correct reconstruction on load.
-- **WM scaling bottleneck identified**: `get_compact_state_tensor()` cost scales with graph size. 180 nodes = ~5s/domain, 380 nodes = ~30s+/domain, 440 nodes = unusable for interactive. Kinship teaching alone adds ~200 nodes. Core bottleneck is neighbor set iteration in blend/overlap/pivot signals. Filed under existing "Graph Traversal Cost" challenge.
-- **Leading model sandbox observation** (200 eps, 13 domains, 284 WM nodes): 3/5 pages, 44 unique actions, 99% game page, 0 writing/converse. Below Session 28 baseline (5/5 pages, 52 actions) because standard 9ch state — extended signals needed for converse/writing access.
-- **User workflow directive**: Leading model = fully trained checkpoint. MSI measured on it. Sandbox observed on it. Updates = integrate changes → retrain → confirm MSI → observe. Don't retrain from scratch every experiment.
-- Next session: P1 — continue priority cycle. WM query optimization is becoming critical for scaling.
+- **Integration & Update Session**: Consolidated all validated improvements into leading model. 12-channel WM state (option_coverage, absolute_affinity, option_familiarity integrated as channels 10-12). BCE confidence training (weight 0.5) added to PPO loop. AN defaults updated to 12 channels.
+- **Leading model trained**: 12ch, BCE, 200 eps/domain, 13 domains (FactsQA, TokenMath, Category, Sequence, Novelty, RoomNav, RPS, TicTacToe, NumGuess, CoinPred, CardWar, Logic, AdvMath), lite WM (284 nodes, 1892 edges), 2.8 min.
+- **MSI: 5.30** (K=1.920, E=1.105, A=2.500). Math 98.7%, Facts/Category/Sequence 100%, Calibration/GapDetection 100%, Creativity 100%. Zero dilution.
+- **Sandbox observation**: 5/5 pages, 52 unique actions, 5 nav actions, 1 absorption, 191 game attempts (25.1% accuracy), 0 tokens written. 95.5% game, 1.5% reading, 1.5% converse, 1.0% home, 0.5% writing. Agent explores briefly (steps 1-9), then locks into game page. Game accuracy near-random despite high MSI — sandbox token formatting differs from training environments.
+- **Leading model infrastructure**: `scripts/train_leading_model.py` + `scripts/observe_sandbox.py` + updated `src/training/checkpoint.py`. Train-once-observe-many workflow. Architecture spec documented in `docs/ARCHITECTURE_SPEC.md`.
+- **WM scaling bottleneck**: 180 nodes = ~5s/domain, 380+ nodes = ~30s+. Graph traversal cost now blocking.
+- Next session: P1 — IDF refinement, WM query optimization becoming critical.
 
 ---
 

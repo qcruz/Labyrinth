@@ -42,6 +42,13 @@
    - Flag the review in the session log when it occurs
 6. When the session ends or the user says to commit, append a new entry to the **top** of `SESSION_LOG.md`
 
+## Experiment Planning
+- **Estimate runtime before launching**: conditions × episodes × ~time-per-episode. Anything over 10 minutes should be flagged to the user before starting.
+- **Short experiments first**: Work through quick items (code changes, small tests, analysis) before queuing long-running experiments.
+- **Batch long runs**: Accumulate multiple experiments that need 1000+ eps, then run them in a dedicated block — either background overnight or in a session reserved for it.
+- **Write-back experiments are slow**: `WriteBackWrapper` grows the WM during training, which compounds the WM scaling bottleneck. Factor 2-10x overhead vs baseline training.
+- Keep a test plan in mind: what tests, what order, estimated time for each.
+
 ## Session Log Rules
 - Log lives in `SESSION_LOG.md` (reverse chronological — newest first)
 - Each entry: date, priority tier worked on, 2-4 bullet points of what was accomplished

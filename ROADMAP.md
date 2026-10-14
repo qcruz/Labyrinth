@@ -16,17 +16,18 @@ Forward-looking priorities and strategic direction. Completed results live in `S
 │  Index: sequence inverted index for triangulation         │
 │                                                           │
 │  observe_sequence() → grow graph                          │
-│  get_compact_state_tensor() → flat output (114d for 5-opt) │
-│  get_compact_state_structured() → (ctx[69], opts[N,9])    │
+│  get_compact_state_tensor() → flat output (129d for 5-opt) │
+│  get_compact_state_structured() → (ctx[69], opts[N,12])   │
 │  query_token_relevance() → triangulation scores           │
 │  find_pivot_candidates() → domain-general pivot discovery │
 └────────────────────────┬──────────────────────────────────┘
-                         │ 9-channel compact state (variable-width)
+                         │ 12-channel compact state (variable-width)
                          │ context: embeddings + meta + coverage (69d)
                          │ per-option: blend, outside, match_count,
                          │   edge_affinity, unpositioned, neighbor_overlap,
-                         │   edge_recency, multihop_recency, pivot_affinity
-                         │ N options × 9 signals (N = 2, 5, 10+)
+                         │   edge_recency, multihop_recency, pivot_affinity,
+                         │   option_coverage, absolute_affinity, option_familiarity
+                         │ N options × 12 signals (N = 2, 5, 10+)
                          ▼
 ┌──────────────────────────────────────────────────────────┐
 │                    TALK (Action Network)                   │
@@ -37,7 +38,7 @@ Forward-looking priorities and strategic direction. Completed results live in `S
 └──────────────────────────────────────────────────────────┘
 ```
 
-**MSI: 5.32** | Math 99.3% | Facts/Category/Sequence 100% | Calibration/GapDetection 100% | Creativity 100%
+**MSI: 5.30** | Math 98.7% | Facts/Category/Sequence 100% | Calibration/GapDetection 100% | Creativity 100%
 
 ---
 
@@ -104,7 +105,8 @@ The AN enriches its own WM through selective write-back and confidence-gated fil
 - **Focus + confidence combined**: TESTED (Session 28). Confidence-gated write-back (gate=0.7) is the best single mechanism (+9.2% avg vs baseline). Focus alone hurts (-11.3% — reading segments distract). Focus + gate combined (+4.1%) underperforms gate alone. **Recommendation: Use confidence-gated write-back as the standard self-directed mechanism, without focus wrapper.** Ancient civilizations: 56.2%→81.0% with gate=0.7.
 - **Error correction through reinforcement**: Write correct version more times, letting co-occurrence naturally favor truth
 - **Tool-use**: AN learns to invoke external tools (Wikipedia lookup, calculations) as actions, feeding results through `observe_sequence()`
-- **Confidence gating at scale**: Test gate=0.9 on 1000+ eps to see if the virtuous cycle compounds
+- **Confidence gating at scale**: TESTED (Session 30). 1000 eps on Facts/Category/AdvMath/Logic. No compounding found — easy domains already 100% (no room), hard domains at random (0 writes — AN never confident). Compounding requires medium-difficulty domains where agent is 60-70% correct. Previously validated on extrapolation (+9.2% with gate=0.7). AdvMath/Logic need domain-specific WM content to function (facts-only WM = 20% random).
+- **Medium-difficulty compounding test**: Re-test at scale on logical extrapolation or similar domain where baseline is 60-80% — the proven sweet spot for write-back compounding
 
 ---
 
@@ -207,7 +209,7 @@ Creativity = novel recombination that is also correct. Vital for long-term self-
 
 ### Architecture
 - Transformer AN validated (all benchmarks default to it)
-- 9-channel compact state, variable-width: context (69d) + N options × 9 signals
+- 12-channel compact state, variable-width: context (69d) + N options × 12 signals
 - Variable-width AN: sinusoidal PE, handles 2-10+ options from same trained model
 - Flat format (114d for 5 options) preserved for backward compatibility
 - **Confidence head validated**: Dedicated P(correct) output, BCE-trained. ECE 0.564→0.078 with mixed-domain training. BCE weight 0.5 optimal. Zero accuracy regression. Replaces value-head proxy for confidence gating.
@@ -231,7 +233,7 @@ Future capabilities the AN must develop to reach full autonomy. These are expect
 
 ## Priority 6 — Tooling, Scale & Automation
 
-### MSI: 5.32 (K=1.925, E=1.106, A=2.500)
+### MSI: 5.30 (K=1.920, E=1.105, A=2.500)
 - Run after every significant change
 - Add help-seeking benchmark for alignment factor
 - Expand MSI to include conversational metrics (CFI, fidelity score)
@@ -371,11 +373,13 @@ Metrics: knowledge growth rate, accuracy over time, action distribution, emergen
 - **5/5 pages milestone** (Session 28): 5 games at 200 eps → agent visits ALL 5 sandbox pages for the first time. 52 unique actions, 14 tokens written ("the the the the the the and the and..."), 5 nav actions. Writing is emergent — zero reward in sandbox. 8 games causes interference at 100 eps (resolves partially at 200). **5 games / 200 eps = validated sweet spot.**
 - **Home page enriched** (Session 28): Explainer text + rotating news bulletin. Agent sees sandbox description and real-world news snippets. News fetcher script pulls BBC headlines + date. `data/news_bulletin.json` refreshable via `scripts/fetch_news.py`.
 - **Leading model infrastructure** (Session 29): `scripts/train_leading_model.py` trains 13 domains → saves checkpoint. `scripts/observe_sandbox.py` loads checkpoint → sandbox in 0.1s. Checkpoint module updated for TransformerActionNetwork. Train-once-observe-many workflow operational.
+- **12-channel integration** (Session 29): Extended signal channels (option_coverage, absolute_affinity, option_familiarity) integrated into WM source code as standard channels 10-12. AN defaults updated (num_signals=12, component_splits with 12 channels). 129d flat state (was 114d). MSI 5.30 — no regression.
+- **BCE confidence training** (Session 29): Confidence head trained jointly with PPO via BCE loss (weight 0.5). Correctness labels from environment `info["correct"]`. Integrated into `scripts/train_leading_model.py`.
+- **Sandbox page explainers** (Session 30): Each sub-page (reading, game, converse, writing) now has a brief explainer prepended to context tokens, giving the agent orientation on page purpose and available actions.
 
 ### Next Steps
 - **Game library expansion** (CONTINUOUS): Build diverse game environments for AN training. Games naturally teach option evaluation, state-dependent decisions, and probabilistic reasoning. Current (8): RPS, TicTacToe, NumberGuessing, CoinPrediction, CardWar, TwentyQuestions, MazeSolve, TradingGame. + ConfidenceChoice (Signal D). Add: checkers, sudoku, battleship, pattern matching, resource management, etc. 5 games = current sweet spot for sandbox diversity. 8 games need higher eps (interference at 100 eps).
 - **Coding domain** (PLANNED): Add coding environments for training and benchmarks. Code completion, bug detection, simple algorithm challenges. Sandbox coding page for free-form code generation. Requires tokenization strategy for code (operators, keywords, identifiers). Build incrementally: start with simple expression evaluation, then pattern-based code completion, then multi-line generation.
-- **Extended signal channels**: 3 new channels (per-option coverage, absolute affinity, option familiarity) unlock page exploration (converse access, 4/5 pages). Test at scale and integrate if no regressions.
 - **Confidence-discriminated training (signal D)**: Environment where correct action = "pick the option the WM is most confident about." Forces AN to read signal magnitudes, not just patterns.
 - **Periodic sandbox observation**: Re-run sandbox after every few sessions of development. Track whether behavioral complexity increases as WM grows and AN trains on more domains.
 - **Richer WM content**: Ingest books, stories, articles to give the AN more signal variety across sandbox pages. Richer content = more differentiated page experiences = more basis for navigation choices.

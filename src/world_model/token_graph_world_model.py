@@ -293,19 +293,18 @@ class TokenGraphWorldModel(nn.Module):
         self._activated_ids = [nid for nid, _ in sorted_nodes[:self.max_window_nodes]]
 
     def _idf_weight(self, node_a: int, node_b: int, raw_weight: float) -> float:
-        """Apply IDF-like normalization to edge weight.
+        """Apply BM25-style TF-IDF normalization to edge weight.
 
-        Downweights edges involving high-frequency tokens (stop words).
-        Formula: raw_weight / sqrt(freq_a * freq_b)
-        This makes edges between rare, meaningful tokens proportionally
-        stronger than edges involving common words like 'the', 'is', 'a'.
+        Sublinear TF: log(1 + raw_weight) dampens high-weight edges.
+        IDF: divides by sqrt(freq_a * freq_b) to downweight stop words.
         """
+        import math
         freq_a = self._node_frequency[node_a] if node_a < len(self._node_frequency) else 1.0
         freq_b = self._node_frequency[node_b] if node_b < len(self._node_frequency) else 1.0
         denominator = (freq_a * freq_b) ** 0.5
         if denominator < 1.0:
             denominator = 1.0
-        return raw_weight / denominator
+        return math.log(1.0 + raw_weight) / denominator
 
     def _get_raw_edge_weight(self, node_a: int, node_b: int) -> float:
         """Get raw bidirectional edge weight between two nodes."""

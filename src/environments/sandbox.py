@@ -100,6 +100,30 @@ HOME_EXPLAINER = [
     "Navigate", "between", "pages", "using", "the", "options", "below",
 ]
 
+READING_EXPLAINER = [
+    "This", "is", "the", "reading", "page", "Articles", "are", "available",
+    "for", "you", "to", "read", "You", "can", "absorb", "articles", "to",
+    "remember", "them", "or", "skip", "to", "the", "next", "one",
+]
+
+GAME_EXPLAINER = [
+    "This", "is", "the", "game", "page", "Problems", "are", "presented",
+    "for", "you", "to", "solve", "Choose", "the", "best", "answer",
+    "from", "the", "options", "below",
+]
+
+CONVERSE_EXPLAINER = [
+    "This", "is", "the", "conversation", "page", "Responses", "are",
+    "shown", "for", "you", "to", "read", "You", "can", "absorb", "them",
+    "to", "remember", "or", "continue", "to", "the", "next", "one",
+]
+
+WRITING_EXPLAINER = [
+    "This", "is", "the", "writing", "page", "You", "can", "write",
+    "freely", "here", "Your", "work", "will", "be", "saved", "You",
+    "can", "add", "edit", "or", "clear", "your", "writing",
+]
+
 # ── News / world summary ──
 # General info snippets — refreshed from news_bulletin.json if available
 _NEWS_BULLETIN_PATH = None  # Set by load_news_bulletin()
@@ -252,8 +276,7 @@ class SandboxEnv(Environment):
             article = ARTICLES[self._article_idx % len(ARTICLES)]
             self._article_idx += 1
             self.page_content = article
-            # Show article tokens as context
-            self.context_tokens = ["reading"] + article["tokens"][:15]
+            self.context_tokens = READING_EXPLAINER + article["tokens"][:15]
             self.options = ["absorb", "next_article", "go_home", "go_game", "go_converse"]
 
         elif page == GAME:
@@ -261,12 +284,12 @@ class SandboxEnv(Environment):
             if self._game_idx % 2 == 0:
                 problem = MATH_PROBLEMS[self._game_idx // 2 % len(MATH_PROBLEMS)]
                 self.page_content = {"type": "math", "problem": problem}
-                self.context_tokens = ["game"] + problem["tokens"]
+                self.context_tokens = GAME_EXPLAINER + problem["tokens"]
                 self.options = list(problem["options"])
             else:
                 fact = FACT_PROMPTS[self._game_idx // 2 % len(FACT_PROMPTS)]
                 self.page_content = {"type": "fact", "problem": fact}
-                self.context_tokens = ["game"] + fact["tokens"]
+                self.context_tokens = GAME_EXPLAINER + fact["tokens"]
                 self.options = list(fact["options"])
             self._game_idx += 1
 
@@ -274,11 +297,11 @@ class SandboxEnv(Environment):
             convo = CONVERSATION_STUBS[self._convo_idx % len(CONVERSATION_STUBS)]
             self._convo_idx += 1
             self.page_content = convo
-            self.context_tokens = ["converse"] + convo["response_tokens"][:15]
+            self.context_tokens = CONVERSE_EXPLAINER + convo["response_tokens"][:15]
             self.options = ["absorb", "next_convo", "go_home", "go_reading", "go_game"]
 
         elif page == WRITING:
-            self.context_tokens = ["writing"] + self.writing_buffer[-10:]
+            self.context_tokens = WRITING_EXPLAINER + self.writing_buffer[-10:]
             # Options are tokens the agent can "write" (sampled from WM vocabulary)
             # For now, use a fixed set of common tokens
             self.options = ["the", "is", "and", "go_home", "clear"]
