@@ -143,7 +143,18 @@ Upgrade fidelity test to alternate between:
 
 This tests source discrimination, not just absorption.
 
+### TextGen Tool (Internal Text Generation)
+The AN calls TextGen as an internal tool. TextGen quality improves as the persistent corpus grows.
+
+- **TextGen tool built** (`src/tools/text_gen.py`): LSTM backend, autoregressive generation. Best coherence 3.2/5 at 61K tokens.
+- **Transformer grammar head tested** (`experiments/grammar_head_test.py`): Causal Transformer, more consistent output (2.9/5). Better architecture for grammar learning.
+- **Persistent corpus** (`data/text_corpus/corpus.json`): 2458 seqs, 61K tokens. Grows via `add_llama_batch()` + `add_wiki_batch()`.
+- **Data bottleneck**: Need 500K+ tokens for generalization. Current 61K = memorization only.
+
 ### Next Steps
+- **Grow TextGen corpus** (CONTINUOUS): Each session add 50-80 Llama texts + wiki articles. Target 500K+ tokens. Retrain and evaluate periodically.
+- **AN → TextGen integration**: Wire TextGen as a callable tool the AN can invoke. AN selects context from WM, passes to TextGen. Test whether AN improves TextGen quality through context selection.
+- **Llama weights as TextGen backend**: If corpus scaling insufficient, investigate using local Llama model as the internal TextGen engine.
 - **Shakespeare corpus**: Absorb open Shakespeare transcripts, test style emulation
 - **Retrieval discrimination training**: Train AN on retrieval-style tasks where multiple plausible candidates exist. ResponseQuality at 20.2% (random) — compact state doesn't expose response content for comparison. Blocked by Retrieved Candidate Comparison architecture challenge.
 - **Multi-round Llama sessions**: Multiple conversation rounds with verification between rounds
@@ -219,7 +230,7 @@ Creativity = novel recombination that is also correct. Vital for long-term self-
 Future capabilities the AN must develop to reach full autonomy. These are expected training challenges, not architectural blockers — the AN learns to use WM functions through training signal.
 
 - **Query decomposition**: AN learns to break complex queries into sub-queries. Multi-step action where first action selects a pivot token, which feeds back as additional context for a second WM query. Partially supported by `get_multi_hop_compact_state_tensor()` but the AN doesn't yet control when to use it.
-- **Variable-length output**: AN produces token sequences, not just picks from 5 options. Autoregressive loop: AN selects token → appended to context → AN selects next. Required for real conversational output and text generation beyond the current REPLY-retrieval approach.
+- **Variable-length output**: AN produces token sequences, not just picks from 5 options. Two approaches: (1) AN autoregressive loop (select token → append → repeat), (2) AN calls internal TextGen tool with WM context. TextGen tool built (`src/tools/text_gen.py`) — LSTM + Transformer grammar head tested. Needs corpus scaling (currently 61K tokens, target 500K+).
 - **Retrieved candidate comparison**: When multiple REPLY sequences match, the AN needs to compare them against each other, not just see aggregate per-option scores. May require a retrieval stage that surfaces top-K matching sequences as structured input.
 - **Confidence as standard action**: "I don't know" / "get more data" / "defer" available in all environments, not just GapDetection. Prerequisite for autonomous operation.
 - **Tool invocation**: AN learns when to invoke external tools (Wikipedia, calculator, Llama) vs answer from WM. New action type that changes step dynamics — "don't answer, go get more data first."

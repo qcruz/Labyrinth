@@ -4,6 +4,20 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-14 (Session 30) — P3 TextGen Tool + Grammar Head
+
+- **TextGen Tool built** (`src/tools/text_gen.py`): LSTM language model as internal text generation tool. Autoregressive generation from prompts. Train/generate/save/load interface. Persistent corpus system (`src/tools/text_corpus.py`) for incremental data accumulation.
+- **Persistent text corpus** (`data/text_corpus/corpus.json`): 2458 sequences, 61K tokens from 80 Llama-generated paragraphs + 48 Wikipedia articles. Grows across sessions via `add_llama_batch()` and `add_wiki_batch()`.
+- **LSTM TextGen results**: Best coherence 3.2/5 (Llama-graded) with memorization. 61K tokens insufficient for generalization — model either memorizes (PPL ~1, coherence ~3) or produces gibberish with regularization (PPL ~60, coherence ~2). Need 500K+ tokens for real grammar learning.
+- **Transformer Grammar Head** (`experiments/grammar_head_test.py`): Small causal Transformer (d=128, 4 heads, 3-4 layers, ~1.3M params) for text generation. Coherence 2.9/5 — more consistent output than LSTM (all 3/5, no garbage), better at learning grammar patterns. Some near-coherent outputs: "the human brain can be divided into several distinct regions each with a unique characteristics and functions."
+- **Shakespeare emulation v2**: Contextual distractors from WM neighbors. TextGen accuracy 83.7% (vs 21.6% baseline). Llama style 3.1/5 (vs 2.1/5 baseline). Shakespeare wins 6/8 prompts. Vocabulary shift confirmed, coherence still limited.
+- **Design principle added**: "Internal tools only" — all agent capabilities must be internal models. External models only for evaluation/grading.
+- **Architecture discussion**: Text generation reframed as an internal tool the AN calls, not a replacement for the discriminator architecture. AN remains the decision-maker, TextGen is a callable capability. AN can potentially improve TextGen by directing WM enrichment.
+- **Project management**: Identified benchmark transparency gap — 99%+ scores on multiple-choice benchmarks don't represent generation capability. All benchmarks are 5-way selection tasks. Identified background task cleanup needed.
+- Next: Continue growing TextGen corpus (roadmap continuous item). Potentially integrate Llama weights as TextGen backend if corpus scaling insufficient. Continue roadmap cycle.
+
+---
+
 ### 2026-10-14 (Session 29) — P11 Integration & Update
 
 - **Integration & Update Session**: Consolidated all validated improvements into leading model. 12-channel WM state (option_coverage, absolute_affinity, option_familiarity integrated as channels 10-12). BCE confidence training (weight 0.5) added to PPO loop. AN defaults updated to 12 channels.

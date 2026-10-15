@@ -41,19 +41,26 @@ from experiments.shakespeare_absorption import (
 )
 
 
-def build_shakespeare_patterns(dialogues, max_patterns=40):
-    """Extract (prompt, continuation) patterns from Shakespeare dialogue."""
+def build_shakespeare_patterns(dialogues, max_patterns=200, max_gen_tokens=8):
+    """Extract (prompt, continuation) patterns from Shakespeare dialogue.
+
+    Uses sliding windows over longer dialogues to maximize training data.
+    Longer continuations (8 tokens) teach sentence-level coherence.
+    """
     patterns = []
     for d in dialogues:
         tokens = d["tokens"]
-        if len(tokens) < 5:
+        if len(tokens) < 6:
             continue
-        # Use first 2-3 tokens as prompt, next 3-5 as continuation
-        prompt_len = min(3, len(tokens) // 3)
-        cont_len = min(5, len(tokens) - prompt_len)
-        prompt = tokens[:prompt_len]
-        continuation = tokens[prompt_len:prompt_len + cont_len]
-        if len(continuation) >= 3:
+        # Sliding windows: multiple patterns per dialogue
+        for start in range(0, max(1, len(tokens) - 5), 4):
+            prompt_len = min(3, (len(tokens) - start) // 3)
+            remaining = tokens[start + prompt_len:]
+            cont_len = min(max_gen_tokens, len(remaining))
+            if cont_len < 3:
+                continue
+            prompt = tokens[start:start + prompt_len]
+            continuation = remaining[:cont_len]
             patterns.append((prompt, continuation))
 
     random.shuffle(patterns)
@@ -61,16 +68,23 @@ def build_shakespeare_patterns(dialogues, max_patterns=40):
 
 
 class ShakespeareTextGenEnv(TextGenerationEnv):
-    """TextGenerationEnv with Shakespeare dialogue as generation targets."""
+    """TextGenerationEnv with Shakespeare dialogue as generation targets.
 
-    def __init__(self, shakespeare_patterns, difficulty=1, max_gen_tokens=3):
+    Uses contextual distractors from WM neighbors — words that could
+    plausibly follow the current context but are wrong. This forces the
+    AN to learn word order and coherence, not just vocabulary membership.
+    """
+
+    def __init__(self, shakespeare_patterns, wm=None, difficulty=1, max_gen_tokens=8):
         super().__init__(difficulty=difficulty, max_gen_tokens=max_gen_tokens)
         self.patterns = [(p, c[:max_gen_tokens]) for p, c in shakespeare_patterns
-                         if len(c) >= max_gen_tokens]
+                         if len(c) >= min(3, max_gen_tokens)]
         if not self.patterns:
             self.patterns = [(p, c) for p, c in shakespeare_patterns if len(c) >= 2]
 
-        # Expand vocab pool with Shakespeare words
+        self._wm = wm  # For contextual distractors
+
+        # Build vocab from all patterns for fallback distractors
         all_shak_words = set()
         for p, c in shakespeare_patterns:
             all_shak_words.update(p)
@@ -83,9 +97,26 @@ class ShakespeareTextGenEnv(TextGenerationEnv):
         correct = self.target[self.gen_step]
         self.correct_idx = random.randint(0, 4)
 
-        # Distractors from Shakespeare vocab + general vocab
-        combined = list(set(self._shak_vocab + ALL_VOCAB))
-        distractors = [w for w in combined if w != correct]
+        # Contextual distractors: WM neighbors of current context
+        distractors = []
+        if self._wm:
+            context = self.prompt + self.generated
+            recent = context[-3:] if context else []
+            for ctx_token in recent:
+                if ctx_token in self._wm.vocab:
+                    nid = self._wm.vocab[ctx_token]
+                    nb_ids = self._wm._neighbors.get(nid, set())
+                    for nb_id in list(nb_ids)[:20]:
+                        word = self._wm.reverse_vocab.get(nb_id, "")
+                        if word and word != correct and word not in distractors:
+                            distractors.append(word)
+
+        # Fill remaining with Shakespeare vocab
+        if len(distractors) < 10:
+            extras = [w for w in self._shak_vocab if w != correct and w not in distractors]
+            random.shuffle(extras)
+            distractors.extend(extras)
+
         random.shuffle(distractors)
 
         self.options = []
@@ -271,7 +302,7 @@ def main(args):
     raw = download_play("romeo")
     body = extract_play_body(raw)
     dialogues = parse_dialogue(body)
-    shak_patterns = build_shakespeare_patterns(dialogues, max_patterns=40)
+    shak_patterns = build_shakespeare_patterns(dialogues, max_patterns=200, max_gen_tokens=8)
     print(f"  {len(dialogues)} dialogues, {len(shak_patterns)} generation patterns",
           flush=True)
 
@@ -307,7 +338,7 @@ def main(args):
     print(f"  Free generation:", flush=True)
     base_texts = []
     for prompt in gen_prompts:
-        gen = free_generate(wm_base, an_base, prompt, ALL_VOCAB, num_tokens=8)
+        gen = free_generate(wm_base, an_base, prompt, ALL_VOCAB, num_tokens=12)
         text = " ".join(gen)
         base_texts.append(text)
         print(f"    \"{text}\"", flush=True)
@@ -320,7 +351,7 @@ def main(args):
     t0 = time.time()
     wm_shak = make_wm(include_shakespeare=True, dialogues=dialogues)
     an_shak = make_an(wm_shak)
-    env_shak = ShakespeareTextGenEnv(shak_patterns, difficulty=1, max_gen_tokens=3)
+    env_shak = ShakespeareTextGenEnv(shak_patterns, wm=wm_shak, difficulty=1, max_gen_tokens=8)
     ppo_train(wm_shak, an_shak, env_shak, args.train)
     acc_shak = evaluate_accuracy(wm_shak, an_shak, env_shak, 10)
     diag = wm_shak.get_diagnostics()
@@ -331,7 +362,7 @@ def main(args):
     print(f"  Free generation:", flush=True)
     shak_texts = []
     for prompt in gen_prompts:
-        gen = free_generate(wm_shak, an_shak, prompt, shak_vocab, num_tokens=8)
+        gen = free_generate(wm_shak, an_shak, prompt, shak_vocab, num_tokens=12)
         text = " ".join(gen)
         shak_texts.append(text)
         print(f"    \"{text}\"", flush=True)
