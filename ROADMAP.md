@@ -257,8 +257,13 @@ Core identity. Emergent property measured through benchmarks.
 - Current: MNIST patch classification (69.2%). Minimal image support.
 - Next: Richer visual tokens, multi-class image tasks, image→text pipeline where AN describes images via TextGen
 
-### Audio Testing
+### Audio Testing — Lullaby Benchmark
 - Not yet implemented
+- **Lullaby**: Audio input/output environment for the agent. Multi-phase approach:
+  1. **Listening**: Agent selects music/audio files to "listen to" (audio tokenized into WM). Start with simple waveforms, scales, melodies. Gradually increase complexity to real music.
+  2. **Generation**: Agent generates audio files as creative output (token sequences → audio synthesis). Start with simple tones, progress to melodies.
+  3. **Sandbox integration**: Agent can choose to listen to music or create audio in the sandbox — observe if audio data improves performance over time or produces interesting creative behaviors.
+- **Benchmark**: Track whether audio exposure (even simple) transfers to other domains or produces measurable improvements. Does the agent develop preferences? Does audio+text outperform text-alone?
 - Approach: Audio tokenization into the same WM. Speech→tokens, music→tokens.
 - Same AN architecture should work — just different input tokens
 
@@ -267,6 +272,7 @@ Core identity. Emergent property measured through benchmarks.
 - **Integrated** (Session 32): `train_leading_model.py` and `observe_sandbox.py` now use `get_compact_state_structured()` with group-by-width batching. Training pipeline handles any option count automatically.
 
 ### Next Steps
+- **Lullaby audio environment**: Design audio tokenization scheme (FFT bins, pitch/duration tokens, or learned audio tokens). Build AudioListenEnv + AudioGenEnv. Start with sine waves and simple melodies.
 - Update existing environments to offer variable option counts (not all hardcoded to 5)
 - TextGen environments (TextProd, LlamaInt, FactsGen, TextReview) should offer variable option counts based on available candidates
 - Add environments with larger option spaces (10, 15, 20) to exercise variable-width in training
@@ -345,8 +351,8 @@ The AN's action space will evolve toward generalized self-sufficient control:
 - **Training config**: lr=5e-4 needed to override 17-domain prior. 6-phase curriculum (auto-gen→manual gen→add controls).
 
 ### Next
-- **Integrate TextFidelityEnv into leading model training**: Add as interleaved domain (6-phase curriculum within training loop)
-- **Address under-writing**: AN submits after 1-2 tokens instead of pred_len. Quality reward vs step penalty ratio needs tuning for longer predictions.
+- **Address under-writing**: AN submits after 1-2 tokens instead of pred_len. Write actions now have zero step penalty (productive work). Evaluate whether this + length penalty is sufficient.
+- **Validate fidelity in full training run**: Run `train_leading_model.py --eps 200`, check fidelity doesn't regress other domains (interleaved training should prevent this).
 - **Apply scaffold reduction to Llama conversation**: Same principle — learn submit first (auto-absorb), then add controls one at a time
 - **Live Llama validation**: Confirm offline heuristic grades translate to live improvement
 - Scale absorption to larger/noisier text pools

@@ -394,6 +394,7 @@ class TextFidelityEnv(Environment):
             # ── Content token ──
             self.output_buffer.append(chosen)
             info["action"] = "write"
+            reward = 0.0  # writing is productive — no step penalty
 
             gt_idx = len(self.output_buffer) - 1
             info["token_match"] = (gt_idx < len(self.ground_truth)
@@ -410,9 +411,10 @@ class TextFidelityEnv(Environment):
                     self._content_candidates = []
                     self._refresh_options()
                 else:
-                    # Manual mode: must call <generate> again
-                    self.generated = False
-                    self._content_candidates = []
+                    # Manual mode: candidates persist — AN can write multiple
+                    # tokens from one generate call. Exclusion of recent tokens
+                    # naturally thins the candidate list. AN re-generates when
+                    # candidates run out or wants fresh options.
                     self._refresh_options()
 
         # ── Hard safety net ──
@@ -476,8 +478,10 @@ class TextFidelityEnv(Environment):
 
         # Length penalty: too short or too long relative to ground truth
         len_ratio = len(predicted) / max(len(truth), 1)
-        if len_ratio < 0.5:
-            reward *= len_ratio * 2  # linear penalty for under-predicting
+        if len_ratio < 0.3:
+            reward = 0.0  # hard cutoff: submitting <30% of expected = no reward
+        elif len_ratio < 0.8:
+            reward *= len_ratio  # linear scaling: write more = get more
         elif len_ratio > 1.5:
             reward *= 1.0 / len_ratio  # diminishing for over-predicting
 

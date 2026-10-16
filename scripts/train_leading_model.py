@@ -53,6 +53,7 @@ from src.tools.text_gen import TextGenTool
 from src.tools.text_corpus import load_corpus, corpus_stats
 from src.environments.category_membership import CategoryMembershipEnv
 from src.environments.sequence_completion import SequenceCompletionEnv
+from src.environments.text_fidelity import TextFidelityEnv
 
 
 def build_wm(seed=42, lite=False):
@@ -257,9 +258,29 @@ def main(args):
         tr = TextReviewEnv(max_rounds=30)
         tr.set_tools(wm, tg)
         domains.append(("TextReview", tr))
+
+        # TextFidelity: split long sequences into known/unknown articles
+        long_seqs = [s for s in sequences if len(s) >= 25]
+        if len(long_seqs) >= 10:
+            rng = random.Random(12345)
+            rng.shuffle(long_seqs)
+            n = len(long_seqs)
+            n_known = int(n * 0.6)
+            known_articles = long_seqs[:n_known]
+            unknown_articles = long_seqs[n_known:]
+            # Absorb known articles into WM
+            for seq in known_articles:
+                wm.observe_sequence(seq)
+            print(f"TextFidelity: {len(known_articles)} known + "
+                  f"{len(unknown_articles)} unknown articles", flush=True)
+            fidelity_articles = {"known": known_articles, "unknown": unknown_articles}
+        else:
+            fidelity_articles = None
+            print("Not enough long sequences for TextFidelity", flush=True)
     else:
         print("No TextGen corpus — skipping TextProduction domain", flush=True)
         tg = None
+        fidelity_articles = None
 
     # Interleaved training: collect from all domains each round, update together.
     # Prevents catastrophic forgetting from sequential domain training.
@@ -267,13 +288,62 @@ def main(args):
     num_rounds = args.eps // batch_size
     optimizer = torch.optim.Adam(an.parameters(), lr=3e-4)
 
+    # TextFidelity phased curriculum (integrated into interleaved loop)
+    # Phase boundaries as fraction of total rounds:
+    #   0-25%:  auto_generate, pred=1 (learn submit only)
+    #   25-50%: auto_generate, pred=3 (harder predictions, still scaffolded)
+    #   50-75%: manual generate, pred=3 (learn generate control)
+    #   75-100%: manual generate, pred=5 (scale up)
+    fidelity_phases = [
+        (0.00, dict(context_len=5, predict_len=1, max_steps=6, max_content_options=4,
+                    show_targets=False, show_absorb=False, auto_generate=True)),
+        (0.25, dict(context_len=8, predict_len=3, max_steps=10, max_content_options=4,
+                    show_targets=False, show_absorb=False, auto_generate=True)),
+        (0.50, dict(context_len=8, predict_len=3, max_steps=15, max_content_options=4,
+                    show_targets=False, show_absorb=False, auto_generate=False)),
+        (0.75, dict(context_len=10, predict_len=5, max_steps=20, max_content_options=6,
+                    show_targets=False, show_absorb=True, auto_generate=False)),
+    ]
+    fidelity_env = None
+    fidelity_phase_idx = -1
+
+    def make_fidelity_env(phase_kw):
+        env = TextFidelityEnv(
+            articles_known=fidelity_articles["known"],
+            articles_unknown=fidelity_articles["unknown"],
+            **phase_kw)
+        env.set_tools(wm, tg)
+        return env
+
     print(f"\nInterleaved training: {num_rounds} rounds × {len(domains)} domains "
           f"× {batch_size} eps = {args.eps} eps/domain", flush=True)
 
     for round_i in range(num_rounds):
+        # Update fidelity phase if needed
+        if fidelity_articles and tg:
+            progress = round_i / max(num_rounds, 1)
+            new_phase = 0
+            for pi, (threshold, _) in enumerate(fidelity_phases):
+                if progress >= threshold:
+                    new_phase = pi
+            if new_phase != fidelity_phase_idx:
+                fidelity_phase_idx = new_phase
+                _, phase_kw = fidelity_phases[fidelity_phase_idx]
+                fidelity_env = make_fidelity_env(phase_kw)
+                print(f"  Fidelity phase {fidelity_phase_idx}: "
+                      f"pred={phase_kw['predict_len']} "
+                      f"auto={'Y' if phase_kw['auto_generate'] else 'N'} "
+                      f"absorb={'Y' if phase_kw['show_absorb'] else 'N'}",
+                      flush=True)
+
         all_steps = []
         for name, env in domains:
             steps = collect_episodes(wm, an, env, batch_size=batch_size)
+            all_steps.extend(steps)
+
+        # Add fidelity episodes to the interleaved batch
+        if fidelity_env:
+            steps = collect_episodes(wm, an, fidelity_env, batch_size=batch_size)
             all_steps.extend(steps)
 
         ppo_update(an, all_steps, optimizer, bce_weight=args.bce)
@@ -289,8 +359,8 @@ def main(args):
                              "checkpoints", "leading_model.pt")
     save_checkpoint(ckpt_path, wm, an, metadata={
         "eps_per_domain": args.eps,
-        "num_domains": len(domains),
-        "domain_names": [n for n, _ in domains],
+        "num_domains": len(domains) + (1 if fidelity_env else 0),
+        "domain_names": [n for n, _ in domains] + (["TextFidelity"] if fidelity_env else []),
         "seed": args.seed,
         "bce_weight": args.bce,
         "num_signals": wm.compact_num_signals(),
