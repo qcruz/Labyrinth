@@ -4,6 +4,55 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-16 (Session 34) — P7: Text Fidelity & Control Token Training
+
+**P7 — Text Fidelity Environment & Control Token Learning**
+
+- **TextFidelityEnv built** (`src/environments/text_fidelity.py`): AN-controlled text prediction with full workflow autonomy. Must call `<generate>` for content candidates, pick tokens, and `<submit>` when ready. Configurable: `auto_generate`, `max_content_options`, `show_targets`, `show_absorb`, per-step penalty, forced_submit penalty.
+
+- **5 training iterations** to discover the working formula:
+  1. Curriculum (predict_len 1→5): AN never discovered submit (0% across 850 eps). Forced_submit at 0.5× gave enough reward to avoid learning submit.
+  2. Forced_submit=0: All-zero reward landscape — PPO can't learn from flat rewards.
+  3. Constrained options + forced_submit=0.1×: AN converged to generate-spam (100% generate) — generate always available and risk-free.
+  4. Generate cooldown: Broke generate-spam, but AN alternated generate→feed_input forever.
+  5. Per-step penalty + negative forced_submit: **Breakthrough** — AN discovered submit. Scaffold reduction completed all 6 phases.
+
+- **Scaffold reduction principle validated**: The AN cannot learn two new control behaviors simultaneously. Must learn ONE control at a time:
+  1. Phase 1-2: Auto-generate, learn submit only (content always available)
+  2. Phase 3: Remove auto-generate, AN learns to call `<generate>` (submit already trained)
+  3. Phase 4+: Gradually add absorb, targets, more content options
+
+- **Final results (full options, all control tokens):**
+
+  | Config | Known | Unknown | Δ | Steps | Submit% |
+  |--------|-------|---------|---|-------|---------|
+  | ctx=5 pred=1 | 16.7% | 30.0% | -13.3% | 4.7 | 17.1% |
+  | ctx=5 pred=3 | 16.7% | 13.3% | +3.3% | 4.0 | 20.0% |
+  | ctx=8 pred=3 | 26.7% | 23.3% | +3.3% | 4.7 | 17.1% |
+  | ctx=10 pred=5 | 20.0% | 16.7% | +3.3% | 5.3 | 14.7% |
+  | ctx=15 pred=8 | **30.0%** | **10.0%** | **+20.0%** | 6.0 | 12.9% |
+
+- **Key findings:**
+  - Submit stable at 13-20% across all configs — first time in full-option mode
+  - WM retrieval advantage confirmed: Δ=+20% at hardest config (ctx=15, pred=8)
+  - Steps 4-6 (efficient, not hitting max_steps)
+  - Workflow survived 6 phases including adding absorb + targets — no final collapse
+  - Learning rate 5e-4 needed to override 17-domain prior (1e-4 too conservative)
+  - Step penalty -0.02 + forced_submit -0.3 creates clear gradient toward submit
+  - Generate cooldown prevents generate-spam
+  - WM control token contexts add noise — simple `observe_sequence([ct])` is better
+
+- **Winning training configuration:**
+  - `STEP_PENALTY = -0.02`, `FORCED_SUBMIT_REWARD = -0.3`
+  - `auto_generate=True` for phases 1-2, `False` for phases 3+
+  - `lr=5e-4` initial, `3e-4` for consolidation
+  - Generate cooldown (not available immediately after generating)
+  - 6 phases: auto-gen/pred=1 → auto-gen/pred=3 → manual/pred=3 → manual/pred=5 → +absorb → +targets
+
+- **Next session**: Integrate TextFidelityEnv into leading model training (interleaved with other domains). Investigate under-writing (AN submits after 1-2 tokens instead of pred_len). Scale testing to longer contexts (ctx=20+). Commit all new files.
+
+---
+
 ### 2026-10-15 (Session 33) — P7: Llama Conversation & TextGen Quality
 
 **P7 — Agario / Llama Conversation**

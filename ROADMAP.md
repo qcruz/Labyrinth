@@ -336,12 +336,19 @@ The AN's action space will evolve toward generalized self-sufficient control:
 - **Control token natural signal**: `<feed_self>` scales 2%→13% as buffer grows — WM signals differentiate control token relevance by context. Architecture already provides meaning without explicit training.
 - **Control tokens decrease under current reward**: Expected — 0.0 reward for control actions means PPO pushes toward content. Phase 2 needs reward shaping.
 
+### Validated (Session 34) — Control Token Training
+- **Scaffold reduction principle**: AN cannot learn two new control behaviors simultaneously. Must learn ONE at a time: submit first (with auto-generate), then generate (with submit trained), then absorb, then targets.
+- **TextFidelityEnv** (`src/environments/text_fidelity.py`): AN-controlled text prediction. Configurable scaffolding (auto_generate, max_content_options, show_targets, show_absorb).
+- **Control token workflow stable**: Submit 13-20%, generate 20-33%, write 18-33% across all configs in full-option mode. Steps 4-6 (efficient).
+- **WM retrieval advantage confirmed**: Δ=+20% known vs unknown at ctx=15, pred=8. Known=30%, unknown=10%.
+- **Key reward design**: `STEP_PENALTY=-0.02` + `FORCED_SUBMIT_REWARD=-0.3` + generate cooldown. Creates clear gradient toward efficient generate→write→submit workflow.
+- **Training config**: lr=5e-4 needed to override 17-domain prior. 6-phase curriculum (auto-gen→manual gen→add controls).
+
 ### Next
-- **Phase 2 `<submit>` reward shaping**: Add efficiency bonus — `reward = grade_reward * (1 + bonus * (max_steps - steps) / max_steps)`. Same grade in fewer steps = higher reward. This teaches the AN when to stop writing.
-- **Retrain TextGen on 162K corpus**: Measure PPL and grade improvement vs 81K baseline (PPL 28, grade 2.5)
-- **Live Llama validation**: Confirm offline heuristic grades (3.0-3.4) translate to live improvement over 2.0 baseline
-- Measure WM growth quality: does absorbed conversation data improve benchmarks?
-- Introduce `<submit>` control token once reward shaping is in place
+- **Integrate TextFidelityEnv into leading model training**: Add as interleaved domain (6-phase curriculum within training loop)
+- **Address under-writing**: AN submits after 1-2 tokens instead of pred_len. Quality reward vs step penalty ratio needs tuning for longer predictions.
+- **Apply scaffold reduction to Llama conversation**: Same principle — learn submit first (auto-absorb), then add controls one at a time
+- **Live Llama validation**: Confirm offline heuristic grades translate to live improvement
 - Scale absorption to larger/noisier text pools
 - WM Recognition from signals
 - Multi-agent interaction targets (Mistral, Gemma, Phi via ollama)
@@ -399,7 +406,7 @@ Track published research relevant to continual learning, graph neural networks, 
 
 ---
 
-## Environments (33 domains)
+## Environments (34 domains)
 
 | Domain | Type | Best Result |
 |---|---|---|
@@ -436,6 +443,7 @@ Track published research relevant to continual learning, graph neural networks, 
 | Kinship Reasoning | CLUTRR-style composition (1-3 hop) | 100%/68%/64% |
 | **Text Production** | **AN → TextGen prompt engineering** | **NEW (Session 31)** |
 | **Llama Interaction** | **Absorb → generate loop** | **NEW (Session 31)** |
+| **Text Fidelity** | **AN-controlled predict + submit** | **30% exact, submit 17% (Session 34)** |
 
 ---
 
