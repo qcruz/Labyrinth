@@ -24,6 +24,15 @@ import time
 import torch
 import torch.nn.functional as F
 
+# Progress log — written directly with open/flush to avoid pipe buffering
+PROGRESS_LOG = "/tmp/training_progress.log"
+
+def log(msg):
+    """Print and write to progress log with guaranteed flush."""
+    print(msg, flush=True)
+    with open(PROGRESS_LOG, "a") as f:
+        f.write(msg + "\n")
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.world_model.token_graph_world_model import TokenGraphWorldModel
@@ -53,8 +62,15 @@ from src.tools.text_gen import TextGenTool
 from src.tools.text_corpus import load_corpus, corpus_stats
 from src.environments.category_membership import CategoryMembershipEnv
 from src.environments.sequence_completion import SequenceCompletionEnv
+from src.environments.text_prediction import TextPredictionEnv
+from src.environments.topic_continuation import TopicContinuationEnv, topic_continuation_starter_library
 from src.environments.text_fidelity import TextFidelityEnv
 from src.environments.math_gen import MathGenEnv
+from src.environments.audio_listen import AudioListenEnv
+from src.environments.audio_simon import AudioSimonEnv
+from src.environments.audio_pitch import AudioPitchEnv
+from src.environments.audio_morse import AudioMorseEnv
+from src.tools.audio_tool import AudioTool
 
 
 def build_wm(seed=42, lite=False):
@@ -68,6 +84,10 @@ def build_wm(seed=42, lite=False):
         data = list(starter_library("standard")) + list(facts_starter_library("standard"))
     random.shuffle(data)
     wm.pre_teach(data, verbose=False)
+
+    # Topic continuation teaching data
+    for seq in topic_continuation_starter_library("standard"):
+        wm.observe_sequence(seq)
 
     # Game/sandbox vocabulary
     vocab = [
@@ -89,6 +109,24 @@ def build_wm(seed=42, lite=False):
         wm.observe_sequence(seq)
     for room_name, room_data in ROOMS.items():
         wm.observe_sequence([room_name] + room_data["tokens"])
+
+    # Audio vocabulary + training sequences
+    audio_tool = AudioTool()
+    for token in audio_tool.get_vocab_tokens():
+        wm.observe_sequence([token])
+    audio_seqs = audio_tool.generate_training_sequences(100)
+    for seq in audio_seqs:
+        wm.observe_sequence(seq)
+    audio_vocab = [
+        ["audio", "listen", "silence", "tone"],
+        ["audio", "reproduce", "match", "pattern"],
+        ["low", "high", "ascending", "descending"],
+        ["loud", "soft", "steady", "beep"],
+        ["simon", "repeat", "recall", "morse", "decode"],
+        ["match", "pitch", "same", "different"],
+    ]
+    for seq in audio_vocab:
+        wm.observe_sequence(seq)
 
     return wm
 
@@ -199,23 +237,29 @@ def ppo_update(an, all_steps, optimizer, bce_weight=0.5):
 
 
 def main(args):
+    # Clear progress log
+    with open(PROGRESS_LOG, "w") as f:
+        f.write("")
     start = time.time()
     random.seed(args.seed); torch.manual_seed(args.seed)
 
-    print(f"Building WM (lite={args.lite})...", flush=True)
+    log(f"Building WM (lite={args.lite})...")
     wm = build_wm(args.seed, lite=args.lite)
     an = build_an(wm)
     diag = wm.get_diagnostics()
-    print(f"WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges", flush=True)
-    print(f"State: {wm.compact_output_size(5)}d flat, "
-          f"{wm.compact_num_signals()} channels", flush=True)
+    log(f"WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
+    log(f"State: {wm.compact_output_size(5)}d flat, "
+        f"{wm.compact_num_signals()} channels")
 
+    log("Creating training domains...")
     # Training domains
     domains = [
         ("FactsQA", FactsQAEnv(difficulty=3)),
         ("TokenMath", TokenMathEnv()),
         ("Category", CategoryMembershipEnv()),
         ("Sequence", SequenceCompletionEnv()),
+        ("TextPred", TextPredictionEnv(difficulty=1)),
+        ("TopicCont", TopicContinuationEnv(difficulty=1)),
         ("RoomNav", RoomNavigationEnv()),
         ("RPS", RockPaperScissorsEnv()),
         ("TicTacToe", TicTacToeEnv()),
@@ -231,13 +275,30 @@ def main(args):
     nov.set_wm(wm)
     domains.insert(4, ("Novelty", nov))
 
+    log(f"  Base domains: {len(domains)}")
+    # Audio domains (need WM for token observation)
+    al = AudioListenEnv(difficulty=1, rounds=20)
+    al.set_tools(wm)
+    domains.append(("AudioListen", al))
+    asim = AudioSimonEnv(difficulty=1, rounds=15)
+    asim.set_tools(wm)
+    domains.append(("AudioSimon", asim))
+    ap = AudioPitchEnv(difficulty=1, rounds=20)
+    ap.set_tools(wm)
+    domains.append(("AudioPitch", ap))
+    am = AudioMorseEnv(difficulty=1, rounds=15)
+    am.set_tools(wm)
+    domains.append(("AudioMorse", am))
+
+    log(f"  +Audio domains: {len(domains)}")
     # TextProduction needs WM + TextGen
+    log("Loading corpus...")
     corpus = load_corpus()
     sequences = corpus.get("sequences", [])
     if sequences:
         stats = corpus_stats(corpus)
-        print(f"TextGen corpus: {stats['sequences']} seqs, "
-              f"{stats['total_tokens']} tokens", flush=True)
+        log(f"TextGen corpus: {stats['sequences']} seqs, "
+            f"{stats['total_tokens']} tokens")
         tg = TextGenTool(embed_dim=128, hidden_dim=256, num_layers=2)
         tg.build_vocab(sequences)
         # Ensure WM tokens are in TextGen vocab (so factual tokens aren't UNK)
@@ -246,9 +307,9 @@ def main(args):
                 tg.token_to_id[token] = len(tg.token_to_id)
         tg.id_to_token = {v: k for k, v in tg.token_to_id.items()}
         tg_stats = tg.train(sequences, epochs=50, lr=1e-3, batch_size=64,
-                             max_seq_len=50, verbose=False)
-        print(f"TextGen trained: loss={tg_stats['final_loss']:.4f}, "
-              f"vocab={len(tg.token_to_id)}", flush=True)
+                             max_seq_len=50, verbose=True)
+        log(f"TextGen trained: loss={tg_stats['final_loss']:.4f}, "
+            f"vocab={len(tg.token_to_id)}")
         tp = TextProductionEnv(max_rounds=20)
         tp.set_tools(wm, tg)
         domains.append(("TextProd", tp))
@@ -277,14 +338,14 @@ def main(args):
             # Absorb known articles into WM
             for seq in known_articles:
                 wm.observe_sequence(seq)
-            print(f"TextFidelity: {len(known_articles)} known + "
-                  f"{len(unknown_articles)} unknown articles", flush=True)
+            log(f"TextFidelity: {len(known_articles)} known + "
+                f"{len(unknown_articles)} unknown articles")
             fidelity_articles = {"known": known_articles, "unknown": unknown_articles}
         else:
             fidelity_articles = None
-            print("Not enough long sequences for TextFidelity", flush=True)
+            log("Not enough long sequences for TextFidelity")
     else:
-        print("No TextGen corpus — skipping TextProduction domain", flush=True)
+        log("No TextGen corpus — skipping TextProduction domain")
         tg = None
         fidelity_articles = None
 
@@ -321,8 +382,8 @@ def main(args):
         env.set_tools(wm, tg)
         return env
 
-    print(f"\nInterleaved training: {num_rounds} rounds × {len(domains)} domains "
-          f"× {batch_size} eps = {args.eps} eps/domain", flush=True)
+    log(f"\nInterleaved training: {num_rounds} rounds × {len(domains)} domains "
+        f"× {batch_size} eps = {args.eps} eps/domain")
 
     for round_i in range(num_rounds):
         # Update fidelity phase if needed
@@ -336,11 +397,10 @@ def main(args):
                 fidelity_phase_idx = new_phase
                 _, phase_kw = fidelity_phases[fidelity_phase_idx]
                 fidelity_env = make_fidelity_env(phase_kw)
-                print(f"  Fidelity phase {fidelity_phase_idx}: "
-                      f"pred={phase_kw['predict_len']} "
-                      f"auto={'Y' if phase_kw['auto_generate'] else 'N'} "
-                      f"absorb={'Y' if phase_kw['show_absorb'] else 'N'}",
-                      flush=True)
+                log(f"  Fidelity phase {fidelity_phase_idx}: "
+                    f"pred={phase_kw['predict_len']} "
+                    f"auto={'Y' if phase_kw['auto_generate'] else 'N'} "
+                    f"absorb={'Y' if phase_kw['show_absorb'] else 'N'}")
 
         all_steps = []
         for name, env in domains:
@@ -356,9 +416,9 @@ def main(args):
 
         if (round_i + 1) % max(1, num_rounds // 5) == 0:
             elapsed = time.time() - start
-            print(f"  Round {round_i+1}/{num_rounds} ({elapsed:.0f}s)", flush=True)
+            log(f"  Round {round_i+1}/{num_rounds} ({elapsed:.0f}s)")
 
-    print(f"  Training complete: {len(domains)} domains × {args.eps} eps", flush=True)
+    log(f"  Training complete: {len(domains)} domains × {args.eps} eps")
 
     # Save checkpoint
     ckpt_path = os.path.join(os.path.dirname(os.path.dirname(__file__)),
@@ -376,8 +436,8 @@ def main(args):
     })
 
     total = time.time() - start
-    print(f"\nSaved to {ckpt_path}", flush=True)
-    print(f"Total time: {total:.1f}s ({total/60:.1f}min)", flush=True)
+    log(f"\nSaved to {ckpt_path}")
+    log(f"Total time: {total:.1f}s ({total/60:.1f}min)")
 
 
 if __name__ == "__main__":

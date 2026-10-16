@@ -221,6 +221,19 @@ class TextGenTool:
 
         total_loss = 0.0
         total_batches = 0
+        import time as _time
+        _train_start = _time.time()
+
+        if verbose:
+            n_batches = (len(train_seqs) + batch_size - 1) // batch_size
+            msg = (f"    TextGen: {len(train_seqs)} seqs, {n_batches} batches/epoch, "
+                   f"{epochs} epochs")
+            print(msg, flush=True)
+            try:
+                with open("/tmp/training_progress.log", "a") as _pf:
+                    _pf.write(msg + "\n")
+            except Exception:
+                pass
 
         self.model.train()
         for epoch in range(epochs):
@@ -259,8 +272,18 @@ class TextGenTool:
             total_loss += epoch_loss
             total_batches += epoch_batches
 
-            if verbose and (epoch + 1) % max(1, epochs // 5) == 0:
-                print(f"    Epoch {epoch+1}/{epochs}: loss={avg_loss:.4f}", flush=True)
+            if verbose and ((epoch + 1) <= 3 or (epoch + 1) % max(1, epochs // 10) == 0):
+                elapsed = _time.time() - _train_start
+                rate = (epoch + 1) / elapsed
+                eta = (epochs - epoch - 1) / rate if rate > 0 else 0
+                msg = (f"    Epoch {epoch+1}/{epochs}: loss={avg_loss:.4f} "
+                       f"({elapsed:.0f}s elapsed, ~{eta:.0f}s remaining)")
+                print(msg, flush=True)
+                try:
+                    with open("/tmp/training_progress.log", "a") as _pf:
+                        _pf.write(msg + "\n")
+                except Exception:
+                    pass
 
         self._trained = True
         avg_total = total_loss / max(total_batches, 1)

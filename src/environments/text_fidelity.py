@@ -397,8 +397,11 @@ class TextFidelityEnv(Environment):
             reward = 0.0  # writing is productive — no step penalty
 
             gt_idx = len(self.output_buffer) - 1
-            info["token_match"] = (gt_idx < len(self.ground_truth)
-                                   and chosen == self.ground_truth[gt_idx])
+            token_match = (gt_idx < len(self.ground_truth)
+                          and chosen == self.ground_truth[gt_idx])
+            info["token_match"] = token_match
+            if token_match:
+                reward = 0.05  # immediate reward for correct token
 
             # Check target-length auto-submit policy
             if self.target_len > 0 and len(self.output_buffer) >= self.target_len:
@@ -478,8 +481,8 @@ class TextFidelityEnv(Environment):
 
         # Length penalty: too short or too long relative to ground truth
         len_ratio = len(predicted) / max(len(truth), 1)
-        if len_ratio < 0.3:
-            reward = 0.0  # hard cutoff: submitting <30% of expected = no reward
+        if len_ratio < 0.5:
+            reward = 0.0  # hard cutoff: submitting <50% of expected = no reward
         elif len_ratio < 0.8:
             reward *= len_ratio  # linear scaling: write more = get more
         elif len_ratio > 1.5:

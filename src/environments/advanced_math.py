@@ -36,10 +36,12 @@ def _two_step_problems() -> list[tuple[list[str], int, list[int]]]:
 
         context = [str(a), op1, str(b), op2, str(c)]
         distractors = set()
-        while len(distractors) < 6:
-            d = answer + random.randint(-5, 5)
+        attempts = 0
+        while len(distractors) < 6 and attempts < 100:
+            d = answer + random.randint(-10, 10)
             if d != answer:
                 distractors.add(d)
+            attempts += 1
         problems.append((context, answer, list(distractors)[:4]))
     return problems
 
@@ -83,10 +85,12 @@ def _word_problems() -> list[tuple[list[str], int, list[int]]]:
                        "equal", "groups", "how", "many", "per", "group"]
 
         distractors = set()
-        while len(distractors) < 6:
-            d = answer + random.randint(-3, 3)
+        attempts = 0
+        while len(distractors) < 6 and attempts < 100:
+            d = answer + random.randint(-10, 10)
             if d != answer and d >= 0:
                 distractors.add(d)
+            attempts += 1
         problems.append((context, answer, list(distractors)[:4]))
 
     return problems
@@ -128,10 +132,12 @@ def _algebra_problems() -> list[tuple[list[str], int, list[int]]]:
             context = [str(num), "/", str(den), "of", str(whole), "is", "what"]
 
         distractors = set()
-        while len(distractors) < 6:
-            d = answer + random.randint(-5, 5)
+        attempts = 0
+        while len(distractors) < 6 and attempts < 100:
+            d = answer + random.randint(-10, 10)
             if d != answer and d >= 0:
                 distractors.add(d)
+            attempts += 1
         problems.append((context, answer, list(distractors)[:4]))
 
     return problems
