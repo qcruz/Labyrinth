@@ -4,6 +4,153 @@ Reverse chronological — newest first.
 
 ---
 
+### 2026-10-15 (Session 33) — P7: Llama Conversation & TextGen Quality
+
+**P7 — Agario / Llama Conversation**
+
+- **Three action space variants tested** (A=scripted phases, B=mixed content+control, C=minimal content-only):
+  - Variant A (scripted): AN always absorbs first (learned), grades 2-3/5, WM grows 1157→1208
+  - Variant B (mixed): AN **never picks control tokens** it hasn't trained on (`<submit>` 10-15%, content 25-30%). Writes 20 tokens, never submits or absorbs.
+  - Variant C (minimal): Most varied token selection ("their", "such", "its"), auto-absorb. Grades 2/5.
+  - **Key finding**: AN ignores untrained control tokens. Control must be introduced through training reward.
+
+- **Reward structure corrected**: Responding always positive (grade 1→0.0, grade 5→1.0). Non-engagement is worst outcome.
+
+- **Variable-width conversation env built**: 8-12 options per step (6-8 content + 2-4 control tokens). Control tokens (`<submit>`, `<absorb>`, `<feed_input>`, `<feed_self>`) available context-dependently. AN handles variable option count correctly. Auto-submit at 20 steps as fallback.
+
+- **OfflineConversationEnv updated** to match variable-width live env (was stuck at 5 fixed options). Now 8-12 options with control tokens, matching LlamaConversationEnv exactly.
+
+- **250 offline training episodes** on variable-width env:
+  - Heuristic grades steady at 3.0-3.4/5 (up from 2.0 live baseline)
+  - Content tokens are topic-relevant: "lithosphere", "evolution", "neuron", "universe", "oceanic"
+  - AN correctly handles 10-12 options per step
+
+- **Control token probability tracking** (key finding):
+  - Control token probs **decrease** with training (submit 1.2%→0.2%, feed_self 6.2%→1.2% over 200 eps)
+  - Expected: current reward gives 0.0 for control actions, so PPO pushes toward content tokens
+  - `<feed_self>` has strongest natural WM signal — scales 2%→13% as buffer grows (before training reduces it)
+  - **Design insight for Phase 2**: To train `<submit>`, reward must prefer efficient responses (same grade in fewer steps = higher reward). Current setup gives identical reward regardless of response length.
+
+- **Control token development path established**:
+  1. Phase 1 (current): Content tokens + control tokens in same option set, AN focuses on content
+  2. Phase 2: Train on conversation env → AN learns `<submit>` (when to stop writing)
+  3. Phase 3: `<absorb>`, `<feed_input>` get trained (AN controls information flow)
+  4. Phase 4: `<feed_self>` (coherence checking)
+  5. Long-term: Universal action space across all environments
+
+**TextGen Quality Exploration**
+
+- **Corpus growth**: 65K → 82K → **162K tokens** (3105 seqs). 500 Llama responses collected successfully.
+
+- **Full architecture sweep completed** (at 81K corpus, live Llama grading):
+
+  | Model | Params | PPL | Grade | Time |
+  |-------|--------|-----|-------|------|
+  | LSTM-base | 2.7M | 28 | 2.5/5 | 199s |
+  | LSTM-long | 2.7M | 44 | 2.3/5 | 371s |
+  | LSTM-large | 9.4M | 48 | 2.0/5 | 1682s |
+  | **TF-base** | **1.8M** | **16** | **2.7/5** | **637s** |
+  | TF-long | 1.8M | 25 | 2.2/5 | 1523s |
+  | **TF-large** | **5.6M** | **17** | **3.3/5** | **5017s** |
+
+  - **Transformer-large best quality**: 3.3/5, coherent output ("earthquakes are caused by a medium in the size of tectonic plates")
+  - **TF-base best quality-per-compute**: PPL 16, grade 2.7, trains in 10 min
+  - Longer sequence length hurts with small corpus (both LSTM and TF)
+  - **Corpus size still dominant lever** over architecture
+
+- **Next session**: Retrain TextGen on 162K corpus, measure quality improvement. Begin Phase 2 `<submit>` reward shaping. Live Llama validation of offline training gains.
+
+**Roadmap updates**: Added testing/benchmark review as continuous item. Added control token development path to P7. Updated P3 corpus stats. Architecture sweep results recorded.
+
+---
+
+### 2026-10-15 (Session 32) — P4/P5/P6: Interleaved Training, Variable-Width, Benchmark Sweep
+
+**P4 — Interleaved training fix (catastrophic forgetting)**
+- **Critical bug found**: Sequential domain training caused catastrophic forgetting — each new domain overwrote previous learning. Historical MSI 5.30 came from benchmark sweep (fresh AN per domain) and never reflected actual multi-domain capability.
+- **Root cause**: Single-domain FactsQA = 100%. Sequential 13-domain = 12% FactsQA. More episodes made it worse.
+- **Fix**: Interleaved training — collect from ALL domains each round, update on combined batch. Same time, no forgetting.
+
+  | Benchmark | Sequential (broken) | Interleaved (fixed) |
+  |---|---|---|
+  | FactsQA | 44% | **100%** |
+  | TokenMath | 34% | **98.3%** |
+  | Category | 40% | **100%** |
+  | Sequence | 28% | **100%** |
+  | Calibration | — | **49.3%** |
+  | GapDetect | — | **70.9%** |
+  | TextPred | — | **26.5%** |
+  | TopicCont | — | **22.2%** (not in training) |
+
+**P5 — Variable-width options integrated**
+- `train_leading_model.py` now uses `get_compact_state_structured()` with group-by-width batching. Any environment can offer any number of options (2, 5, 10+) and training handles it automatically.
+- `observe_sandbox.py` also switched to structured format.
+- Infrastructure ready — environments still need updating to offer variable option counts.
+
+**P6 — Benchmark sweep updated to checkpoint mode**
+- `experiments/benchmark_sweep.py` now evaluates the leading model checkpoint by default (honest multi-domain MSI). `--per-domain` flag available for historical ceiling comparison.
+- **New MSI: 2.29** (K=1.636, E=1.063, A=1.318). Creativity 100%, absorption no dilution.
+- Sweep runs in 32s on checkpoint mode vs minutes for per-domain training.
+- Regression baselines recalibrated for multi-domain: Math ≥85%, Facts/Category/Sequence ≥90%.
+- TopicCont 22.2% — not in training domains, needs to be added.
+
+**Sandbox observation**: Greedy = 99.5% reading/absorption. Stochastic = 96.5% games. Total Δ=197% — divergent. AN has strong absorption preference but no confident cross-page strategy yet.
+
+- **Continual Learning Score (CLS) established** with detailed 5-level breakdown:
+
+  | Domain | Empty | Partial | Full | Enriched | Leading | Delta | Status |
+  |---|---|---|---|---|---|---|---|
+  | FactsQA | 22% | 100% | 100% | 100% | 100% | +78% | STRONG CL |
+  | TokenMath | 18% | 12% | 100% | 96% | 96% | +78% | STRONG CL |
+  | Category | 28% | 100% | 100% | 100% | 100% | +72% | STRONG CL |
+  | Sequence | 20% | 100% | 100% | 100% | 100% | +80% | STRONG CL |
+  | Calibration | 10% | 54% | 44% | 36% | 50% | +40% | MODERATE CL |
+  | GapDetect | 24% | 0% | 0% | 74% | 84% | +60% | STRONG CL |
+  | TextPred | 16% | 14% | 24% | 12% | 8% | -8% | NEGATIVE |
+
+  CLS = +57.1 pp. 6/7 domains benefit from WM growth. AN has zero base competency (19.7% at empty = random). TextPred regresses with larger WM (noise issue).
+
+- **Leading WM built** (`checkpoints/leading_wm.pt`): 4998 nodes, 134K edges. Persistent WM incorporating all data: starter library + facts + domain vocab + TextGen corpus (2458 seqs) + Llama cache. `scripts/build_leading_wm.py` rebuilds from all sources.
+- Next: Continue P7→P11 cycle. TopicCont needs adding to training domains. Grow corpus (continuous).
+
+---
+
+### 2026-10-15 (Session 31) — P3 TextProduction + LlamaInteraction + Architecture Reorientation
+
+- **TextProductionEnv built** (`src/environments/text_production.py`): Training environment where AN learns to use TextGen as internal tool. Multi-phase episodes: topic presented → AN selects prompt tokens (3 rounds) → TextGen generates continuation → scored by WM coverage, diversity, and bigram coherence.
+- **LlamaInteractionEnv built** (`src/environments/llama_interaction.py`): AN learns the absorb-then-generate loop. Pre-cached Llama responses (20 topics in `data/llama_response_cache.json`). Two phases: intake (absorb/skip/explore) → produce (prompt selection + TextGen generation). Absorption bonus rewards the absorb→generate pattern.
+- **Leading model trained**: 15 domains (13 original + TextProd + LlamaInt), 100 eps/domain, 3.0 min. WM grew 284→1098 nodes during LlamaInt training (absorption during training enriches WM).
+
+- **Sandbox behavioral shift — 7 seeds tested**:
+
+  | Seed | Pages | Absorptions | Games | Written | Primary Activity |
+  |------|-------|-------------|-------|---------|------------------|
+  | 1 | 2/5 | 197 | 0 | 0 | 98.5% converse (absorb) |
+  | **7** | **4/5** | **167** | **0** | **21** | **61% converse, 23% reading, 13.5% writing** |
+  | 13 | 2/5 | 199 | 0 | 0 | 99.5% converse (absorb) |
+  | 42 | 3/5 | 194 | 0 | 0 | 82% reading, 16% converse |
+  | 99 | 3/5 | 34 | 164 | 0 | 82% game, 17.5% reading |
+  | 123 | 2/5 | 0 | 199 | 0 | 99.5% game |
+  | 200 | 2/5 | 0 | 199 | 0 | 99.5% game |
+
+  - **Writing emerged spontaneously** (seed 7): 21 tokens written, 4/5 pages visited
+  - **Three behavioral modes**: absorb-focused (seeds 1,13,42), game-focused (seeds 123,200), mixed-explorer (seed 7)
+  - **Converse page now accessible**: seeds 1,7,13 actively absorb from conversation page (0% before)
+  - **vs baseline (no TextProd/LlamaInt)**: 98.5% game, 0 absorptions → majority now absorb-focused
+
+- **Architecture reorientation**: Updated ROADMAP.md with full 3-component architecture (WM + AN + TextGen). Documented the "Full Loop Target" — AN as prompt engineer: receive → retrieve → prompt → review → edit → accept → absorb. Added P1 as "Full Integration & Benchmark Retooling". Added human chat interface and sandbox transcript logging to roadmap. Added multimodal expansion (image, audio) to P5. Variable-width integration elevated.
+
+- **Key insight**: LlamaInteraction training taught the AN that absorbing content has value → this transfers to sandbox behavior. The AN naturally gravitates to absorption when given the option. Writing emerged in mixed-explorer mode without any sandbox-specific training — purely emergent.
+
+- **FactsGenEnv built** (`src/environments/facts_gen.py`): Factual Q&A via text generation. 3 precision levels (anywhere / penalize length / first-3-tokens). Accuracy 10%→55% after merging WM vocab into TextGen. Category questions hit, capital/temporal miss due to corpus gap.
+- **TextReviewEnv built** (`src/environments/text_review.py`): AN learns to evaluate and refine TextGen output. Prompt → generate → review (accept/regenerate/refine) cycle. Max 2 review rounds per topic. Quality-proportional reward for accepts. Teaches confidence-based generation evaluation.
+- **Leading model now 17 domains**, 3.5 min training. WM vocab merged into TextGen (4563 vocab).
+- **Domain dilution observed**: Adding FactsGen + TextReview shifted sandbox behavior back toward games (176 games, 17 absorptions at seed 7 vs 167 absorptions with 15 domains). More domains at 100 eps = less per-domain impact. May need higher eps or domain weighting.
+- **Roadmap process note added**: All gaps, failures, and improvement areas must be logged as roadmap items. Nothing gets lost — address when the item comes up in the cycle.
+- Next: Continue roadmap progression. P4 (Insight), P5 (Multimodal), or wherever the cycle leads.
+
+---
+
 ### 2026-10-14 (Session 30) — P3 TextGen Tool + Grammar Head
 
 - **TextGen Tool built** (`src/tools/text_gen.py`): LSTM language model as internal text generation tool. Autoregressive generation from prompts. Train/generate/save/load interface. Persistent corpus system (`src/tools/text_corpus.py`) for incremental data accumulation.

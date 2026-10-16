@@ -1,0 +1,134 @@
+[
+  {
+    "timestamp": "2026-10-15 14:09:19",
+    "checkpoint": "checkpoints/leading_model.pt",
+    "eval_eps": 50,
+    "cls_score": 56.57,
+    "mean_delta": 0.5657,
+    "tier_lifts": {
+      "Empty\u2192Partial": 0.4057,
+      "Partial\u2192Full": 0.0429,
+      "Full\u2192Enriched": 0.1171
+    },
+    "wm_sizes": {
+      "Empty": 0,
+      "Partial": 180,
+      "Full": 346,
+      "Enriched": 1157
+    },
+    "results": {
+      "FactsQA": {
+        "Empty": 0.3,
+        "Partial": 1.0,
+        "Full": 1.0,
+        "Enriched": 1.0
+      },
+      "TokenMath": {
+        "Empty": 0.22,
+        "Partial": 0.42,
+        "Full": 0.98,
+        "Enriched": 1.0
+      },
+      "Category": {
+        "Empty": 0.24,
+        "Partial": 1.0,
+        "Full": 1.0,
+        "Enriched": 1.0
+      },
+      "Sequence": {
+        "Empty": 0.1,
+        "Partial": 1.0,
+        "Full": 1.0,
+        "Enriched": 1.0
+      },
+      "Calibration": {
+        "Empty": 0.16,
+        "Partial": 0.56,
+        "Full": 0.4,
+        "Enriched": 0.48
+      },
+      "GapDetect": {
+        "Empty": 0.22,
+        "Partial": 0.0,
+        "Full": 0.0,
+        "Enriched": 0.68
+      },
+      "TextPred": {
+        "Empty": 0.16,
+        "Partial": 0.26,
+        "Full": 0.16,
+        "Enriched": 0.2
+      }
+    }
+  },
+  {
+    "timestamp": "2026-10-15 14:19:00",
+    "checkpoint": "checkpoints/leading_model.pt",
+    "eval_eps": 50,
+    "cls_score": 57.14,
+    "mean_delta": 0.5714,
+    "mean_empty": 0.1971,
+    "mean_top": 0.7686,
+    "top_level": "Leading",
+    "cl_domains": 6,
+    "total_domains": 7,
+    "wm_sizes": {
+      "Empty": 0,
+      "Partial": 180,
+      "Full": 346,
+      "Enriched": 1157,
+      "Leading": 4998
+    },
+    "results": {
+      "FactsQA": {
+        "Empty": 0.22,
+        "Partial": 1.0,
+        "Full": 1.0,
+        "Enriched": 1.0,
+        "Leading": 1.0
+      },
+      "TokenMath": {
+        "Empty": 0.18,
+        "Partial": 0.12,
+        "Full": 1.0,
+        "Enriched": 0.96,
+        "Leading": 0.96
+      },
+      "Category": {
+        "Empty": 0.28,
+        "Partial": 1.0,
+        "Full": 1.0,
+        "Enriched": 1.0,
+        "Leading": 1.0
+      },
+      "Sequence": {
+        "Empty": 0.2,
+        "Partial": 1.0,
+        "Full": 1.0,
+        "Enriched": 1.0,
+        "Leading": 1.0
+      },
+      "Calibration": {
+        "Empty": 0.1,
+        "Partial": 0.54,
+        "Full": 0.44,
+        "Enriched": 0.36,
+        "Leading": 0.5
+      },
+      "GapDetect": {
+        "Empty": 0.24,
+        "Partial": 0.0,
+        "Full": 0.0,
+        "Enriched": 0.74,
+        "Leading": 0.84
+      },
+      "TextPred": {
+        "Empty": 0.16,
+        "Partial": 0.14,
+        "Full": 0.24,
+        "Enriched": 0.12,
+        "Leading": 0.08
+      }
+    }
+  }
+]

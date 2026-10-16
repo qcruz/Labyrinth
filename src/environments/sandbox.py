@@ -214,13 +214,19 @@ class SandboxEnv(Environment):
 
     The agent navigates between pages and interacts with content.
     All actions are logged to an action_log for behavioral analysis.
+
+    Optional TextGen integration: if a TextGenTool is provided, the writing
+    page uses it to generate candidate tokens based on WM context, giving
+    the AN richer writing options to choose from.
     """
 
     OBS_SIZE = 32
     NUM_ACTIONS = 5
 
-    def __init__(self, max_steps: int = 200):
+    def __init__(self, max_steps: int = 200, wm=None, textgen=None):
         self.max_steps = max_steps
+        self._wm = wm          # Optional WM for context-aware writing
+        self._textgen = textgen  # Optional TextGen tool for writing page
 
         # State
         self.step_count = 0
@@ -302,9 +308,55 @@ class SandboxEnv(Environment):
 
         elif page == WRITING:
             self.context_tokens = WRITING_EXPLAINER + self.writing_buffer[-10:]
-            # Options are tokens the agent can "write" (sampled from WM vocabulary)
-            # For now, use a fixed set of common tokens
-            self.options = ["the", "is", "and", "go_home", "clear"]
+            # Writing options: TextGen-suggested tokens or WM pivots or fallback
+            content_options = self._get_writing_options()
+            self.options = content_options[:3] + ["go_home", "clear"]
+
+    def _get_writing_options(self) -> list[str]:
+        """Get contextual writing token options.
+
+        Priority: TextGen candidates > WM pivot candidates > fallback vocab.
+        Returns 3+ content token options based on what the agent has written so far.
+        """
+        recent = self.writing_buffer[-5:] if self.writing_buffer else ["the"]
+        candidates = []
+
+        # Try TextGen: generate a few tokens, use them as candidates
+        if self._textgen and hasattr(self._textgen, 'generate') and self._textgen._trained:
+            try:
+                gen = self._textgen.generate(recent, max_tokens=5,
+                                              temperature=1.0, top_k=20)
+                # Take generated tokens after the prompt
+                new_tokens = gen[len(recent):]
+                candidates.extend([t for t in new_tokens
+                                   if t not in (".", "<PAD>", "<UNK>", "<BOS>", "<EOS>")])
+            except Exception:
+                pass
+
+        # Try WM pivots as fallback/supplement
+        if self._wm and len(candidates) < 5:
+            try:
+                pivots = self._wm.find_pivot_candidates(recent, k=10)
+                for token, _ in pivots:
+                    if (token not in candidates and token != "REPLY"
+                            and token not in recent):
+                        candidates.append(token)
+                    if len(candidates) >= 5:
+                        break
+            except Exception:
+                pass
+
+        # Fallback
+        if len(candidates) < 3:
+            fallback = ["the", "is", "and", "a", "to", "in", "of", "that",
+                         "for", "it", "with", "on", "was", "are", "be"]
+            for t in fallback:
+                if t not in candidates:
+                    candidates.append(t)
+                if len(candidates) >= 5:
+                    break
+
+        return candidates[:5]
 
     def get_problem_tokens(self) -> list[str]:
         return self.context_tokens + ["?"]

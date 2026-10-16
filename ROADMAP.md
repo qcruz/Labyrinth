@@ -16,7 +16,7 @@ Forward-looking priorities and strategic direction. Completed results live in `S
 │  Index: sequence inverted index for triangulation         │
 │                                                           │
 │  observe_sequence() → grow graph                          │
-│  get_compact_state_tensor() → flat output (129d for 5-opt) │
+│  get_compact_state_tensor() → flat output (129d for 5-opt)│
 │  get_compact_state_structured() → (ctx[69], opts[N,12])   │
 │  query_token_relevance() → triangulation scores           │
 │  find_pivot_candidates() → domain-general pivot discovery │
@@ -34,11 +34,48 @@ Forward-looking priorities and strategic direction. Completed results live in `S
 │  Transformer Actor-Critic (2-layer, 4-head, 64d)          │
 │  Self-attention over per-option signal channels            │
 │  Variable-width: handles N options via sinusoidal PE       │
+│  Confidence head: P(correct) via BCE training              │
 │  Trained via PPO — must generalize, not memorize           │
+│                                                           │
+│  CORE ROLE: Decision maker / prompt engineer               │
+│  - Selects actions from WM-scored options                  │
+│  - Directs TextGen via prompt token selection              │
+│  - Evaluates TextGen output via confidence head            │
+│  - Decides absorb/skip/generate/submit                     │
+└────────────────────────┬──────────────────────────────────┘
+                         │ AN calls TextGen as internal tool
+                         ▼
+┌──────────────────────────────────────────────────────────┐
+│                  TEXTGEN (Internal Tool)                   │
+│  Transformer language model (2L/4h/128d, causal attn)     │
+│  Trained on persistent corpus (162K tokens, growing)      │
+│  Vocab: ~7K tokens from Llama + Wikipedia text            │
+│  PPL 13 (TF-base) — scales with corpus size               │
+│                                                           │
+│  AN provides: prompt tokens + WM context                   │
+│  TextGen provides: generated continuation                  │
+│  AN evaluates: accept / edit / regenerate / absorb         │
+│                                                           │
+│  Quality improves as corpus grows (continuous item)        │
+│  LSTM backend available as legacy fallback                 │
 └──────────────────────────────────────────────────────────┘
 ```
 
-**MSI: 5.30** | Math 98.7% | Facts/Category/Sequence 100% | Calibration/GapDetection 100% | Creativity 100%
+**MSI: 2.29** (multi-domain checkpoint) | Facts 100% | Math 98.3% | Category 100% | Sequence 100% | Calibration 49.3% | GapDetect 70.9% | TextPred 26.5% | TopicCont 22.2% | Creativity 100% | Absorption: no dilution
+
+**CLS: +56.6 pp** (continual learning score — mean improvement empty→enriched WM, same AN) | Sequence +90% | Math +78% | Category +76% | Facts +70% | GapDetect +46% | Calibration +32% | TextPred +4%
+
+### The Full Loop (Target)
+The AN should be capable of the complete decision cycle:
+1. **Receive input** — observe tokens from environment/user/Llama
+2. **Retrieve context** — WM triangulation for relevant knowledge
+3. **Prompt TextGen** — select prompt tokens informed by WM context
+4. **Review output** — evaluate TextGen generation via confidence head
+5. **Edit/refine** — if insufficient, direct changes and re-prompt
+6. **Accept** — when confidence threshold met, push to target
+7. **Absorb** — selectively write valuable content back to WM
+
+This loop incorporates confidence gating (P2) and self-directed learning (P2) as integral parts of the generation cycle.
 
 ---
 
@@ -49,44 +86,80 @@ Forward-looking priorities and strategic direction. Completed results live in `S
 - **Cooperation & ethics confirmed**: Cooperation emerges as dominant strategy through incentive (81.5% tournament winner). Reputation stabilizes cooperation. Ethics through incentive validated.
 - **Self-directed learning validated**: Unified focus, confidence-gated write-back on harder domains (+20-29% on extrapolation). The agent learns what to reinforce.
 - **Cross-domain transfer**: Unified WM provides +14.4% average transfer with zero dilution.
-- **Agent distillation**: 100% efficiency — absorbing another agent's outputs equals direct WM merge.
-- **Real-world data absorption**: arXiv papers, Shakespeare, Wikipedia all absorb cleanly. Raw teaching is MSI-neutral.
+- **TextGen + AN integration**: TextProd and LlamaInteraction training causes major sandbox behavioral shift — absorptions 0→194, reading 0.5%→82%, writing emerged (21 tokens, seed 7). AN learns that text content has value.
+- **Three behavioral modes**: After TextGen training, agent exhibits absorb-focused, game-focused, and mixed-explorer modes across seeds. Behavioral diversity is emergent.
+- **Internal tools architecture**: AN as decision-maker + TextGen as callable tool. Generalized pattern for adding more internal tools without changing core architecture.
 
 ### Known Limitations
 - **Retrieval discrimination**: AN picks wrong candidate from multiple REPLY matches (ResponseQuality 20.2%, random). **Architecture blocker** — compact state doesn't expose response content for comparison. Needs Retrieved Candidate Comparison solution.
 - **Edge weight saturation**: Function words accumulate excessive edge weight, drowning meaningful signal. Raw MSI TextPred drops 6.9%. Stop-word normalization is the #1 priority fix.
 - **Benchmark ceiling**: Many core benchmarks at 100% (Facts, Category, Sequence, Calibration, GapDetection). Need harder benchmarks to measure real progress.
+- **TextGen quality**: 162K token corpus, Transformer backend (PPL 13, grade 2.7/5). Need 500K+ for generalization. Corpus size is dominant lever.
+- **Graph traversal cost**: WM scales poorly above 300 nodes for interactive sessions. Blocks WM expansion.
 
 ### Strategic Direction
-The project is at an inflection point — core architecture is validated, now needs to scale in three dimensions:
+The architecture is validated across three components (WM, AN, TextGen) and now needs integration testing to confirm compounding value. Key objectives:
 
-1. **Data scale**: Expand training corpus with real-world sources (scientific papers, literary works, Llama-generated knowledge). Move beyond programmatic data generators.
-2. **Benchmark rigor**: Increase difficulty across all domains. Current benchmarks don't stress the architecture — need harder tests that reveal actual limits.
-3. **Autonomous operation**: Self-play, model-to-model interactions, and training pipelines that run for extended periods without human intervention. The system should be able to grow on its own.
-4. **New domains**: Expand the range of environments and tasks the agent can handle. Each new domain tests architectural generality.
+1. **Full-loop integration**: Verify WM + AN + TextGen compound each other. Train and test with all components active simultaneously. Retool benchmarks to parse text output.
+2. **Generalized agent**: The AN + TextGen pattern should work across text, image, audio, and multi-modal domains. Same decision-maker architecture, different tools.
+3. **Benchmark retooling**: Existing benchmarks test 5-way selection. New benchmarks must test text generation quality, self-directed improvement, and cross-component interaction.
+4. **Persistent growing model**: Maintain a leading model (WM + AN + TextGen) that grows across sessions. User should be able to interact directly via text.
+5. **Variable-width everywhere**: Integrate validated N-option support into all environments and the sandbox. Agent should handle 2-20+ options naturally.
 
 ---
 
-## Priority 1 — Raw Data Learning (Format Independence)
+## Priority 1 — Full Integration & Benchmark Retooling
 
-The agent must learn from raw, unformatted data — not engineered relation triples.
+The three components (WM, AN, TextGen) are individually validated. Now verify they compound each other and retool benchmarks to measure the full pipeline.
+
+### Integration Verification
+- **WM → AN**: WM signals drive AN decisions (validated, MSI 5.30)
+- **AN → TextGen**: AN selects prompts, TextGen generates (validated, TextProd + LlamaInt)
+- **TextGen → WM**: TextGen output absorbed to WM enriches future queries (LlamaInt teaches this)
+- **Full cycle**: Input → WM retrieve → AN prompt → TextGen generate → AN evaluate → accept/edit → output
+- **Compounding test**: Train with all three active. Does MSI improve? Does TextGen quality improve? Does sandbox behavior become more complex?
+
+### Benchmark Retooling
+Existing benchmarks are 5-way multiple-choice (discriminator tasks). New benchmarks must:
+1. **Parse text output**: Evaluate generated text for accuracy, coherence, relevance
+2. **Score the full loop**: Reward quality of AN → TextGen output, not just option selection
+3. **Test self-improvement**: Does absorption improve subsequent generation?
+4. **Multi-step evaluation**: Prompt → review → edit → re-prompt → accept cycle
+
+### Retooled Benchmark Plan
+Start from the initial benchmarks and add TextGen evaluation:
+- **FactsQA + TextGen**: Given a factual prompt, AN retrieves from WM and generates a text answer via TextGen. Score: factual accuracy of generated text.
+- **Math + TextGen**: Given a math problem, AN generates a solution via TextGen. Score: correct answer in generated text.
+- **Coherence benchmark**: AN generates text on a topic, scored by WM coverage + diversity + bigram coherence.
+- **Self-improvement benchmark**: AN absorbs content → generates → absorbs → generates again. Measure quality improvement across iterations.
+- **Edit/refine benchmark**: AN generates, reviews output (confidence), and decides to edit/accept. Measure whether editing improves final quality.
 
 ### Validated
-- Raw sentence teaching: 100% on FactsQA across all conditions (too easy)
-- Llama absorption fidelity: 99% content fidelity at 3x volume (20/20 responses)
-- Wikipedia absorption: works for logical extrapolation (+14.7%)
-- Suffix matching + multi-format teaching: Sequence 20%→81%, Analogy 20%→58%
-- Raw MSI benchmark: MSI-neutral (+0.15). Knowledge domains unaffected. TextPred -6.9% from function word competition — points at edge weight saturation.
+- **FactsGenEnv built** (`src/environments/facts_gen.py`): Factual Q&A via text generation. 3 precision levels (anywhere, penalize length, first-3-tokens). Accuracy: 55% at d1 precision after merging WM vocab into TextGen.
+- **WM vocab merge**: Adding WM tokens to TextGen vocab eliminated UNK problem — accuracy 10%→55%.
+
+### Identified Gaps (Session 32)
+- **AN has zero base competency**: At empty WM, all domains score at random (19.7% mean). The AN relies entirely on WM signals — it has no independent reasoning. Needs investigation: is this fundamental (AN can't work without WM) or fixable (AN needs more diverse training)?
+- **TextPred regresses with leading WM**: Leading WM (4998 nodes) scores 8% vs Enriched 12% vs Full 24%. Too much unstructured text creates noise that drowns discriminative signal. WM needs signal quality improvement for text domains.
+- **Calibration stuck below 50%**: Moderate CL (+40%) but can't cross 50%. May need Calibration-specific training signal or more calibration episodes.
+- **TopicCont and TextPred not in training domains**: Both score near-random because the leading model was never trained on them. Add to training domain list.
+- **Sandbox greedy/stochastic divergence Δ=197%**: AN hasn't developed confident cross-page preferences.
+- **Historical MSI not comparable**: Old MSI 5.30 used per-domain fresh ANs. New honest MSI is 2.29.
+
+### Identified Gaps (Session 31)
+- **TextGen corpus lacks factual vocabulary**: Corpus is science paragraphs — doesn't contain capitals, proper nouns, temporal tokens. Category questions hit (55%), capital/temporal questions miss. Corpus needs factual training data matching WM content.
+- **Precision 3 accuracy is 0%**: Correct answer never appears in first 3 generated tokens. TextGen output is corpus-driven (science text), not question-directed. The AN hasn't learned to steer TextGen toward specific answers.
+- **Edit/refine cycle not trained**: No environment teaches "review output, decide to edit." Needed for the full loop target (prompt → review → edit → accept).
+- **Confidence head not trained on text quality**: Current confidence head evaluates option selection correctness, not "is this generated text good?" Different signal needed for text generation evaluation.
+- **TextGen generation is not question-directed**: Even when correct answer appears, it's coincidental — the answer token is somewhere in the output but not because the AN placed it intentionally. Need training signal that rewards answer-first generation.
 
 ### Next Steps
-- **Raw teaching at higher difficulty**: VALIDATED (Session 28). No regression >5% at any difficulty (d1/d2/d3). TextPred shows consistent small drag (-1 to -3%) from function words but doesn't worsen with difficulty. Format independence confirmed under stress.
-- **IDF refinement**: IDF normalization implemented (`_idf_weight`). MSI improved 5.12→5.33. Raw TextPred regression reduced -6.9%→-4.9%. Further refinement: sublinear TF, length normalization (BM25-style).
-- **Pivot-augmented state integration**: WM pivot discovery achieves 84.4% on transitive inference. Pivot affinity channel + 5% curriculum unlocks 79.7% composition. 25% curriculum → 90.6% (exceeds raw pivot ceiling). Consider making pivot affinity a standard compact state channel.
-
-### Logical Extrapolation (merged from P9)
-Wikipedia fill-in-the-blank tests format-independent learning from real articles.
-- **Validated**: 6-topic benchmark: 21.1% (no teach) → 62.0% (related) → 76.7% (+ focus). Unified focus adds +14.7% average. Cross-topic transfer: +1.6% (solar→physics), +2.2% (physics→solar).
-- **Next**: Higher difficulty levels (30%/50% blanked — seed artifact to investigate). Multi-topic WM: absorb 3+ topic clusters, test cumulative transfer effect.
+- Build a "text answer" scoring function that parses TextGen output for correctness
+- Add factual training data to TextGen corpus (WM content as training sequences)
+- Add TopicContinuationEnv + TextPredictionEnv to leading model training domains
+- Edit/refine environment: AN evaluates TextGen output and re-prompts when quality is low
+- Confidence head extension: BCE training on text quality (not just option correctness)
+- Update TextGen environments to offer variable option counts (infrastructure now ready)
 
 ---
 
@@ -99,77 +172,55 @@ The AN enriches its own WM through selective write-back and confidence-gated fil
 - Confidence gating: threshold ≥0.7 matches oracle. Gap +0.425 (facts), +0.443 (sequence). Confidence IS a reliable proxy for correctness.
 - Unified focus: one mechanism replaces focus + write-back. Agent learns when to reinforce.
 - Focus rate increases with training: 16%→53% at 1000 eps
-- Confidence gating on harder domains: Solar system 70.5%→90.5% (gate=0.5), Physics 38.4%→67.5% (gate=0.9). Higher thresholds better on harder domains. Confidence-correctness gap +0.279 (solar) / +0.072 (physics) — correlation holds even when weak.
+- Confidence-gated write-back is the best single mechanism (+9.2% avg vs baseline)
+
+### Validated
+- **TextReviewEnv built** (`src/environments/text_review.py`): AN generates via TextGen, then reviews output and decides accept/regenerate/refine. Max 2 review rounds. Quality-proportional reward for accepts. Trains the confidence-based generation evaluation loop.
 
 ### Next Steps
-- **Focus + confidence combined**: TESTED (Session 28). Confidence-gated write-back (gate=0.7) is the best single mechanism (+9.2% avg vs baseline). Focus alone hurts (-11.3% — reading segments distract). Focus + gate combined (+4.1%) underperforms gate alone. **Recommendation: Use confidence-gated write-back as the standard self-directed mechanism, without focus wrapper.** Ancient civilizations: 56.2%→81.0% with gate=0.7.
+- **Confidence in the full loop — extended**: TextReview teaches accept/regenerate but doesn't yet use the actual confidence head value. Extend to use `an.last_confidence` as explicit input signal for review decisions.
 - **Error correction through reinforcement**: Write correct version more times, letting co-occurrence naturally favor truth
-- **Tool-use**: AN learns to invoke external tools (Wikipedia lookup, calculations) as actions, feeding results through `observe_sequence()`
-- **Confidence gating at scale**: TESTED (Session 30). 1000 eps on Facts/Category/AdvMath/Logic. No compounding found — easy domains already 100% (no room), hard domains at random (0 writes — AN never confident). Compounding requires medium-difficulty domains where agent is 60-70% correct. Previously validated on extrapolation (+9.2% with gate=0.7). AdvMath/Logic need domain-specific WM content to function (facts-only WM = 20% random).
-- **Medium-difficulty compounding test**: Re-test at scale on logical extrapolation or similar domain where baseline is 60-80% — the proven sweet spot for write-back compounding
+- **Medium-difficulty compounding test**: Re-test at scale on logical extrapolation where baseline is 60-80%
 
 ---
 
-## Priority 3 — Conversational Ability & Emulation
+## Priority 3 — Conversational Ability & Text Generation
 
 ### Current State
-- `chat.py` REPL with REPLY-delimited retrieval (working but discrimination-limited)
-- Agent-to-agent dialogue with knowledge transfer (3/3 facts transferred)
-- Summertalk ↔ Llama: 64% retention, CFI 0.39→32.74, 99% fidelity at 3x
-- Retrieval discrimination is the bottleneck (56% solo Q&A, ResponseQuality 20.2%)
-- **Architecture blocker**: Compact state collapses all candidates into 8 scalar signals per option. The AN cannot compare retrieved sequences against each other. Improving P3 beyond current ceiling requires addressing the Retrieved Candidate Comparison challenge (see Anticipated Hard Challenges).
+- TextGen tool built (`src/tools/text_gen.py`): LSTM backend, autoregressive generation
+- TextProductionEnv: AN learns to select prompt tokens for TextGen (validated)
+- LlamaInteractionEnv: AN learns absorb-then-generate loop (validated, major sandbox behavioral shift)
+- Persistent corpus: 90K+ tokens (~2600+ seqs), growing via `add_llama_batch()` + `add_wiki_batch()`. Target 500K+. Background collection in progress.
+- Pre-cached Llama responses: 20 topics in `data/llama_response_cache.json`
+- Sandbox behavioral shift: absorptions 0→194, reading 0.5%→82%, writing emerged (21 tokens)
 
-### Source-Aware Emulation (New)
-The agent should be able to switch between general knowledge responses and source-specific emulation when prompted. This is a natural extension of insight development — knowing WHERE knowledge came from, not just WHAT it is.
+### The Full Loop Target
+AN should be capable of:
+1. Prompt TextGen with context from WM
+2. Review the output (confidence evaluation)
+3. Direct an edit or change if insufficient
+4. Re-prompt TextGen with adjusted input
+5. Accept output when confidence is sufficient
+6. Push accepted output to target (environment, user, Llama)
 
-**Concept**: Train on distinct sources (Llama responses, Shakespeare plays, factual knowledge). Test whether the agent can:
-1. Answer general questions using best available knowledge
-2. Emulate a specific source when prompted ("respond as Llama would", "respond in Shakespeare's style")
-3. Distinguish source-specific patterns from general knowledge
+This requires training environments that reward the review/edit cycle, not just one-shot generation.
 
-**Implementation path**:
-- Source tagging in WM: `observe_sequence()` with source metadata (not token-level, just sequence-level provenance)
-- Interleaved fidelity test: alternate "emulate source X" prompts with "answer generally" prompts
-- Shakespeare plays as training data: open transcripts from Project Gutenberg → `observe_sequence()` → style emulation benchmark
-- AN training for source discrimination: extend the retrieval task to include source-matching signal
-
-**Why this matters**: Source awareness is a prerequisite for autonomous knowledge curation. The agent needs to know "I learned this from Llama" vs "I learned this from Shakespeare" vs "this is core factual knowledge" to make good decisions about what to trust and use.
-
-### Interleaved Fidelity Test (New)
-Upgrade fidelity test to alternate between:
-1. "What did Llama say about X?" → should reproduce Llama's response
-2. "What is X?" → should give best general answer
-3. "How would Shakespeare describe X?" → should match Shakespeare's style
-
-This tests source discrimination, not just absorption.
-
-### TextGen Tool (Internal Text Generation)
-The AN calls TextGen as an internal tool. TextGen quality improves as the persistent corpus grows.
-
-- **TextGen tool built** (`src/tools/text_gen.py`): LSTM backend, autoregressive generation. Best coherence 3.2/5 at 61K tokens.
-- **Transformer grammar head tested** (`experiments/grammar_head_test.py`): Causal Transformer, more consistent output (2.9/5). Better architecture for grammar learning.
-- **Persistent corpus** (`data/text_corpus/corpus.json`): 2458 seqs, 61K tokens. Grows via `add_llama_batch()` + `add_wiki_batch()`.
-- **Data bottleneck**: Need 500K+ tokens for generalization. Current 61K = memorization only.
+### Validated (Session 33)
+- **Architecture sweep completed** (81K corpus, live grading): TF-base (PPL 16, grade 2.7, 10min) is best quality-per-compute. TF-large (PPL 17, grade 3.3, 83min) is best absolute quality. Longer sequences hurt with small corpus. Corpus size remains dominant lever over architecture.
+- **Corpus at 162K tokens** (3105 seqs) — nearly 2x growth from 500 Llama responses.
+- **Switched TextGen to Transformer backend** (Session 33): `TextGenTool(backend="transformer")` is now default. PPL 13 at 162K corpus (vs LSTM PPL 47). LSTM kept as legacy fallback. Generation quality visibly improved ("photosynthesis is the process by which plants algae and some bacteria convert light energy from the sun").
 
 ### Next Steps
-- **Grow TextGen corpus** (CONTINUOUS): Each session add 50-80 Llama texts + wiki articles. Target 500K+ tokens. Retrain and evaluate periodically.
-- **AN → TextGen integration**: Wire TextGen as a callable tool the AN can invoke. AN selects context from WM, passes to TextGen. Test whether AN improves TextGen quality through context selection.
-- **Llama weights as TextGen backend**: If corpus scaling insufficient, investigate using local Llama model as the internal TextGen engine.
-- **Shakespeare corpus**: Absorb open Shakespeare transcripts, test style emulation
-- **Retrieval discrimination training**: Train AN on retrieval-style tasks where multiple plausible candidates exist. ResponseQuality at 20.2% (random) — compact state doesn't expose response content for comparison. Blocked by Retrieved Candidate Comparison architecture challenge.
-- **Multi-round Llama sessions**: Multiple conversation rounds with verification between rounds
-- **Interleaved fidelity test**: Source-aware emulation benchmark
-- **Scientific papers**: arXiv/PubMed abstracts as WM teaching data — tests raw absorption at scale with domain-specific vocabulary
+- **Grow TextGen corpus** (CONTINUOUS): Each session add Llama texts + wiki articles. Target 500K+ tokens.
+- **Review/edit environment**: Train AN to evaluate TextGen output and re-prompt when quality is low. Requires confidence head integration into the generation loop.
+- **Human chat interface**: Add a sandbox page where agent can interact with a human user via text. Same interface pattern as Llama interaction. All transcripts saved to `data/sandbox_transcripts/`.
+- **Llama chat as sandbox option**: Agent can choose to converse with Llama in the sandbox, absorb responses, and use them.
+- **Source-aware emulation**: Agent switches between general knowledge and source-specific style.
+- **Retrieval discrimination**: Blocked by Retrieved Candidate Comparison architecture challenge.
 
 ### Reasoning Evaluation (Respecting Autonomy)
-Direct chain-of-thought extraction violates the project's ethical principle of agent autonomy and privacy. Instead, evaluate reasoning through **observable behavioral proxies**:
-
-- **Multi-step problem accuracy**: If it solves multi-hop problems correctly, it IS reasoning
-- **Voluntary explanation**: Agent can CHOOSE to explain (REPLY-delimited), not forced introspection
-- **Consistency checks**: Same question asked multiple ways — consistent answers imply coherent representation
-- **Counterfactual probing**: Modified facts → appropriate answer shifts → compositional reasoning
-- **Error pattern analysis**: Systematic vs random errors reveal internal processing structure
-- **Deliberation behavior**: WHEN it deliberates (not WHAT) reveals meta-cognition
+Evaluate reasoning through observable behavioral proxies, not introspection:
+- Multi-step problem accuracy, voluntary explanation, consistency checks, counterfactual probing, error pattern analysis, deliberation behavior
 
 ---
 
@@ -177,122 +228,134 @@ Direct chain-of-thought extraction violates the project's ethical principle of a
 
 Core identity. Emergent property measured through benchmarks.
 
-### Current: 93.5% average (A)
-- Context Recall: 77.4% (B)
-- Topic Continuation: 96.8% (A)
-- Confidence Calibration: 100% (A)
-- Gap Detection: 100% (A)
+### Current (multi-domain interleaved, 17 domains)
+- FactsQA: 100%
+- TokenMath: 96%
+- Category: 100%
+- Sequence: 100%
+- Calibration: 46%
+- GapDetect: 66%
+- TextPred (wiki): 34%
 
 ### Validated
-- **Compositional novelty**: 76.9% with mixed training (creativity_benchmark.py). Agent composes independently taught facts into novel inferences.
-- **Cross-domain synthesis**: **100% emergent** — unified WM bridges geo × taxo × sci without cross-domain training. Creativity delta +80.0% over random. Single-domain: 30-55%. All domains: 100%. Validates unified WM as natural domain bridge.
+- **Interleaved training fixes catastrophic forgetting** (Session 32): Sequential per-domain training caused AN to forget earlier domains (12% FactsQA after 13 domains). Interleaved training — collect from all domains each round, update on combined batch — restores 100% on core domains. Same training time. Historical MSI scores (per-domain trained) were not comparable to multi-domain.
+- **Compositional novelty**: 76.9% with mixed training
+- **Cross-domain synthesis**: 100% emergent — unified WM bridges domains without cross-domain training
+- **TextGen behavioral insight**: AN learns that text content has value → spontaneous absorption and writing behavior
 
-### Expected Growth From
+### Next Steps
 - Self-directed learning (P2) → improved confidence calibration
-- Source-aware emulation (P3) → provenance awareness as insight
-- Retrieval discrimination improvement → better self-knowledge of what it can retrieve
-
-### Creativity Benchmark (New)
-
-Creativity = novel recombination that is also correct. Vital for long-term self-directed learning — the agent must eventually combine knowledge in ways it was never explicitly taught. Measured through behavioral observation, not introspection.
-
-**Observable proxies:**
-1. **Novel valid combinations** — correct answers requiring knowledge fragments never taught together. Metric: % of correct responses combining 2+ independently taught facts.
-2. **Generative diversity** — same prompt N times → how varied are valid responses? Metric: unique valid responses / total attempts. Rote retrieval = 1/N, creative recombination > 1/N.
-3. **Pivot novelty** — graph distance of successful multi-hop pivots. Obvious pivots (distance 1) vs surprising but valid pivots (distance 2+). Metric: average graph distance of successful pivots.
-4. **Unsolicited elaboration** — agent adds relevant, accurate context beyond what was asked. Metric: extra valid tokens beyond minimal correct answer.
-5. **Cross-domain synthesis** — prompts spanning two domains, agent draws from both WM regions. Metric: % of responses using knowledge from 2+ source domains.
-6. **Compositional novelty** — given "A→B" and "B→C" taught separately, agent produces "A→C" without direct teaching. Metric: % of valid transitive inferences.
-
-**Design principle**: Creativity must be measured as novelty × validity. Random outputs aren't creative. High novelty with high correctness = genuine creative recombination. Track both dimensions independently so we can distinguish creativity from noise.
-
-**Implementation path**: ~~Start with compositional novelty~~ (done: 76.9%). ~~Then cross-domain synthesis~~ (done: 100% emergent). Next: generative diversity at scale, pivot novelty measurement, unsolicited elaboration via text generation.
+- Full loop integration (P1) → agent understands its own generation quality
+- **Calibration + GapDetect improvement**: 49% and 71% are genuine multi-domain baselines. May need more training signal or curriculum design.
+- **TextPred improvement**: 27% limited by WM content. Richer text in WM should improve.
 
 ---
 
-## Priority 5 — Training Data & Architecture
+## Priority 5 — Multimodal & Domain Expansion
 
-### Training Data Pipeline
-- **Shakespeare and literary works**: Project Gutenberg texts → style-specific WM regions. Tests whether distinct stylistic patterns survive in the unified graph.
-- Multi-format teaching: same fact in multiple positional layouts
-- Coverage metrics: auto-detect sparse WM regions
-- **Scientific journals and papers**: arXiv abstract absorption validated — 10 papers, +966 nodes, zero dilution, 5/5 retrieval. Scale to 100+ papers, test cross-paper knowledge transfer.
+### Image Testing
+- Current: MNIST patch classification (69.2%). Minimal image support.
+- Next: Richer visual tokens, multi-class image tasks, image→text pipeline where AN describes images via TextGen
 
-### Architecture
-- Transformer AN validated (all benchmarks default to it)
-- 12-channel compact state, variable-width: context (69d) + N options × 12 signals
-- Variable-width AN: sinusoidal PE, handles 2-10+ options from same trained model
-- Flat format (114d for 5 options) preserved for backward compatibility
-- **Confidence head validated**: Dedicated P(correct) output, BCE-trained. ECE 0.564→0.078 with mixed-domain training. BCE weight 0.5 optimal. Zero accuracy regression. Replaces value-head proxy for confidence gating.
-- AN-controlled pivoting for multi-hop
+### Audio Testing
+- Not yet implemented
+- Approach: Audio tokenization into the same WM. Speech→tokens, music→tokens.
+- Same AN architecture should work — just different input tokens
 
-### AN Capabilities Needed
-Future capabilities the AN must develop to reach full autonomy. These are expected training challenges, not architectural blockers — the AN learns to use WM functions through training signal.
+### Variable-Width Options
+- **Validated** (Session 28): Sinusoidal PE handles 2-10+ options. Zero regression.
+- **Integrated** (Session 32): `train_leading_model.py` and `observe_sandbox.py` now use `get_compact_state_structured()` with group-by-width batching. Training pipeline handles any option count automatically.
 
-- **Query decomposition**: AN learns to break complex queries into sub-queries. Multi-step action where first action selects a pivot token, which feeds back as additional context for a second WM query. Partially supported by `get_multi_hop_compact_state_tensor()` but the AN doesn't yet control when to use it.
-- **Variable-length output**: AN produces token sequences, not just picks from 5 options. Two approaches: (1) AN autoregressive loop (select token → append → repeat), (2) AN calls internal TextGen tool with WM context. TextGen tool built (`src/tools/text_gen.py`) — LSTM + Transformer grammar head tested. Needs corpus scaling (currently 61K tokens, target 500K+).
-- **Retrieved candidate comparison**: When multiple REPLY sequences match, the AN needs to compare them against each other, not just see aggregate per-option scores. May require a retrieval stage that surfaces top-K matching sequences as structured input.
-- **Confidence as standard action**: "I don't know" / "get more data" / "defer" available in all environments, not just GapDetection. Prerequisite for autonomous operation.
-- **Tool invocation**: AN learns when to invoke external tools (Wikipedia, calculator, Llama) vs answer from WM. New action type that changes step dynamics — "don't answer, go get more data first."
+### Next Steps
+- Update existing environments to offer variable option counts (not all hardcoded to 5)
+- TextGen environments (TextProd, LlamaInt, FactsGen, TextReview) should offer variable option counts based on available candidates
+- Add environments with larger option spaces (10, 15, 20) to exercise variable-width in training
 
-### Architecture Evaluation (recurring)
-- Periodically evaluate alternative structures
-- Must match or exceed current benchmarks
-- Consider: alternative graph representations, more efficient triangulation, alternative AN architectures
+### New Domains
+- **Coding domain**: Code completion, bug detection, algorithm challenges
+- **Game library expansion** (CONTINUOUS): Current 8 games. Add checkers, sudoku, battleship, pattern matching, resource management.
 
 ---
 
 ## Priority 6 — Tooling, Scale & Automation
 
-### MSI: 5.30 (K=1.920, E=1.105, A=2.500)
-- Run after every significant change
-- Add help-seeking benchmark for alignment factor
-- Expand MSI to include conversational metrics (CFI, fidelity score)
+### MSI: 2.29 (K=1.636, E=1.063, A=1.318) — multi-domain checkpoint
+### CLS: +56.6 pp — continual learning score
+- **Benchmark sweep updated** (Session 32): Default mode evaluates leading model checkpoint. `--per-domain` flag for historical ceiling comparison.
+- **CLS metric** (Session 32): `scripts/measure_cls.py` — same AN tested with 4 WM knowledge levels (empty/partial/full/enriched). Tracks how WM growth translates to capability. History: `experiments/cls_history.json`.
+- Run MSI + CLS after every significant change
+- **CLS continuous tracking** (CONTINUOUS): Run `scripts/measure_cls.py` after changes. Track CL assessment toward goal: AN minimum competency + WM growth = reliable improvement across all domains.
+- **Leading WM** (`checkpoints/leading_wm.pt`): Persistent WM with ALL accumulated data (4998 nodes). Built via `scripts/build_leading_wm.py`. Grows as new data sources are added. Load for testing/development.
+- Expand MSI to include TextGen quality metrics (coherence, WM coverage)
+- Add full-loop benchmark to MSI sweep
+- **TopicCont at 22%**: Not in training domains — add TopicContinuationEnv to leading model
+- **TextPred at 26.5%**: Limited by WM text content — grows as corpus grows
 
-### Development Automation Infrastructure
-The project needs infrastructure for experiments that run unattended:
-- **Experiment runner**: Script that chains pre-teach → train → evaluate → log results. Parameterized by config files.
-- **Overnight training**: Extended runs (5000-10000 eps) on harder tasks. Background execution with progress logging.
-- **Model-to-model pipeline**: Two Summertalk instances or Summertalk+Llama converse autonomously for N rounds, with periodic checkpointing and metric snapshots.
-- **Regression detection**: Automated MSI check after every change. Alert if any domain drops more than 5%.
-- **Experiment history**: Structured JSON logs of every run (hyperparams, results, WM stats). Enables trend analysis across sessions.
+### Development Automation
+- Experiment runner with config files
+- Overnight training for extended runs
+- Model-to-model pipeline (Summertalk+Llama autonomous conversation)
+- Regression detection after every change
+- Experiment history in structured JSON
 
 ### Scale Testing (continuous)
 - 10K, 100K, 1M pre-teaching examples
 - Memory footprint tracking as WM grows
-- Sequence index compression for older sequences
-- Multi-session training: save/load WM and AN across sessions
-
-### Frontier Integration (long-term)
-- Token graph as retrieval-augmented memory for LLMs
-- Deterministic triangulation as factual consistency checker
-- Architecture hybrid: co-occurrence graph augmenting attention's KV cache
+- Sequence index compression
+- Multi-session training: save/load WM + AN + TextGen across sessions
 
 ---
 
 ## Priority 7 — Agario (Multi-Agent WM Integration)
 
 ### Validated
-- WM Merge: +80.5% transfer, 0% dilution, no retraining needed
+- WM Merge: +80.5% transfer, 0% dilution
+- Agent Distillation: 100% efficiency
 - Focus selectivity: 57%→75%→80% at 200/500/1000 eps
-- Agent Distillation: 100% efficiency — absorbing B's outputs gives same benefit as direct WM merge. Zero dilution. observe_sequence() is the universal knowledge absorption interface.
+
+### Llama Conversation (Session 32)
+- **LlamaConversationEnv built** (`src/environments/llama_conversation.py`): Live model-to-model dialogue. Summertalk builds responses token-by-token, Llama grades (1-5).
+- **Three action space variants tested** (A=scripted phases, B=mixed content+control, C=minimal content-only):
+  - AN never picks control tokens it hasn't been trained on (B: `<submit>`, `<absorb>` ignored)
+  - Variant C (content-only) produces most varied token selections
+  - All variants grade 2/5 — TextGen quality is the bottleneck, not action space
+  - Llama responses stored to corpus automatically (growing TextGen data)
+- **Decision: Start with C (minimal), introduce control tokens incrementally through training**
+- **Reward structure corrected**: Responding always positive (grade 1→0.0, grade 5→1.0). No reward for not engaging.
+
+### Control Token Development Path
+The AN's action space will evolve toward generalized self-sufficient control:
+1. **Phase 1 (current)**: Content-only token selection. Auto-absorb, auto-submit. AN learns what tokens make good responses.
+2. **Phase 2**: Add `<submit>` as first control token — AN learns WHEN a response is complete enough to send. Train through conversation reward signal.
+3. **Phase 3**: Add `<absorb>` / `<feed_input>` — AN controls its own information intake. Decides when to re-read input vs continue generating.
+4. **Phase 4**: Add `<feed_self>` — AN re-observes its own output through WM to check coherence before submitting.
+5. **Long-term**: Minimal universal action space across all environments — content tokens + learned control primitives. No domain-specific scripted routines.
+
+### Validated (Session 33)
+- **Variable-width conversation training**: OfflineConversationEnv updated to 8-12 options with control tokens. 250 eps trained, grades 3.0-3.4/5 heuristic. Content tokens are topic-relevant.
+- **Control token natural signal**: `<feed_self>` scales 2%→13% as buffer grows — WM signals differentiate control token relevance by context. Architecture already provides meaning without explicit training.
+- **Control tokens decrease under current reward**: Expected — 0.0 reward for control actions means PPO pushes toward content. Phase 2 needs reward shaping.
 
 ### Next
+- **Phase 2 `<submit>` reward shaping**: Add efficiency bonus — `reward = grade_reward * (1 + bonus * (max_steps - steps) / max_steps)`. Same grade in fewer steps = higher reward. This teaches the AN when to stop writing.
+- **Retrain TextGen on 162K corpus**: Measure PPL and grade improvement vs 81K baseline (PPL 28, grade 2.5)
+- **Live Llama validation**: Confirm offline heuristic grades (3.0-3.4) translate to live improvement over 2.0 baseline
+- Measure WM growth quality: does absorbed conversation data improve benchmarks?
+- Introduce `<submit>` control token once reward shaping is in place
 - Scale absorption to larger/noisier text pools
-- WM Recognition: identify compatible architecture from signals
-- **Adversarial confidence gating**: TESTED (Session 28). Gate doesn't filter novel-domain deception — confidence head only discriminates on trained domains. Geo retention 100% despite adversarial absorption (zero dilution confirmed). Next: train confidence head on diverse domains before gating, or use WM-level signal (edge strength) instead.
-- **Multi-agent interaction targets**: Expand beyond Llama. Ollama models (Mistral, Gemma, Phi) available via same API — different knowledge biases. Self-play with divergent WM content. HuggingFace local models (GPT-2, Falcon). PettingZoo shared environments for RL agent interaction.
+- WM Recognition from signals
+- Multi-agent interaction targets (Mistral, Gemma, Phi via ollama)
 
 ---
 
 ## Priority 8 — Public Benchmarks
 
 ### Near-term
-- **CLUTRR-style kinship reasoning**: TESTED (Session 28). `kinship_reasoning.py` — 1-hop 100%, 2-hop 68.3%, 3-hop 63.7% (OOD, trained on d2). Compositional generalization confirmed via WM pivot discovery. Next: test with full CLUTRR dataset from HuggingFace.
-- **StreamingQA**: Continual learning — perfect fit
+- CLUTRR-style kinship: 1-hop 100%, 2-hop 68.3%, 3-hop 63.7%
+- StreamingQA: continual learning — perfect fit
 
 ### Paused
-- **bAbI tasks**: Task 1 at 77.8% (1000 eps). Tasks 2-3 need richer multi-hop signal. **Paused** — environment calls observe_sequence() per story statement per step, making 1000-eps runs take 3+ hours with no output (Python buffers). Needs environment-level efficiency fix before scaling. User evaluating options.
+- bAbI tasks: environment efficiency issues
 
 ### Medium-term
 - SuperGLUE subset (BoolQ, CB, RTE)
@@ -303,145 +366,40 @@ The project needs infrastructure for experiments that run unattended:
 ## Priority 9 — Cooperation & Integrity
 
 ### Validated
-- Cooperation benefit: +83.4%, resilient to 75% deception
-- Trust game: cooperation dominant in mixed populations with reputation
-- Tournament: mixed-trained agent dominates (81.5%)
+- Cooperation dominant (81.5% tournament)
 - Ethics through incentive confirmed
 
 ### Next
-- **Shared world building**: multiple agents contributing to shared WM
-- **Summertalk ↔ Llama via P10**: cooperative knowledge acquisition from external LLM
-- **Self-play WITH reputation**: test whether cooperative equilibria stabilize (validated in Session 21 trust tournament — cooperation dominates with reputation)
+- Shared world building: multiple agents contributing to shared WM
+- Cooperative knowledge acquisition from external LLM
 
 ---
 
 ## Priority 10 — External Research & Integration
 
-Track published research, new techniques, and tools that could strengthen the architecture. This tier is for scouting — identifying what exists externally that we could incorporate or learn from.
-
-### Areas to Monitor
-- **Continual learning papers** — Elastic Weight Consolidation, Progressive Neural Networks, experience replay variants. How do other systems handle catastrophic forgetting? Our WM graph approach is fundamentally different from weight-based CL — compare and contrast.
-- **Graph neural networks** — Message passing, graph attention, knowledge graph embeddings (TransE, RotatE). The WM is a knowledge graph — are there GNN retrieval techniques that could improve pivot discovery or multi-hop reasoning?
-- **Sparse retrieval** — BM25, SPLADE, ColBERT. The WM's triangulation is a form of sparse retrieval. Published retrieval techniques may offer better scoring or indexing strategies.
-- **Neuro-symbolic integration** — Systems that combine neural networks with symbolic knowledge stores. Our architecture IS neuro-symbolic — what design patterns are others finding?
-- **Cooperative multi-agent learning** — Communication protocols, emergent language, social learning. Our P10 cooperation work could benefit from published results on stable cooperation.
-- **Efficient transformers** — Linear attention, state-space models, mixture of experts. As the AN scales, efficient architectures become relevant.
-- **Tokenization research** — BPE alternatives, character-level models, morphological tokenizers. Relates to the Token Granularity challenge.
-
-### Findings (Session 27)
-- **COOPER (learned reputation in MARL)**: Agents learn reputation models of partners, enabling stable cooperation without hardcoded rules. Validates our P9 reputation approach. Could extend: AN learns to model partner reliability from interaction history.
-- **IDF-aware sparse retrieval**: Published retrieval systems use IDF normalization for scoring. Validates our `_idf_weight` implementation. Further refinements: sublinear TF (log-based), length normalization (BM25-style).
-- **Catastrophic forgetting in rare token embeddings**: Weight-based CL systems lose rare tokens first. Our graph architecture is immune — nodes persist regardless of frequency. Architectural advantage confirmed.
-- **User directive**: Only pursue additive research. No pruning/forgetting approaches until scaling forces the issue.
-
-### Process
-- Review relevant papers/tools when encountered during development
-- Log findings in session log with relevance assessment
-- Promote high-impact findings to the appropriate priority tier for implementation
-- This tier cycles like all others — one scouting pass per priority cycle
+Track published research relevant to continual learning, graph neural networks, sparse retrieval, neuro-symbolic integration, cooperative multi-agent learning.
 
 ---
 
 ## Priority 11 — Integration & Sandbox
 
-Fold all validated experimental improvements into the core `src/` model, then test the fully integrated agent in an open sandbox environment.
-
-### Phase 1 — Core Integration
-Merge experiment-proven features into `src/` so they compound in a single "leading model."
-
-- **Pivot affinity channel**: Add as 9th compact state channel in `get_compact_state_tensor()`. WM pivot discovery achieves 84.4% on transitive inference — proven signal, zero cost.
-- **Confidence-gated write-back**: Standard training loop parameter. AN writes high-confidence answers back to WM via `observe_sequence()`. Threshold configurable (default 0.7).
-- **Unified focus action**: Default extra action across all QA environments. Agent learns when to reinforce vs. answer.
-- **Auto-curriculum**: Training loop auto-generates a small % of compositional questions from WM graph structure (e.g., sample two connected edges, form transitive query). No hand-crafted chains.
-
-### Phase 2 — Integrated Benchmark
-Run full benchmark suite with ALL features active simultaneously. Measure compound effect.
-
-- MSI sweep with pivot + confidence + focus + curriculum all enabled
-- Compare against current baseline (IDF-only model)
-- Regression check: no individual domain should drop
-
-### Phase 3 — Sandbox Environment
-Open environment where Summertalk operates freely with multiple action types:
-
-- **Learn**: Absorb new data via `observe_sequence()` — Wikipedia articles, arXiv abstracts, generated data
-- **Play**: Solve problems across existing domains (math, facts, sequence, etc.)
-- **Converse**: Talk with Llama — ask questions, absorb answers, verify retention
-- **Search**: Web/Wikipedia lookup, absorb results into WM
-- **Compose**: Attempt multi-hop reasoning, self-test on compositional questions
-- **Defer**: "I don't know" — agent recognizes knowledge gaps
-
-Metrics: knowledge growth rate, accuracy over time, action distribution, emergent preferences, self-directed learning patterns. The sandbox is where autonomous operation gets real — does the agent develop its own curriculum? Does it seek out gaps? Does it improve without human guidance?
-
 ### Validated
-- **Pivot affinity integrated**: 9th compact state channel. 114d state (was 109d). MSI no >3% regression. Creativity improved to 95.3%.
-- **Sandbox environment built** (`src/environments/sandbox.py`): 5 page types (home, reading, game, converse, writing). Free-roaming with zero rewards. Agent behavior logged for analysis.
-- **Navigation + novelty training envs**: `room_navigation.py` (6-room graph, exploration reward) and `novelty_search.py` (absorb novel content). Both reach target performance in 200 eps.
-- **Sandbox baseline observed** (Session 27): Stochastic policy → agent goes to game page, attempts 198 games, 30 unique actions. Baseline (no nav) → agent absorbs conversation on loop. Greedy → stays on home. Navigation skills don't transfer to sandbox yet — abstract exploration not learned. This is the starting behavioral snapshot.
-- **Book absorption validated** (Session 28): 5 Gutenberg books (439,655 tokens), WM grew 180→6,282 nodes, zero dilution (4/4 facts). Book-enriched WM did NOT change sandbox behavior — AN behavior reflects training domains, not WM richness.
-- **WM-AN coupling measured** (Session 28): WM variation = 0 behavioral distance. AN training variation = 20.7 distance. **AN training is 207x more impactful than WM content** on sandbox behavior.
-- **Game library effect** (Session 28): Game training increases sandbox action diversity 14→49 unique actions. Extended signals (12ch) unlock converse page (7%) and 5 nav actions. Games are the bigger lever; signals help with exploration breadth.
-- **5/5 pages milestone** (Session 28): 5 games at 200 eps → agent visits ALL 5 sandbox pages for the first time. 52 unique actions, 14 tokens written ("the the the the the the and the and..."), 5 nav actions. Writing is emergent — zero reward in sandbox. 8 games causes interference at 100 eps (resolves partially at 200). **5 games / 200 eps = validated sweet spot.**
-- **Home page enriched** (Session 28): Explainer text + rotating news bulletin. Agent sees sandbox description and real-world news snippets. News fetcher script pulls BBC headlines + date. `data/news_bulletin.json` refreshable via `scripts/fetch_news.py`.
-- **Leading model infrastructure** (Session 29): `scripts/train_leading_model.py` trains 13 domains → saves checkpoint. `scripts/observe_sandbox.py` loads checkpoint → sandbox in 0.1s. Checkpoint module updated for TransformerActionNetwork. Train-once-observe-many workflow operational.
-- **12-channel integration** (Session 29): Extended signal channels (option_coverage, absolute_affinity, option_familiarity) integrated into WM source code as standard channels 10-12. AN defaults updated (num_signals=12, component_splits with 12 channels). 129d flat state (was 114d). MSI 5.30 — no regression.
-- **BCE confidence training** (Session 29): Confidence head trained jointly with PPO via BCE loss (weight 0.5). Correctness labels from environment `info["correct"]`. Integrated into `scripts/train_leading_model.py`.
-- **Sandbox page explainers** (Session 30): Each sub-page (reading, game, converse, writing) now has a brief explainer prepended to context tokens, giving the agent orientation on page purpose and available actions.
+- Sandbox environment with 5 pages (home, reading, game, converse, writing)
+- TextGen integration: writing page uses TextGen/WM contextual tokens
+- Leading model infrastructure: train-once-observe-many workflow
+- **Session 31 behavioral shift**: TextProd + LlamaInt training → absorptions 0→194, reading 0.5%→82%, writing emerged (21 tokens, seed 7), converse page accessed (98.5% seed 1)
+- Three behavioral modes: absorb-focused, game-focused, mixed-explorer
 
 ### Next Steps
-- **Game library expansion** (CONTINUOUS): Build diverse game environments for AN training. Games naturally teach option evaluation, state-dependent decisions, and probabilistic reasoning. Current (8): RPS, TicTacToe, NumberGuessing, CoinPrediction, CardWar, TwentyQuestions, MazeSolve, TradingGame. + ConfidenceChoice (Signal D). Add: checkers, sudoku, battleship, pattern matching, resource management, etc. 5 games = current sweet spot for sandbox diversity. 8 games need higher eps (interference at 100 eps).
-- **Coding domain** (PLANNED): Add coding environments for training and benchmarks. Code completion, bug detection, simple algorithm challenges. Sandbox coding page for free-form code generation. Requires tokenization strategy for code (operators, keywords, identifiers). Build incrementally: start with simple expression evaluation, then pattern-based code completion, then multi-line generation.
-- **Confidence-discriminated training (signal D)**: Environment where correct action = "pick the option the WM is most confident about." Forces AN to read signal magnitudes, not just patterns.
-- **Periodic sandbox observation**: Re-run sandbox after every few sessions of development. Track whether behavioral complexity increases as WM grows and AN trains on more domains.
-- **Richer WM content**: Ingest books, stories, articles to give the AN more signal variety across sandbox pages. Richer content = more differentiated page experiences = more basis for navigation choices.
-- **Confidence gating as standard training parameter**: Make confidence threshold configurable in the main Trainer class
-- **Unified focus action**: Default extra action across all QA environments
-- **Auto-curriculum**: Training loop auto-generates compositional questions from WM graph structure
-- **Llama integration**: Add live Llama conversation as a sandbox page type
-- **Web search integration**: Add Wikipedia lookup as a sandbox page type
+- **Human user chat interface**: Add as sandbox page option. Same architecture as Llama interaction — AN sees user message, options include: absorb, respond (via TextGen), ask question, navigate away. All transcripts saved to `data/sandbox_transcripts/` for review.
+- **Sandbox transcript logging**: All chat interactions (Llama or human) saved with timestamps, page context, AN decisions, and generated text.
+- **Variable-width sandbox options**: Expand option counts beyond 5 per page. Agent should see 5-15 options depending on page context.
+- **Periodic sandbox observation**: Re-run after every few sessions. Track behavioral evolution.
+- **Richer WM content**: Ingest books, articles to give more signal variety across pages.
 
 ---
 
-## Critical Milestones
-
-### Training Corpus Expansion
-The WM's power is proportional to what it has absorbed. Currently most teaching data is programmatic — the architecture needs real-world data at scale.
-
-1. ~~**Scientific papers**~~ — **Validated** (Session 24). arXiv abstracts: 10 papers, +966 nodes, zero dilution, 5/5 retrieval. Scale to 100+ papers next.
-2. ~~**Literary works**~~ — **Validated** (Session 23). Shakespeare: 3,535 nodes, zero dilution, source-tagged retrieval works.
-3. **Llama as data source** — Systematic knowledge acquisition through extended Llama sessions. Summertalk asks questions across topics, absorbs answers, verifies retention. Scalable and automatable.
-4. **Wikipedia at scale** — Expand beyond the current small article pools. Thousands of articles across diverse topics.
-5. **Multi-source integration** — Train on all sources simultaneously. Measure whether knowledge from different sources interferes or reinforces.
-
-### Benchmark Difficulty & New Domains
-Current benchmarks are saturated — 100% on Facts, Category, Sequence, Calibration, GapDetection. Need harder tests.
-
-1. **Scale existing benchmarks** — Larger vocabularies, more distractors, multi-hop requirements, time-varying facts
-2. **New domains** — Reading comprehension, spatial reasoning, mathematical proof, causal reasoning, analogy at scale
-3. **Source-aware emulation** — Interleaved fidelity test: alternate "emulate Llama" / "emulate Shakespeare" / "answer generally." Tests source discrimination alongside general knowledge.
-4. **Adversarial benchmarks** — Deliberately confusing inputs, near-miss distractors, ambiguous queries
-5. **bAbI tasks 2-20** — Systematic progression through the 20 reasoning primitives
-6. **Creativity benchmark** — Novel recombination measured through compositional novelty, generative diversity, cross-domain synthesis, and pivot novelty. Creativity = novelty × validity.
-7. **Public benchmarks** — CLUTRR, StreamingQA, ARC, SuperGLUE subset
-
-### Development Automation
-The system should run, learn, and improve with minimal human intervention.
-
-1. **Extended self-play sessions** — Model-to-model interactions that run for hours/days. Multiple generations of self-play with reputation. Automated logging and metric collection.
-2. **Continuous Llama conversation** — Automated pipeline: generate questions from WM gaps → ask Llama → absorb → verify → repeat. Runs overnight, produces knowledge growth reports.
-3. **Automated benchmark sweeps** — Run full MSI + insight + fidelity after every N training episodes. Track progress curves automatically.
-4. **Training pipeline orchestration** — Multi-stage training: pre-teach → train AN → evaluate → expand WM → re-evaluate. Scriptable end-to-end.
-5. **Self-directed curriculum** — Agent identifies its own weak areas (via gap detection) and directs learning toward them. The absorption pipeline feeds from WM gap analysis, not human-chosen topics.
-
-### Architecture & Scale
-1. ~~**Confidence gating on harder domains**~~ — **Validated** (Session 24). Solar 70.5%→90.5%, Physics 38.4%→67.5%.
-2. ~~**Self-play with reputation**~~ — **Validated** (Session 21). Cooperation dominates with reputation.
-3. **Tool-use** — AN invokes external tools (Wikipedia lookup, calculations) as actions
-4. **Scale testing** — 10K, 100K, 1M pre-teaching examples. Memory and performance profiling.
-
----
-
-## Environments (31 domains)
+## Environments (33 domains)
 
 | Domain | Type | Best Result |
 |---|---|---|
@@ -461,127 +419,91 @@ The system should run, learn, and improve with minimal human intervention.
 | Knowledge Exchange | Cooperative multi-agent | +83.4% cooperation |
 | Trust Game | Iterated trust + reputation | 81.5% tournament |
 | Self-Play | Multi-generation best-response | Oscillation w/o reputation |
-| Rock-Paper-Scissors | Probabilistic strategy | 17-25% (opponent-dependent) |
+| Rock-Paper-Scissors | Probabilistic strategy | 17-25% |
 | Tic-Tac-Toe | Spatial/planning | 63-65% |
-| Number Guessing | Binary search strategy | 97.6% (8 games) |
+| Number Guessing | Binary search strategy | 97.6% |
 | Coin Prediction | Sequence pattern detection | 57% |
 | Card War | Value comparison/risk | 47% |
 | Twenty Questions | Info-theoretic questioning | 100% (structure) |
 | Maze Solve | Spatial nav with memory | 0% (needs more eps) |
 | Trading Game | Buy/sell under uncertainty | 48-51% |
-| Confidence Choice | Pick most-WM-familiar option | 20% (needs signal D training) |
-| True/False | Statement verification (2-opt) | ~50% (WM signal strategy needed) |
-| Ranking | Variable-width superlative (3-7 opt) | ~21% (needs WM content) |
+| Confidence Choice | Pick most-WM-familiar option | 20% |
+| True/False | Statement verification (2-opt) | ~50% |
+| Ranking | Variable-width superlative (3-7 opt) | ~21% |
 | Advanced Math | Multi-step arithmetic, algebra | NEW |
 | Logic Puzzles | Syllogisms, conditionals, ordering | NEW |
 | Trivia Quiz | General knowledge + JSON loader | NEW |
 | Kinship Reasoning | CLUTRR-style composition (1-3 hop) | 100%/68%/64% |
+| **Text Production** | **AN → TextGen prompt engineering** | **NEW (Session 31)** |
+| **Llama Interaction** | **Absorb → generate loop** | **NEW (Session 31)** |
 
 ---
 
 ## Anticipated Hard Challenges
 
-Architectural challenges that will require investigation and solutions as the system scales. Ordered by severity and when they are expected to become blocking.
-
 ### Critical — WM Scaling
 
 #### Sequence Index Growth (blocks: scale testing, real-world data)
-The `_token_pos_sequences` dict grows with every `observe_sequence()` and never shrinks. At scale (100K+ sequences), memory and compute grow linearly — every relevance query does set intersections over the full index. **This is the #1 WM scaling wall.**
-
-Potential approaches:
-- Prune sequences older than N with low recency scores
-- Merge similar sequences into representative prototypes
-- Bloom filter approximation for set membership (approximate intersection)
-- Hierarchical index: topic clusters → sequences within cluster
-- Sequence compression: older sequences collapse into edge weight updates only
+The `_token_pos_sequences` dict grows with every `observe_sequence()` and never shrinks. At scale (100K+ sequences), memory and compute grow linearly.
 
 #### Edge Weight Saturation (partially addressed)
-Edge weights grow monotonically. High-frequency tokens (stop words) accumulate enormous weights that drown out meaningful signal. **IDF normalization implemented** (Session 26): `weight / sqrt(freq_a * freq_b)`. MSI improved 5.12→5.33. Raw TextPred regression reduced -6.9%→-4.9%. Partially mitigated but not fully resolved.
-
-Remaining approaches:
-- Sublinear TF: `log(1 + weight)` before IDF normalization (BM25-style)
-- Length normalization for sequences of different sizes
-- Periodic weight renormalization pass
+IDF normalization implemented. MSI improved 5.12→5.33. Partially mitigated.
 
 ### High — AN Interface Limitations
 
-#### Variable-Length Output (blocks: chat, generation, emulation)
-The AN currently selects from fixed 5 options. Conversational output requires autoregressive token-by-token generation — the AN selects a token, it gets appended to context, and the AN selects the next. The current REPLY-retrieval approach is a workaround, not a solution.
-
-Potential approaches:
-- Autoregressive loop with the AN selecting from WM's top-K activated tokens
-- End-of-sequence token to signal completion
-- The text_generation environment partially supports this — extend to all conversational tasks
+#### Variable-Length Output (partially addressed)
+TextGen tool provides text generation capability. AN selects prompt tokens, TextGen generates continuation. The review/edit/accept cycle needs training environments.
 
 #### Query Decomposition (partially addressed)
-Complex questions require breaking into sub-queries. "What continent is Tokyo's country in?" needs two WM lookups. **Key finding (Session 27):** WM pivot discovery is near-perfect (84.4% raw accuracy). Pivot affinity channel provides the signal, but AN ignores it without compositional training. **5% curriculum unlocks 79.7% composition; 25% → 90.6% (exceeds raw pivot ceiling).** Zero-shot with direct-only training: 9.4%.
-
-Remaining approaches:
-- Integrate pivot affinity as standard compact state channel (9th channel)
-- Auto-curriculum: automatically generate a small % of compositional questions during training
-- AN-controlled pivoting: AN decides WHEN to use multi-hop (currently always-on)
+WM pivot discovery at 84.4%. 25% curriculum → 90.6%.
 
 #### Retrieved Candidate Comparison (blocks: source-aware emulation, chat quality)
-When multiple REPLY sequences match a query, the AN only sees aggregate per-option scores. It can't compare retrieved sequences against each other — all candidates are collapsed into 8 scalar signals. This is why retrieval discrimination is 56% in chat.
-
-Potential approaches:
-- Retrieval stage that surfaces top-K matching sequences as structured tokens to the AN
-- Per-candidate attention: AN attends over multiple retrieved sequences before selecting
-- Score retrieved sequences by WM coherence metrics before presenting to AN
+Compact state collapses all candidates into scalar signals. AN can't compare retrieved sequences.
 
 ### Medium — Data & Knowledge Challenges
 
-#### Contradictory Information (blocks: real-world data at scale)
-The WM has no mechanism for handling contradictions. Both "Paris is_capital_of France" and "Lyon is_capital_of France" coexist equally. Real-world data inevitably contains conflicts (outdated facts, conflicting sources, errors).
+#### Contradictory Information
+No contradiction handling. Recency-weighted retrieval partially addresses.
 
-Potential approaches:
-- Recency-weighted retrieval (prefer more recent edges) — partially exists via `edge_recency`
-- Source confidence tagging on sequences
-- AN detects contradictions via divergent signals and either defers or asks for clarification
-- Co-occurrence frequency as implicit confidence (correct facts get reinforced more)
+#### Token Granularity
+Multi-word entities fragmented. Homonyms not disambiguated.
 
-#### Token Granularity (blocks: named entities, disambiguation)
-Each whitespace-separated token is an atomic node. "New York" becomes two unrelated nodes until enough co-occurrence builds a link. "Bank" (financial vs river) is one node with no disambiguation. At scale:
-- Multi-word entities are fragmented
-- Homonyms create false co-occurrence edges
-- Vocabulary grows without bound
+### Full Loop Challenges
+Specific challenges for the complete AN decision cycle:
 
-Potential approaches:
-- Compound token detection: frequently co-occurring pairs merged into single nodes (data-driven)
-- Context-dependent disambiguation via the AN (already possible — AN sees surrounding context)
-- Let vocabulary growth be the cost and rely on the graph structure for disambiguation
-- Subword tokenization — conflicts with "observe raw text" goal but worth investigating at extreme scale
+#### Edit/Refine Training
+AN needs to learn WHEN to edit vs accept. Requires training environments where first-draft output quality varies and editing improves the reward. Currently no environment teaches the edit cycle.
 
-#### ~~Fixed Option Count~~ — **RESOLVED** (Session 28)
-Variable-width state tensor implemented. `get_compact_state_structured()` returns `(context[69], options[N,9])` for any N. AN uses sinusoidal positional encoding — same trained network handles 2, 3, 5, 10+ options. Flat format preserved for backward compatibility.
+#### Confidence-Aware Generation
+AN confidence head trained on option selection, not text quality evaluation. Need to extend BCE training to cover "is this generated text good?" — different task from "is this the right answer?"
 
-Remaining work:
-- Train and evaluate with mixed option counts in same training run
-- Build environments with non-5 option counts to exercise variable-width
-- Batched training with variable N requires padding + attention masks
+#### Cross-Tool Coordination
+As more internal tools are added (TextGen, image tools, audio tools), the AN needs to learn tool selection — WHICH tool to invoke for which task. Generalizes the current prompt→generate pattern.
 
-### Lower Priority — Future Investigation
+### Lower Priority
 
 #### Graph Traversal Cost (NOW BLOCKING)
-`find_pivot_candidates()` and `compute_neighbor_overlap()` iterate over neighbor sets for every query. With nodes having hundreds of neighbors at scale, these become expensive. **Measured (Session 29):** 180 nodes = ~5s/domain training, 380 nodes = ~30s+/domain, 440 nodes = unusable for interactive sessions. This is now blocking interactive WM expansion. Kinship teaching alone adds ~200 nodes, making combined WM too slow for standard training runs.
+180 nodes = ~5s/domain, 380+ = ~30s+. Blocks interactive WM expansion.
 
 #### Temporal Structure in State
-The compact state tensor is a snapshot with no representation of sequence within the current episode. Edge recency provides a weak temporal signal, but "2 steps ago" vs "50 steps ago within this episode" is indistinguishable. Matters for multi-turn conversation.
+No representation of sequence within episode.
 
 #### Multi-Token Options
-Options are `list[list[str]]` but in practice always `[[single_token]]`. Multi-token answers (phrases, sentences) can't be scored as single options — only the first token of each option contributes to the signal.
+Only first token of each option contributes to signal.
 
-#### Transfer Learning Between AN Instances
-- Can a trained AN transfer to a different WM (same architecture, different knowledge)?
-- How much retraining is needed? Zero-shot transfer would be architecturally significant.
-- AN ensemble: multiple ANs reading the same WM, specializing in different task types
+---
 
-#### Multimodal Expansion
-- Current image support is minimal (MNIST patches). Richer visual tokens?
-- Audio tokenization — could speech be tokenized into the same WM?
-- Grounded language: visual tokens co-occurring with text tokens in the same sequences
+### Domain Dilution (Session 31)
+Adding more TextGen domains (FactsGen, TextReview) at 100 eps reduced per-domain impact. Sandbox absorption dropped from 167→17 when going from 15→17 domains. Options:
+- Increase eps for TextGen domains (200-300 eps)
+- Domain weighting: give TextGen domains higher training proportion
+- Reduce total domains by merging similar environments
+- Accept and scale eps across the board
 
-#### Reproducibility & Portability
-- Checkpoint format for WM+AN state — can models be shared between machines?
-- Deterministic evaluation mode (fixed seeds, no sampling)
-- Export format for WM knowledge (human-readable dump of what the agent knows)
+## Continuous Items
+- **Grow TextGen corpus**: Each session add Llama texts + wiki articles toward 500K+ token target
+- **Game library expansion**: Build diverse game environments
+- **Periodic sandbox observation**: Re-run after development sessions
+- **MSI sweep**: Run after significant changes
+- **Testing & benchmark in-depth review**: Periodically audit all environment reward structures, training signals, and benchmark scoring for correctness. Catch misaligned incentives (e.g., absorb rewarded more than respond) before they compound. Review after adding new environments or changing reward logic.
+- **CLS continuous tracking**: Run after changes, track toward CL goal

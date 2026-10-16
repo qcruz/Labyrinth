@@ -1,9 +1,9 @@
 # Labyrinth Architecture Spec
 
-Full specification of the World Model (Summer) and Action Network (Talk).
+Full specification of the World Model (Summer), Action Network (Talk), and TextGen tool.
 Updated after each Integration & Update session.
 
-Last updated: 2026-10-14 (Session 29)
+Last updated: 2026-10-16 (Session 33)
 
 ---
 
@@ -83,6 +83,44 @@ Sequence of `[context_token, option_0, ..., option_N]`:
 
 ### Variable-Width Support
 Same trained network handles 2, 3, 5, 10+ options. Option count inferred from input shape. Sinusoidal PE (not learned embeddings) enables generalization to unseen option counts.
+
+---
+
+## TextGen (Internal Tool)
+
+**Core:** Autoregressive language model. AN calls it to generate text from prompt tokens.
+
+### Backend: Transformer (default, as of Session 33)
+- 2-layer Transformer with causal self-attention
+- 128d model, 4 heads, 512d feedforward, 50-token context window
+- Positional embeddings (learned), causal mask
+- PPL 13 at 162K corpus, Llama grade 2.7/5 (base), 3.3/5 (large)
+- Scales with corpus size — improves as WM absorbs more content
+
+### Backend: LSTM (legacy)
+- 2-layer LSTM, 128d embed, 256d hidden
+- Incremental hidden state for generation
+- PPL 28-47 depending on corpus size. Does not scale well beyond 100K tokens.
+
+### Interface (`src/tools/text_gen.py`)
+- `TextGenTool(backend="transformer")` — default
+- `build_vocab(sequences)` — build token vocabulary from training data
+- `train(sequences, epochs, lr)` — train on next-token prediction
+- `generate(prompt_tokens, max_tokens, temperature, top_k)` — autoregressive generation
+- `perplexity(sequences)` — held-out evaluation
+- `state_dict()` / `load_state_dict()` — checkpoint save/load (includes backend type)
+
+### Corpus
+- Persistent at `data/text_corpus/corpus.json`
+- 162K tokens (3105 seqs) — Llama responses + Wikipedia text
+- Grows via `add_llama_batch()`, `add_wiki_batch()`, and conversation training
+- Target: 500K+ tokens for generalization
+
+### Integration
+- AN selects prompt tokens from WM-scored candidates
+- TextGen generates continuation
+- AN evaluates output (confidence head) and decides accept/edit/regenerate
+- Generated text can be absorbed back into WM (self-directed learning)
 
 ---
 

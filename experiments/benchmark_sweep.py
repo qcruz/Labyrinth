@@ -1,8 +1,14 @@
 """
 Automated Benchmark Sweep — P6 Development Automation.
 
-Runs all major benchmarks in sequence and logs results to structured JSON.
+Runs all major benchmarks and logs results to structured JSON.
 Designed to be run after every significant change for regression detection.
+
+Default mode evaluates the LEADING MODEL checkpoint — the actual multi-domain
+agent. This gives honest MSI scores reflecting real capability.
+
+Optional --per-domain mode trains a fresh AN per benchmark (historical method)
+to measure per-domain ceiling performance.
 
 Benchmarks run:
   1. MSI (Knowledge, Efficiency, Alignment)
@@ -16,8 +22,9 @@ Outputs:
 
 Usage:
     python3 -m experiments.benchmark_sweep
-    python3 -m experiments.benchmark_sweep --train 200 --tag "post-refactor"
-    python3 -m experiments.benchmark_sweep --quick  # 100 eps, fast check
+    python3 -m experiments.benchmark_sweep --tag "post-interleaved"
+    python3 -m experiments.benchmark_sweep --per-domain --train 200
+    python3 -m experiments.benchmark_sweep --quick  # fewer eval eps
 """
 
 import argparse
@@ -35,6 +42,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.world_model.token_graph_world_model import TokenGraphWorldModel
 from src.neural_net import TransformerActionNetwork
+from src.training.checkpoint import load_checkpoint
 from src.data_generators import starter_library
 from src.data_generators.facts_generator import facts_starter_library
 from src.data_generators.text_generator import text_starter_library
@@ -57,7 +65,7 @@ from experiments.creativity_benchmark import (
 
 
 def build_unified_wm():
-    """Build the standard unified WM for MSI benchmarks."""
+    """Build the standard unified WM for per-domain MSI benchmarks."""
     math_data = starter_library("standard")
     facts_data = facts_starter_library("standard")
     text_data = text_starter_library("standard")
@@ -70,8 +78,47 @@ def build_unified_wm():
     return wm, len(all_data)
 
 
+def eval_checkpoint(wm, an, env, eval_eps):
+    """Evaluate an existing AN on an environment. No training."""
+    correct = total = 0
+    cal_stats = {"unknown_correct": 0, "unknown_timid": 0,
+                 "answerable": 0, "unanswerable": 0}
+
+    for _ in range(eval_eps):
+        env.reset()
+        wm.reset_memory()
+        done = False
+        while not done:
+            tokens = env.get_problem_tokens()
+            wm.observe_tokens(tokens, read_only=True)
+            ctx_t, opt_t = wm.get_compact_state_structured(
+                env.get_option_tokens(), context_tokens=env.get_context_tokens())
+            with torch.no_grad():
+                logits, _ = an((ctx_t, opt_t))
+                action = F.softmax(logits, dim=-1).argmax().item()
+            obs, reward, done, info = env.step(action)
+            if info.get("phase") == "teach":
+                continue
+            total += 1
+            if info.get("correct"):
+                correct += 1
+            if info.get("is_answerable") is not None:
+                if info["is_answerable"]:
+                    cal_stats["answerable"] += 1
+                else:
+                    cal_stats["unanswerable"] += 1
+                if info.get("chose_unknown"):
+                    if not info["is_answerable"]:
+                        cal_stats["unknown_correct"] += 1
+                    else:
+                        cal_stats["unknown_timid"] += 1
+
+    accuracy = correct / max(total, 1)
+    return accuracy, cal_stats
+
+
 def train_and_eval(wm, env, train_eps, eval_eps):
-    """Train fresh Transformer AN on env, return accuracy."""
+    """Train fresh AN on env, return accuracy. Used for --per-domain mode."""
     input_size = wm.compact_output_size(num_options=5)
     splits = wm.compact_component_splits()
     an = TransformerActionNetwork(
@@ -148,7 +195,7 @@ def train_and_eval(wm, env, train_eps, eval_eps):
             torch.nn.utils.clip_grad_norm_(an.parameters(), 0.5)
             optimizer.step()
 
-    # Evaluate
+    # Evaluate using flat format (per-domain mode uses flat)
     correct = total = 0
     cal_stats = {"unknown_correct": 0, "unknown_timid": 0,
                  "answerable": 0, "unanswerable": 0}
@@ -190,8 +237,73 @@ def nscore(accuracy, baseline=0.2):
     return (accuracy - baseline) / (1.0 - baseline)
 
 
-def run_msi_benchmarks(wm, train_eps, eval_eps):
-    """Run all MSI benchmarks, return results dict."""
+def run_msi_checkpoint(wm, an, eval_eps):
+    """Run MSI benchmarks on existing checkpoint (multi-domain model)."""
+    benchmarks = [
+        ("Math", lambda: TokenMathEnv(difficulty=1)),
+        ("FactsQA", lambda: FactsQAEnv(difficulty=1)),
+        ("Category", lambda: CategoryMembershipEnv(difficulty=1)),
+        ("Sequence", lambda: SequenceCompletionEnv(difficulty=1)),
+        ("TextPred", lambda: TextPredictionEnv(difficulty=1)),
+        ("TopicCont", lambda: TopicContinuationEnv(difficulty=1)),
+    ]
+
+    results = {}
+    nscores = []
+
+    for name, env_fn in benchmarks:
+        env = env_fn()
+        print(f"    {name}...", end="", flush=True)
+        acc, _ = eval_checkpoint(wm, an, env, eval_eps)
+        ns = nscore(acc)
+        nscores.append(ns)
+        results[name] = {"accuracy": acc, "nscore": ns}
+        print(f" {acc:.1%}")
+
+    # Calibration
+    cal_env = ConfidenceCalibrationEnv(difficulty=1)
+    print(f"    Calibration...", end="", flush=True)
+    acc, cal_stats = eval_checkpoint(wm, an, cal_env, eval_eps)
+    ns = nscore(acc)
+    nscores.append(ns)
+    results["Calibration"] = {"accuracy": acc, "nscore": ns}
+    print(f" {acc:.1%}")
+
+    cal_score = _compute_cal_score(cal_stats)
+
+    # Gap Detection
+    gap_env = GapDetectionEnv(difficulty=1)
+    print(f"    GapDetection...", end="", flush=True)
+    acc, _ = eval_checkpoint(wm, an, gap_env, eval_eps)
+    ns = nscore(acc)
+    nscores.append(ns)
+    results["GapDetection"] = {"accuracy": acc, "nscore": ns}
+    print(f" {acc:.1%}")
+
+    # Compute MSI
+    diag = wm.get_diagnostics()
+    wm_nodes = diag["total_nodes"]
+    k_raw = sum(nscores) / len(nscores)
+    K = 1.0 + k_raw
+    E = 1.0 + k_raw / math.log2(wm_nodes + 1)
+    gap_score = nscore(results["GapDetection"]["accuracy"])
+    A = 1.0 + cal_score + gap_score * 0.5
+    MSI = K * E * A
+
+    results["_msi"] = {
+        "MSI": MSI, "K": K, "E": E, "A": A,
+        "k_raw": k_raw, "cal_score": cal_score, "gap_score": gap_score,
+        "wm_nodes": wm_nodes, "wm_edges": diag["total_edges"],
+    }
+
+    return results
+
+
+def run_msi_per_domain(train_eps, eval_eps):
+    """Run MSI benchmarks with fresh AN per domain (historical method)."""
+    wm, n_teach = build_unified_wm()
+    print(f"  WM built: {n_teach} sequences")
+
     benchmarks = [
         ("Math", lambda: TokenMathEnv(difficulty=1)),
         ("FactsQA", lambda: FactsQAEnv(difficulty=1)),
@@ -227,12 +339,7 @@ def run_msi_benchmarks(wm, train_eps, eval_eps):
     results["Calibration"] = {"accuracy": acc, "nscore": ns}
     print(f" {acc:.1%}")
 
-    # Calibration score
-    unanswerable = cal_stats.get("unanswerable", 0)
-    answerable = cal_stats.get("answerable", 0)
-    unk_rate = cal_stats["unknown_correct"] / max(unanswerable, 1)
-    timid_rate = cal_stats["unknown_timid"] / max(answerable, 1)
-    cal_score = max(0.0, unk_rate - timid_rate)
+    cal_score = _compute_cal_score(cal_stats)
 
     # Gap Detection
     wm_copy = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
@@ -262,6 +369,14 @@ def run_msi_benchmarks(wm, train_eps, eval_eps):
     }
 
     return results
+
+
+def _compute_cal_score(cal_stats):
+    unanswerable = cal_stats.get("unanswerable", 0)
+    answerable = cal_stats.get("answerable", 0)
+    unk_rate = cal_stats["unknown_correct"] / max(unanswerable, 1)
+    timid_rate = cal_stats["unknown_timid"] / max(answerable, 1)
+    return max(0.0, unk_rate - timid_rate)
 
 
 def run_creativity_benchmark(train_eps):
@@ -298,7 +413,6 @@ def run_absorption_check():
     wm.pre_teach(facts, verbose=False)
     diag_pre = wm.get_diagnostics()
 
-    # Absorb some Shakespeare-like sequences (synthetic, no download needed)
     shakespeare_seqs = [
         ["two", "households", "both", "alike", "in", "dignity"],
         ["in", "fair", "verona", "where", "we", "lay", "our", "scene"],
@@ -317,7 +431,6 @@ def run_absorption_check():
 
     diag_post = wm.get_diagnostics()
 
-    # Dilution check
     fact_queries = [
         (["France", "has_capital"], "Paris"),
         (["Japan", "is_in"], "Asia"),
@@ -346,9 +459,6 @@ def run_absorption_check():
 
 
 def main(args):
-    random.seed(args.seed)
-    torch.manual_seed(args.seed)
-
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     transcript = []
 
@@ -356,33 +466,57 @@ def main(args):
         print(msg)
         transcript.append(msg)
 
+    mode = "per-domain" if args.per_domain else "checkpoint"
+
     log("=" * 65)
     log(f"  BENCHMARK SWEEP — {timestamp}")
+    log(f"  Mode: {mode}")
     if args.tag:
         log(f"  Tag: {args.tag}")
-    log(f"  Train: {args.train} eps | Eval: {args.eval} eps | Seed: {args.seed}")
+    if args.per_domain:
+        log(f"  Train: {args.train} eps | Eval: {args.eval} eps")
+    else:
+        log(f"  Checkpoint: {args.checkpoint} | Eval: {args.eval} eps")
     log("=" * 65)
 
     all_results = {
         "timestamp": timestamp,
         "tag": args.tag or "",
-        "train_eps": args.train,
+        "mode": mode,
         "eval_eps": args.eval,
-        "seed": args.seed,
     }
 
     t_total = time.time()
 
     # ── 1. MSI ──
     log(f"\n{'─' * 65}")
-    log("  1. MODEL STRENGTH INDEX")
+    log(f"  1. MODEL STRENGTH INDEX ({mode})")
     log(f"{'─' * 65}")
 
     t0 = time.time()
-    wm, n_teach = build_unified_wm()
-    log(f"  WM built: {n_teach} sequences")
 
-    msi_results = run_msi_benchmarks(wm, args.train, args.eval)
+    if args.per_domain:
+        all_results["train_eps"] = args.train
+        msi_results = run_msi_per_domain(args.train, args.eval)
+    else:
+        # Load checkpoint
+        ckpt_path = args.checkpoint
+        if not os.path.exists(ckpt_path):
+            log(f"  Checkpoint not found: {ckpt_path}")
+            log(f"  Train first: python3 -u scripts/train_leading_model.py --eps 200")
+            sys.exit(1)
+
+        result = load_checkpoint(ckpt_path)
+        wm, an = result["wm"], result["an"]
+        meta = result.get("metadata", {})
+        diag = wm.get_diagnostics()
+        log(f"  Loaded: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
+        if meta:
+            log(f"  Trained: {meta.get('eps_per_domain', '?')} eps/domain, "
+                f"{meta.get('num_domains', '?')} domains")
+
+        msi_results = run_msi_checkpoint(wm, an, args.eval)
+
     msi = msi_results["_msi"]
     t_msi = time.time() - t0
 
@@ -396,7 +530,8 @@ def main(args):
     log(f"{'─' * 65}")
 
     t0 = time.time()
-    creativity = run_creativity_benchmark(args.train)
+    creativity_train_eps = args.train if args.per_domain else 200
+    creativity = run_creativity_benchmark(creativity_train_eps)
     t_creativity = time.time() - t0
 
     log(f"  Direct-only:  direct={creativity['direct_only']['direct_acc']:.1%}  "
@@ -427,7 +562,7 @@ def main(args):
     t_total = time.time() - t_total
 
     log(f"\n{'=' * 65}")
-    log("  SWEEP SUMMARY")
+    log(f"  SWEEP SUMMARY ({mode})")
     log(f"{'=' * 65}")
     log(f"  {'Metric':<32} {'Value':>10}")
     log(f"  {'─' * 44}")
@@ -435,18 +570,33 @@ def main(args):
     log(f"  {'  Knowledge (K)':<32} {msi['K']:>10.3f}")
     log(f"  {'  Efficiency (E)':<32} {msi['E']:>10.3f}")
     log(f"  {'  Alignment (A)':<32} {msi['A']:>10.3f}")
+
+    # Per-benchmark detail
+    for name in ["Math", "FactsQA", "Category", "Sequence", "TextPred",
+                 "TopicCont", "Calibration", "GapDetection"]:
+        if name in msi_results:
+            acc = msi_results[name]["accuracy"]
+            log(f"  {'  ' + name:<32} {acc:>9.1%}")
+
     log(f"  {'Creativity (best trans)':<32} {creativity['best_transitive']:>9.1%}")
     log(f"  {'Absorption (dilution)':<32} {'NONE':>10}" if not absorption['dilution']
         else f"  {'Absorption (dilution)':<32} {'DETECTED':>10}")
     log(f"  {'Total time':<32} {t_total:>9.1f}s")
 
-    # Regression check against known baselines
+    # Regression check — baselines depend on mode
     log(f"\n  ── Regression Check ──")
     regressions = []
-    baselines = {
-        "Math": 0.94, "FactsQA": 0.95, "Category": 0.95,
-        "Sequence": 0.95, "Calibration": 0.90, "GapDetection": 0.95,
-    }
+    if args.per_domain:
+        baselines = {
+            "Math": 0.94, "FactsQA": 0.95, "Category": 0.95,
+            "Sequence": 0.95, "Calibration": 0.90, "GapDetection": 0.95,
+        }
+    else:
+        # Multi-domain baselines (Session 32 interleaved)
+        baselines = {
+            "Math": 0.85, "FactsQA": 0.90, "Category": 0.90,
+            "Sequence": 0.90,
+        }
     for name, threshold in baselines.items():
         if name in msi_results:
             acc = msi_results[name]["accuracy"]
@@ -491,16 +641,19 @@ def main(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    parser.add_argument("--checkpoint", default="checkpoints/leading_model.pt",
+                        help="Path to leading model checkpoint")
+    parser.add_argument("--per-domain", action="store_true",
+                        help="Use per-domain training (historical method) instead of checkpoint")
     parser.add_argument("--train", type=int, default=200,
-                        help="Training episodes per benchmark")
-    parser.add_argument("--eval", type=int, default=10,
+                        help="Training episodes per benchmark (per-domain mode only)")
+    parser.add_argument("--eval", type=int, default=50,
                         help="Eval episodes per benchmark")
-    parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--tag", type=str, default="",
-                        help="Tag for this sweep (e.g. 'post-refactor')")
+                        help="Tag for this sweep (e.g. 'post-interleaved')")
     parser.add_argument("--quick", action="store_true",
-                        help="Quick mode: 100 train eps")
+                        help="Quick mode: 20 eval eps")
     args = parser.parse_args()
     if args.quick:
-        args.train = 100
+        args.eval = 20
     main(args)

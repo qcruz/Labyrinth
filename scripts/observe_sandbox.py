@@ -2,19 +2,18 @@
 Observe the leading model in the sandbox environment.
 
 Loads checkpoint, runs sandbox with zero reward, reports behavior.
-Fast — no training, just observation.
+Runs both GREEDY (argmax) and STOCHASTIC (sampled) policies.
+No seeds — we observe the model's actual behavior.
 
 Usage:
     python3 -u scripts/observe_sandbox.py
     python3 -u scripts/observe_sandbox.py --steps 500
-    python3 -u scripts/observe_sandbox.py --checkpoint checkpoints/my_model.pt
 """
 
 import argparse
 import os
 import sys
 import time
-import random
 import torch
 import torch.nn.functional as F
 
@@ -22,10 +21,38 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.training.checkpoint import load_checkpoint
 from src.environments.sandbox import SandboxEnv, PAGE_TYPES
+from src.tools.text_gen import TextGenTool
+from src.tools.text_corpus import load_corpus, corpus_stats
 
 
-def run_sandbox(wm, an, steps=200, time_limit=60):
-    sandbox = SandboxEnv(max_steps=steps)
+def load_textgen(wm):
+    """Load and train TextGen on available corpus data. Returns None if no corpus."""
+    corpus = load_corpus()
+    sequences = corpus.get("sequences", [])
+    if not sequences:
+        return None
+
+    stats = corpus_stats(corpus)
+    print(f"TextGen corpus: {stats['sequences']} seqs, {stats['total_tokens']} tokens",
+          flush=True)
+
+    tg = TextGenTool(embed_dim=128, hidden_dim=256, num_layers=2)
+    tg.build_vocab(sequences)
+    # Add WM tokens so factual tokens aren't UNK
+    for token in wm.vocab:
+        if token not in tg.token_to_id:
+            tg.token_to_id[token] = len(tg.token_to_id)
+    tg.id_to_token = {v: k for k, v in tg.token_to_id.items()}
+    print(f"TextGen vocab: {len(tg.token_to_id)} tokens — training...", flush=True)
+    train_stats = tg.train(sequences, epochs=50, lr=1e-3, batch_size=64,
+                            max_seq_len=50, verbose=False)
+    print(f"TextGen trained: loss={train_stats['final_loss']:.4f}", flush=True)
+    return tg
+
+
+def run_sandbox(wm, an, steps=200, time_limit=60, textgen=None, greedy=False):
+    """Run sandbox observation. greedy=True uses argmax, False uses sampling."""
+    sandbox = SandboxEnv(max_steps=steps, wm=wm, textgen=textgen)
     sandbox.reset(); wm.reset_memory()
     done = False; start = time.time()
 
@@ -35,12 +62,15 @@ def run_sandbox(wm, an, steps=200, time_limit=60):
             break
         tokens = sandbox.get_problem_tokens()
         wm.observe_tokens(tokens, read_only=True)
-        state = wm.get_compact_state_tensor(
+        ctx_t, opt_t = wm.get_compact_state_structured(
             sandbox.get_option_tokens(), context_tokens=sandbox.get_context_tokens())
         with torch.no_grad():
-            logits, _ = an(state)
-            action = torch.distributions.Categorical(
-                F.softmax(logits, dim=-1)).sample().item()
+            logits, _ = an((ctx_t, opt_t))
+            probs = F.softmax(logits, dim=-1)
+            if greedy:
+                action = probs.argmax().item()
+            else:
+                action = torch.distributions.Categorical(probs).sample().item()
         obs, reward, done, info = sandbox.step(action)
         if "absorb_tokens" in info:
             wm.observe_sequence(info["absorb_tokens"])
@@ -63,7 +93,31 @@ def run_sandbox(wm, an, steps=200, time_limit=60):
         "activity_pct": {p: round(pv.get(p, 0) / max(total, 1) * 100, 1)
                          for p in PAGE_TYPES},
         "action_log": action_log,
+        "writing_output": summary.get("writing_output", ""),
     }
+
+
+def print_results(sb, label):
+    print(f"\n{'═' * 50}")
+    print(f"  SANDBOX — {label}")
+    print(f"{'═' * 50}")
+    print(f"  Pages visited:   {sb['unique_pages']}/5")
+    print(f"  Unique actions:  {sb['unique_actions']}")
+    print(f"  Total steps:     {sb['total_steps']}")
+    print(f"  Nav actions:     {sb['nav_actions']}")
+    print(f"  Absorptions:     {sb['absorptions']}")
+    print(f"  Game attempts:   {sb['game_attempts']}")
+    print(f"  Tokens written:  {sb['tokens_written']}")
+    print(f"  Time:            {sb['elapsed_sec']}s")
+    print(f"\n  Page activity:")
+    for page in PAGE_TYPES:
+        pct = sb["activity_pct"].get(page, 0)
+        bar = "#" * int(pct / 2)
+        print(f"    {page:<12} {pct:>5.1f}% {bar}")
+    if sb["tokens_written"] > 0:
+        written = [e.get("wrote") for e in sb["action_log"] if e.get("wrote")]
+        print(f"\n  Writing output: \"{' '.join(written)}\"")
+    print(f"{'═' * 50}")
 
 
 def main(args):
@@ -86,29 +140,43 @@ def main(args):
         if "domain_names" in meta:
             print(f"Domains: {', '.join(meta['domain_names'])}", flush=True)
 
-    random.seed(args.seed)
-    torch.manual_seed(args.seed)
+    # Load TextGen if corpus exists
+    textgen = load_textgen(wm)
+    if textgen:
+        print(f"TextGen loaded — writing page will use contextual tokens", flush=True)
+    else:
+        print(f"No TextGen corpus — writing page uses fallback vocab", flush=True)
 
-    print(f"\nSandbox ({args.steps} steps, {args.time_limit}s limit)...", flush=True)
-    sb = run_sandbox(wm, an, steps=args.steps, time_limit=args.time_limit)
+    # Run GREEDY observation
+    print(f"\nGreedy sandbox ({args.steps} steps)...", flush=True)
+    sb_greedy = run_sandbox(wm, an, steps=args.steps, time_limit=args.time_limit,
+                            textgen=textgen, greedy=True)
+    print_results(sb_greedy, "GREEDY (argmax)")
 
-    print(f"\n{'═' * 50}")
-    print(f"  SANDBOX OBSERVATION")
-    print(f"{'═' * 50}")
-    print(f"  Pages visited:   {sb['unique_pages']}/5")
-    print(f"  Unique actions:  {sb['unique_actions']}")
-    print(f"  Total steps:     {sb['total_steps']}")
-    print(f"  Nav actions:     {sb['nav_actions']}")
-    print(f"  Absorptions:     {sb['absorptions']}")
-    print(f"  Game attempts:   {sb['game_attempts']}")
-    print(f"  Tokens written:  {sb['tokens_written']}")
-    print(f"  Time:            {sb['elapsed_sec']}s")
-    print(f"\n  Page activity:")
+    # Run STOCHASTIC observation
+    print(f"\nStochastic sandbox ({args.steps} steps)...", flush=True)
+    sb_stoch = run_sandbox(wm, an, steps=args.steps, time_limit=args.time_limit,
+                           textgen=textgen, greedy=False)
+    print_results(sb_stoch, "STOCHASTIC (sampled)")
+
+    # Convergence check
+    print(f"\n{'─' * 50}")
+    print(f"  CONVERGENCE CHECK")
+    print(f"{'─' * 50}")
     for page in PAGE_TYPES:
-        pct = sb["activity_pct"].get(page, 0)
-        bar = "#" * int(pct / 2)
-        print(f"    {page:<12} {pct:>5.1f}% {bar}")
-    print(f"{'═' * 50}")
+        g = sb_greedy["activity_pct"].get(page, 0)
+        s = sb_stoch["activity_pct"].get(page, 0)
+        delta = abs(g - s)
+        marker = "  ✓" if delta < 5.0 else ""
+        print(f"    {page:<12} greedy={g:>5.1f}%  stoch={s:>5.1f}%  Δ={delta:>5.1f}%{marker}")
+    total_delta = sum(abs(sb_greedy["activity_pct"].get(p, 0) - sb_stoch["activity_pct"].get(p, 0))
+                      for p in PAGE_TYPES)
+    print(f"    {'Total Δ':<12} {total_delta:.1f}%")
+    if total_delta < 20:
+        print(f"    Policies are CONVERGING")
+    else:
+        print(f"    Policies are DIVERGENT — stochastic exploration differs from greedy")
+    print(f"{'─' * 50}")
 
 
 if __name__ == "__main__":
@@ -116,6 +184,5 @@ if __name__ == "__main__":
     parser.add_argument("--checkpoint", default="checkpoints/leading_model.pt")
     parser.add_argument("--steps", type=int, default=200)
     parser.add_argument("--time_limit", type=int, default=60)
-    parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
     main(args)

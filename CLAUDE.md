@@ -3,8 +3,9 @@
 ## Naming Conventions
 - **Labyrinth** — project codename for continual learning development
 - **Summer** — the World Model (knowledge store)
-- **Talk** — the Action Network (decision maker)
-- **Summertalk** — Summer + Talk operating together as a combined agent
+- **Talk** — the Action Network (decision maker / prompt engineer)
+- **TextGen** — Internal text generation tool (Transformer language model, called by the AN)
+- **Summertalk** — Summer + Talk + TextGen operating together as a combined agent
 
 ## Primary Goals
 
@@ -28,11 +29,13 @@
 3. Identify the next work item:
    - Check which priority tier the last session worked on
    - Start with the **first item in the next priority tier** (cycle P1→P2→...→P11→P1)
-   - **Always work the next item** — do not skip or cherry-pick based on difficulty or convenience. Make progress on the item even if only through research, brainstorming, or design work. Then rotate the item to the bottom and continue to the next priority.
+   - **Always work the next item** — this is a HARD RULE. Do not skip, bundle, or cherry-pick priorities based on difficulty, convenience, or perceived relevance. Every priority tier gets worked when it comes up in the cycle. Make progress on the item even if only through research, brainstorming, or design work. Then rotate the item to the bottom and continue to the next priority.
    - If a tier is empty or all items are genuinely blocked (not just hard), skip to the next tier
-4. Roadmap maintenance (every session, at session end):
+   - **Never cycle through multiple tiers in one pass without working each one.** P7 means work P7, not summarize P7-P10 and jump to P11.
+4. Roadmap maintenance (every session, at session end — **mandatory**):
    - **Remove completed items** from the roadmap — they belong in the session log, not the roadmap
    - **Add new items** discovered during the session (new tasks, ideas, blockers identified)
+   - **Log ALL gaps, failures, and areas for improvement** as roadmap items. Every identified problem gets a roadmap entry — nothing gets lost. When the item comes up in the priority cycle, discuss with the user to decide how to address it.
    - **Rotate worked items**: After working a priority tier, move the worked item to the bottom of its "Next Steps" list. The next session should pick up the NEW top item, not re-work the same one. Completed items move to "Validated" instead.
    - **Continuous/recurring items** (e.g., "run report card", "scale testing") cycle to the bottom of their tier, not removed
    - The roadmap should only contain forward-looking work
@@ -69,6 +72,7 @@
 - **Additive only**: Do not pursue approaches that cut back information the model has gained (pruning, forgetting, sequence removal). Only pursue research that adds capability. Scaling problems are expected to be offset by architectural improvements, not information loss.
 - **Internal tools only**: The agent must operate with internal functionality. All capabilities (text generation, reasoning, tool use) must be built as internal models/tools — never delegated to external models. External models (e.g. Llama) are used only for evaluation and grading, never as the agent's own capability. The AN learns to call internal tools and can potentially improve them by directing WM enrichment.
 - **Sandbox as progress review**: The sandbox environment (`src/environments/sandbox.py`) is a zero-reward observation tool, not a training environment. Periodically place the trained agent in the sandbox and observe its free behavior. Complexity should emerge from richer WM content and more diverse training — not from reward-shaping the sandbox itself. If behavioral complexity doesn't develop, enrich the WM (books, stories, articles) and add diverse training domains rather than engineering sandbox-specific rewards.
+- **Sandbox observation protocol**: Run both **greedy** (argmax) and **stochastic** (sampled) policies. Do NOT use seeds — observe the model's actual behavior without influence. Over time we want to see convergence between greedy and stochastic, indicating the model has developed confident preferences rather than relying on random sampling. The sandbox context (page content, explainer text) is the only input — no external seeding of randomness.
 
 ## Training Data Rules
 - All training data must come from **reliable online sources** (Wikipedia, open datasets, public APIs) or be **generated programmatically** (data generators, mathematical formulas, combinatorial generation)
@@ -80,9 +84,11 @@
 There is ONE leading model — a fully trained WM+AN checkpoint that represents the current best version of Summertalk with all validated improvements integrated.
 
 - **Checkpoint**: `checkpoints/leading_model.pt` — saved via `scripts/train_leading_model.py`
+- **Leading WM**: `checkpoints/leading_wm.pt` — persistent WM with ALL accumulated data. Built via `scripts/build_leading_wm.py --rebuild`. Grows across sessions.
 - **Train**: `python3 -u scripts/train_leading_model.py --eps 200` — builds WM, trains AN across all domains, saves checkpoint. Can run in background for longer runs.
 - **Observe**: `python3 -u scripts/observe_sandbox.py` — loads checkpoint, runs sandbox instantly (no training).
-- **MSI**: Run MSI sweep on the leading model to measure overall capability.
+- **MSI**: `python3 -u -m experiments.benchmark_sweep` — evaluates checkpoint on all benchmarks.
+- **CLS**: `python3 -u scripts/measure_cls.py` — continual learning score, tests same AN with 4 WM levels.
 
 ### Rules
 - The leading model must include ALL validated architectural improvements (signal channels, confidence head, etc.). Experimental features stay in `experiments/` until validated, then get integrated into `src/` and the training script.

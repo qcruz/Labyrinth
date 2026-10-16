@@ -1,23 +1,25 @@
 """
 TextGen Tool — Internal text generation capability for the AN.
 
-A small LSTM language model trained on token sequences from the WM.
+A language model trained on token sequences from the WM.
 The AN can call this tool to generate text, providing prompt and context.
 As the WM grows with more absorbed content, the TextGen tool can be
 retrained on the expanded data, improving its output quality.
 
-Architecture:
-    Embedding(vocab_size, embed_dim) → LSTM(embed_dim, hidden_dim, 2 layers)
-    → Linear(hidden_dim, vocab_size) → Softmax
+Backends:
+    - "transformer" (default): 2-layer Transformer with causal attention.
+      Better quality and scales with corpus size. PPL 13 at 162K tokens.
+    - "lstm": 2-layer LSTM. Legacy backend, kept for backward compatibility.
 
 Training:
     Next-token prediction with cross-entropy on WM-absorbed sequences.
 
 Generation:
-    Autoregressive — feed prompt tokens one by one, then sample/argmax
+    Autoregressive — feed prompt tokens, then sample/argmax
     new tokens from the output distribution.
 """
 
+import math
 import random
 from typing import Optional
 
@@ -27,7 +29,7 @@ import torch.nn.functional as F
 
 
 class LSTMLanguageModel(nn.Module):
-    """Small LSTM language model for text generation."""
+    """LSTM language model (legacy backend)."""
 
     def __init__(self, vocab_size: int, embed_dim: int = 64,
                  hidden_dim: int = 128, num_layers: int = 2,
@@ -44,27 +46,53 @@ class LSTMLanguageModel(nn.Module):
 
     def forward(self, x: torch.Tensor,
                 hidden: Optional[tuple] = None) -> tuple[torch.Tensor, tuple]:
-        """Forward pass.
-
-        Args:
-            x: Token indices, shape (batch, seq_len)
-            hidden: Optional (h, c) tuple for LSTM state
-
-        Returns:
-            logits: shape (batch, seq_len, vocab_size)
-            hidden: updated (h, c) tuple
-        """
         emb = self.embedding(x)
         out, hidden = self.lstm(emb, hidden)
         logits = self.output(out)
         return logits, hidden
 
 
+class TransformerLanguageModel(nn.Module):
+    """Transformer language model with causal attention."""
+
+    def __init__(self, vocab_size: int, d_model: int = 128,
+                 num_heads: int = 4, num_layers: int = 2,
+                 max_seq_len: int = 50, dropout: float = 0.1):
+        super().__init__()
+        self.vocab_size = vocab_size
+        self.d_model = d_model
+        self.max_seq_len = max_seq_len
+
+        self.token_emb = nn.Embedding(vocab_size, d_model)
+        self.pos_emb = nn.Embedding(max_seq_len, d_model)
+        self.drop = nn.Dropout(dropout)
+        layer = nn.TransformerEncoderLayer(
+            d_model=d_model, nhead=num_heads,
+            dim_feedforward=d_model * 4, dropout=dropout,
+            batch_first=True)
+        self.transformer = nn.TransformerEncoder(layer, num_layers)
+        self.head = nn.Linear(d_model, vocab_size)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        B, L = x.shape
+        pos = torch.arange(L, device=x.device).unsqueeze(0).clamp(max=self.max_seq_len - 1)
+        h = self.token_emb(x) * math.sqrt(self.d_model) + self.pos_emb(pos)
+        h = self.drop(h)
+        mask = torch.triu(torch.ones(L, L, device=x.device), diagonal=1).bool()
+        mask = mask.float().masked_fill(mask, float('-inf'))
+        h = self.transformer(h, mask=mask, is_causal=True)
+        return self.head(h)
+
+
 class TextGenTool:
     """Internal text generation tool for the action network.
 
-    Trains a small LSTM language model on token sequences from the WM.
+    Trains a language model on token sequences from the WM.
     Generates text autoregressively given a prompt and optional context.
+
+    Backends:
+        "transformer" (default) — better quality, scales with data
+        "lstm" — legacy, kept for backward compatibility
     """
 
     # Special tokens
@@ -73,17 +101,20 @@ class TextGenTool:
     BOS_TOKEN = "<BOS>"
     EOS_TOKEN = "<EOS>"
 
-    def __init__(self, embed_dim: int = 64, hidden_dim: int = 128,
-                 num_layers: int = 2, dropout: float = 0.1):
+    def __init__(self, embed_dim: int = 128, hidden_dim: int = 256,
+                 num_layers: int = 2, dropout: float = 0.1,
+                 backend: str = "transformer", max_seq_len: int = 50):
         self.embed_dim = embed_dim
         self.hidden_dim = hidden_dim
         self.num_layers = num_layers
         self.dropout = dropout
+        self.backend = backend
+        self.max_seq_len = max_seq_len
 
         # Vocab mapping — built from WM or training sequences
         self.token_to_id: dict[str, int] = {}
         self.id_to_token: dict[int, str] = {}
-        self.model: Optional[LSTMLanguageModel] = None
+        self.model: Optional[nn.Module] = None
         self._trained = False
 
     def build_vocab(self, sequences: list[list[str]]) -> None:
@@ -128,9 +159,23 @@ class TextGenTool:
 
     def _init_model(self) -> None:
         vocab_size = len(self.token_to_id)
-        self.model = LSTMLanguageModel(
-            vocab_size, self.embed_dim, self.hidden_dim,
-            self.num_layers, self.dropout)
+        if self.backend == "transformer":
+            self.model = TransformerLanguageModel(
+                vocab_size, d_model=self.embed_dim,
+                num_heads=4, num_layers=self.num_layers,
+                max_seq_len=self.max_seq_len, dropout=self.dropout)
+        else:
+            self.model = LSTMLanguageModel(
+                vocab_size, self.embed_dim, self.hidden_dim,
+                self.num_layers, self.dropout)
+
+    def _forward_logits(self, x: torch.Tensor) -> torch.Tensor:
+        """Get logits from model, handling both backends."""
+        if self.backend == "transformer":
+            return self.model(x)
+        else:
+            logits, _ = self.model(x)
+            return logits
 
     def train(self, sequences: list[list[str]], epochs: int = 10,
               lr: float = 1e-3, batch_size: int = 32,
@@ -195,7 +240,7 @@ class TextGenTool:
                 inp = x[:, :-1]
                 tgt = x[:, 1:]
 
-                logits, _ = self.model(inp)
+                logits = self._forward_logits(inp)
                 # Flatten for cross-entropy, ignore padding
                 loss = F.cross_entropy(
                     logits.reshape(-1, logits.size(-1)),
@@ -252,57 +297,88 @@ class TextGenTool:
         pad_id = self.token_to_id[self.PAD_TOKEN]
         unk_id = self.token_to_id[self.UNK_TOKEN]
 
-        # Encode prompt
         ids = self._encode(prompt_tokens)
         if not ids:
             ids = [self.token_to_id[self.BOS_TOKEN]]
 
         generated_ids = list(ids)
-        hidden = None
 
-        # Feed prompt through model to build hidden state
+        if self.backend == "transformer":
+            return self._generate_transformer(
+                generated_ids, max_tokens, temperature, top_k,
+                repetition_penalty, eos_id, pad_id, unk_id)
+        else:
+            return self._generate_lstm(
+                generated_ids, max_tokens, temperature, top_k,
+                repetition_penalty, eos_id, pad_id, unk_id)
+
+    def _sample_next(self, logits: torch.Tensor, generated_ids: list[int],
+                     temperature: float, top_k: int,
+                     repetition_penalty: float,
+                     eos_id: int, pad_id: int, unk_id: int) -> int:
+        """Apply penalties and sampling to logits, return next token id."""
+        logits[pad_id] = float('-inf')
+        logits[eos_id] = float('-inf')
+        logits[unk_id] = float('-inf')
+
+        if repetition_penalty != 1.0:
+            for prev_id in set(generated_ids[-10:]):
+                logits[prev_id] /= repetition_penalty
+
+        if temperature != 1.0:
+            logits = logits / temperature
+
+        if top_k > 0:
+            topk_vals, topk_idx = torch.topk(logits, min(top_k, logits.size(-1)))
+            mask = torch.full_like(logits, float('-inf'))
+            mask.scatter_(0, topk_idx, topk_vals)
+            logits = mask
+
+        probs = F.softmax(logits, dim=-1)
+        return torch.multinomial(probs, 1).item()
+
+    def _generate_lstm(self, generated_ids, max_tokens, temperature,
+                       top_k, repetition_penalty, eos_id, pad_id, unk_id):
+        """LSTM generation with incremental hidden state."""
+        hidden = None
         with torch.no_grad():
-            prompt_tensor = torch.tensor([ids], dtype=torch.long)
+            prompt_tensor = torch.tensor([generated_ids], dtype=torch.long)
             _, hidden = self.model(prompt_tensor, hidden)
 
-        # Generate new tokens
-        current_id = ids[-1]
+        current_id = generated_ids[-1]
         for _ in range(max_tokens):
             inp = torch.tensor([[current_id]], dtype=torch.long)
             with torch.no_grad():
                 logits, hidden = self.model(inp, hidden)
+            logits = logits[0, -1, :].clone()
 
-            logits = logits[0, -1, :]  # (vocab_size,)
-
-            # Suppress special tokens
-            logits[pad_id] = float('-inf')
-            logits[eos_id] = float('-inf')
-            logits[unk_id] = float('-inf')
-
-            # Repetition penalty
-            if repetition_penalty != 1.0:
-                for prev_id in set(generated_ids[-10:]):
-                    logits[prev_id] /= repetition_penalty
-
-            # Temperature
-            if temperature != 1.0:
-                logits = logits / temperature
-
-            # Top-k filtering
-            if top_k > 0:
-                topk_vals, topk_idx = torch.topk(logits, min(top_k, logits.size(-1)))
-                mask = torch.full_like(logits, float('-inf'))
-                mask.scatter_(0, topk_idx, topk_vals)
-                logits = mask
-
-            probs = F.softmax(logits, dim=-1)
-            next_id = torch.multinomial(probs, 1).item()
-
+            next_id = self._sample_next(
+                logits, generated_ids, temperature, top_k,
+                repetition_penalty, eos_id, pad_id, unk_id)
             if next_id == eos_id:
                 break
-
             generated_ids.append(next_id)
             current_id = next_id
+
+        return self._decode(generated_ids)
+
+    def _generate_transformer(self, generated_ids, max_tokens, temperature,
+                              top_k, repetition_penalty, eos_id, pad_id, unk_id):
+        """Transformer generation with full-context forward pass."""
+        for _ in range(max_tokens):
+            # Use last max_seq_len tokens as context window
+            ctx = generated_ids[-self.max_seq_len:]
+            inp = torch.tensor([ctx], dtype=torch.long)
+            with torch.no_grad():
+                out = self.model(inp)
+            logits = out[0, -1, :].clone()
+
+            next_id = self._sample_next(
+                logits, generated_ids, temperature, top_k,
+                repetition_penalty, eos_id, pad_id, unk_id)
+            if next_id == eos_id:
+                break
+            generated_ids.append(next_id)
 
         return self._decode(generated_ids)
 
@@ -324,7 +400,7 @@ class TextGenTool:
                 x = torch.tensor([ids], dtype=torch.long)
                 inp = x[:, :-1]
                 tgt = x[:, 1:]
-                logits, _ = self.model(inp)
+                logits = self._forward_logits(inp)
                 loss = F.cross_entropy(
                     logits.reshape(-1, logits.size(-1)),
                     tgt.reshape(-1),
@@ -349,6 +425,8 @@ class TextGenTool:
                 "hidden_dim": self.hidden_dim,
                 "num_layers": self.num_layers,
                 "dropout": self.dropout,
+                "backend": self.backend,
+                "max_seq_len": self.max_seq_len,
             },
             "trained": self._trained,
         }
@@ -362,6 +440,8 @@ class TextGenTool:
         self.hidden_dim = cfg.get("hidden_dim", self.hidden_dim)
         self.num_layers = cfg.get("num_layers", self.num_layers)
         self.dropout = cfg.get("dropout", self.dropout)
+        self.backend = cfg.get("backend", "lstm")  # default to lstm for old checkpoints
+        self.max_seq_len = cfg.get("max_seq_len", 50)
         self._trained = state.get("trained", False)
 
         if state.get("model_state"):

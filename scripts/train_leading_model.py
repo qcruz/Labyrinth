@@ -2,7 +2,12 @@
 Train the leading model and save a checkpoint.
 
 Trains WM (pre-teach + domain vocab) + AN (PPO + BCE confidence)
-across all domains and saves to checkpoints/leading_model.pt.
+across all domains using INTERLEAVED training and saves to
+checkpoints/leading_model.pt.
+
+Interleaved training collects experiences from ALL domains each round
+and updates on the combined batch — prevents catastrophic forgetting
+that occurs with sequential per-domain training.
 
 Run in background for longer training:
     python3 -u scripts/train_leading_model.py --eps 200 &
@@ -40,6 +45,12 @@ from src.environments.coin_prediction import CoinPredictionEnv
 from src.environments.card_war import CardWarEnv
 from src.environments.logic_puzzles import LogicPuzzleEnv
 from src.environments.advanced_math import AdvancedMathEnv
+from src.environments.text_production import TextProductionEnv
+from src.environments.llama_interaction import LlamaInteractionEnv
+from src.environments.facts_gen import FactsGenEnv
+from src.environments.text_review import TextReviewEnv
+from src.tools.text_gen import TextGenTool
+from src.tools.text_corpus import load_corpus, corpus_stats
 from src.environments.category_membership import CategoryMembershipEnv
 from src.environments.sequence_completion import SequenceCompletionEnv
 
@@ -87,70 +98,98 @@ def build_an(wm):
         component_splits=wm.compact_component_splits())
 
 
-def ppo_train(wm, an, env, episodes, batch_size=5, bce_weight=0.5):
-    """PPO + BCE confidence training on a single environment."""
-    optimizer = torch.optim.Adam(an.parameters(), lr=3e-4)
-    for _ in range(episodes // batch_size):
-        all_s, all_a, all_lp, all_adv, all_ret, all_correct = \
-            [], [], [], [], [], []
+def collect_episodes(wm, an, env, batch_size=5):
+    """Collect a batch of episodes using structured (ctx, opts) format.
 
-        for _ in range(batch_size):
-            states, actions, lps, vals, rews, corrects = \
-                [], [], [], [], [], []
-            env.reset(); wm.reset_memory(); done = False
-            while not done:
-                tokens = env.get_problem_tokens()
-                wm.observe_tokens(tokens, read_only=True)
-                state = wm.get_compact_state_tensor(
-                    env.get_option_tokens(), context_tokens=env.get_context_tokens())
-                with torch.no_grad():
-                    logits, value = an(state)
-                    dist = torch.distributions.Categorical(F.softmax(logits, dim=-1))
-                    action = dist.sample()
-                states.append(state.clone())
-                actions.append(action.item())
-                lps.append(dist.log_prob(action).item())
-                vals.append(value.item())
-                obs, reward, done, info = env.step(action.item())
-                rews.append(reward)
-                corrects.append(1.0 if info.get("correct", False) else 0.0)
+    Returns list of per-step tuples: (ctx, opts, action, lp, adv, ret, correct).
+    Steps may have different option counts — handled by group-by-width batching.
+    """
+    all_steps = []
+    for _ in range(batch_size):
+        ctxs, opts_list, actions, lps, vals, rews, corrects = \
+            [], [], [], [], [], [], []
+        env.reset(); wm.reset_memory(); done = False
+        while not done:
+            tokens = env.get_problem_tokens()
+            wm.observe_tokens(tokens, read_only=True)
+            ctx_t, opt_t = wm.get_compact_state_structured(
+                env.get_option_tokens(), context_tokens=env.get_context_tokens())
+            with torch.no_grad():
+                logits, value = an((ctx_t, opt_t))
+                dist = torch.distributions.Categorical(F.softmax(logits, dim=-1))
+                action = dist.sample()
+            ctxs.append(ctx_t.clone())
+            opts_list.append(opt_t.clone())
+            actions.append(action.item())
+            lps.append(dist.log_prob(action).item())
+            vals.append(value.item())
+            obs, reward, done, info = env.step(action.item())
+            rews.append(reward)
+            corrects.append(1.0 if info.get("correct", False) else 0.0)
+        if not rews:
+            continue
+        gae, nv = 0.0, 0.0; advs, rets = [], []
+        for t in reversed(range(len(rews))):
+            delta = rews[t] + 0.99 * nv - vals[t]
+            gae = delta + 0.99 * 0.95 * gae
+            advs.insert(0, gae); rets.insert(0, gae + vals[t]); nv = vals[t]
+        for t in range(len(rews)):
+            all_steps.append((ctxs[t], opts_list[t], actions[t],
+                              lps[t], advs[t], rets[t], corrects[t]))
+    return all_steps
 
-            if not rews: continue
-            gae, nv = 0.0, 0.0; advs, rets = [], []
-            for t in reversed(range(len(rews))):
-                delta = rews[t] + 0.99 * nv - vals[t]
-                gae = delta + 0.99 * 0.95 * gae
-                advs.insert(0, gae); rets.insert(0, gae + vals[t]); nv = vals[t]
-            all_s.extend(states); all_a.extend(actions); all_lp.extend(lps)
-            all_adv.extend(advs); all_ret.extend(rets)
-            all_correct.extend(corrects)
 
-        if not all_s: continue
-        st = torch.stack(all_s)
-        at = torch.tensor(all_a, dtype=torch.long)
-        olp = torch.tensor(all_lp)
-        advt = torch.tensor(all_adv)
-        rt = torch.tensor(all_ret)
-        correct_t = torch.tensor(all_correct)
-        advt = (advt - advt.mean()) / (advt.std() + 1e-8)
+def ppo_update(an, all_steps, optimizer, bce_weight=0.5):
+    """PPO + BCE update with group-by-width batching for variable options.
 
-        for _ in range(4):
-            logits, vals = an(st)
+    all_steps: list of (ctx, opts, action, lp, adv, ret, correct) tuples.
+    Steps are grouped by option count so each group can be batched efficiently.
+    """
+    if not all_steps:
+        return
+
+    # Group steps by option count
+    by_width = {}
+    for step in all_steps:
+        n = step[1].shape[0]  # num options
+        by_width.setdefault(n, []).append(step)
+
+    # Normalize advantages globally
+    all_advs = torch.tensor([s[4] for s in all_steps])
+    adv_mean, adv_std = all_advs.mean(), all_advs.std() + 1e-8
+
+    for _ in range(4):
+        total_loss = torch.tensor(0.0)
+        total_steps = 0
+
+        for width, steps in by_width.items():
+            ctx_batch = torch.stack([s[0] for s in steps])
+            opt_batch = torch.stack([s[1] for s in steps])
+            act_batch = torch.tensor([s[2] for s in steps], dtype=torch.long)
+            olp_batch = torch.tensor([s[3] for s in steps])
+            adv_batch = (torch.tensor([s[4] for s in steps]) - adv_mean) / adv_std
+            ret_batch = torch.tensor([s[5] for s in steps])
+            corr_batch = torch.tensor([s[6] for s in steps])
+
+            logits, v = an((ctx_batch, opt_batch))
             conf = an.last_confidence
-
             dist = torch.distributions.Categorical(F.softmax(logits, dim=-1))
-            nlp = dist.log_prob(at)
-            ratio = torch.exp(nlp - olp)
+            nlp = dist.log_prob(act_batch)
+            ratio = torch.exp(nlp - olp_batch)
 
-            ppo_loss = (-torch.min(ratio * advt,
-                                  torch.clamp(ratio, 0.8, 1.2) * advt).mean()
-                        + 0.5 * F.smooth_l1_loss(vals, rt)
+            ppo_loss = (-torch.min(ratio * adv_batch,
+                                  torch.clamp(ratio, 0.8, 1.2) * adv_batch).mean()
+                        + 0.5 * F.smooth_l1_loss(v, ret_batch)
                         - 0.05 * dist.entropy().mean())
+            bce_loss = F.binary_cross_entropy(conf, corr_batch)
+            batch_loss = ppo_loss + bce_weight * bce_loss
 
-            bce_loss = F.binary_cross_entropy(conf, correct_t)
-            loss = ppo_loss + bce_weight * bce_loss
+            total_loss = total_loss + batch_loss * len(steps)
+            total_steps += len(steps)
 
-            optimizer.zero_grad(); loss.backward()
+        if total_steps > 0:
+            avg_loss = total_loss / total_steps
+            optimizer.zero_grad(); avg_loss.backward()
             torch.nn.utils.clip_grad_norm_(an.parameters(), 0.5)
             optimizer.step()
 
@@ -188,10 +227,62 @@ def main(args):
     nov.set_wm(wm)
     domains.insert(4, ("Novelty", nov))
 
-    for name, env in domains:
-        t0 = time.time()
-        ppo_train(wm, an, env, args.eps, bce_weight=args.bce)
-        print(f"  {name:<12} {args.eps} eps ({time.time()-t0:.1f}s)", flush=True)
+    # TextProduction needs WM + TextGen
+    corpus = load_corpus()
+    sequences = corpus.get("sequences", [])
+    if sequences:
+        stats = corpus_stats(corpus)
+        print(f"TextGen corpus: {stats['sequences']} seqs, "
+              f"{stats['total_tokens']} tokens", flush=True)
+        tg = TextGenTool(embed_dim=128, hidden_dim=256, num_layers=2)
+        tg.build_vocab(sequences)
+        # Ensure WM tokens are in TextGen vocab (so factual tokens aren't UNK)
+        for token in wm.vocab:
+            if token not in tg.token_to_id:
+                tg.token_to_id[token] = len(tg.token_to_id)
+        tg.id_to_token = {v: k for k, v in tg.token_to_id.items()}
+        tg_stats = tg.train(sequences, epochs=50, lr=1e-3, batch_size=64,
+                             max_seq_len=50, verbose=False)
+        print(f"TextGen trained: loss={tg_stats['final_loss']:.4f}, "
+              f"vocab={len(tg.token_to_id)}", flush=True)
+        tp = TextProductionEnv(max_rounds=20)
+        tp.set_tools(wm, tg)
+        domains.append(("TextProd", tp))
+        li = LlamaInteractionEnv(max_rounds=30)
+        li.set_tools(wm, tg)
+        domains.append(("LlamaInt", li))
+        fg = FactsGenEnv(difficulty=3, max_rounds=30)
+        fg.set_tools(wm, tg)
+        domains.append(("FactsGen", fg))
+        tr = TextReviewEnv(max_rounds=30)
+        tr.set_tools(wm, tg)
+        domains.append(("TextReview", tr))
+    else:
+        print("No TextGen corpus — skipping TextProduction domain", flush=True)
+        tg = None
+
+    # Interleaved training: collect from all domains each round, update together.
+    # Prevents catastrophic forgetting from sequential domain training.
+    batch_size = 5
+    num_rounds = args.eps // batch_size
+    optimizer = torch.optim.Adam(an.parameters(), lr=3e-4)
+
+    print(f"\nInterleaved training: {num_rounds} rounds × {len(domains)} domains "
+          f"× {batch_size} eps = {args.eps} eps/domain", flush=True)
+
+    for round_i in range(num_rounds):
+        all_steps = []
+        for name, env in domains:
+            steps = collect_episodes(wm, an, env, batch_size=batch_size)
+            all_steps.extend(steps)
+
+        ppo_update(an, all_steps, optimizer, bce_weight=args.bce)
+
+        if (round_i + 1) % max(1, num_rounds // 5) == 0:
+            elapsed = time.time() - start
+            print(f"  Round {round_i+1}/{num_rounds} ({elapsed:.0f}s)", flush=True)
+
+    print(f"  Training complete: {len(domains)} domains × {args.eps} eps", flush=True)
 
     # Save checkpoint
     ckpt_path = os.path.join(os.path.dirname(os.path.dirname(__file__)),
