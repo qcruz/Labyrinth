@@ -54,6 +54,7 @@ from src.tools.text_corpus import load_corpus, corpus_stats
 from src.environments.category_membership import CategoryMembershipEnv
 from src.environments.sequence_completion import SequenceCompletionEnv
 from src.environments.text_fidelity import TextFidelityEnv
+from src.environments.math_gen import MathGenEnv
 
 
 def build_wm(seed=42, lite=False):
@@ -81,6 +82,8 @@ def build_wm(seed=42, lite=False):
         ["reading", "absorb", "next_article", "go_home"],
         ["game", "answer", "converse", "writing"],
         ["go_home", "go_game", "go_reading", "go_converse"],
+        ["solve", "x", "=", "equation", "answer"],
+        ["percent", "of", "fraction", "equals"],
     ]
     for seq in vocab * 2:
         wm.observe_sequence(seq)
@@ -220,7 +223,7 @@ def main(args):
         ("CoinPred", CoinPredictionEnv()),
         ("CardWar", CardWarEnv()),
         ("Logic", LogicPuzzleEnv(difficulty=1)),
-        ("AdvMath", AdvancedMathEnv(difficulty=1)),
+        ("AdvMath", AdvancedMathEnv(difficulty=3)),
     ]
 
     # Novelty needs WM ref
@@ -258,6 +261,9 @@ def main(args):
         tr = TextReviewEnv(max_rounds=30)
         tr.set_tools(wm, tg)
         domains.append(("TextReview", tr))
+        mg = MathGenEnv(auto_generate=True)
+        mg.set_tools(wm, tg)
+        domains.append(("MathGen", mg))
 
         # TextFidelity: split long sequences into known/unknown articles
         long_seqs = [s for s in sequences if len(s) >= 25]

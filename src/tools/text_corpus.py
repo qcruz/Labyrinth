@@ -246,6 +246,164 @@ def add_wiki_batch(titles: list[str], corpus: Optional[dict] = None,
     return corpus
 
 
+def add_math_batch(num_samples: int = 500, corpus: Optional[dict] = None,
+                   verbose: bool = True) -> dict:
+    """Generate algebraic and arithmetic sequences for the corpus.
+
+    Produces pre-tokenized math sequences covering:
+    - Basic arithmetic with solutions (7 + 3 = 10)
+    - Two-step expressions (5 + 3 * 2 = 11)
+    - Solve-for-x (x + 3 = 7 solve x = 4)
+    - Quadratic factors ((x - 2)(x + 3) = x^2 + x - 6)
+    - Percentage/fraction (25 percent of 80 = 20)
+    - Systems of equations (x + y = 10 x - y = 4 x = 7 y = 3)
+    - Expression simplification (3x + 2x = 5x)
+    """
+    import random
+
+    if corpus is None:
+        corpus = load_corpus()
+
+    rng = random.Random(54321)
+    generated = 0
+
+    for _ in range(num_samples):
+        ptype = rng.choice([
+            "arithmetic", "two_step", "solve_x_add", "solve_x_mul",
+            "quadratic", "percentage", "fraction", "system",
+            "simplify", "distribute", "word_algebra",
+        ])
+
+        seq = _generate_math_sequence(ptype, rng)
+        if seq and len(seq) >= 5:
+            corpus["sequences"].append(seq)
+            corpus["total_tokens"] += len(seq)
+            generated += 1
+
+    if "math_generated" not in corpus["sources"]:
+        corpus["sources"]["math_generated"] = 0
+    corpus["sources"]["math_generated"] += generated
+
+    if verbose:
+        print(f"  Math corpus: {generated} sequences generated", flush=True)
+
+    return corpus
+
+
+def _generate_math_sequence(ptype: str, rng) -> list[str]:
+    """Generate a single math training sequence."""
+
+    if ptype == "arithmetic":
+        a = rng.randint(0, 50)
+        b = rng.randint(0, 50)
+        op = rng.choice(["+", "-", "*"])
+        if op == "+":
+            r = a + b
+        elif op == "-":
+            r = a - b
+        else:
+            b = rng.randint(0, 12)
+            r = a * b
+        return [str(a), op, str(b), "=", str(r)]
+
+    elif ptype == "two_step":
+        a = rng.randint(1, 20)
+        b = rng.randint(1, 15)
+        c = rng.randint(1, 10)
+        op1 = rng.choice(["+", "-", "*"])
+        op2 = rng.choice(["+", "-"])
+        if op1 == "+":
+            mid = a + b
+        elif op1 == "-":
+            mid = a - b
+        else:
+            mid = a * b
+        r = mid + c if op2 == "+" else mid - c
+        return [str(a), op1, str(b), op2, str(c), "=", str(r)]
+
+    elif ptype == "solve_x_add":
+        x = rng.randint(1, 30)
+        b = rng.randint(1, 20)
+        op = rng.choice(["+", "-"])
+        if op == "+":
+            r = x + b
+        else:
+            r = x - b
+        return ["x", op, str(b), "=", str(r), "solve", "x", "=", str(x)]
+
+    elif ptype == "solve_x_mul":
+        x = rng.randint(1, 15)
+        b = rng.randint(2, 10)
+        r = x * b
+        return [str(b), "*", "x", "=", str(r), "solve", "x", "=", str(x)]
+
+    elif ptype == "quadratic":
+        # (x + a)(x + b) = x^2 + (a+b)x + ab
+        a = rng.randint(-8, 8)
+        b = rng.randint(-8, 8)
+        s = a + b  # coefficient of x
+        p = a * b  # constant term
+        # Represent as factored → expanded
+        a_sign = "+" if a >= 0 else "-"
+        b_sign = "+" if b >= 0 else "-"
+        s_sign = "+" if s >= 0 else "-"
+        p_sign = "+" if p >= 0 else "-"
+        return ["x", a_sign, str(abs(a)), "times", "x", b_sign, str(abs(b)),
+                "=", "x^2", s_sign, str(abs(s)), "x", p_sign, str(abs(p))]
+
+    elif ptype == "percentage":
+        whole = rng.choice([10, 20, 25, 40, 50, 80, 100, 200, 500])
+        pct = rng.choice([10, 20, 25, 30, 40, 50, 75, 100])
+        answer = whole * pct // 100
+        return [str(pct), "percent", "of", str(whole), "=", str(answer)]
+
+    elif ptype == "fraction":
+        num = rng.randint(1, 5)
+        den = rng.choice([2, 3, 4, 5, 6, 8, 10])
+        whole = den * rng.randint(2, 10)
+        answer = whole * num // den
+        return [str(num), "/", str(den), "of", str(whole), "=", str(answer)]
+
+    elif ptype == "system":
+        # x + y = s, x - y = d → x = (s+d)/2, y = (s-d)/2
+        x = rng.randint(1, 15)
+        y = rng.randint(1, 15)
+        s = x + y
+        d = x - y
+        return ["x", "+", "y", "=", str(s), "x", "-", "y", "=", str(d),
+                "solve", "x", "=", str(x), "y", "=", str(y)]
+
+    elif ptype == "simplify":
+        # ax + bx = (a+b)x
+        a = rng.randint(1, 10)
+        b = rng.randint(1, 10)
+        r = a + b
+        return [str(a), "x", "+", str(b), "x", "=", str(r), "x"]
+
+    elif ptype == "distribute":
+        # a(x + b) = ax + ab
+        a = rng.randint(2, 8)
+        b = rng.randint(1, 10)
+        ab = a * b
+        return [str(a), "times", "x", "+", str(b), "=", str(a), "x", "+", str(ab)]
+
+    elif ptype == "word_algebra":
+        x = rng.randint(2, 20)
+        b = rng.randint(1, 10)
+        total = x + b
+        templates = [
+            ["a", "number", "plus", str(b), "equals", str(total),
+             "the", "number", "is", str(x)],
+            ["twice", "a", "number", "is", str(x * 2),
+             "the", "number", "is", str(x)],
+            [str(b), "less", "than", "a", "number", "is", str(x - b),
+             "the", "number", "is", str(x)],
+        ]
+        return rng.choice(templates)
+
+    return []
+
+
 def corpus_stats(corpus: Optional[dict] = None) -> dict:
     """Get statistics about the corpus."""
     if corpus is None:

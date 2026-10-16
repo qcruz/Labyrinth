@@ -74,6 +74,18 @@
 - **Sandbox as progress review**: The sandbox environment (`src/environments/sandbox.py`) is a zero-reward observation tool, not a training environment. Periodically place the trained agent in the sandbox and observe its free behavior. Complexity should emerge from richer WM content and more diverse training — not from reward-shaping the sandbox itself. If behavioral complexity doesn't develop, enrich the WM (books, stories, articles) and add diverse training domains rather than engineering sandbox-specific rewards.
 - **Sandbox observation protocol**: Run both **greedy** (argmax) and **stochastic** (sampled) policies. Do NOT use seeds — observe the model's actual behavior without influence. Over time we want to see convergence between greedy and stochastic, indicating the model has developed confident preferences rather than relying on random sampling. The sandbox context (page content, explainer text) is the only input — no external seeding of randomness.
 
+## Action Space Design
+The AN operates in two parallel action modes. Both are valid and should coexist:
+
+1. **Option selection** — AN picks from N environment-provided choices. Fast, direct. Like circling an answer on a test. Used by most current environments.
+2. **Token generation** — AN builds output token-by-token via TextGen (generate → write → submit). Flexible, open-ended. Like writing a free response. Used by TextFidelity, MathGen, etc.
+
+**Design rules:**
+- **Don't force translation between modes.** Don't make the AN generate "the answer is B" when it can just select B. Don't parse free-text output for option labels. Each mode is a first-class capability.
+- **Don't add domain-specific control tokens** (e.g., `<select_B>`) when direct selection already works. Control tokens are for generalizable workflow primitives (submit, generate, absorb).
+- **Environments naturally suit one mode or both.** Multiple-choice envs → option selection. Open-ended envs → token generation. Future environments may offer both paths, letting the AN discover which is more efficient.
+- **Benchmark both modes independently.** Multiple-choice accuracy and generative accuracy are separate metrics that together measure competence in a domain.
+
 ## Training Data Rules
 - All training data must come from **reliable online sources** (Wikipedia, open datasets, public APIs) or be **generated programmatically** (data generators, mathematical formulas, combinatorial generation)
 - **No training data from Claude** — Summertalk must learn from independent sources, not from the assistant building it
