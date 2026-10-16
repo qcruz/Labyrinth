@@ -258,21 +258,29 @@ Core identity. Emergent property measured through benchmarks.
 - Next: Richer visual tokens, multi-class image tasks, image→text pipeline where AN describes images via TextGen
 
 ### Audio Testing — Lullaby Benchmark
-- Not yet implemented
-- **Lullaby**: Audio input/output environment for the agent. Multi-phase approach:
-  1. **Listening**: Agent selects music/audio files to "listen to" (audio tokenized into WM). Start with simple waveforms, scales, melodies. Gradually increase complexity to real music.
-  2. **Generation**: Agent generates audio files as creative output (token sequences → audio synthesis). Start with simple tones, progress to melodies.
-  3. **Sandbox integration**: Agent can choose to listen to music or create audio in the sandbox — observe if audio data improves performance over time or produces interesting creative behaviors.
-- **Benchmark**: Track whether audio exposure (even simple) transfers to other domains or produces measurable improvements. Does the agent develop preferences? Does audio+text outperform text-alone?
-- Approach: Audio tokenization into the same WM. Speech→tokens, music→tokens.
-- Same AN architecture should work — just different input tokens
+- **AudioTool built** (`src/tools/audio_tool.py`): Generalized mu-law waveform quantization. Any audio → 16 tokens (`a0`-`a15`) at 80 frames/sec. Domain-agnostic. Synthesis + analysis + training corpus generation.
+- **AudioListenEnv built** (`src/environments/audio_listen.py`): Binary discrimination (5 difficulty levels: silence/tone, low/high, ascending/descending, loud/soft, steady/pattern).
+- **AudioGenEnv built** (`src/environments/audio_gen.py`): TextFidelity-style audio reproduction. AN rebuilds clips token-by-token via generate→write→submit.
+- **Lullaby benchmark** (`experiments/lullaby_benchmark.py`): 5 tests — discrimination, token prediction, reproduction, pattern completion, type classification.
+
+### Lullaby Progression Plan
+Phase 1 (current): Simple waveforms — sine waves, beeps, sweeps, silence. Tests raw architecture adaptability.
+Phase 2: Musical patterns — scales, intervals, simple melodies. Does the WM learn musical structure from raw tokens?
+Phase 3: Speech fundamentals — vowel sounds, consonants, isolated phonemes. Letter/number identification from audio.
+Phase 4: Word recognition — short spoken words tokenized and classified. Agent identifies words from waveform tokens.
+Phase 5: Creative audio — agent generates audio sequences in sandbox, synthesis to WAV for review. Observe emergent patterns.
+Phase 6: Cross-modal — does audio exposure improve text performance? Does combined audio+text WM outperform text-only?
+
+Same AN architecture throughout — just different input tokens. No domain-specific features.
 
 ### Variable-Width Options
 - **Validated** (Session 28): Sinusoidal PE handles 2-10+ options. Zero regression.
 - **Integrated** (Session 32): `train_leading_model.py` and `observe_sandbox.py` now use `get_compact_state_structured()` with group-by-width batching. Training pipeline handles any option count automatically.
 
 ### Next Steps
-- **Lullaby audio environment**: Design audio tokenization scheme (FFT bins, pitch/duration tokens, or learned audio tokens). Build AudioListenEnv + AudioGenEnv. Start with sine waves and simple melodies.
+- **Run Lullaby benchmark baseline**: Evaluate untrained AN + audio WM to establish baseline scores. Then train with AudioListenEnv interleaved and re-measure.
+- **Integrate AudioListenEnv into leading model training**: Add as interleaved domain, start at d=1.
+- **Phase 3 prep — speech data**: Source phoneme/letter audio samples (open datasets like Mozilla Common Voice, LibriSpeech clips). Tokenize via AudioTool, test discrimination.
 - Update existing environments to offer variable option counts (not all hardcoded to 5)
 - TextGen environments (TextProd, LlamaInt, FactsGen, TextReview) should offer variable option counts based on available candidates
 - Add environments with larger option spaces (10, 15, 20) to exercise variable-width in training
