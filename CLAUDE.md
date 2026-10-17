@@ -61,6 +61,7 @@
 
 ## Collaboration Rules
 - **Discuss before implementing**: When diagnosing an issue, present the analysis and proposed solution to the user BEFORE writing code. Do not assume a fix is correct — discuss it first to ensure alignment with long-term project goals.
+- **Explain the problem first**: Before proposing any fix, explain: (1) what the component/benchmark is supposed to accomplish, (2) exactly what the problem is and why it's happening, (3) the proposed solution and why it's the right approach. Get user confirmation before writing any code. This applies to every priority item, not just architectural changes.
 - **No unilateral architectural changes**: Changes to the WM, AN, or their interfaces must be discussed and confirmed before proceeding.
 
 ## Design Principles
@@ -70,23 +71,58 @@
 - **Ethics through incentive, not constraint**: Ethical behavior should emerge because the architecture rewards it long-term, not because we've restricted what the model can do. If honesty isn't the winning strategy, fix the environment, not the agent.
 - **Autonomy is the measure**: Features should reduce human involvement over time, not increase it. The system should increasingly direct its own learning.
 - **Additive only**: Do not pursue approaches that cut back information the model has gained (pruning, forgetting, sequence removal). Only pursue research that adds capability. Scaling problems are expected to be offset by architectural improvements, not information loss.
+- **WM sees everything**: The leading WM should contain ALL data the agent has ever processed — training data, corpus text, wiki articles, books, game data, conversation data, teaching sequences. In practice, the WM observes everything the agent does and absorbs it. Emulate this in training: when new data sources are added (corpus, articles, research), pass them to the WM and save it. The WM is the agent's complete experience. Specialized tests may use WMs with withheld information (e.g., CLS tests at different WM levels), but the leading WM is always the most complete version available.
 - **Internal tools only**: The agent must operate with internal functionality. All capabilities (text generation, reasoning, tool use) must be built as internal models/tools — never delegated to external models. External models (e.g. Llama) are used only for evaluation and grading, never as the agent's own capability. The AN learns to call internal tools and can potentially improve them by directing WM enrichment.
 - **Sandbox as progress review**: The sandbox environment (`src/environments/sandbox.py`) is a zero-reward observation tool, not a training environment. Periodically place the trained agent in the sandbox and observe its free behavior. Complexity should emerge from richer WM content and more diverse training — not from reward-shaping the sandbox itself. If behavioral complexity doesn't develop, enrich the WM (books, stories, articles) and add diverse training domains rather than engineering sandbox-specific rewards.
 - **Creative evaluation — exploration, not output quality**: Creative and self-directed environments (StoryEnv, CompositionEnv, CanvasEnv, PuzzleGenEnv, MetaLearningEnv) are evaluated by how well the agent explores the tools and how often that knowledge transfers to other domains — NOT by the quality of creative output. Metrics: exploration breadth (actions/modes/pages used), WM absorption during creative activity, cross-domain transfer (does creative sandbox time improve MSI on structured benchmarks?), behavioral diversity (distinct action patterns across runs). The creative domains exist to give the agent self-directed experiences that enrich the WM in ways structured training cannot.
 
+- **No benchmark-specific WM data**: Never add teaching data to the WM specifically to improve benchmark performance. The WM receives real-world practical data — books, articles, conversations, images, audio — not curated data designed to help specific tests. Train the AN on benchmark-style tasks to develop skills, but the WM must learn from natural data only. If benchmark performance reveals gaps, improve WM retrieval accessibility or add richer natural data — never inject benchmark-targeted knowledge. The AN should learn to extract relational patterns and higher-level structure from the WM on its own. That emergent insight is a core capability we want to observe, not engineer.
+
 - **Sandbox observation protocol**: Run both **greedy** (argmax) and **stochastic** (sampled) policies. Do NOT use seeds — observe the model's actual behavior without influence. Over time we want to see convergence between greedy and stochastic, indicating the model has developed confident preferences rather than relying on random sampling. The sandbox context (page content, explainer text) is the only input — no external seeding of randomness.
 
-## Action Space Design
-The AN operates in two parallel action modes. Both are valid and should coexist:
+## Action Space Design — Control Token Architecture
 
-1. **Option selection** — AN picks from N environment-provided choices. Fast, direct. Like circling an answer on a test. Used by most current environments.
-2. **Token generation** — AN builds output token-by-token via TextGen (generate → write → submit). Flexible, open-ended. Like writing a free response. Used by TextFidelity, MathGen, etc.
+Every interaction the AN has with its environment goes through **control tokens**. Content never competes with controls. The AN first decides WHAT TO DO (control), then the chosen control determines what content appears and how it's processed.
 
-**Design rules:**
-- **Don't force translation between modes.** Don't make the AN generate "the answer is B" when it can just select B. Don't parse free-text output for option labels. Each mode is a first-class capability.
-- **Don't add domain-specific control tokens** (e.g., `<select_B>`) when direct selection already works. Control tokens are for generalizable workflow primitives (submit, generate, absorb).
-- **Environments naturally suit one mode or both.** Multiple-choice envs → option selection. Open-ended envs → token generation. Future environments may offer both paths, letting the AN discover which is more efficient.
-- **Benchmark both modes independently.** Multiple-choice accuracy and generative accuracy are separate metrics that together measure competence in a domain.
+### Core Principle
+The AN's option space contains ONLY control tokens — generalized workflow primitives. Content (answer options, generated text, source data) exists in the context buffer and is acted upon by control tokens. This separation ensures the AN learns transferable workflow skills rather than being biased by WM signal strength on content tokens.
+
+### Control Token Vocabulary (expandable)
+
+**Workflow:**
+- `retrieve` — pull WM-connected tokens into the working buffer (AN learns hop/traversal policies)
+- `generate` — call TextGen with current buffer as prompt, fill output buffer
+- `review` — assess current output quality via confidence head
+- `submit` — commit output buffer to environment for grading/response
+- `absorb` — take context content into WM, weighted by AN confidence
+- `skip` — pass on current content without acting
+
+**Selection:**
+- `optionState` — present environment content options, AN selects from them (replaces old flat content-option model for multiple-choice tasks)
+
+**Modality (future):**
+- `textOutput`, `audioOutput`, `imageOutput` — emphasize output modality
+
+**Meta (future):**
+- `selfAssess` — check own confidence/knowledge state
+- Additional tokens added as new capabilities come online
+
+### Universal Loop
+```
+receive input → [retrieve]* → [generate] → [review] → [submit]
+                                              ↓ (low confidence)
+                                          [generate] again
+```
+
+The AN learns WHEN and HOW MANY times to call each control. Simple tasks: `optionState → submit`. Complex generative tasks: `retrieve → retrieve → absorb → generate → review → generate → submit`. The workflow emerges from training, not scripting.
+
+### Design Rules
+- **Control tokens are never domain-specific.** Every control token must be useful across multiple environments. Never add task-specific labels (e.g., "trust", "reject", "evaluate_source"). If a new capability is needed, design a general control token that applies broadly.
+- **The vocabulary is expandable.** New control tokens can be added as capabilities grow, but each must be general-purpose. Research and evaluate candidates before adding.
+- **Scaffold reduction for new tokens.** The AN cannot learn multiple new control tokens simultaneously. Introduce ONE at a time with scaffolding, then reduce scaffolding as the AN learns. Validated in TextFidelity (S34).
+- **Confidence flows through absorb.** When the AN picks `absorb`, its confidence head value becomes the `weight_multiplier` for WM edge creation. High confidence = strong edges, low confidence = weak edges. The AN naturally learns to be calibrated because its confidence directly affects WM quality.
+- **Safeguards:** Step limit per episode (prevent infinite cycling). Negative reward for no submit before limit (penalize non-response). Cooldown on repeated control tokens (prevent retrieve/generate spam).
+- **Benchmark control competence.** Track which control tokens the AN uses, how often, in what order, and whether usage patterns transfer across environments.
 
 ## Training Data Rules
 - All training data must come from **reliable online sources** (Wikipedia, open datasets, public APIs) or be **generated programmatically** (data generators, mathematical formulas, combinatorial generation)

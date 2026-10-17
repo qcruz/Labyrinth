@@ -1,0 +1,578 @@
+[
+  {
+    "condition": "known",
+    "context_len": 5,
+    "predict_len": 1,
+    "n_episodes": 40,
+    "exact_match": 0.075,
+    "content_match": 0.025,
+    "token_overlap": 0.075,
+    "avg_steps": 1.025,
+    "avg_buffer_len": 1.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 1,
+      "<feed_self>": 0
+    },
+    "total_steps": 41
+  },
+  {
+    "condition": "known",
+    "context_len": 5,
+    "predict_len": 3,
+    "n_episodes": 40,
+    "exact_match": 0.075,
+    "content_match": 0.07083333333333333,
+    "token_overlap": 0.14166666666666666,
+    "avg_steps": 3.3,
+    "avg_buffer_len": 3.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 10,
+      "<feed_self>": 2
+    },
+    "total_steps": 132
+  },
+  {
+    "condition": "known",
+    "context_len": 8,
+    "predict_len": 1,
+    "n_episodes": 40,
+    "exact_match": 0.1,
+    "content_match": 0.075,
+    "token_overlap": 0.1,
+    "avg_steps": 1.0,
+    "avg_buffer_len": 1.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 0,
+      "<feed_self>": 0
+    },
+    "total_steps": 40
+  },
+  {
+    "condition": "known",
+    "context_len": 8,
+    "predict_len": 3,
+    "n_episodes": 40,
+    "exact_match": 0.09166666666666666,
+    "content_match": 0.058333333333333334,
+    "token_overlap": 0.15,
+    "avg_steps": 3.125,
+    "avg_buffer_len": 3.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 5,
+      "<feed_self>": 0
+    },
+    "total_steps": 125
+  },
+  {
+    "condition": "known",
+    "context_len": 8,
+    "predict_len": 5,
+    "n_episodes": 40,
+    "exact_match": 0.06000000000000001,
+    "content_match": 0.03125,
+    "token_overlap": 0.12625000000000003,
+    "avg_steps": 5.375,
+    "avg_buffer_len": 5.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 8,
+      "<feed_self>": 7
+    },
+    "total_steps": 215
+  },
+  {
+    "condition": "known",
+    "context_len": 12,
+    "predict_len": 1,
+    "n_episodes": 40,
+    "exact_match": 0.125,
+    "content_match": 0.075,
+    "token_overlap": 0.125,
+    "avg_steps": 1.0,
+    "avg_buffer_len": 1.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 0,
+      "<feed_self>": 0
+    },
+    "total_steps": 40
+  },
+  {
+    "condition": "known",
+    "context_len": 12,
+    "predict_len": 3,
+    "n_episodes": 40,
+    "exact_match": 0.075,
+    "content_match": 0.0125,
+    "token_overlap": 0.125,
+    "avg_steps": 3.075,
+    "avg_buffer_len": 3.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 2,
+      "<feed_self>": 1
+    },
+    "total_steps": 123
+  },
+  {
+    "condition": "known",
+    "context_len": 12,
+    "predict_len": 5,
+    "n_episodes": 40,
+    "exact_match": 0.045,
+    "content_match": 0.035416666666666666,
+    "token_overlap": 0.1375,
+    "avg_steps": 5.3,
+    "avg_buffer_len": 5.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 4,
+      "<feed_self>": 8
+    },
+    "total_steps": 212
+  },
+  {
+    "condition": "known",
+    "context_len": 12,
+    "predict_len": 8,
+    "n_episodes": 40,
+    "exact_match": 0.034375,
+    "content_match": 0.01,
+    "token_overlap": 0.16428571428571428,
+    "avg_steps": 8.1,
+    "avg_buffer_len": 8.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 0,
+      "<feed_self>": 4
+    },
+    "total_steps": 324
+  },
+  {
+    "condition": "known",
+    "context_len": 15,
+    "predict_len": 3,
+    "n_episodes": 40,
+    "exact_match": 0.05833333333333333,
+    "content_match": 0.04583333333333333,
+    "token_overlap": 0.13333333333333333,
+    "avg_steps": 3.55,
+    "avg_buffer_len": 3.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 13,
+      "<feed_self>": 9
+    },
+    "total_steps": 142
+  },
+  {
+    "condition": "known",
+    "context_len": 15,
+    "predict_len": 5,
+    "n_episodes": 40,
+    "exact_match": 0.045,
+    "content_match": 0.022916666666666665,
+    "token_overlap": 0.16375,
+    "avg_steps": 5.4,
+    "avg_buffer_len": 5.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 5,
+      "<feed_self>": 11
+    },
+    "total_steps": 216
+  },
+  {
+    "condition": "known",
+    "context_len": 15,
+    "predict_len": 8,
+    "n_episodes": 40,
+    "exact_match": 0.034375,
+    "content_match": 0.021904761904761906,
+    "token_overlap": 0.12857142857142856,
+    "avg_steps": 8.275,
+    "avg_buffer_len": 8.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 9,
+      "<feed_self>": 2
+    },
+    "total_steps": 331
+  },
+  {
+    "condition": "known",
+    "context_len": 15,
+    "predict_len": 10,
+    "n_episodes": 40,
+    "exact_match": 0.02,
+    "content_match": 0.011458333333333333,
+    "token_overlap": 0.15361111111111111,
+    "avg_steps": 10.55,
+    "avg_buffer_len": 10.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 10,
+      "<feed_self>": 12
+    },
+    "total_steps": 422
+  },
+  {
+    "condition": "known",
+    "context_len": 20,
+    "predict_len": 5,
+    "n_episodes": 40,
+    "exact_match": 0.02,
+    "content_match": 0.014583333333333332,
+    "token_overlap": 0.12458333333333334,
+    "avg_steps": 5.125,
+    "avg_buffer_len": 5.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 5,
+      "<feed_self>": 0
+    },
+    "total_steps": 205
+  },
+  {
+    "condition": "known",
+    "context_len": 20,
+    "predict_len": 8,
+    "n_episodes": 40,
+    "exact_match": 0.05,
+    "content_match": 0.029166666666666664,
+    "token_overlap": 0.12089285714285716,
+    "avg_steps": 8.575,
+    "avg_buffer_len": 8.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 19,
+      "<feed_self>": 4
+    },
+    "total_steps": 343
+  },
+  {
+    "condition": "known",
+    "context_len": 20,
+    "predict_len": 10,
+    "n_episodes": 40,
+    "exact_match": 0.052500000000000005,
+    "content_match": 0.016666666666666666,
+    "token_overlap": 0.15097222222222223,
+    "avg_steps": 10.275,
+    "avg_buffer_len": 10.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 0,
+      "<feed_self>": 11
+    },
+    "total_steps": 411
+  },
+  {
+    "condition": "unknown",
+    "context_len": 5,
+    "predict_len": 1,
+    "n_episodes": 40,
+    "exact_match": 0.1,
+    "content_match": 0.05,
+    "token_overlap": 0.1,
+    "avg_steps": 1.0,
+    "avg_buffer_len": 1.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 0,
+      "<feed_self>": 0
+    },
+    "total_steps": 40
+  },
+  {
+    "condition": "unknown",
+    "context_len": 5,
+    "predict_len": 3,
+    "n_episodes": 40,
+    "exact_match": 0.05,
+    "content_match": 0.03333333333333333,
+    "token_overlap": 0.1,
+    "avg_steps": 3.1,
+    "avg_buffer_len": 3.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 1,
+      "<feed_self>": 3
+    },
+    "total_steps": 124
+  },
+  {
+    "condition": "unknown",
+    "context_len": 8,
+    "predict_len": 1,
+    "n_episodes": 40,
+    "exact_match": 0.075,
+    "content_match": 0.0,
+    "token_overlap": 0.075,
+    "avg_steps": 1.0,
+    "avg_buffer_len": 1.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 0,
+      "<feed_self>": 0
+    },
+    "total_steps": 40
+  },
+  {
+    "condition": "unknown",
+    "context_len": 8,
+    "predict_len": 3,
+    "n_episodes": 40,
+    "exact_match": 0.05833333333333333,
+    "content_match": 0.025,
+    "token_overlap": 0.09166666666666666,
+    "avg_steps": 3.025,
+    "avg_buffer_len": 3.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 1,
+      "<feed_self>": 0
+    },
+    "total_steps": 121
+  },
+  {
+    "condition": "unknown",
+    "context_len": 8,
+    "predict_len": 5,
+    "n_episodes": 40,
+    "exact_match": 0.025,
+    "content_match": 0.0,
+    "token_overlap": 0.13,
+    "avg_steps": 5.05,
+    "avg_buffer_len": 5.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 2,
+      "<feed_self>": 0
+    },
+    "total_steps": 202
+  },
+  {
+    "condition": "unknown",
+    "context_len": 12,
+    "predict_len": 1,
+    "n_episodes": 40,
+    "exact_match": 0.075,
+    "content_match": 0.025,
+    "token_overlap": 0.075,
+    "avg_steps": 1.0,
+    "avg_buffer_len": 1.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 0,
+      "<feed_self>": 0
+    },
+    "total_steps": 40
+  },
+  {
+    "condition": "unknown",
+    "context_len": 12,
+    "predict_len": 3,
+    "n_episodes": 40,
+    "exact_match": 0.041666666666666664,
+    "content_match": 0.025,
+    "token_overlap": 0.08333333333333333,
+    "avg_steps": 3.425,
+    "avg_buffer_len": 3.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 2,
+      "<feed_self>": 15
+    },
+    "total_steps": 137
+  },
+  {
+    "condition": "unknown",
+    "context_len": 12,
+    "predict_len": 5,
+    "n_episodes": 40,
+    "exact_match": 0.05,
+    "content_match": 0.0375,
+    "token_overlap": 0.10625,
+    "avg_steps": 5.3,
+    "avg_buffer_len": 5.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 4,
+      "<feed_self>": 8
+    },
+    "total_steps": 212
+  },
+  {
+    "condition": "unknown",
+    "context_len": 12,
+    "predict_len": 8,
+    "n_episodes": 40,
+    "exact_match": 0.021875,
+    "content_match": 0.008571428571428572,
+    "token_overlap": 0.13214285714285715,
+    "avg_steps": 8.025,
+    "avg_buffer_len": 8.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 1,
+      "<feed_self>": 0
+    },
+    "total_steps": 321
+  },
+  {
+    "condition": "unknown",
+    "context_len": 15,
+    "predict_len": 3,
+    "n_episodes": 40,
+    "exact_match": 0.08333333333333333,
+    "content_match": 0.0625,
+    "token_overlap": 0.125,
+    "avg_steps": 3.05,
+    "avg_buffer_len": 3.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 2,
+      "<feed_self>": 0
+    },
+    "total_steps": 122
+  },
+  {
+    "condition": "unknown",
+    "context_len": 15,
+    "predict_len": 5,
+    "n_episodes": 40,
+    "exact_match": 0.05500000000000001,
+    "content_match": 0.020833333333333332,
+    "token_overlap": 0.13875,
+    "avg_steps": 5.075,
+    "avg_buffer_len": 5.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 2,
+      "<feed_self>": 1
+    },
+    "total_steps": 203
+  },
+  {
+    "condition": "unknown",
+    "context_len": 15,
+    "predict_len": 8,
+    "n_episodes": 40,
+    "exact_match": 0.046875,
+    "content_match": 0.017499999999999998,
+    "token_overlap": 0.13958333333333334,
+    "avg_steps": 8.2,
+    "avg_buffer_len": 8.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 0,
+      "<feed_self>": 8
+    },
+    "total_steps": 328
+  },
+  {
+    "condition": "unknown",
+    "context_len": 15,
+    "predict_len": 10,
+    "n_episodes": 40,
+    "exact_match": 0.02,
+    "content_match": 0.009166666666666667,
+    "token_overlap": 0.1363888888888889,
+    "avg_steps": 10.2,
+    "avg_buffer_len": 10.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 5,
+      "<feed_self>": 3
+    },
+    "total_steps": 408
+  },
+  {
+    "condition": "unknown",
+    "context_len": 20,
+    "predict_len": 5,
+    "n_episodes": 40,
+    "exact_match": 0.045,
+    "content_match": 0.0,
+    "token_overlap": 0.14250000000000002,
+    "avg_steps": 5.0,
+    "avg_buffer_len": 5.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 0,
+      "<feed_self>": 0
+    },
+    "total_steps": 200
+  },
+  {
+    "condition": "unknown",
+    "context_len": 20,
+    "predict_len": 8,
+    "n_episodes": 40,
+    "exact_match": 0.036250000000000004,
+    "content_match": 0.014583333333333332,
+    "token_overlap": 0.15494047619047618,
+    "avg_steps": 8.025,
+    "avg_buffer_len": 8.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 0,
+      "<feed_self>": 1
+    },
+    "total_steps": 321
+  },
+  {
+    "condition": "unknown",
+    "context_len": 20,
+    "predict_len": 10,
+    "n_episodes": 40,
+    "exact_match": 0.027500000000000004,
+    "content_match": 0.00625,
+    "token_overlap": 0.13611111111111113,
+    "avg_steps": 10.025,
+    "avg_buffer_len": 10.0,
+    "ctrl_usage": {
+      "<submit>": 0,
+      "<absorb>": 0,
+      "<feed_input>": 1,
+      "<feed_self>": 0
+    },
+    "total_steps": 401
+  }
+]

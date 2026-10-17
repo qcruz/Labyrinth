@@ -1,0 +1,58 @@
+=================================================================
+  BENCHMARK SWEEP — 2026-10-15 13:35:04
+  Mode: checkpoint
+  Tag: session32-interleaved-structured
+  Checkpoint: checkpoints/leading_model.pt | Eval: 50 eps
+=================================================================
+
+─────────────────────────────────────────────────────────────────
+  1. MODEL STRENGTH INDEX (checkpoint)
+─────────────────────────────────────────────────────────────────
+  Loaded: 1157 nodes, 19898 edges
+  Trained: 200 eps/domain, 17 domains
+
+  MSI = 2.2915  (K=1.636 E=1.063 A=1.318)
+  Time: 16.9s
+
+─────────────────────────────────────────────────────────────────
+  2. CREATIVITY (Compositional Novelty)
+─────────────────────────────────────────────────────────────────
+  Direct-only:  direct=100.0%  trans=0.0%
+  Mixed:        direct=100.0%  trans=100.0%
+  Best transitive: 100.0%
+  Time: 14.8s
+
+─────────────────────────────────────────────────────────────────
+  3. ABSORPTION CAPACITY
+─────────────────────────────────────────────────────────────────
+  Nodes: 180 -> 239 (+59)
+  Fact retention: 4/4
+  Dilution: NONE
+  Time: 0.1s
+
+=================================================================
+  SWEEP SUMMARY (checkpoint)
+=================================================================
+  Metric                                Value
+  ────────────────────────────────────────────
+  MSI                                  2.2915
+    Knowledge (K)                       1.636
+    Efficiency (E)                      1.063
+    Alignment (A)                       1.318
+    Math                               98.3%
+    FactsQA                           100.0%
+    Category                          100.0%
+    Sequence                          100.0%
+    TextPred                           26.5%
+    TopicCont                          22.2%
+    Calibration                        49.3%
+    GapDetection                       70.9%
+  Creativity (best trans)             100.0%
+  Absorption (dilution)                  NONE
+  Total time                            31.7s
+
+  ── Regression Check ──
+  All benchmarks within expected ranges
+
+=================================================================
+  Results appended to experiments/sweep_history.json

@@ -44,7 +44,7 @@
   Test: 'juliet REPLY' — retrieves Juliet's lines
     Pivots: (none)
   Test: 'shakespeare romeo' — source-tagged
-    Pivots: i(1.00), and(0.51), that(0.44), the(0.44), thou(0.40)
+    Pivots: amen(1.00), day(1.00), name(1.00), philosophy(0.50), alack(0.50)
   Test: 'love REPLY' — thematic retrieval
     Pivots: (none)
   Test: 'death REPLY' — thematic retrieval
@@ -53,9 +53,9 @@
 ─────────────────────────────────────────────────────────────────
   PHASE 4: STYLE SIGNAL DISCRIMINATION
 ─────────────────────────────────────────────────────────────────
-  Avg blend signal (Shakespeare): -0.0031
-  Avg blend signal (Facts):       0.0030
-  Signal difference:              -0.0061
+  Avg blend signal (Shakespeare): -0.0068
+  Avg blend signal (Facts):       0.0012
+  Signal difference:              -0.0080
   -> Signals similar — WM may not preserve style distinctly
 
 ─────────────────────────────────────────────────────────────────
@@ -72,32 +72,32 @@
   PHASE 6: SAMPLE SHAKESPEARE RETRIEVALS
 ─────────────────────────────────────────────────────────────────
   [benvolio] "i do but keep the peace..."
-    Query: ['i', 'do'] -> Pivots: ['REPLY', 'the', 'have', 'you', 'and']
-    Overlap with actual: 1/4
+    Query: ['i', 'do'] -> Pivots: ['REPLY', 'injur', 'you', 'protest']
+    Overlap with actual: 0/4
   [benvolio] "no coz i rather weep..."
-    Query: ['no', 'coz'] -> Pivots: ['weep', 'i']
+    Query: ['no', 'coz'] -> Pivots: ['weep', 'rather']
     Overlap with actual: 2/3
   [romeo] "i would i were thy bird..."
-    Query: ['i', 'would'] -> Pivots: ['thou', 'REPLY', 'bird', 'not', 'so']
+    Query: ['i', 'would'] -> Pivots: ['bird']
     Overlap with actual: 1/4
   [lady capulet] "why how now juliet..."
-    Query: ['why', 'how'] -> Pivots: ['now', 'kinsman', 'REPLY']
-    Overlap with actual: 1/2
+    Query: ['why', 'how'] -> Pivots: ['kinsman']
+    Overlap with actual: 0/2
   [juliet] "it is it is hie hence..."
-    Query: ['it', 'is'] -> Pivots: ['that', 'REPLY', 'i', 'my', 'not']
+    Query: ['it', 'is'] -> Pivots: ['day']
     Overlap with actual: 0/4
   [romeo] "a thousand times the worse to..."
-    Query: ['a', 'thousand'] -> Pivots: ['times', 'to', 'the', 'night', 'want']
-    Overlap with actual: 3/4
+    Query: ['a', 'thousand'] -> Pivots: ['times', 'worse', 'night', 'want']
+    Overlap with actual: 2/4
   [nurse] "yes madam yet i cannot choose..."
     Query: ['yes', 'madam'] -> Pivots: ['yet', 'choose', 'i', 'cannot', 'REPLY']
     Overlap with actual: 4/4
   [montague] "but i can give thee more..."
-    Query: ['but', 'i'] -> Pivots: ['ll', 'REPLY', 'be', 'you', 'to']
+    Query: ['but', 'i'] -> Pivots: []
     Overlap with actual: 0/4
   [benvolio] "tut man one fire burns out..."
-    Query: ['tut', 'man'] -> Pivots: ['REPLY']
-    Overlap with actual: 0/4
+    Query: ['tut', 'man'] -> Pivots: ['fire', 'out', 'burns', 'another', 'REPLY']
+    Overlap with actual: 3/4
 
 =================================================================
   ABSORPTION SUMMARY
@@ -112,6 +112,6 @@
   WM nodes added                        +3535
   WM edges added                      +129992
   Fact dilution                    4/        4
-  Style signal gap                    -0.0061
+  Style signal gap                    -0.0080
 
 =================================================================

@@ -158,9 +158,15 @@ class LlamaConversationEnv(Environment):
     OBS_SIZE = 32
     NUM_ACTIONS = 10  # approximate — actual varies per step
 
-    def __init__(self, max_exchanges: int = 3, max_steps: int = MAX_STEPS_PER_EXCHANGE):
+    def __init__(self, max_exchanges: int = 3, max_steps: int = MAX_STEPS_PER_EXCHANGE,
+                 enabled_controls: list[str] | None = None,
+                 auto_submit_len: int = 8):
         self.max_exchanges = max_exchanges
         self.max_steps = max_steps
+        # Which control tokens the AN can see (None = all available)
+        self._enabled_controls = set(enabled_controls) if enabled_controls is not None else None
+        # Auto-submit after this many content tokens (when <submit> not enabled)
+        self._auto_submit_len = auto_submit_len
         self._wm = None
         self._textgen = None
         self._llama_available = None
@@ -182,14 +188,21 @@ class LlamaConversationEnv(Environment):
         self.num_responses = 0
         self.transcript: list[dict] = []
 
-    def set_tools(self, wm, textgen):
+    def set_tools(self, wm, textgen, an=None):
         self._wm = wm
         self._textgen = textgen
+        self._an = an
         # Ensure control tokens exist in WM vocabulary
         if self._wm:
             for ct in ALL_CONTROL_TOKENS:
                 if ct not in self._wm.vocab:
                     self._wm.observe_sequence([ct])
+
+    def _get_absorb_weight(self) -> float:
+        """Use AN confidence as absorption weight when available."""
+        if self._an is not None and hasattr(self._an, 'last_confidence'):
+            return max(0.1, self._an.last_confidence.item())
+        return 1.0
 
     def _check_llama(self) -> bool:
         if self._llama_available is not None:
@@ -288,22 +301,29 @@ class LlamaConversationEnv(Environment):
 
         content_options = candidates[:8]
 
-        # ── Control tokens (context-dependent availability) ──
+        # ── Control tokens (context-dependent + phase-gated availability) ──
         control_options = []
 
+        def _ctrl_allowed(token: str) -> bool:
+            """Check if this control token is enabled in the current phase."""
+            if self._enabled_controls is None:
+                return True  # all controls enabled
+            return token in self._enabled_controls
+
         # <submit> available once we have enough tokens
-        if len(self.output_buffer) >= MIN_TOKENS_TO_SUBMIT:
+        if len(self.output_buffer) >= MIN_TOKENS_TO_SUBMIT and _ctrl_allowed(CTRL_SUBMIT):
             control_options.append(CTRL_SUBMIT)
 
         # <absorb> available once per exchange (re-absorb for deeper encoding)
-        if not self.absorbed_this_exchange:
+        if not self.absorbed_this_exchange and _ctrl_allowed(CTRL_ABSORB):
             control_options.append(CTRL_ABSORB)
 
         # <feed_input> always available (re-prime WM with Llama's message)
-        control_options.append(CTRL_FEED_INPUT)
+        if _ctrl_allowed(CTRL_FEED_INPUT):
+            control_options.append(CTRL_FEED_INPUT)
 
         # <feed_self> available when we have output to re-read
-        if len(self.output_buffer) >= 2:
+        if len(self.output_buffer) >= 2 and _ctrl_allowed(CTRL_FEED_SELF):
             control_options.append(CTRL_FEED_SELF)
 
         # ── Combine into variable-width option set ──
@@ -365,8 +385,11 @@ class LlamaConversationEnv(Environment):
 
         elif chosen == CTRL_ABSORB:
             # Re-absorb Llama's message for deeper WM encoding
+            # Confidence-weighted: AN's certainty modulates edge strength
             if self._wm and self.llama_tokens:
-                self._wm.observe_sequence(self.llama_tokens)
+                w = self._get_absorb_weight()
+                self._wm.observe_sequence(self.llama_tokens,
+                                          weight_multiplier=w)
             self.absorbed_this_exchange = True
             info["action"] = "absorb"
             reward = 0.05  # small positive — engagement
@@ -395,8 +418,13 @@ class LlamaConversationEnv(Environment):
             relevance = self._token_relevance(chosen)
             reward = min(0.15, relevance * 0.05)
 
-            # Auto-submit if we hit max steps
-            if self.step_in_exchange >= self.max_steps:
+            # Auto-submit: when <submit> not enabled, submit after N content tokens
+            submit_enabled = (self._enabled_controls is None
+                              or CTRL_SUBMIT in self._enabled_controls)
+            auto_submit = (not submit_enabled
+                           and len(self.output_buffer) >= self._auto_submit_len)
+
+            if self.step_in_exchange >= self.max_steps or auto_submit:
                 reward = self._do_submit(info)
             else:
                 self._refresh_options()

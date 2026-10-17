@@ -31,7 +31,9 @@ from src.world_model.token_graph_world_model import TokenGraphWorldModel
 from src.data_generators import starter_library
 from src.data_generators.facts_generator import facts_starter_library
 from src.environments.room_navigation import ROOMS
+from src.environments.topic_continuation import topic_continuation_starter_library
 from src.tools.text_corpus import load_corpus
+from src.tools.audio_tool import AudioTool
 
 WM_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)),
                         "checkpoints", "leading_wm.pt")
@@ -57,7 +59,13 @@ def build_from_scratch():
     print(f"  After pre-teach: {diag['total_nodes']} nodes, "
           f"{diag['total_edges']} edges", flush=True)
 
-    # 4. Domain vocabulary (games, sandbox, navigation)
+    # 4. Topic continuation teaching data
+    topic_seqs = list(topic_continuation_starter_library("standard"))
+    for seq in topic_seqs:
+        wm.observe_sequence(seq)
+    print(f"  After topic continuation: {wm.get_diagnostics()['total_nodes']} nodes", flush=True)
+
+    # 5. Domain vocabulary (games, sandbox, navigation)
     vocab = [
         ["rps", "rock", "paper", "scissors", "opponent"],
         ["tictactoe", "x_center", "o_top_left", "x_top_right"],
@@ -70,25 +78,61 @@ def build_from_scratch():
         ["reading", "absorb", "next_article", "go_home"],
         ["game", "answer", "converse", "writing"],
         ["go_home", "go_game", "go_reading", "go_converse"],
+        ["solve", "x", "=", "equation", "answer"],
+        ["percent", "of", "fraction", "equals"],
     ]
     for seq in vocab * 2:
         wm.observe_sequence(seq)
     for room_name, room_data in ROOMS.items():
         wm.observe_sequence([room_name] + room_data["tokens"])
-    diag = wm.get_diagnostics()
-    print(f"  After domain vocab: {diag['total_nodes']} nodes", flush=True)
 
-    # 5. TextGen corpus (Llama + Wikipedia text)
+    # 6. Review/confidence vocabulary
+    for seq in [
+        ["confidence:", "low"], ["confidence:", "medium"], ["confidence:", "high"],
+        ["output:", "accept", "regenerate"],
+    ]:
+        wm.observe_sequence(seq)
+
+    # 7. Audio vocabulary + training sequences
+    audio_tool = AudioTool()
+    for token in audio_tool.get_vocab_tokens():
+        wm.observe_sequence([token])
+    audio_seqs = audio_tool.generate_training_sequences(100)
+    for seq in audio_seqs:
+        wm.observe_sequence(seq)
+    audio_vocab = [
+        ["audio", "listen", "silence", "tone"],
+        ["audio", "reproduce", "match", "pattern"],
+        ["low", "high", "ascending", "descending"],
+        ["loud", "soft", "steady", "beep"],
+        ["simon", "repeat", "recall", "morse", "decode"],
+        ["match", "pitch", "same", "different"],
+    ]
+    for seq in audio_vocab:
+        wm.observe_sequence(seq)
+    diag = wm.get_diagnostics()
+    print(f"  After domain vocab + audio: {diag['total_nodes']} nodes", flush=True)
+
+    # 8. TextGen corpus (books, Llama, Wikipedia, facts, math)
+    #    Uses bulk mode — edges only, embeddings converge at the end
     corpus = load_corpus()
     sequences = corpus.get("sequences", [])
     if sequences:
-        for seq in sequences:
-            wm.observe_sequence(seq)
+        t_corpus = time.time()
+        for i, seq in enumerate(sequences):
+            wm.observe_sequence(seq, bulk=True)
+            if (i + 1) % 5000 == 0:
+                print(f"    corpus: {i+1}/{len(sequences)} "
+                      f"({time.time()-t_corpus:.0f}s)", flush=True)
         diag = wm.get_diagnostics()
         print(f"  After corpus ({len(sequences)} seqs): "
-              f"{diag['total_nodes']} nodes", flush=True)
+              f"{diag['total_nodes']} nodes ({time.time()-t_corpus:.0f}s)", flush=True)
+        print(f"  Running embedding convergence...", flush=True)
+        t_embed = time.time()
+        wm.finalize_bulk(embedding_passes=5)
+        print(f"  Embeddings converged ({time.time()-t_embed:.0f}s)", flush=True)
 
-    # 6. Llama response cache
+    # 9. Llama response cache
     cache_path = os.path.join(os.path.dirname(os.path.dirname(__file__)),
                               "data", "llama_response_cache.json")
     if os.path.exists(cache_path):

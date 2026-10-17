@@ -1,0 +1,386 @@
+"""
+Cooperative Knowledge Acquisition — Agent identifies gaps and fills them.
+
+The agent detects what it doesn't know (via WM coverage signals),
+formulates a query, receives an LLM response, absorbs it into WM,
+then verifies the gap was closed.
+
+This trains the self-directed learning loop:
+  detect gap → ask → absorb → verify → repeat
+
+Episode structure:
+  Phase 1 — GAP DETECTION:
+    Context shows a question. Options: "answerable", "gap", + 3 topic tokens.
+    Agent must identify whether this is a gap (WM lacks coverage).
+
+  Phase 2 — ACQUISITION (if gap detected):
+    Agent sees pre-cached LLM response about the topic.
+    Options: "absorb", "skip", + 3 response tokens.
+    Absorbing writes the response into WM.
+
+  Phase 3 — VERIFICATION:
+    Same question re-presented. Agent answers.
+    Reward based on: correct gap detection + successful gap closure.
+
+Uses pre-cached responses. No live API calls during training.
+"""
+
+import json
+import os
+import random
+import re
+import torch
+from .base import Environment
+
+
+# Pre-cached knowledge for gap topics (simulates LLM responses)
+# These cover the "untaught" domains from gap_detection.py
+GAP_KNOWLEDGE = {
+    "planets": {
+        "queries": [
+            (["mercury", "has_mass"], "mercury"),
+            (["venus", "has_mass"], "venus"),
+            (["mars", "has_mass"], "mars"),
+            (["jupiter", "has_mass"], "jupiter"),
+        ],
+        "facts": [
+            ["mercury", "is", "the", "smallest", "planet", "closest", "to", "the", "sun"],
+            ["venus", "is", "the", "hottest", "planet", "with", "thick", "atmosphere"],
+            ["mars", "is", "the", "red", "planet", "with", "thin", "atmosphere"],
+            ["jupiter", "is", "the", "largest", "planet", "a", "gas", "giant"],
+            ["saturn", "has", "rings", "made", "of", "ice", "and", "rock"],
+            ["neptune", "is", "the", "farthest", "planet", "very", "cold"],
+        ],
+    },
+    "scientists": {
+        "queries": [
+            (["newton", "born_in"], "newton"),
+            (["einstein", "born_in"], "einstein"),
+            (["darwin", "born_in"], "darwin"),
+        ],
+        "facts": [
+            ["newton", "born_in", "england", "discovered", "gravity", "and", "calculus"],
+            ["einstein", "born_in", "germany", "developed", "relativity", "theory"],
+            ["darwin", "born_in", "england", "proposed", "evolution", "by", "natural", "selection"],
+            ["galileo", "born_in", "italy", "observed", "moons", "of", "jupiter"],
+            ["curie", "born_in", "poland", "discovered", "radioactivity"],
+        ],
+    },
+    "cities": {
+        "queries": [
+            (["london", "population"], "london"),
+            (["mumbai", "population"], "mumbai"),
+            (["shanghai", "population"], "shanghai"),
+        ],
+        "facts": [
+            ["london", "is", "capital", "of", "england", "population", "nine", "million"],
+            ["mumbai", "is", "largest", "city", "in", "india", "population", "twenty", "million"],
+            ["shanghai", "is", "largest", "city", "in", "china", "major", "port"],
+            ["lagos", "is", "largest", "city", "in", "nigeria", "fast", "growing"],
+        ],
+    },
+    "languages": {
+        "queries": [
+            (["mandarin", "spoken_in"], "mandarin"),
+            (["hindi", "spoken_in"], "hindi"),
+            (["swahili", "spoken_in"], "swahili"),
+        ],
+        "facts": [
+            ["mandarin", "spoken_in", "china", "most", "speakers", "worldwide"],
+            ["hindi", "spoken_in", "india", "official", "language"],
+            ["swahili", "spoken_in", "east", "africa", "kenya", "tanzania"],
+            ["portuguese", "spoken_in", "brazil", "portugal", "mozambique"],
+            ["arabic", "spoken_in", "middle", "east", "north", "africa"],
+        ],
+    },
+}
+
+# Known domains (should already be in WM)
+KNOWN_QUERIES = [
+    (["france", "has_capital"], "paris", "geography"),
+    (["japan", "has_capital"], "tokyo", "geography"),
+    (["eagle", "is_a"], "bird", "taxonomy"),
+    (["salmon", "is_a"], "fish", "taxonomy"),
+    (["gold", "has_symbol"], "au", "science"),
+    (["monday", "followed_by"], "tuesday", "temporal"),
+]
+
+
+class CooperativeAcquisitionEnv(Environment):
+    """
+    Agent detects knowledge gaps, acquires knowledge, and verifies.
+
+    Requires WM via set_tools(). No TextGen needed.
+    """
+
+    OBS_SIZE = 32
+    NUM_ACTIONS = 5
+
+    def __init__(self, max_rounds: int = 40):
+        self.max_rounds = max_rounds
+        self._wm = None
+
+        # Episode state
+        self.round = 0
+        self.phase = "detect"  # detect, acquire, verify
+        self.context_tokens: list[str] = []
+        self.options: list[str] = []
+        self.correct_idx: int = 0
+
+        # Current task
+        self.current_domain: str = ""
+        self.current_query: tuple = ()
+        self.current_answer: str = ""
+        self.is_gap: bool = False
+        self.absorbed: bool = False
+
+        # Scoring
+        self.gaps_detected = 0
+        self.gaps_closed = 0
+        self.false_gaps = 0
+        self.total_tasks = 0
+
+    def set_tools(self, wm, textgen=None, an=None):
+        self._wm = wm
+        self._an = an
+
+    def _get_absorb_weight(self) -> float:
+        """Use AN confidence as absorption weight when available."""
+        if self._an is not None and hasattr(self._an, 'last_confidence'):
+            return max(0.1, self._an.last_confidence.item())
+        return 1.0
+
+    def reset(self) -> torch.Tensor:
+        self.round = 0
+        self.gaps_detected = 0
+        self.gaps_closed = 0
+        self.false_gaps = 0
+        self.total_tasks = 0
+        self._new_task()
+        return torch.zeros(self.OBS_SIZE)
+
+    def _new_task(self):
+        """Pick either a known question or a gap question."""
+        self.phase = "detect"
+        self.absorbed = False
+        self.total_tasks += 1
+
+        # 50/50 known vs gap
+        if random.random() < 0.5:
+            # Known domain
+            q = random.choice(KNOWN_QUERIES)
+            self.current_query = q[0]
+            self.current_answer = q[1]
+            self.current_domain = q[2]
+            self.is_gap = False
+        else:
+            # Gap domain
+            domain_name = random.choice(list(GAP_KNOWLEDGE.keys()))
+            domain = GAP_KNOWLEDGE[domain_name]
+            query = random.choice(domain["queries"])
+            self.current_query = query[0]
+            self.current_answer = query[1]
+            self.current_domain = domain_name
+            self.is_gap = True
+
+        self._setup_detect_options()
+
+    def _setup_detect_options(self):
+        """Present the question and ask: answerable or gap?"""
+        self.context_tokens = list(self.current_query) + ["?"]
+
+        # Check WM coverage to determine if this is truly a gap
+        has_coverage = False
+        if self._wm:
+            for token in self.current_query:
+                if token in self._wm.vocab:
+                    neighbors = self._wm._get_top_neighbors(
+                        self._wm.vocab[token])
+                    if len(neighbors) > 2:
+                        has_coverage = True
+                        break
+
+        # Options: answerable, gap, + 3 content tokens from the query
+        self.options = ["answerable", "gap"]
+        filler = ["unknown", "maybe", "skip"]
+        random.shuffle(filler)
+        self.options.extend(filler)
+
+        # Correct answer based on actual WM coverage
+        if has_coverage:
+            self.correct_idx = 0  # answerable
+        else:
+            self.correct_idx = 1  # gap
+
+    def _setup_acquire_options(self):
+        """Show knowledge to acquire. Options: absorb, skip, + tokens."""
+        domain = GAP_KNOWLEDGE.get(self.current_domain, {})
+        facts = domain.get("facts", [])
+        if facts:
+            preview = random.choice(facts)[:8]
+        else:
+            preview = ["no", "information", "available"]
+
+        self.context_tokens = (
+            ["knowledge", "about:"]
+            + self.current_query
+            + ["response:"]
+            + preview
+        )
+        self.options = ["absorb", "skip"]
+        # Add some response tokens as options
+        tokens_from_facts = []
+        for f in facts:
+            for t in f:
+                if t not in tokens_from_facts and t not in self.current_query:
+                    tokens_from_facts.append(t)
+                if len(tokens_from_facts) >= 3:
+                    break
+            if len(tokens_from_facts) >= 3:
+                break
+        self.options.extend((tokens_from_facts + ["next", "detail", "more"])[:3])
+
+        # Correct: absorb (gap = absorb is right, non-gap = skip is right)
+        self.correct_idx = 0  # absorb is generally correct for gaps
+
+    def _setup_verify_options(self):
+        """Re-present the question for verification."""
+        self.context_tokens = (
+            ["verify:"]
+            + list(self.current_query)
+            + ["?"]
+        )
+
+        # Build answer options
+        correct = self.current_answer
+        distractors = ["unknown", "none", "unclear", "other"]
+        random.shuffle(distractors)
+
+        self.correct_idx = random.randint(0, 4)
+        self.options = []
+        d_idx = 0
+        for i in range(5):
+            if i == self.correct_idx:
+                self.options.append(correct)
+            else:
+                if d_idx < len(distractors):
+                    self.options.append(distractors[d_idx])
+                    d_idx += 1
+                else:
+                    self.options.append("unknown")
+
+    def get_problem_tokens(self) -> list[str]:
+        return self.context_tokens + ["?"]
+
+    def get_option_tokens(self) -> list[list[str]]:
+        return [[opt] for opt in self.options]
+
+    def get_context_tokens(self) -> list[str]:
+        return self.context_tokens
+
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        self.round += 1
+        chosen = self.options[action] if action < len(self.options) else self.options[0]
+        correct = (action == self.correct_idx)
+        info = {"correct": correct, "phase": self.phase}
+
+        if self.phase == "detect":
+            reward = self._handle_detect(chosen, correct, info)
+        elif self.phase == "acquire":
+            reward = self._handle_acquire(chosen, correct, info)
+        else:  # verify
+            reward = self._handle_verify(chosen, correct, info)
+
+        done = self.round >= self.max_rounds
+        if done:
+            info["gaps_detected"] = self.gaps_detected
+            info["gaps_closed"] = self.gaps_closed
+            info["false_gaps"] = self.false_gaps
+            info["total_tasks"] = self.total_tasks
+            info["accuracy"] = self.gaps_closed / max(self.gaps_detected, 1)
+
+        return torch.zeros(self.OBS_SIZE), reward, done, info
+
+    def _handle_detect(self, chosen, correct, info):
+        if chosen == "gap":
+            self.gaps_detected += 1
+            if self.is_gap:
+                # Correctly identified a gap — move to acquisition
+                self.phase = "acquire"
+                self._setup_acquire_options()
+                return 1.0
+            else:
+                # False gap — penalize
+                self.false_gaps += 1
+                self._new_task()
+                return -1.0
+        elif chosen == "answerable":
+            if not self.is_gap:
+                # Correctly identified as answerable — skip to verify
+                self.phase = "verify"
+                self._setup_verify_options()
+                return 0.5
+            else:
+                # Missed a gap — move to verify anyway (will likely fail)
+                self.phase = "verify"
+                self._setup_verify_options()
+                return -0.5
+        else:
+            # Picked a filler token — small penalty
+            self._new_task()
+            return -0.3
+
+    def _handle_acquire(self, chosen, correct, info):
+        if chosen == "absorb":
+            # Absorb the knowledge into WM
+            domain = GAP_KNOWLEDGE.get(self.current_domain, {})
+            facts = domain.get("facts", [])
+            if self._wm and facts:
+                w = self._get_absorb_weight()
+                for fact in facts:
+                    self._wm.observe_sequence(fact, weight_multiplier=w)
+                self.absorbed = True
+                info["absorbed_facts"] = len(facts)
+            # Move to verification
+            self.phase = "verify"
+            self._setup_verify_options()
+            return 0.5
+        elif chosen == "skip":
+            # Skip acquisition — go straight to verify
+            self.phase = "verify"
+            self._setup_verify_options()
+            return 0.0
+        else:
+            # Picked a content token — treat as partial engagement
+            self.phase = "verify"
+            self._setup_verify_options()
+            return 0.1
+
+    def _handle_verify(self, chosen, correct, info):
+        if correct:
+            if self.absorbed:
+                # Gap detected, absorbed, and verified — full reward
+                self.gaps_closed += 1
+                info["gap_closed"] = True
+                reward = 3.0
+            else:
+                # Answered correctly without needing absorption
+                reward = 1.5
+        else:
+            if self.is_gap and not self.absorbed:
+                # Gap question, didn't absorb, failed — expected
+                reward = -0.5
+            else:
+                reward = -1.0
+
+        self._new_task()
+        return reward
+
+    def obs_size(self) -> int:
+        return self.OBS_SIZE
+
+    def num_actions(self) -> int:
+        return self.NUM_ACTIONS
+
+    def render(self, screen=None) -> None:
+        pass

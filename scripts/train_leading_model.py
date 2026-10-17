@@ -19,6 +19,7 @@ Quick training for testing:
 import argparse
 import os
 import random
+import subprocess
 import sys
 import time
 import torch
@@ -68,6 +69,10 @@ from src.environments.text_fidelity import TextFidelityEnv
 from src.environments.math_gen import MathGenEnv
 from src.environments.confidence_calibration import ConfidenceCalibrationEnv
 from src.environments.gap_detection import GapDetectionEnv
+from src.environments.cooperative_acquisition import CooperativeAcquisitionEnv
+from src.environments.kinship_reasoning import KinshipReasoningEnv
+from src.environments.source_evaluation import SourceEvaluationEnv
+from src.environments.llama_conversation import LlamaConversationEnv
 from src.environments.audio_listen import AudioListenEnv
 from src.environments.audio_simon import AudioSimonEnv
 from src.environments.audio_pitch import AudioPitchEnv
@@ -75,67 +80,33 @@ from src.environments.audio_morse import AudioMorseEnv
 from src.tools.audio_tool import AudioTool
 
 
-def build_wm(seed=42, lite=False):
-    random.seed(seed)
-    wm = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
+LEADING_WM_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)),
+                               "checkpoints", "leading_wm.pt")
 
-    # Core knowledge — lite uses facts only (~180 nodes), full adds starter_library (~440 nodes)
+
+def build_wm(seed=42, lite=False):
+    """Build or load WM. Full mode loads pre-built leading WM if available."""
+    random.seed(seed)
+
+    # Full mode: load pre-built leading WM (has full corpus + all data)
+    if not lite and os.path.exists(LEADING_WM_PATH):
+        state = torch.load(LEADING_WM_PATH, weights_only=False, map_location="cpu")
+        cfg = state["wm_config"]
+        wm = TokenGraphWorldModel(
+            node_dim=cfg["node_dim"],
+            max_window_nodes=cfg["max_window_nodes"],
+        )
+        wm.load_state_dict(state["world_model"])
+        return wm
+
+    # Lite mode or no pre-built WM: build minimal WM from facts only
+    wm = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
     if lite:
         data = list(facts_starter_library("standard"))
     else:
         data = list(starter_library("standard")) + list(facts_starter_library("standard"))
     random.shuffle(data)
     wm.pre_teach(data, verbose=False)
-
-    # Topic continuation teaching data
-    for seq in topic_continuation_starter_library("standard"):
-        wm.observe_sequence(seq)
-
-    # Game/sandbox vocabulary
-    vocab = [
-        ["rps", "rock", "paper", "scissors", "opponent"],
-        ["tictactoe", "x_center", "o_top_left", "x_top_right"],
-        ["guess", "range_1", "to_100", "higher", "lower"],
-        ["coin", "predict", "H", "T", "heads", "tails"],
-        ["war", "your_card", "king", "queen", "jack", "ace"],
-        ["play", "fold", "double", "peek", "swap"],
-        ["win", "loss", "draw", "won", "lost", "tied"],
-        ["sandbox", "home", "welcome", "choose"],
-        ["reading", "absorb", "next_article", "go_home"],
-        ["game", "answer", "converse", "writing"],
-        ["go_home", "go_game", "go_reading", "go_converse"],
-        ["solve", "x", "=", "equation", "answer"],
-        ["percent", "of", "fraction", "equals"],
-    ]
-    for seq in vocab * 2:
-        wm.observe_sequence(seq)
-    for room_name, room_data in ROOMS.items():
-        wm.observe_sequence([room_name] + room_data["tokens"])
-
-    # Review/confidence vocabulary
-    for seq in [
-        ["confidence:", "low"], ["confidence:", "medium"], ["confidence:", "high"],
-        ["output:", "accept", "regenerate"],
-    ]:
-        wm.observe_sequence(seq)
-
-    # Audio vocabulary + training sequences
-    audio_tool = AudioTool()
-    for token in audio_tool.get_vocab_tokens():
-        wm.observe_sequence([token])
-    audio_seqs = audio_tool.generate_training_sequences(100)
-    for seq in audio_seqs:
-        wm.observe_sequence(seq)
-    audio_vocab = [
-        ["audio", "listen", "silence", "tone"],
-        ["audio", "reproduce", "match", "pattern"],
-        ["low", "high", "ascending", "descending"],
-        ["loud", "soft", "steady", "beep"],
-        ["simon", "repeat", "recall", "morse", "decode"],
-        ["match", "pitch", "same", "different"],
-    ]
-    for seq in audio_vocab:
-        wm.observe_sequence(seq)
 
     return wm
 
@@ -252,11 +223,12 @@ def main(args):
     start = time.time()
     random.seed(args.seed); torch.manual_seed(args.seed)
 
-    log(f"Building WM (lite={args.lite})...")
+    log(f"Loading/building WM (lite={args.lite})...")
     wm = build_wm(args.seed, lite=args.lite)
     an = build_an(wm)
     diag = wm.get_diagnostics()
-    log(f"WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
+    mode = "loaded leading_wm.pt" if not args.lite and os.path.exists(LEADING_WM_PATH) else "built from scratch"
+    log(f"WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges ({mode})")
     log(f"State: {wm.compact_output_size(5)}d flat, "
         f"{wm.compact_num_signals()} channels")
 
@@ -279,12 +251,23 @@ def main(args):
         ("AdvMath", AdvancedMathEnv(difficulty=3)),
         ("Calibration", ConfidenceCalibrationEnv(difficulty=1)),
         ("GapDetect", GapDetectionEnv()),
+        ("Kinship", KinshipReasoningEnv(difficulty=3, rounds=30)),
     ]
 
     # Novelty needs WM ref
     nov = NoveltySearchEnv()
     nov.set_wm(wm)
     domains.insert(4, ("Novelty", nov))
+
+    # Cooperative acquisition needs WM + AN for confidence-weighted absorb
+    coop = CooperativeAcquisitionEnv(max_rounds=20)
+    coop.set_tools(wm, an=an)
+    domains.append(("CoopAcq", coop))
+
+    # Source evaluation needs WM + AN for confidence-weighted absorb
+    src_eval = SourceEvaluationEnv(difficulty=2, rounds=30)
+    src_eval.set_tools(wm, an=an)
+    domains.append(("SourceEval", src_eval))
 
     log(f"  Base domains: {len(domains)}")
     # Audio domains (need WM for token observation)
@@ -325,7 +308,7 @@ def main(args):
         tp.set_tools(wm, tg)
         domains.append(("TextProd", tp))
         li = LlamaInteractionEnv(max_rounds=30)
-        li.set_tools(wm, tg)
+        li.set_tools(wm, tg, an=an)
         domains.append(("LlamaInt", li))
         fg = FactsGenEnv(difficulty=3, max_rounds=30)
         fg.set_tools(wm, tg)
@@ -390,16 +373,41 @@ def main(args):
             articles_known=fidelity_articles["known"],
             articles_unknown=fidelity_articles["unknown"],
             **phase_kw)
-        env.set_tools(wm, tg)
+        env.set_tools(wm, tg, an=an)
+        return env
+
+    # LlamaConversation phased curriculum (scaffold reduction)
+    # Phase boundaries as fraction of total rounds:
+    #   0-30%:  Content only — auto-submit after 8 tokens, no controls visible
+    #   30-60%: Add <submit> — AN learns when to stop writing
+    #   60-85%: Add <absorb> — AN learns when to re-absorb Llama's input
+    #   85-100%: Full controls — <feed_input> + <feed_self> added
+    llama_phases = [
+        (0.00, dict(max_exchanges=3, max_steps=15, enabled_controls=[],
+                    auto_submit_len=8)),
+        (0.30, dict(max_exchanges=3, max_steps=20, enabled_controls=["<submit>"],
+                    auto_submit_len=12)),
+        (0.60, dict(max_exchanges=3, max_steps=20, enabled_controls=["<submit>", "<absorb>"],
+                    auto_submit_len=12)),
+        (0.85, dict(max_exchanges=3, max_steps=25, enabled_controls=None,
+                    auto_submit_len=15)),
+    ]
+    llama_env = None
+    llama_phase_idx = -1
+
+    def make_llama_env(phase_kw):
+        env = LlamaConversationEnv(**phase_kw)
+        env.set_tools(wm, tg, an=an)
         return env
 
     log(f"\nInterleaved training: {num_rounds} rounds × {len(domains)} domains "
         f"× {batch_size} eps = {args.eps} eps/domain")
 
     for round_i in range(num_rounds):
+        progress = round_i / max(num_rounds, 1)
+
         # Update fidelity phase if needed
         if fidelity_articles and tg:
-            progress = round_i / max(num_rounds, 1)
             new_phase = 0
             for pi, (threshold, _) in enumerate(fidelity_phases):
                 if progress >= threshold:
@@ -413,6 +421,22 @@ def main(args):
                     f"auto={'Y' if phase_kw['auto_generate'] else 'N'} "
                     f"absorb={'Y' if phase_kw['show_absorb'] else 'N'}")
 
+        # Update Llama conversation phase if needed
+        if args.with_llama and tg:
+            new_phase = 0
+            for pi, (threshold, _) in enumerate(llama_phases):
+                if progress >= threshold:
+                    new_phase = pi
+            if new_phase != llama_phase_idx:
+                llama_phase_idx = new_phase
+                _, phase_kw = llama_phases[llama_phase_idx]
+                llama_env = make_llama_env(phase_kw)
+                ctrls = phase_kw.get('enabled_controls')
+                ctrl_str = "ALL" if ctrls is None else (", ".join(ctrls) if ctrls else "none")
+                log(f"  Llama phase {llama_phase_idx}: "
+                    f"controls=[{ctrl_str}] "
+                    f"auto_submit={phase_kw['auto_submit_len']}")
+
         all_steps = []
         for name, env in domains:
             steps = collect_episodes(wm, an, env, batch_size=batch_size)
@@ -423,21 +447,28 @@ def main(args):
             steps = collect_episodes(wm, an, fidelity_env, batch_size=batch_size)
             all_steps.extend(steps)
 
+        # Add Llama conversation episodes to the interleaved batch
+        if llama_env:
+            steps = collect_episodes(wm, an, llama_env, batch_size=batch_size)
+            all_steps.extend(steps)
+
         ppo_update(an, all_steps, optimizer, bce_weight=args.bce)
 
         if (round_i + 1) % max(1, num_rounds // 5) == 0:
             elapsed = time.time() - start
             log(f"  Round {round_i+1}/{num_rounds} ({elapsed:.0f}s)")
 
-    log(f"  Training complete: {len(domains)} domains × {args.eps} eps")
+    total_domains = len(domains) + (1 if fidelity_env else 0) + (1 if llama_env else 0)
+    log(f"  Training complete: {total_domains} domains × {args.eps} eps")
 
     # Save checkpoint
     ckpt_path = os.path.join(os.path.dirname(os.path.dirname(__file__)),
                              "checkpoints", "leading_model.pt")
+    extra_domains = (["TextFidelity"] if fidelity_env else []) + (["LlamaConv"] if llama_env else [])
     save_checkpoint(ckpt_path, wm, an, textgen=tg, metadata={
         "eps_per_domain": args.eps,
-        "num_domains": len(domains) + (1 if fidelity_env else 0),
-        "domain_names": [n for n, _ in domains] + (["TextFidelity"] if fidelity_env else []),
+        "num_domains": len(domains) + len(extra_domains),
+        "domain_names": [n for n, _ in domains] + extra_domains,
         "seed": args.seed,
         "bce_weight": args.bce,
         "num_signals": wm.compact_num_signals(),
@@ -450,6 +481,37 @@ def main(args):
     log(f"\nSaved to {ckpt_path}")
     log(f"Total time: {total:.1f}s ({total/60:.1f}min)")
 
+    # Run MSI + CLS benchmarks after training (unless --no-benchmark)
+    if not args.no_benchmark:
+        project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        tag = f"auto-{args.eps}eps-{len(domains)}dom"
+
+        log(f"\n{'='*60}")
+        log(f"Running post-training benchmarks...")
+        log(f"{'='*60}")
+
+        # MSI benchmark sweep
+        log("\n--- MSI Benchmark Sweep ---")
+        msi_cmd = [sys.executable, "-u", "-m", "experiments.benchmark_sweep",
+                   "--tag", tag]
+        msi_result = subprocess.run(msi_cmd, cwd=project_root,
+                                    capture_output=False, text=True)
+        if msi_result.returncode != 0:
+            log(f"WARNING: MSI benchmark exited with code {msi_result.returncode}")
+
+        # CLS measurement
+        log("\n--- CLS Measurement ---")
+        cls_cmd = [sys.executable, "-u", "scripts/measure_cls.py"]
+        cls_result = subprocess.run(cls_cmd, cwd=project_root,
+                                    capture_output=False, text=True)
+        if cls_result.returncode != 0:
+            log(f"WARNING: CLS measurement exited with code {cls_result.returncode}")
+
+        log(f"\nBenchmarks complete. Total wall time: "
+            f"{(time.time() - start):.1f}s ({(time.time() - start)/60:.1f}min)")
+    else:
+        log("Skipping benchmarks (--no-benchmark)")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
@@ -460,5 +522,9 @@ if __name__ == "__main__":
                         help="Use smaller WM (facts only, ~180 nodes) for faster training")
     parser.add_argument("--bce", type=float, default=0.5,
                         help="BCE confidence loss weight (0 = disabled)")
+    parser.add_argument("--no-benchmark", action="store_true",
+                        help="Skip MSI+CLS benchmarks after training")
+    parser.add_argument("--with-llama", action="store_true",
+                        help="Include LlamaConversation domain (requires live ollama)")
     args = parser.parse_args()
     main(args)

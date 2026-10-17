@@ -1,5 +1,5 @@
 =================================================================
-  BENCHMARK SWEEP — 2026-10-16 12:19:57
+  BENCHMARK SWEEP — 2026-10-16 21:12:23
   Mode: checkpoint
   Checkpoint: checkpoints/leading_model.pt | Eval: 50 eps
 =================================================================
@@ -7,19 +7,19 @@
 ─────────────────────────────────────────────────────────────────
   1. MODEL STRENGTH INDEX (checkpoint)
 ─────────────────────────────────────────────────────────────────
-  Loaded: 6753 nodes, 292474 edges
-  Trained: 200 eps/domain, 18 domains
+  Loaded: 7462 nodes, 326651 edges
+  Trained: 200 eps/domain, 27 domains
 
-  MSI = 2.2480  (K=1.634 E=1.050 A=1.310)
-  Time: 18.6s
+  MSI = 4.4060  (K=1.821 E=1.064 A=2.274)
+  Time: 22.7s
 
 ─────────────────────────────────────────────────────────────────
   2. CREATIVITY (Compositional Novelty)
 ─────────────────────────────────────────────────────────────────
-  Direct-only:  direct=100.0%  trans=14.1%
+  Direct-only:  direct=100.0%  trans=0.0%
   Mixed:        direct=100.0%  trans=100.0%
   Best transitive: 100.0%
-  Time: 14.7s
+  Time: 17.1s
 
 ─────────────────────────────────────────────────────────────────
   3. ABSORPTION CAPACITY
@@ -34,21 +34,21 @@
 =================================================================
   Metric                                Value
   ────────────────────────────────────────────
-  MSI                                  2.2480
-    Knowledge (K)                       1.634
-    Efficiency (E)                      1.050
-    Alignment (A)                       1.310
-    Math                               98.2%
+  MSI                                  4.4060
+    Knowledge (K)                       1.821
+    Efficiency (E)                      1.064
+    Alignment (A)                       2.274
+    Math                               98.9%
     FactsQA                           100.0%
     Category                          100.0%
     Sequence                          100.0%
-    TextPred                           26.4%
-    TopicCont                          21.3%
-    Calibration                        50.2%
-    GapDetection                       69.7%
+    TextPred                           18.0%
+    TopicCont                          98.9%
+    Calibration                        98.3%
+    GapDetection                       69.4%
   Creativity (best trans)             100.0%
   Absorption (dilution)                  NONE
-  Total time                            33.4s
+  Total time                            39.9s
 
   ── Regression Check ──
   All benchmarks within expected ranges

@@ -67,6 +67,8 @@ class TokenGraphWorldModel(nn.Module):
         self.edge_decay = edge_decay
         self.edge_recency_decay = edge_recency_decay  # faster decay for episodic signal
         self.obs_dim = obs_dim
+        self._decay_batch_interval = 100  # apply decay every N sequences
+        self._sequences_since_decay = 0   # counter for batch decay
 
         # ── Token vocabulary (grows unbounded) ──
         self.vocab: dict[str, int] = {}
@@ -126,7 +128,8 @@ class TokenGraphWorldModel(nn.Module):
         return node_id
 
     def observe_sequence(self, tokens: list[str],
-                         weight_multiplier: float = 1.0) -> None:
+                         weight_multiplier: float = 1.0,
+                         bulk: bool = False) -> None:
         """
         Feed a sequence of tokens. Build/strengthen nodes and edges.
         This is the primary learning mechanism — no backprop needed.
@@ -136,6 +139,8 @@ class TokenGraphWorldModel(nn.Module):
             weight_multiplier: Scaling factor for edge weights (default 1.0).
                 Use < 1.0 for write-back observations so they influence
                 but don't overpower existing learned edges.
+            bulk: If True, skip embedding updates and decay (fast mode for
+                bulk loading). Call finalize_bulk() after all bulk sequences.
         """
         self._timestamp += 1
         self._sequence_counter += 1
@@ -184,11 +189,53 @@ class TokenGraphWorldModel(nn.Module):
                     self._neighbors[node_id].add(other_id)
                     self._neighbors[other_id].add(node_id)
 
+        if bulk:
+            return
+
         # Update embeddings based on co-occurrence context
         self._update_embeddings(token_ids)
 
-        # Global decay
-        self._apply_decay()
+        # Batch decay — apply every N sequences instead of every sequence
+        self._sequences_since_decay += 1
+        if self._sequences_since_decay >= self._decay_batch_interval:
+            self._apply_decay(self._sequences_since_decay)
+            self._sequences_since_decay = 0
+
+    def finalize_bulk(self, embedding_passes: int = 5) -> None:
+        """Run embedding convergence after bulk loading.
+
+        Iterates all nodes, updating each embedding based on its neighbors.
+        Multiple passes allow embeddings to propagate through the graph.
+        """
+        lr = 0.01
+        n_nodes = len(self._node_embedding)
+        for p in range(embedding_passes):
+            updated = 0
+            for node_id in range(n_nodes):
+                neighbors = self._neighbors.get(node_id, set())
+                if not neighbors:
+                    continue
+
+                neighbor_sum = torch.zeros(self.node_dim)
+                total_weight = 0.0
+
+                for nb_id in neighbors:
+                    w = 0.0
+                    e1 = self._edges.get((node_id, nb_id))
+                    if e1:
+                        w += e1["weight"]
+                    e2 = self._edges.get((nb_id, node_id))
+                    if e2:
+                        w += e2["weight"]
+                    if w > 0:
+                        neighbor_sum += self._node_embedding[nb_id] * w
+                        total_weight += w
+
+                if total_weight > 0:
+                    context_mean = neighbor_sum / total_weight
+                    delta = context_mean - self._node_embedding[node_id]
+                    self._node_embedding[node_id] += lr * delta
+                    updated += 1
 
     def _update_embeddings(self, token_ids: list[int]) -> None:
         """
@@ -228,15 +275,24 @@ class TokenGraphWorldModel(nn.Module):
 
                 self._node_embedding[node_id] += lr * delta
 
-    def _apply_decay(self) -> None:
-        """Apply recency decay to nodes and edges."""
+    def _apply_decay(self, n_steps: int = 1) -> None:
+        """Apply recency decay to nodes and edges.
+
+        Args:
+            n_steps: Number of sequence steps to decay for (batch decay).
+                     Equivalent to calling single-step decay n_steps times.
+        """
+        node_factor = self.decay_rate ** n_steps
         for i in range(len(self._node_recency)):
-            self._node_recency[i] *= self.decay_rate
+            self._node_recency[i] *= node_factor
+
+        edge_factor = self.edge_decay ** n_steps
+        recency_factor = self.edge_recency_decay ** n_steps
 
         keys_to_prune = []
         for key, edge in self._edges.items():
-            edge["weight"] *= self.edge_decay
-            edge["recency"] = edge.get("recency", 0.0) * self.edge_recency_decay
+            edge["weight"] *= edge_factor
+            edge["recency"] = edge.get("recency", 0.0) * recency_factor
             if edge["weight"] < 1e-6 and edge["count"] < 3:
                 keys_to_prune.append(key)
 
@@ -1725,3 +1781,9 @@ class TokenGraphWorldModel(nn.Module):
         self._total_tokens_observed = state.get("total_tokens_observed", 0)
         self._activated_ids = []
         self._activation_scores = {}
+        self._sequences_since_decay = 0
+        # Rebuild neighbor index from edges
+        self._neighbors = defaultdict(set)
+        for src, dst in self._edges:
+            self._neighbors[src].add(dst)
+            self._neighbors[dst].add(src)

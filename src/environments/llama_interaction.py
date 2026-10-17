@@ -108,9 +108,16 @@ class LlamaInteractionEnv(Environment):
         self.generations = 0
         self.absorptions = 0
 
-    def set_tools(self, wm, textgen):
+    def set_tools(self, wm, textgen, an=None):
         self._wm = wm
         self._textgen = textgen
+        self._an = an
+
+    def _get_absorb_weight(self) -> float:
+        """Use AN confidence as absorption weight when available."""
+        if self._an is not None and hasattr(self._an, 'last_confidence'):
+            return max(0.1, self._an.last_confidence.item())
+        return 1.0
 
     def reset(self) -> torch.Tensor:
         self.round = 0
@@ -269,7 +276,9 @@ class LlamaInteractionEnv(Environment):
         if chosen == "absorb":
             # Absorb response tokens to WM
             if self._wm:
-                self._wm.observe_sequence(entry["response_tokens"])
+                w = self._get_absorb_weight()
+                self._wm.observe_sequence(entry["response_tokens"],
+                                          weight_multiplier=w)
                 self.absorbed_this_episode = True
                 self.absorptions += 1
             reward = 0.5  # Small positive for absorbing

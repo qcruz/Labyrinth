@@ -1,0 +1,30 @@
+{
+  "config": {
+    "episodes": 200,
+    "seed": 42
+  },
+  "results": {
+    "A": {
+      "facts": 100.0,
+      "math": 78.32
+    },
+    "B": {
+      "facts": 100.0,
+      "math": 78.32,
+      "delta_facts": 0.0,
+      "delta_math": 0.0
+    },
+    "C": {
+      "true_false": 48.6,
+      "facts": 100.0,
+      "ranking": 21.12,
+      "math_transfer": 77.42
+    },
+    "D": {
+      "true_false": 50.48,
+      "facts": 100.0,
+      "ranking": 21.36,
+      "math": 79.2
+    }
+  }
+}

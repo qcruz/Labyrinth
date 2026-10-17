@@ -29,8 +29,9 @@ READING = "reading"
 GAME = "game"
 CONVERSE = "converse"
 WRITING = "writing"
+LISTENING = "listening"
 
-PAGE_TYPES = [HOME, READING, GAME, CONVERSE, WRITING]
+PAGE_TYPES = [HOME, READING, GAME, CONVERSE, WRITING, LISTENING]
 
 
 # ── Content pools ──
@@ -122,6 +123,12 @@ WRITING_EXPLAINER = [
     "This", "is", "the", "writing", "page", "You", "can", "write",
     "freely", "here", "Your", "work", "will", "be", "saved", "You",
     "can", "add", "edit", "or", "clear", "your", "writing",
+]
+
+LISTENING_EXPLAINER = [
+    "This", "is", "the", "listening", "page", "Audio", "clips", "are",
+    "available", "for", "you", "to", "listen", "to", "You", "can",
+    "absorb", "audio", "patterns", "or", "create", "your", "own",
 ]
 
 # ── News / world summary ──
@@ -223,10 +230,12 @@ class SandboxEnv(Environment):
     OBS_SIZE = 32
     NUM_ACTIONS = 5
 
-    def __init__(self, max_steps: int = 200, wm=None, textgen=None):
+    def __init__(self, max_steps: int = 200, wm=None, textgen=None,
+                 audio_tool=None):
         self.max_steps = max_steps
         self._wm = wm          # Optional WM for context-aware writing
         self._textgen = textgen  # Optional TextGen tool for writing page
+        self._audio_tool = audio_tool  # Optional AudioTool for listening page
 
         # State
         self.step_count = 0
@@ -241,11 +250,44 @@ class SandboxEnv(Environment):
         # Writing buffer
         self.writing_buffer: list[str] = []
 
+        # Audio buffer (for audio creation)
+        self.audio_buffer: list[str] = []
+
+        # Pre-generate audio clips for listening page
+        self._audio_clips: list[dict] = []
+        if self._audio_tool:
+            self._generate_audio_clips()
+
         # Track which articles/conversations have been seen
         self._article_idx = 0
         self._convo_idx = 0
         self._game_idx = 0
         self._news_idx = 0
+        self._audio_idx = 0
+
+    def _generate_audio_clips(self):
+        """Pre-generate a set of audio clips for the listening page."""
+        at = self._audio_tool
+        self._audio_clips = [
+            {"label": "low_tone",
+             "tokens": at.samples_to_tokens(at.generate_sine(261.6, 0.5))},
+            {"label": "high_tone",
+             "tokens": at.samples_to_tokens(at.generate_sine(523.3, 0.5))},
+            {"label": "beep_pattern",
+             "tokens": at.samples_to_tokens(at.generate_beep(440, 0.1, 0.1, 3))},
+            {"label": "sweep_up",
+             "tokens": at.samples_to_tokens(at.generate_sweep(200, 800, 0.6))},
+            {"label": "sweep_down",
+             "tokens": at.samples_to_tokens(at.generate_sweep(800, 200, 0.6))},
+            {"label": "two_tone",
+             "tokens": at.samples_to_tokens(at.generate_two_tone(330, 440, 0.5))},
+            {"label": "silence",
+             "tokens": at.samples_to_tokens(at.generate_silence(0.4))},
+            {"label": "ascending",
+             "tokens": at.samples_to_tokens(
+                 sum([at.generate_sine(f, 0.15)
+                      for f in [261.6, 329.6, 392.0, 523.3]], []))},
+        ]
 
     def reset(self) -> torch.Tensor:
         self.step_count = 0
@@ -255,10 +297,12 @@ class SandboxEnv(Environment):
         self.options = []
         self.action_log = []
         self.writing_buffer = []
+        self.audio_buffer = []
         self._article_idx = 0
         self._convo_idx = 0
         self._game_idx = 0
         self._news_idx = 0
+        self._audio_idx = 0
         refresh_news_cache()  # Pick up any new bulletin
         self._setup_page(HOME)
         return self._get_obs()
@@ -276,7 +320,10 @@ class SandboxEnv(Environment):
                 HOME_EXPLAINER[:15]  # First chunk of explainer
                 + ["news", news["topic"]] + news["tokens"][:10]
             )
-            self.options = ["reading", "game", "converse", "writing", "stay"]
+            if self._audio_tool:
+                self.options = ["reading", "game", "converse", "writing", "listening"]
+            else:
+                self.options = ["reading", "game", "converse", "writing", "stay"]
 
         elif page == READING:
             article = ARTICLES[self._article_idx % len(ARTICLES)]
@@ -306,11 +353,44 @@ class SandboxEnv(Environment):
             self.context_tokens = CONVERSE_EXPLAINER + convo["response_tokens"][:15]
             self.options = ["absorb", "next_convo", "go_home", "go_reading", "go_game"]
 
+        elif page == LISTENING:
+            if self._audio_clips:
+                clip = self._audio_clips[self._audio_idx % len(self._audio_clips)]
+                self._audio_idx += 1
+                self.page_content = clip
+                preview = clip["tokens"][:min(8, len(clip["tokens"]))]
+                self.context_tokens = (LISTENING_EXPLAINER
+                                       + [clip["label"]] + preview)
+                if self.audio_buffer:
+                    self.context_tokens += ["created"] + self.audio_buffer[-4:]
+                self.options = ["absorb", "next_clip", "create",
+                                "go_home", "go_writing"]
+            else:
+                # No audio tool — fallback to home
+                self._setup_page(HOME)
+                return
+
         elif page == WRITING:
             self.context_tokens = WRITING_EXPLAINER + self.writing_buffer[-10:]
             # Writing options: TextGen-suggested tokens or WM pivots or fallback
             content_options = self._get_writing_options()
             self.options = content_options[:3] + ["go_home", "clear"]
+
+    def _setup_audio_create(self):
+        """Set up audio creation mode — agent picks audio tokens to build a clip."""
+        self.context_tokens = (
+            ["audio", "create"] + self.audio_buffer[-6:]
+            + (["empty"] if not self.audio_buffer else [])
+        )
+        # Offer a spread of audio tokens + done
+        audio_tokens = self._audio_tool.get_vocab_tokens() if self._audio_tool else []
+        # Pick a subset: low, mid, high, silence-ish
+        subset = []
+        for t in audio_tokens:
+            subset.append(t)
+            if len(subset) >= 4:
+                break
+        self.options = subset + ["done_audio"]
 
     def _get_writing_options(self) -> list[str]:
         """Get contextual writing token options.
@@ -389,6 +469,7 @@ class SandboxEnv(Environment):
             nav = {
                 "reading": READING, "game": GAME,
                 "converse": CONVERSE, "writing": WRITING,
+                "listening": LISTENING,
             }
             next_page = nav.get(chosen, HOME)
             self._setup_page(next_page)
@@ -434,6 +515,32 @@ class SandboxEnv(Environment):
             elif chosen == "go_game":
                 self._setup_page(GAME)
 
+        elif self.current_page == LISTENING:
+            if chosen == "absorb":
+                clip = self.page_content
+                info["absorb_tokens"] = clip.get("tokens", [])
+                info["absorb_label"] = clip.get("label", "")
+                entry["absorbed"] = True
+                self._setup_page(LISTENING)
+            elif chosen == "next_clip":
+                self._setup_page(LISTENING)
+            elif chosen == "create":
+                # Switch to audio creation mode — pick audio tokens
+                self._setup_audio_create()
+            elif chosen == "go_home":
+                self._setup_page(HOME)
+            elif chosen == "go_writing":
+                self._setup_page(WRITING)
+            elif chosen.startswith("a") and chosen[1:].isdigit():
+                # Audio token creation — agent builds audio sequence
+                self.audio_buffer.append(chosen)
+                entry["audio_wrote"] = chosen
+                self._setup_audio_create()
+            elif chosen == "done_audio":
+                entry["audio_created"] = " ".join(self.audio_buffer)
+                self.audio_buffer = []
+                self._setup_page(LISTENING)
+
         elif self.current_page == WRITING:
             if chosen == "go_home":
                 self._setup_page(HOME)
@@ -463,6 +570,7 @@ class SandboxEnv(Environment):
         absorptions = 0
         game_attempts = 0
         tokens_written = 0
+        audio_tokens_created = 0
         nav_actions = 0
 
         for entry in self.action_log:
@@ -476,6 +584,8 @@ class SandboxEnv(Environment):
                 game_attempts += 1
             if entry.get("wrote"):
                 tokens_written += 1
+            if entry.get("audio_wrote"):
+                audio_tokens_created += 1
             if entry["chosen"].startswith("go_"):
                 nav_actions += 1
 
@@ -484,6 +594,7 @@ class SandboxEnv(Environment):
             "absorptions": absorptions,
             "game_attempts": game_attempts,
             "tokens_written": tokens_written,
+            "audio_tokens_created": audio_tokens_created,
             "nav_actions": nav_actions,
             "total_steps": len(self.action_log),
             "writing_output": " ".join(self.writing_buffer),

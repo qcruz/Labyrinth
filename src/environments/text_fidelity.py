@@ -123,13 +123,20 @@ class TextFidelityEnv(Environment):
         # Tracking
         self.episode_actions: list[str] = []
 
-    def set_tools(self, wm, textgen):
+    def set_tools(self, wm, textgen, an=None):
         self._wm = wm
         self._textgen = textgen
+        self._an = an
         if self._wm:
             for ct in ALL_CONTROL_TOKENS:
                 if ct not in self._wm.vocab:
                     self._wm.observe_sequence([ct])
+
+    def _get_absorb_weight(self) -> float:
+        """Use AN confidence as absorption weight when available."""
+        if self._an is not None and hasattr(self._an, 'last_confidence'):
+            return max(0.1, self._an.last_confidence.item())
+        return 1.0
 
     def reset(self) -> torch.Tensor:
         self.output_buffer = []
@@ -367,7 +374,9 @@ class TextFidelityEnv(Environment):
 
         elif chosen == CTRL_ABSORB:
             if self._wm and self.context_tokens:
-                self._wm.observe_sequence(self.context_tokens)
+                w = self._get_absorb_weight()
+                self._wm.observe_sequence(self.context_tokens,
+                                          weight_multiplier=w)
             self.absorbed = True
             info["action"] = "absorb"
             self._refresh_options()

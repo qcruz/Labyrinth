@@ -4,6 +4,72 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
+## Session 40 — 2026-10-17 | P6→P7→P8→P9 + Control Token Architecture Design
+
+**Priorities worked:** P6 (MSI+CLS automation), P7 (Llama scaffold reduction), P8 (CLUTRR training integration), P9 (Source evaluation + confidence-weighted absorption), P1 (Control token architecture design)
+
+**Key results:**
+- **Control Token Architecture** — Major design breakthrough: identified that mixing content tokens with control tokens in flat option space causes AN to ignore controls (content tokens dominate via WM signal strength). Designed and prototyped control-only action space where AN picks from generalized workflow primitives (`absorb`, `skip`, `retrieve`, `generate`, `review`, `submit`, `optionState`). Built `ControlEnv` base class. SourceEvaluationEnv rebuilt as first prototype — pre-training 58% → post-200eps 64% decision accuracy, source discrimination signal developing.
+- **Confidence-weighted absorption** — Wired `an.last_confidence → observe_sequence(weight_multiplier)` across 5 environments (CoopAcq, LlamaInteraction, LlamaConversation, TextFidelity, SourceEval). AN's confidence now directly modulates WM edge strength on absorb decisions. Floor at 0.1.
+- **MSI+CLS automation** — Both benchmarks auto-run after `train_leading_model.py`. `--no-benchmark` to skip.
+- **Llama scaffold reduction** — 4-phase curriculum for `LlamaConversationEnv`: content-only → add submit → add absorb → full controls. `--with-llama` flag.
+- **CLUTRR training** — `KinshipReasoningEnv(d=3)` added to training domains (no benchmark-specific WM data — design principle documented).
+- **New design principles documented:** No benchmark-specific WM data; minimal generalized control tokens; control tokens never domain-specific.
+
+**New files:** `src/environments/control_env.py`, rebuilt `src/environments/source_evaluation.py`
+
+**Training domains:** 30 (added Kinship, SourceEval, LlamaConv phased)
+
+**Next session:** Continue P1 control token architecture migration — prototype `optionState` for multiple-choice envs, then migrate TextFidelity to `ControlEnv` base. Research additional control token candidates.
+
+---
+
+### 2026-10-16 (Session 39) — P10-P11 + P1-P4: Research, Chat, WM Fixes, Books
+
+**Full cycle: P10 (research), P11 (chat interface), P1 (corpus/traversal), P2 (design note), P3 (corpus growth), P4 (TextPred investigation)**
+
+- **Post-training benchmarks (S38 run)**: MSI **4.41** (+93% from 2.29), CLS **+63.7pp** (+6.7pp). Calibration 49→98%, TopicCont 22→99%. TextReview decision accuracy 0→75%. 7/7 domains show CL benefit. StreamingQA BWT positive (+8.3%).
+
+- **Research review (P10)**: Surveyed 2026 papers. NeSyBiCL validates WM+AN architecture (System 1/2 split). DRIFT benchmark validates task-free streaming. Graph condensation may address WM cost.
+
+- **Human chat interface (P11)**: `scripts/chat_sandbox.py` — interactive REPL, TextGen+WM pivot candidates, transcript logging. Baseline: incoherent (no conversational training yet).
+
+- **WM neighbor index bug found and fixed (P1/P4)**: `_neighbors` adjacency index was never serialized — all loaded checkpoints had broken activation spreading. Rebuilt on load from edges. This affected ALL benchmarks using loaded checkpoints.
+
+- **Batch decay (P1)**: `_apply_decay()` now runs every 100 sequences instead of every sequence. Uses `decay^N` for mathematical equivalence. **4.8x speedup** on large WM (326K edges). Lazy decay on read bookmarked for future.
+
+- **WM-sees-everything policy established**: Added to CLAUDE.md. The leading WM should contain ALL data the agent has processed. Training script now feeds full TextGen corpus to WM during build.
+
+- **10 public domain books added to corpus (P3/P4)**: Alice in Wonderland, Grimm's Fairy Tales, Aesop's Fables, Tom Sawyer, Treasure Island, The Jungle Book, Peter Pan, Robinson Crusoe, Pride and Prejudice, Frankenstein. Corpus: **205K → 1.68M tokens** (6.5K → 43K sequences).
+
+- **TextPred root cause + fix**: 8/12 answer tokens missing from WM entirely. Books provide natural coverage. TextPred: **18% → 51.7%** with books + neighbor fix.
+
+- **Collaboration policy updated**: Added "explain the problem first" rule to CLAUDE.md — explain what/why/how before writing any code, get confirmation.
+
+- **Next session**: Run 27-domain training with corpus-enriched WM + all fixes. Continue P5 cycle.
+
+---
+
+### 2026-10-16 (Session 38) — P9: Cooperative Knowledge Acquisition + Full Training Run
+
+**P9 — Cooperation & Integrity: CooperativeAcquisitionEnv**
+
+- **CooperativeAcquisitionEnv built** (`src/environments/cooperative_acquisition.py`): Three-phase environment — agent detects WM gaps, acquires knowledge from pre-cached LLM responses, verifies absorbed knowledge. Reward: +3.0 for full gap→absorb→verify cycle, +1.5 correct without absorption, -1.0 wrong. Tracks gaps_detected, gaps_closed, false_gaps. Smoke tested: WM grew 180→212 nodes from absorption. Added to training script as domain 27.
+
+- **Full training run completed** (26 domains × 200 eps, 55.7 min): TextGen loss 1.72, interleaved 40 rounds with 4-phase TextFidelity curriculum.
+
+- **MSI: 2.29 → 4.41** (+93%). Calibration **49→98%** (+49pp), TopicCont **22→99%** (+77pp) — both were benchmark-only before S37, now trained. Math 99%, Facts/Cat/Seq 100%. TextPred dropped 27→18% (WM noise). GapDetect held at 69%.
+
+- **CLS: +57 → +63.7 pp** (+6.7pp). GapDetect upgraded MODERATE→STRONG CL. TextPred upgraded NEGATIVE→WEAK CL. **7/7 domains now show CL benefit** (was 5/7).
+
+- **Full-loop benchmark**: 100% option vs 33% generation (67pp gap persists). TextReview decision accuracy **0→75%** (+75pp). Production quality 1.01.
+
+- **StreamingQA**: Final accuracy 47% (down from 83% — enriched WM noise), but BWT turned **positive (+8.3%)** — later knowledge helps earlier questions. Genuine knowledge compounding.
+
+- **Next session**: Run training with 27 domains (including CoopAcq). Continue P10 cycle. Address TextPred regression, GapDetect plateau.
+
+---
+
 ### 2026-10-16 (Session 37) — P1→P8: Full-Loop Benchmark, TextGen Checkpointing, Corpus Growth
 
 **Full priority cycle: P1 (full-loop benchmark), P2 (confidence in TextReview), P3 (corpus growth), P4 (insight training), P8 (StreamingQA baseline)**

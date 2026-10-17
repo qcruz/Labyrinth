@@ -190,5 +190,101 @@
         "avg_coherence": 1.007
       }
     }
+  },
+  {
+    "timestamp": "2026-10-16T21:17:57.840660",
+    "tag": "",
+    "eval_eps": 30,
+    "textgen_loss": "from_checkpoint",
+    "textgen_vocab": 8163,
+    "wm_vocab": 7462,
+    "results": {
+      "facts_option": {
+        "accuracy": 100.0,
+        "total": 3000
+      },
+      "facts_gen": {
+        "accuracy": 32.7,
+        "early_rate": 18.7,
+        "avg_precision": 0.253,
+        "total_questions": 300,
+        "samples": [
+          {
+            "question": "Tokyo is_capital_of",
+            "expected": "japan",
+            "generated": "Tokyo is_capital_of the power of water from a step 2 mouth to pass through the",
+            "found": false
+          },
+          {
+            "question": "Madrid is_capital_of",
+            "expected": "spain",
+            "generated": "Madrid is_capital_of 1813 hargreaves power loom 1813 by edmund cartwright enable",
+            "found": false
+          },
+          {
+            "question": "butterfly is_a",
+            "expected": "insect",
+            "generated": "butterfly is_a insect and of modern mathematical objects . all human activities ",
+            "found": true
+          },
+          {
+            "question": "May followed_by",
+            "expected": "june",
+            "generated": "May followed_by and step right ventricle of the atria upper chambers . 1 blood f",
+            "found": false
+          },
+          {
+            "question": "Germany is_in",
+            "expected": "europe",
+            "generated": "Germany is_in depends and to power the natural gas is used for a product of",
+            "found": false
+          },
+          {
+            "question": "tuna is_a",
+            "expected": "fish",
+            "generated": "tuna is_a fish fish and their invertebrates . the immediate aftermath of dna mil",
+            "found": true
+          },
+          {
+            "question": "spinach is_a",
+            "expected": "vegetable",
+            "generated": "spinach is_a moon and the insect growth . heres a step by step explanation of",
+            "found": false
+          },
+          {
+            "question": "helium has_symbol",
+            "expected": "he",
+            "generated": "helium has_symbol in its are present theres been removed due to the dangerous co",
+            "found": true
+          },
+          {
+            "question": "Nairobi is_capital_of",
+            "expected": "kenya",
+            "generated": "Nairobi is_capital_of the current state of democracy is representative democracy",
+            "found": false
+          },
+          {
+            "question": "carbon has_symbol",
+            "expected": "c",
+            "generated": "carbon has_symbol the of are present in plant cells . chloroplasts contain pigme",
+            "found": true
+          }
+        ]
+      },
+      "text_review": {
+        "topics_completed": 204,
+        "accept_rate": 92.6,
+        "regenerate_rate": 0.0,
+        "avg_accepted_quality": 1.004,
+        "decision_accuracy": 75.3
+      },
+      "text_production": {
+        "num_generations": 180,
+        "avg_quality": 1.009,
+        "avg_wm_coverage": 0.999,
+        "avg_diversity": 0.988,
+        "avg_coherence": 1.044
+      }
+    }
   }
 ]

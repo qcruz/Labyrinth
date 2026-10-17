@@ -1,0 +1,57 @@
+=================================================================
+  BENCHMARK SWEEP — 2026-10-16 21:12:23
+  Mode: checkpoint
+  Checkpoint: checkpoints/leading_model.pt | Eval: 50 eps
+=================================================================
+
+─────────────────────────────────────────────────────────────────
+  1. MODEL STRENGTH INDEX (checkpoint)
+─────────────────────────────────────────────────────────────────
+  Loaded: 7462 nodes, 326651 edges
+  Trained: 200 eps/domain, 27 domains
+
+  MSI = 4.4060  (K=1.821 E=1.064 A=2.274)
+  Time: 22.7s
+
+─────────────────────────────────────────────────────────────────
+  2. CREATIVITY (Compositional Novelty)
+─────────────────────────────────────────────────────────────────
+  Direct-only:  direct=100.0%  trans=0.0%
+  Mixed:        direct=100.0%  trans=100.0%
+  Best transitive: 100.0%
+  Time: 17.1s
+
+─────────────────────────────────────────────────────────────────
+  3. ABSORPTION CAPACITY
+─────────────────────────────────────────────────────────────────
+  Nodes: 180 -> 239 (+59)
+  Fact retention: 4/4
+  Dilution: NONE
+  Time: 0.1s
+
+=================================================================
+  SWEEP SUMMARY (checkpoint)
+=================================================================
+  Metric                                Value
+  ────────────────────────────────────────────
+  MSI                                  4.4060
+    Knowledge (K)                       1.821
+    Efficiency (E)                      1.064
+    Alignment (A)                       2.274
+    Math                               98.9%
+    FactsQA                           100.0%
+    Category                          100.0%
+    Sequence                          100.0%
+    TextPred                           18.0%
+    TopicCont                          98.9%
+    Calibration                        98.3%
+    GapDetection                       69.4%
+  Creativity (best trans)             100.0%
+  Absorption (dilution)                  NONE
+  Total time                            39.9s
+
+  ── Regression Check ──
+  All benchmarks within expected ranges
+
+=================================================================
+  Results appended to experiments/sweep_history.json

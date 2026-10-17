@@ -1,0 +1,379 @@
+"""
+ControlEnv — Base class for environments using the control token architecture.
+
+In control-token environments, the AN's option space contains ONLY control
+tokens (generalized workflow primitives). Content exists in the context buffer
+and is acted upon by control tokens. This separation ensures the AN learns
+transferable workflow skills.
+
+Control tokens live in WM vocabulary like any other token, so the AN sees
+their 12-channel compact state signal. But because they only compete with
+other control tokens (not content), the AN can learn what each does through
+reward signal without being drowned by high-connectivity content tokens.
+
+Subclasses implement:
+  - _on_reset(): set up initial context/state
+  - _on_control(token, info): handle each control token action, return reward
+  - _get_context_tokens(): current context for WM triangulation
+  - _get_content_display(): content tokens shown in context (read-only)
+
+The base class manages:
+  - Control token availability (gating)
+  - Step counting and limits
+  - No-response penalties
+  - Cooldown for repeated tokens
+  - Buffer management
+  - Confidence-weighted absorption
+"""
+
+import torch
+from .base import Environment
+
+
+# ── Universal Control Tokens ──
+# These are registered in WM vocabulary by set_tools()
+
+CTRL_RETRIEVE = "retrieve"       # Pull WM neighbors into working buffer
+CTRL_GENERATE = "generate"       # Call TextGen with buffer as prompt
+CTRL_REVIEW = "review"           # Assess output quality via confidence
+CTRL_SUBMIT = "submit"           # Commit output to environment
+CTRL_ABSORB = "absorb"           # Take context into WM (confidence-weighted)
+CTRL_SKIP = "skip"               # Pass without acting
+CTRL_OPTION_STATE = "optionState"  # Present content options for selection
+
+ALL_CONTROL_TOKENS = [
+    CTRL_RETRIEVE, CTRL_GENERATE, CTRL_REVIEW,
+    CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP, CTRL_OPTION_STATE,
+]
+
+# Default step limit before forced end
+DEFAULT_MAX_STEPS = 30
+
+# Minimum steps before submit is available (prevent instant submit)
+MIN_STEPS_TO_SUBMIT = 1
+
+
+class ControlEnv(Environment):
+    """
+    Base class for control-token environments.
+
+    The AN picks from control tokens only. Content is in the context.
+    Subclasses define what each control action does for their domain.
+    """
+
+    OBS_SIZE = 32
+
+    def __init__(self, max_steps: int = DEFAULT_MAX_STEPS,
+                 enabled_controls: list[str] | None = None):
+        """
+        Args:
+            max_steps: Maximum steps per episode.
+            enabled_controls: Which control tokens are available.
+                None = all. List = only those listed.
+                Use for scaffold reduction (introduce one at a time).
+        """
+        self.max_steps = max_steps
+        self._enabled_controls = set(enabled_controls) if enabled_controls is not None else None
+        self._wm = None
+        self._textgen = None
+        self._an = None
+
+        # State
+        self.step_count = 0
+        self.submitted = False
+        self.working_buffer: list[str] = []   # Built by retrieve/generate
+        self.output_buffer: list[str] = []    # Built by generate, sent by submit
+        self.context_tokens: list[str] = []
+        self.options: list[str] = []
+        self.correct_idx: int = 0
+
+        # Cooldowns: prevent spamming same control token
+        self._last_control: str = ""
+        self._consecutive_same: int = 0
+        self._max_consecutive: int = 3  # penalize after 3 same in a row
+
+    def set_tools(self, wm, textgen=None, an=None):
+        self._wm = wm
+        self._textgen = textgen
+        self._an = an
+        # Register control tokens in WM vocabulary
+        if self._wm:
+            for ct in ALL_CONTROL_TOKENS:
+                if ct not in self._wm.vocab:
+                    self._wm.observe_sequence([ct])
+
+    def _get_absorb_weight(self) -> float:
+        """AN confidence as absorption weight."""
+        if self._an is not None and hasattr(self._an, 'last_confidence'):
+            return max(0.1, self._an.last_confidence.item())
+        return 1.0
+
+    def _get_confidence(self) -> float:
+        """Current AN confidence value."""
+        if self._an is not None and hasattr(self._an, 'last_confidence'):
+            return self._an.last_confidence.item()
+        return 0.5
+
+    # ── Control token availability ──
+
+    def _available_controls(self) -> list[str]:
+        """Return list of currently available control tokens."""
+        available = []
+
+        for ct in ALL_CONTROL_TOKENS:
+            # Phase gating: only show enabled controls
+            if self._enabled_controls is not None and ct not in self._enabled_controls:
+                continue
+
+            # Context-dependent gating
+            if ct == CTRL_SUBMIT and self.step_count < MIN_STEPS_TO_SUBMIT:
+                continue
+            if ct == CTRL_GENERATE and (not self._textgen or not hasattr(self._textgen, 'generate')):
+                continue
+            if ct == CTRL_REVIEW and not self.output_buffer:
+                continue
+
+            # Subclass can override gating
+            if not self._is_control_available(ct):
+                continue
+
+            available.append(ct)
+
+        return available
+
+    def _is_control_available(self, token: str) -> bool:
+        """Override in subclasses for additional gating logic."""
+        return True
+
+    # ── Core loop ──
+
+    def reset(self) -> torch.Tensor:
+        self.step_count = 0
+        self.submitted = False
+        self.working_buffer = []
+        self.output_buffer = []
+        self._last_control = ""
+        self._consecutive_same = 0
+        self._on_reset()
+        self._refresh_options()
+        return torch.zeros(self.OBS_SIZE)
+
+    def _refresh_options(self):
+        """Build option set from available control tokens."""
+        self.options = self._available_controls()
+        if not self.options:
+            # Fallback: always have skip and submit
+            self.options = [CTRL_SKIP, CTRL_SUBMIT]
+
+        # Let subclass set correct_idx
+        self.correct_idx = self._get_correct_idx()
+
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        self.step_count += 1
+        chosen = self.options[action] if action < len(self.options) else self.options[0]
+        correct = (action == self.correct_idx)
+        info = {"correct": correct, "control": chosen,
+                "step": self.step_count, "confidence": self._get_confidence()}
+
+        # Cooldown tracking
+        if chosen == self._last_control:
+            self._consecutive_same += 1
+        else:
+            self._consecutive_same = 0
+        self._last_control = chosen
+
+        # Cooldown penalty
+        cooldown_penalty = 0.0
+        if self._consecutive_same >= self._max_consecutive:
+            cooldown_penalty = -0.3
+            info["cooldown_penalty"] = True
+
+        # ── Handle universal controls ──
+        reward = 0.0
+
+        if chosen == CTRL_RETRIEVE:
+            reward = self._do_retrieve(info)
+
+        elif chosen == CTRL_GENERATE:
+            reward = self._do_generate(info)
+
+        elif chosen == CTRL_REVIEW:
+            reward = self._do_review(info)
+
+        elif chosen == CTRL_SUBMIT:
+            reward = self._do_submit(info)
+            self.submitted = True
+
+        elif chosen == CTRL_ABSORB:
+            reward = self._do_absorb(info)
+
+        elif chosen == CTRL_SKIP:
+            reward = self._do_skip(info)
+
+        elif chosen == CTRL_OPTION_STATE:
+            reward = self._do_option_state(info)
+
+        else:
+            # Subclass-defined control token
+            reward = self._on_control(chosen, info)
+
+        reward += cooldown_penalty
+
+        # Check done conditions
+        done = False
+        if self.submitted:
+            done = True
+        elif self.step_count >= self.max_steps:
+            # No-response penalty: didn't submit before time ran out
+            reward += -1.0
+            info["timeout"] = True
+            done = True
+
+        if done:
+            self._on_done(info)
+
+        if not done:
+            self._refresh_options()
+
+        return torch.zeros(self.OBS_SIZE), reward, done, info
+
+    # ── Default control implementations ──
+
+    def _do_retrieve(self, info: dict) -> float:
+        """Pull WM neighbors into working buffer."""
+        if not self._wm:
+            return 0.0
+
+        # Use current context to find relevant tokens
+        seed_tokens = self.context_tokens[-5:] if self.context_tokens else []
+        if not seed_tokens:
+            return 0.0
+
+        try:
+            pivots = self._wm.find_pivot_candidates(seed_tokens, k=10)
+            new_tokens = []
+            for token, score in pivots:
+                if (token not in self.working_buffer
+                        and token not in ALL_CONTROL_TOKENS
+                        and len(token) > 1):
+                    new_tokens.append(token)
+                if len(new_tokens) >= 5:
+                    break
+            self.working_buffer.extend(new_tokens)
+            info["retrieved"] = new_tokens
+            return 0.1 * len(new_tokens)  # small reward for enriching buffer
+        except Exception:
+            return 0.0
+
+    def _do_generate(self, info: dict) -> float:
+        """Call TextGen with working buffer as prompt."""
+        if not self._textgen or not self._textgen._trained:
+            return -0.1
+
+        prompt = self.working_buffer if self.working_buffer else self.context_tokens[-5:]
+        if not prompt:
+            return -0.1
+
+        try:
+            gen = self._textgen.generate(
+                prompt, max_tokens=15, temperature=0.8,
+                top_k=30, repetition_penalty=1.3)
+            new_tokens = gen[len(prompt):]
+            self.output_buffer = list(new_tokens)
+            info["generated"] = new_tokens
+            return 0.1  # small positive for producing output
+        except Exception:
+            return -0.1
+
+    def _do_review(self, info: dict) -> float:
+        """Assess output quality. Returns confidence as signal."""
+        conf = self._get_confidence()
+        info["review_confidence"] = conf
+        # Neutral reward — the value is in the information, not the action
+        return 0.0
+
+    def _do_submit(self, info: dict) -> float:
+        """Submit output. Subclass should override for domain-specific grading."""
+        info["output"] = list(self.output_buffer)
+        return self._on_submit(info)
+
+    def _do_absorb(self, info: dict) -> float:
+        """Absorb context content into WM, weighted by confidence."""
+        if not self._wm:
+            return 0.0
+
+        content = self._get_absorbable_content()
+        if not content:
+            return 0.0
+
+        w = self._get_absorb_weight()
+        self._wm.observe_sequence(content, weight_multiplier=w)
+        info["absorbed"] = content
+        info["absorb_weight"] = w
+        return self._on_absorb(content, w, info)
+
+    def _do_skip(self, info: dict) -> float:
+        """Skip current content."""
+        return self._on_skip(info)
+
+    def _do_option_state(self, info: dict) -> float:
+        """Present content options for selection. Subclass must implement."""
+        return self._on_option_state(info)
+
+    # ── Subclass hooks ──
+
+    def _on_reset(self):
+        """Called during reset. Set up initial context, content, etc."""
+        pass
+
+    def _on_control(self, token: str, info: dict) -> float:
+        """Handle a subclass-defined control token. Return reward."""
+        return 0.0
+
+    def _on_submit(self, info: dict) -> float:
+        """Grade the submitted output. Return reward."""
+        return 0.0
+
+    def _on_absorb(self, content: list[str], weight: float, info: dict) -> float:
+        """Called after absorption. Return reward."""
+        return 0.5  # default: small positive for absorbing
+
+    def _on_skip(self, info: dict) -> float:
+        """Called on skip. Return reward."""
+        return 0.0
+
+    def _on_option_state(self, info: dict) -> float:
+        """Handle content option selection. Return reward."""
+        return 0.0
+
+    def _on_done(self, info: dict):
+        """Called when episode ends. Add summary stats to info."""
+        pass
+
+    def _get_correct_idx(self) -> int:
+        """Return index of the correct control action. Override in subclass."""
+        return 0
+
+    def _get_absorbable_content(self) -> list[str]:
+        """Return tokens that would be absorbed. Override for custom content."""
+        return list(self.context_tokens)
+
+    # ── Interface ──
+
+    def get_problem_tokens(self) -> list[str]:
+        return self.context_tokens + ["?"]
+
+    def get_option_tokens(self) -> list[list[str]]:
+        return [[opt] for opt in self.options]
+
+    def get_context_tokens(self) -> list[str]:
+        return self.context_tokens
+
+    def obs_size(self) -> int:
+        return self.OBS_SIZE
+
+    def num_actions(self) -> int:
+        return len(self.options)
+
+    def render(self, screen=None) -> None:
+        pass

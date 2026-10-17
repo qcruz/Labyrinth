@@ -1,0 +1,611 @@
+[
+  {
+    "timestamp": "2026-10-16 21:27:51",
+    "user_input": "what is the capital of france",
+    "context_tokens": [
+      "human",
+      "says:",
+      "what",
+      "is",
+      "the",
+      "capital",
+      "of",
+      "france"
+    ],
+    "agent_tokens": [
+      "and",
+      ".",
+      "in",
+      "many",
+      "a",
+      "mid",
+      "and",
+      "processes",
+      "the",
+      "of",
+      "defense",
+      ".",
+      "this",
+      "enters",
+      "the"
+    ],
+    "agent_text": "and . in many a mid and processes the of defense . this enters the",
+    "token_choices": [
+      {
+        "options": [
+          "and",
+          "its",
+          "used",
+          "to",
+          "[done]"
+        ],
+        "probs": [
+          0.666,
+          0.03,
+          0.028,
+          0.241,
+          0.035
+        ],
+        "chosen": "and",
+        "action": 0
+      },
+      {
+        "options": [
+          "evolve",
+          "over",
+          "time",
+          ".",
+          "[done]"
+        ],
+        "probs": [
+          0.029,
+          0.034,
+          0.035,
+          0.839,
+          0.064
+        ],
+        "chosen": ".",
+        "action": 3
+      },
+      {
+        "options": [
+          "deposition",
+          "sediments",
+          "settle",
+          "in",
+          "[done]"
+        ],
+        "probs": [
+          0.234,
+          0.043,
+          0.034,
+          0.643,
+          0.047
+        ],
+        "chosen": "in",
+        "action": 3
+      },
+      {
+        "options": [
+          "many",
+          "species",
+          "are",
+          "present",
+          "[done]"
+        ],
+        "probs": [
+          0.719,
+          0.041,
+          0.036,
+          0.118,
+          0.086
+        ],
+        "chosen": "many",
+        "action": 0
+      },
+      {
+        "options": [
+          "technological",
+          "advancements",
+          "have",
+          "a",
+          "[done]"
+        ],
+        "probs": [
+          0.097,
+          0.085,
+          0.108,
+          0.602,
+          0.108
+        ],
+        "chosen": "a",
+        "action": 3
+      },
+      {
+        "options": [
+          "mid",
+          "20th",
+          "century",
+          "more",
+          "[done]"
+        ],
+        "probs": [
+          0.81,
+          0.059,
+          0.046,
+          0.027,
+          0.059
+        ],
+        "chosen": "mid",
+        "action": 0
+      },
+      {
+        "options": [
+          "latitude",
+          "longitude",
+          "and",
+          "an",
+          "[done]"
+        ],
+        "probs": [
+          0.152,
+          0.08,
+          0.517,
+          0.127,
+          0.124
+        ],
+        "chosen": "and",
+        "action": 2
+      },
+      {
+        "options": [
+          "stable",
+          "manufacturing",
+          "processes",
+          "succeeding",
+          "[done]"
+        ],
+        "probs": [
+          0.043,
+          0.033,
+          0.836,
+          0.041,
+          0.046
+        ],
+        "chosen": "processes",
+        "action": 2
+      },
+      {
+        "options": [
+          "that",
+          "describes",
+          "the",
+          "unchanging",
+          "[done]"
+        ],
+        "probs": [
+          0.025,
+          0.027,
+          0.818,
+          0.074,
+          0.056
+        ],
+        "chosen": "the",
+        "action": 2
+      },
+      {
+        "options": [
+          "body",
+          "of",
+          "how",
+          "it",
+          "[done]"
+        ],
+        "probs": [
+          0.04,
+          0.805,
+          0.035,
+          0.043,
+          0.076
+        ],
+        "chosen": "of",
+        "action": 1
+      },
+      {
+        "options": [
+          "defense",
+          "which",
+          "includes",
+          "physical",
+          "[done]"
+        ],
+        "probs": [
+          0.902,
+          0.016,
+          0.018,
+          0.025,
+          0.038
+        ],
+        "chosen": "defense",
+        "action": 0
+      },
+      {
+        "options": [
+          ".",
+          "these",
+          "satellites",
+          "are",
+          "[done]"
+        ],
+        "probs": [
+          0.53,
+          0.111,
+          0.048,
+          0.272,
+          0.038
+        ],
+        "chosen": ".",
+        "action": 0
+      },
+      {
+        "options": [
+          "this",
+          "is",
+          "a",
+          "key",
+          "[done]"
+        ],
+        "probs": [
+          0.588,
+          0.296,
+          0.067,
+          0.026,
+          0.023
+        ],
+        "chosen": "this",
+        "action": 0
+      },
+      {
+        "options": [
+          "pathogen",
+          "enters",
+          "your",
+          "eye",
+          "[done]"
+        ],
+        "probs": [
+          0.2,
+          0.626,
+          0.038,
+          0.091,
+          0.046
+        ],
+        "chosen": "enters",
+        "action": 1
+      },
+      {
+        "options": [
+          "the",
+          "food",
+          "is",
+          "chewed",
+          "[done]"
+        ],
+        "probs": [
+          0.557,
+          0.037,
+          0.335,
+          0.039,
+          0.033
+        ],
+        "chosen": "the",
+        "action": 0
+      }
+    ],
+    "mode": "greedy",
+    "elapsed": 0.13
+  },
+  {
+    "timestamp": "2026-10-16 21:27:51",
+    "user_input": "who discovered gravity",
+    "context_tokens": [
+      "human",
+      "says:",
+      "who",
+      "discovered",
+      "gravity"
+    ],
+    "agent_tokens": [
+      "the",
+      "is",
+      "that",
+      "by",
+      "which",
+      ".",
+      "a",
+      "of",
+      "is",
+      "several",
+      "key",
+      "component",
+      "ecosystem",
+      "that",
+      "the"
+    ],
+    "agent_text": "the is that by which . a of is several key component ecosystem that the",
+    "token_choices": [
+      {
+        "options": [
+          "undergoing",
+          "could",
+          "involve",
+          "the",
+          "[done]"
+        ],
+        "probs": [
+          0.186,
+          0.109,
+          0.117,
+          0.451,
+          0.137
+        ],
+        "chosen": "the",
+        "action": 3
+      },
+      {
+        "options": [
+          "human",
+          "kidney",
+          "is",
+          "a",
+          "[done]"
+        ],
+        "probs": [
+          0.054,
+          0.11,
+          0.682,
+          0.049,
+          0.105
+        ],
+        "chosen": "is",
+        "action": 2
+      },
+      {
+        "options": [
+          "fascinating",
+          "process",
+          "that",
+          "spans",
+          "[done]"
+        ],
+        "probs": [
+          0.1,
+          0.061,
+          0.705,
+          0.079,
+          0.055
+        ],
+        "chosen": "that",
+        "action": 2
+      },
+      {
+        "options": [
+          "process",
+          "by",
+          "which",
+          "nitrogen",
+          "[done]"
+        ],
+        "probs": [
+          0.015,
+          0.895,
+          0.018,
+          0.034,
+          0.038
+        ],
+        "chosen": "by",
+        "action": 1
+      },
+      {
+        "options": [
+          "which",
+          "produced",
+          "billions",
+          "of",
+          "[done]"
+        ],
+        "probs": [
+          0.884,
+          0.034,
+          0.029,
+          0.017,
+          0.035
+        ],
+        "chosen": "which",
+        "action": 0
+      },
+      {
+        "options": [
+          "contains",
+          "fissionable",
+          "material",
+          ".",
+          "[done]"
+        ],
+        "probs": [
+          0.147,
+          0.089,
+          0.317,
+          0.324,
+          0.123
+        ],
+        "chosen": ".",
+        "action": 3
+      },
+      {
+        "options": [
+          "its",
+          "a",
+          "fundamental",
+          "aspect",
+          "[done]"
+        ],
+        "probs": [
+          0.273,
+          0.601,
+          0.03,
+          0.045,
+          0.05
+        ],
+        "chosen": "a",
+        "action": 1
+      },
+      {
+        "options": [
+          "simple",
+          "terms",
+          "of",
+          "microscopic",
+          "[done]"
+        ],
+        "probs": [
+          0.09,
+          0.123,
+          0.646,
+          0.084,
+          0.057
+        ],
+        "chosen": "of",
+        "action": 2
+      },
+      {
+        "options": [
+          "manorialism",
+          "this",
+          "is",
+          "sometimes",
+          "[done]"
+        ],
+        "probs": [
+          0.046,
+          0.073,
+          0.772,
+          0.063,
+          0.046
+        ],
+        "chosen": "is",
+        "action": 2
+      },
+      {
+        "options": [
+          "composed",
+          "several",
+          "types",
+          "bridges",
+          "[done]"
+        ],
+        "probs": [
+          0.088,
+          0.766,
+          0.033,
+          0.066,
+          0.047
+        ],
+        "chosen": "several",
+        "action": 1
+      },
+      {
+        "options": [
+          "key",
+          "developments",
+          "18th",
+          "century",
+          "[done]"
+        ],
+        "probs": [
+          0.832,
+          0.048,
+          0.031,
+          0.047,
+          0.041
+        ],
+        "chosen": "key",
+        "action": 0
+      },
+      {
+        "options": [
+          "component",
+          "that",
+          "describes",
+          "the",
+          "[done]"
+        ],
+        "probs": [
+          0.911,
+          0.015,
+          0.02,
+          0.017,
+          0.036
+        ],
+        "chosen": "component",
+        "action": 0
+      },
+      {
+        "options": [
+          "with",
+          "every",
+          "ecosystem",
+          ".",
+          "[done]"
+        ],
+        "probs": [
+          0.096,
+          0.09,
+          0.387,
+          0.292,
+          0.135
+        ],
+        "chosen": "ecosystem",
+        "action": 2
+      },
+      {
+        "options": [
+          "that",
+          "play",
+          "unique",
+          "mechanism",
+          "[done]"
+        ],
+        "probs": [
+          0.859,
+          0.04,
+          0.032,
+          0.028,
+          0.041
+        ],
+        "chosen": "that",
+        "action": 0
+      },
+      {
+        "options": [
+          "supports",
+          "the",
+          "diversity",
+          "of",
+          "[done]"
+        ],
+        "probs": [
+          0.092,
+          0.688,
+          0.066,
+          0.057,
+          0.098
+        ],
+        "chosen": "the",
+        "action": 1
+      }
+    ],
+    "mode": "greedy",
+    "elapsed": 0.11
+  }
+]
