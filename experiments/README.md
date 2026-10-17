@@ -10,6 +10,7 @@ Run these after every training run or significant change:
 | `../scripts/measure_cls.py` | CLS — continual learning score (5 WM levels) | ~10 min |
 | `lullaby_benchmark.py` | Audio domain baseline (5 audio tests) | ~2 min |
 | `streaming_qa_benchmark.py` | StreamingQA — temporal knowledge adaptation | ~5 min |
+| `full_loop_benchmark.py` | Full WM+AN+TextGen pipeline (gen vs option) | ~1 min |
 
 ```bash
 # Quick evaluation

@@ -20,8 +20,9 @@ def save_checkpoint(
     an: TransformerActionNetwork,
     optimizer: torch.optim.Optimizer | None = None,
     metadata: dict | None = None,
+    textgen=None,
 ) -> None:
-    """Save WM + AN checkpoint to disk."""
+    """Save WM + AN (+ optional TextGen) checkpoint to disk."""
     os.makedirs(os.path.dirname(path) if os.path.dirname(path) else ".", exist_ok=True)
     ckpt = {
         "world_model": wm.state_dict(),
@@ -43,6 +44,8 @@ def save_checkpoint(
         ckpt["optimizer"] = optimizer.state_dict()
     if metadata is not None:
         ckpt["metadata"] = metadata
+    if textgen is not None and hasattr(textgen, 'state_dict'):
+        ckpt["textgen"] = textgen.state_dict()
     torch.save(ckpt, path)
 
 
@@ -88,9 +91,22 @@ def load_checkpoint(
     if optimizer is not None and "optimizer" in ckpt:
         optimizer.load_state_dict(ckpt["optimizer"])
 
+    # Restore TextGen if saved
+    textgen = None
+    if "textgen" in ckpt:
+        from src.tools.text_gen import TextGenTool
+        tg_cfg = ckpt["textgen"].get("config", {})
+        textgen = TextGenTool(
+            embed_dim=tg_cfg.get("embed_dim", 128),
+            hidden_dim=tg_cfg.get("hidden_dim", 256),
+            num_layers=tg_cfg.get("num_layers", 2),
+        )
+        textgen.load_state_dict(ckpt["textgen"])
+
     return {
         "wm": wm,
         "an": an,
+        "textgen": textgen,
         "optimizer_state": ckpt.get("optimizer"),
         "metadata": ckpt.get("metadata", {}),
     }

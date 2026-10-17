@@ -183,7 +183,8 @@ def main():
 
     if args.checkpoint:
         print(f"Loading checkpoint: {args.checkpoint}")
-        wm, an, meta = load_checkpoint(args.checkpoint)
+        result = load_checkpoint(args.checkpoint)
+        wm, an = result["wm"], result["an"]
         print(f"WM: {wm.get_diagnostics()['total_nodes']} nodes")
     else:
         print("Building fresh WM + AN (no pre-training)...")

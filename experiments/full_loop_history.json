@@ -1,0 +1,194 @@
+[
+  {
+    "timestamp": "2026-10-16T19:12:11.917168",
+    "tag": "S37-baseline",
+    "eval_eps": 30,
+    "textgen_loss": 2.3581,
+    "corpus_tokens": 171321,
+    "wm_vocab": 6783,
+    "results": {
+      "facts_option": {
+        "accuracy": 100.0,
+        "total": 3000
+      },
+      "facts_gen": {
+        "accuracy": 30.3,
+        "early_rate": 20.3,
+        "avg_precision": 0.251,
+        "total_questions": 300,
+        "samples": [
+          {
+            "question": "tuna is_a",
+            "expected": "fish",
+            "generated": "tuna is_a fish fish fish crustaceans and manatees inhabit various methods to iso",
+            "found": true
+          },
+          {
+            "question": "Spain has_capital",
+            "expected": "madrid",
+            "generated": "Spain has_capital otherwise expressive content in detail . the star will eventua",
+            "found": false
+          },
+          {
+            "question": "Russia has_capital",
+            "expected": "moscow",
+            "generated": "Russia has_capital <UNK> copper the mount out of these satellites are evenly acr",
+            "found": false
+          },
+          {
+            "question": "penguin is_a",
+            "expected": "bird",
+            "generated": "penguin is_a bird bird bird . the air enters the upper oceans mountains full ope",
+            "found": true
+          },
+          {
+            "question": "nitrogen has_symbol",
+            "expected": "n",
+            "generated": "nitrogen has_symbol from to and amino acids . once chewed by teeth continue to n",
+            "found": true
+          },
+          {
+            "question": "Thailand has_capital",
+            "expected": "bangkok",
+            "generated": "Thailand has_capital scholars agree that music are the small chance of light fro",
+            "found": false
+          },
+          {
+            "question": "turtle is_a",
+            "expected": "reptile",
+            "generated": "turtle is_a needs the a step explanation of how vaccines train the immune system",
+            "found": false
+          },
+          {
+            "question": "mango is_a",
+            "expected": "fruit",
+            "generated": "mango is_a photoreceptors fruit of about 125 microns . heres a step by step expl",
+            "found": true
+          },
+          {
+            "question": "oxygen has_symbol",
+            "expected": "o",
+            "generated": "oxygen has_symbol is the which regulates a process that involves several steps 1",
+            "found": true
+          },
+          {
+            "question": "Brasilia is_capital_of",
+            "expected": "brazil",
+            "generated": "Brasilia is_capital_of equilibrium are the central part of an atom determines it",
+            "found": false
+          }
+        ]
+      },
+      "text_review": {
+        "topics_completed": 180,
+        "accept_rate": 0.0,
+        "regenerate_rate": 0.0,
+        "avg_accepted_quality": 0.0,
+        "decision_accuracy": 0.0
+      },
+      "text_production": {
+        "num_generations": 180,
+        "avg_quality": 0.997,
+        "avg_wm_coverage": 0.993,
+        "avg_diversity": 0.988,
+        "avg_coherence": 1.013
+      }
+    }
+  },
+  {
+    "timestamp": "2026-10-16T19:29:20.172570",
+    "tag": "S37-with-saved-textgen",
+    "eval_eps": 30,
+    "textgen_loss": "from_checkpoint",
+    "textgen_vocab": 7604,
+    "wm_vocab": 6783,
+    "results": {
+      "facts_option": {
+        "accuracy": 100.0,
+        "total": 3000
+      },
+      "facts_gen": {
+        "accuracy": 33.0,
+        "early_rate": 22.7,
+        "avg_precision": 0.267,
+        "total_questions": 300,
+        "samples": [
+          {
+            "question": "Cairo is_capital_of",
+            "expected": "egypt",
+            "generated": "Cairo is_capital_of to a an electric field that plays a crucial role in switchin",
+            "found": false
+          },
+          {
+            "question": "Brazil has_capital",
+            "expected": "brasilia",
+            "generated": "Brazil has_capital an a it is the number of favorable outcome its possible outco",
+            "found": false
+          },
+          {
+            "question": "tuna is_a",
+            "expected": "fish",
+            "generated": "tuna is_a fish fish fish crustaceans and other invertebrates . marine mammals wh",
+            "found": true
+          },
+          {
+            "question": "Egypt is_in",
+            "expected": "africa",
+            "generated": "Egypt is_in ill the a music is present in all living organisms . it helps",
+            "found": false
+          },
+          {
+            "question": "gold has_symbol",
+            "expected": "au",
+            "generated": "gold has_symbol which of atoms are extremely small typically around a simple add",
+            "found": false
+          },
+          {
+            "question": "Sunday followed_by",
+            "expected": "monday",
+            "generated": "Sunday followed_by <UNK> energy for energy is released as heat light or water h2",
+            "found": false
+          },
+          {
+            "question": "Buenos_Aires is_capital_of",
+            "expected": "argentina",
+            "generated": "Buenos_Aires is_capital_of <UNK> 2 other forms of expression laid the groundwork",
+            "found": false
+          },
+          {
+            "question": "moth is_a",
+            "expected": "insect",
+            "generated": "moth is_a term to from the sun into the earths surface of volcano formation or",
+            "found": false
+          },
+          {
+            "question": "Canberra is_capital_of",
+            "expected": "australia",
+            "generated": "Canberra is_capital_of complex process involves the coordinated effort of neural",
+            "found": false
+          },
+          {
+            "question": "helium has_symbol",
+            "expected": "he",
+            "generated": "helium has_symbol in at a time consuming process where most common phenomena are",
+            "found": true
+          }
+        ]
+      },
+      "text_review": {
+        "topics_completed": 180,
+        "accept_rate": 0.0,
+        "regenerate_rate": 0.0,
+        "avg_accepted_quality": 0.0,
+        "decision_accuracy": 0.0
+      },
+      "text_production": {
+        "num_generations": 180,
+        "avg_quality": 0.994,
+        "avg_wm_coverage": 0.99,
+        "avg_diversity": 0.988,
+        "avg_coherence": 1.007
+      }
+    }
+  }
+]

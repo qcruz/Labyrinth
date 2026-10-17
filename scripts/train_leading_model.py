@@ -66,6 +66,8 @@ from src.environments.text_prediction import TextPredictionEnv
 from src.environments.topic_continuation import TopicContinuationEnv, topic_continuation_starter_library
 from src.environments.text_fidelity import TextFidelityEnv
 from src.environments.math_gen import MathGenEnv
+from src.environments.confidence_calibration import ConfidenceCalibrationEnv
+from src.environments.gap_detection import GapDetectionEnv
 from src.environments.audio_listen import AudioListenEnv
 from src.environments.audio_simon import AudioSimonEnv
 from src.environments.audio_pitch import AudioPitchEnv
@@ -109,6 +111,13 @@ def build_wm(seed=42, lite=False):
         wm.observe_sequence(seq)
     for room_name, room_data in ROOMS.items():
         wm.observe_sequence([room_name] + room_data["tokens"])
+
+    # Review/confidence vocabulary
+    for seq in [
+        ["confidence:", "low"], ["confidence:", "medium"], ["confidence:", "high"],
+        ["output:", "accept", "regenerate"],
+    ]:
+        wm.observe_sequence(seq)
 
     # Audio vocabulary + training sequences
     audio_tool = AudioTool()
@@ -268,6 +277,8 @@ def main(args):
         ("CardWar", CardWarEnv()),
         ("Logic", LogicPuzzleEnv(difficulty=1)),
         ("AdvMath", AdvancedMathEnv(difficulty=3)),
+        ("Calibration", ConfidenceCalibrationEnv(difficulty=1)),
+        ("GapDetect", GapDetectionEnv()),
     ]
 
     # Novelty needs WM ref
@@ -320,7 +331,7 @@ def main(args):
         fg.set_tools(wm, tg)
         domains.append(("FactsGen", fg))
         tr = TextReviewEnv(max_rounds=30)
-        tr.set_tools(wm, tg)
+        tr.set_tools(wm, tg, an=an)
         domains.append(("TextReview", tr))
         mg = MathGenEnv(auto_generate=True)
         mg.set_tools(wm, tg)
@@ -423,7 +434,7 @@ def main(args):
     # Save checkpoint
     ckpt_path = os.path.join(os.path.dirname(os.path.dirname(__file__)),
                              "checkpoints", "leading_model.pt")
-    save_checkpoint(ckpt_path, wm, an, metadata={
+    save_checkpoint(ckpt_path, wm, an, textgen=tg, metadata={
         "eps_per_domain": args.eps,
         "num_domains": len(domains) + (1 if fidelity_env else 0),
         "domain_names": [n for n, _ in domains] + (["TextFidelity"] if fidelity_env else []),

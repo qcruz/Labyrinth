@@ -25,8 +25,13 @@ from src.tools.text_gen import TextGenTool
 from src.tools.text_corpus import load_corpus, corpus_stats
 
 
-def load_textgen(wm):
-    """Load and train TextGen on available corpus data. Returns None if no corpus."""
+def load_textgen(wm, checkpoint_tg=None):
+    """Load TextGen from checkpoint or train from corpus. Returns None if neither available."""
+    if checkpoint_tg is not None and checkpoint_tg._trained:
+        print(f"TextGen loaded from checkpoint (vocab={len(checkpoint_tg.token_to_id)})",
+              flush=True)
+        return checkpoint_tg
+
     corpus = load_corpus()
     sequences = corpus.get("sequences", [])
     if not sequences:
@@ -38,7 +43,6 @@ def load_textgen(wm):
 
     tg = TextGenTool(embed_dim=128, hidden_dim=256, num_layers=2)
     tg.build_vocab(sequences)
-    # Add WM tokens so factual tokens aren't UNK
     for token in wm.vocab:
         if token not in tg.token_to_id:
             tg.token_to_id[token] = len(tg.token_to_id)
@@ -140,8 +144,8 @@ def main(args):
         if "domain_names" in meta:
             print(f"Domains: {', '.join(meta['domain_names'])}", flush=True)
 
-    # Load TextGen if corpus exists
-    textgen = load_textgen(wm)
+    # Load TextGen from checkpoint or train from corpus
+    textgen = load_textgen(wm, checkpoint_tg=result.get("textgen"))
     if textgen:
         print(f"TextGen loaded — writing page will use contextual tokens", flush=True)
     else:

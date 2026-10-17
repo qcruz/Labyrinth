@@ -4,6 +4,28 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
+### 2026-10-16 (Session 37) — P1→P8: Full-Loop Benchmark, TextGen Checkpointing, Corpus Growth
+
+**Full priority cycle: P1 (full-loop benchmark), P2 (confidence in TextReview), P3 (corpus growth), P4 (insight training), P8 (StreamingQA baseline)**
+
+- **Full-loop benchmark built** (`experiments/full_loop_benchmark.py`): End-to-end WM+AN+TextGen pipeline evaluation. Baseline: **33% text generation vs 100% option selection** — 67pp generation gap. TextGen produces statistical continuations, not factual answers. TextReview at 0% (AN never learned accept/reject). TextProduction quality 0.994.
+
+- **TextGen saved in checkpoints**: Added TextGen to `save_checkpoint`/`load_checkpoint`. No more 10+ minute retraining for benchmarks. Training script and observe_sandbox updated. Patched existing checkpoint with trained TextGen (loss=1.72).
+
+- **TextGen corpus grown**: 171K → 201K tokens (+17%). Added 28 Wikipedia articles, 20 Llama texts, 500 math sequences. Now 5595 seqs from 4 sources.
+
+- **Confidence signal in TextReview** (P2): Wired `an.last_confidence` into TextReview context as quantized tokens (low/med/high). Confidence vocabulary added to WM. Needs training run to validate.
+
+- **Calibration + GapDetect added to training** (P4): Root cause of 49%/71% scores — these environments were benchmark-only, never trained. Now in interleaved training (24→26 domains).
+
+- **StreamingQA baselined** (P8): With trained checkpoint — **83.3% final accuracy, zero backward transfer (BWT=0%), +2.2% forward transfer**. Q1/Q2 hit 100% after absorption. Strong CL demonstration.
+
+- **Score function built**: `score_text_answer()` — general text answer scoring with exact match, early detection, precision, context hits, diversity.
+
+- **Next session**: Run full training (`--eps 200`) with 26 domains to establish new baselines. Re-run MSI + CLS + full-loop benchmark. Continue P5 cycle.
+
+---
+
 ### 2026-10-16 (Session 36) — P6→P11: Training Run, Bug Fixes, Project Review & Reorganization
 
 **Multi-priority session: P6 (training/benchmarks), P7 (TextFidelity fix), P8 (StreamingQA), P9-P11 (review/research/sandbox), Project Review**

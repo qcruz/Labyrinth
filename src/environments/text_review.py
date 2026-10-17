@@ -69,6 +69,7 @@ class TextReviewEnv(Environment):
         self.max_rounds = max_rounds
         self._wm = None
         self._textgen = None
+        self._an = None  # optional: for confidence signal
 
         # Episode state
         self.round = 0
@@ -89,9 +90,10 @@ class TextReviewEnv(Environment):
         self.regenerates = 0
         self.topics_completed = 0
 
-    def set_tools(self, wm, textgen):
+    def set_tools(self, wm, textgen, an=None):
         self._wm = wm
         self._textgen = textgen
+        self._an = an
 
     def reset(self) -> torch.Tensor:
         self.round = 0
@@ -134,8 +136,22 @@ class TextReviewEnv(Environment):
     def _setup_review_options(self):
         """Show generated text and offer accept/regenerate/refine."""
         gen_preview = self.last_generation[:12]
+        # Include confidence signal as a context token when AN is available
+        conf_tokens = []
+        if self._an is not None and hasattr(self._an, 'last_confidence'):
+            conf = self._an.last_confidence
+            if conf is not None:
+                # Quantize confidence to discrete token: conf_low/med/high
+                c = conf.item() if hasattr(conf, 'item') else float(conf)
+                if c < 0.4:
+                    conf_tokens = ["confidence:", "low"]
+                elif c < 0.7:
+                    conf_tokens = ["confidence:", "medium"]
+                else:
+                    conf_tokens = ["confidence:", "high"]
         self.context_tokens = (
             self.current_topic["context"]
+            + conf_tokens
             + ["output:"]
             + gen_preview
         )

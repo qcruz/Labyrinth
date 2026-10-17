@@ -10,7 +10,7 @@ Actionable priorities only. Completed results live in `SESSION_LOG.md`. Mileston
 
 **CLS: +57 pp** | 5/7 STRONG CL | TextPred NEGATIVE (WM noise)
 
-**Training:** 24 domains, interleaved, lite 22 min. TextGen corpus: 171K tokens (4105 seqs).
+**Training:** 26 domains, interleaved, lite 22 min. TextGen corpus: 201K tokens (5595 seqs).
 
 ---
 
@@ -19,14 +19,15 @@ Actionable priorities only. Completed results live in `SESSION_LOG.md`. Mileston
 Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not just 5-way selection.
 
 ### Next Steps
-- Build full-loop benchmark: AN retrieves from WM → prompts TextGen → reviews → outputs. Score end-to-end.
-- Build "text answer" scoring function that parses TextGen output for correctness
-- Add factual training data to TextGen corpus (WM content as training sequences)
+- Add factual training data to TextGen corpus (WM content as training sequences) — key lever for closing 67pp generation gap
 - Edit/refine environment: AN evaluates TextGen output and re-prompts when quality is low
 - Confidence head extension: BCE training on text quality (not just option correctness)
 - **WM traversal optimization** — critical blocker. 300+ nodes = 30s+. Must fix before scaling.
+- Full-loop benchmark: built (S37). Baseline: 33% gen vs 100% option. Track with `full_loop_benchmark.py`.
 
 ### Known Gaps
+- **Generation gap: 67pp** (100% option selection vs 33% text generation). TextGen doesn't produce answer tokens — generates statistical continuations instead.
+- TextReview: AN never learned accept/reject (0% decision accuracy). Needs explicit training.
 - AN has zero base competency at empty WM (19.7% = random). Is this fundamental?
 - TextPred regresses with large WM (noise from unstructured text). Signal quality needed.
 - Calibration stuck below 50%. May need dedicated curriculum.
@@ -36,9 +37,9 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 ## Priority 2 — Self-Directed Learning (AN → WM Write)
 
 ### Next Steps
-- Extend TextReview to use `an.last_confidence` as explicit input signal for review decisions
 - Error correction through reinforcement: write correct version more times
 - Medium-difficulty compounding test: re-test at scale on logical extrapolation (60-80% baseline)
+- TextReview confidence signal: wired in (S37), needs training run to validate. Confidence quantized to low/med/high context tokens.
 
 ---
 
@@ -58,9 +59,9 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 Core identity. Measured through benchmarks.
 
 ### Next Steps
-- Calibration + GapDetect improvement: 49% and 71% need curriculum design
 - TextPred improvement: now in training (S36), richer WM text should help
 - **CL Robustness tracking**: measure insight at fixed AN budget across growing WM sizes
+- Calibration + GapDetect: added to training domains (S37, 24→26 domains). Were benchmark-only — never trained. Needs training run to validate.
 
 ---
 
@@ -109,7 +110,7 @@ Phase 1 (current): Simple waveforms. Phase 2: Musical patterns. Phase 3: Speech.
 ## Priority 8 — Public Benchmarks
 
 ### Next Steps
-- **StreamingQA**: run prototype benchmark on trained checkpoint (env built S36)
+- **StreamingQA**: baselined (S37) — 83.3% final accuracy, zero forgetting (BWT=0%), +2.2% forward transfer
 - CLUTRR: improve 2-hop (68%) and 3-hop (64%)
 - SuperGLUE subset (BoolQ, CB, RTE)
 - ARC (AI2 Reasoning Challenge)
