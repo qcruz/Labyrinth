@@ -1,38 +1,32 @@
 """
-Llama Interaction — AN learns the absorb-then-generate loop.
+Llama Interaction — AN learns the absorb-then-generate loop via control tokens.
 
 The AN interacts with pre-cached Llama responses and learns that
 absorbing content to WM before generating with TextGen produces
-better output. This teaches the self-directed learning loop:
+better output. Uses universal control tokens:
 
-  see topic → receive Llama response → absorb to WM → build prompt
-  → generate with TextGen → get rewarded for quality
+  1. Topic + Llama response shown in context
+  2. `absorb` — take response into WM (confidence-weighted)
+  3. `retrieve` — pull WM neighbors into working buffer
+  4. `generate` — call TextGen with working buffer as prompt
+  5. `review` — assess output quality
+  6. `submit` — output scored for quality
 
-Episode structure (per topic):
-  Phase 1 — INTAKE (2 rounds):
-    Options: absorb, skip, next_response, ask_detail, go_generate
-    Absorbing adds the response tokens to WM, enriching it.
-    Skipping moves on without absorbing.
+The key learning: absorbing relevant content before generating leads
+to higher quality output (more WM edges → better TextGen prompts).
 
-  Phase 2 — PRODUCE (PROMPT_LEN rounds):
-    Same as TextProductionEnv — AN selects prompt tokens, then
-    TextGen generates a continuation. Scored by quality.
-
-The key learning: absorbing relevant content in Phase 1 leads to
-higher quality generation in Phase 2 (more WM edges, better pivots,
-richer prompt candidates).
-
-Uses pre-cached responses from data/llama_response_cache.json to
-avoid live API calls during training.
+Uses pre-cached responses from data/llama_response_cache.json.
 """
 
 import json
 import os
 import random
 import re
-
 import torch
-from .base import Environment
+from .control_env import (
+    ControlEnv, CTRL_RETRIEVE, CTRL_GENERATE, CTRL_REVIEW,
+    CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP, CTRL_OPTION_STATE,
+)
 
 
 CACHE_PATH = os.path.join(
@@ -40,411 +34,246 @@ CACHE_PATH = os.path.join(
     "data", "llama_response_cache.json"
 )
 
-# How many prompt-selection rounds before generation
-PROMPT_LEN = 3
-
-
-def _tokenize(text: str) -> list[str]:
-    """Simple tokenization matching corpus tokenizer."""
-    text = text.lower()
-    text = re.sub(r'[.!?]', ' . ', text)
-    text = re.sub(r'[,;:]', ' ', text)
-    text = re.sub(r'[()"\[\]{}]', ' ', text)
-    text = re.sub(r"[''`]", '', text)
-    text = re.sub(r'[-–—/]', ' ', text)
-    tokens = [t for t in text.split() if len(t) > 0]
-    return [re.sub(r'[^a-z0-9.]', '', t) for t in tokens if re.sub(r'[^a-z0-9.]', '', t)]
-
 
 def _load_cache() -> list[dict]:
-    """Load pre-cached Llama responses."""
     if not os.path.exists(CACHE_PATH):
         return []
-    with open(CACHE_PATH) as f:
-        raw = json.load(f)
-    # Pre-tokenize responses
+    try:
+        with open(CACHE_PATH) as f:
+            raw = json.load(f)
+    except (json.JSONDecodeError, IOError):
+        return []
+
     entries = []
     for item in raw:
-        tokens = _tokenize(item["response"])
-        if len(tokens) >= 10:
+        topic = item.get("topic", "unknown")
+        resp = item.get("response", "")
+        tokens = re.findall(r'\b\w+\b', resp.lower())
+        if tokens:
+            context = re.findall(r'\b\w+\b', topic.lower())[:5]
             entries.append({
-                "topic": item["topic"],
-                "context": _tokenize(item["prompt"])[:8],
+                "topic": topic,
+                "context": context or ["general"],
                 "response_tokens": tokens,
             })
     return entries
 
 
-class LlamaInteractionEnv(Environment):
+class LlamaInteractionEnv(ControlEnv):
     """
     AN learns to absorb Llama responses and use them for generation.
 
-    Requires WM and TextGen to be set via set_tools().
+    Requires WM and TextGen via set_tools().
+    Multiple rounds — each submit scores and starts a new topic.
     """
 
-    OBS_SIZE = 32
-    NUM_ACTIONS = 5
-
-    def __init__(self, max_rounds: int = 30):
+    def __init__(self, max_rounds: int = 10, max_steps_per_round: int = 10):
+        super().__init__(max_steps=max_rounds * max_steps_per_round)
         self.max_rounds = max_rounds
-        self._wm = None
-        self._textgen = None
+        self.max_steps_per_round = max_steps_per_round
         self._cache = _load_cache()
 
-        # Episode state
-        self.round = 0
-        self.phase = "intake"  # "intake" or "produce"
-        self.intake_step = 0
-        self.prompt_step = 0
-        self.prompt_buffer: list[str] = []
         self.current_entry: dict = {}
-        self.absorbed_this_episode = False
-        self.context_tokens: list[str] = []
-        self.options: list[str] = []
-        self.correct_idx: int = 0
+        self.round_num = 0
+        self.steps_this_round = 0
+        self.absorbed_this_topic = False
 
         # Scoring
         self.total_score = 0.0
         self.generations = 0
         self.absorptions = 0
 
-    def set_tools(self, wm, textgen, an=None):
-        self._wm = wm
-        self._textgen = textgen
-        self._an = an
+    def set_tools(self, wm, textgen=None, an=None):
+        super().set_tools(wm, textgen, an)
 
-    def _get_absorb_weight(self) -> float:
-        """Use AN confidence as absorption weight when available."""
-        if self._an is not None and hasattr(self._an, 'last_confidence'):
-            return max(0.1, self._an.last_confidence.item())
-        return 1.0
-
-    def reset(self) -> torch.Tensor:
-        self.round = 0
+    def _on_reset(self):
+        self.round_num = 0
+        self.steps_this_round = 0
+        self.absorbed_this_topic = False
         self.total_score = 0.0
         self.generations = 0
         self.absorptions = 0
         self._start_new_topic()
-        return self._get_obs()
 
     def _start_new_topic(self):
-        """Pick a new topic and enter intake phase."""
         if not self._cache:
-            # Fallback if no cache
             self.current_entry = {
                 "topic": "general",
                 "context": ["write", "about", "something"],
                 "response_tokens": ["the", "world", "is", "full", "of",
-                                    "interesting", "things", "to", "learn", "about"],
+                                    "interesting", "things", "to", "learn"],
             }
         else:
             self.current_entry = random.choice(self._cache)
 
-        self.phase = "intake"
-        self.intake_step = 0
-        self.prompt_step = 0
-        self.absorbed_this_episode = False
-        self.prompt_buffer = list(self.current_entry["context"][:3])
-        self._setup_intake_options()
+        self.absorbed_this_topic = False
+        self.working_buffer = list(self.current_entry["context"][:3])
+        self.output_buffer = []
+        self.steps_this_round = 0
 
-    def _setup_intake_options(self):
-        """Set up intake phase — AN decides what to do with the response."""
+        # Show topic + response preview in context
         entry = self.current_entry
-        # Show topic + first chunk of response as context
-        response_preview = entry["response_tokens"][:15]
+        response_preview = entry["response_tokens"][:12]
         self.context_tokens = (
             ["topic:", entry["topic"]]
             + ["response:"]
             + response_preview
         )
 
-        # Options: absorb the response, skip it, see more, or jump to generate
-        self.options = ["absorb", "skip", "more_detail", "ask_related", "generate"]
+    def _is_control_available(self, token: str) -> bool:
+        if token == CTRL_OPTION_STATE:
+            return False
+        if token == CTRL_SKIP:
+            return False
+        if token == CTRL_SUBMIT:
+            return len(self.output_buffer) > 0
+        if token == CTRL_REVIEW:
+            return len(self.output_buffer) > 0
+        if token == CTRL_GENERATE:
+            return self._textgen is not None and hasattr(self._textgen, 'generate')
+        if token == CTRL_ABSORB:
+            return not self.absorbed_this_topic
+        return True
 
-        # "absorb" is correct — it leads to better generation
-        self.correct_idx = 0
-
-    def _setup_produce_options(self):
-        """Set up production phase — AN selects prompt tokens."""
-        self.context_tokens = (
-            ["topic:", self.current_entry["topic"]]
-            + ["prompt:"]
-            + self.prompt_buffer
-        )
-
-        candidates = []
-
-        # TextGen suggestions
-        if (self._textgen and hasattr(self._textgen, 'generate')
-                and self._textgen._trained):
-            try:
-                gen = self._textgen.generate(
-                    self.prompt_buffer, max_tokens=8,
-                    temperature=1.0, top_k=30)
-                new_tokens = gen[len(self.prompt_buffer):]
-                for t in new_tokens:
-                    if (t not in candidates
-                            and t not in ("<PAD>", "<UNK>", "<BOS>", "<EOS>", ".")
-                            and t not in self.prompt_buffer[-3:]):
-                        candidates.append(t)
-                    if len(candidates) >= 8:
-                        break
-            except Exception:
-                pass
-
-        # WM pivot supplements
-        if self._wm and len(candidates) < 8:
-            try:
-                pivots = self._wm.find_pivot_candidates(
-                    self.prompt_buffer[-3:], k=15)
-                for token, _ in pivots:
-                    if (token not in candidates and token != "REPLY"
-                            and token not in self.prompt_buffer[-3:]
-                            and len(token) > 1):
-                        candidates.append(token)
-                    if len(candidates) >= 8:
-                        break
-            except Exception:
-                pass
-
-        # Fallback
-        if len(candidates) < 5:
-            fallback = ["the", "is", "and", "a", "to", "in", "of", "that",
-                        "for", "it", "with", "on", "was", "are", "be"]
-            for t in fallback:
-                if t not in candidates and t not in self.prompt_buffer[-3:]:
-                    candidates.append(t)
-                if len(candidates) >= 8:
-                    break
-
-        random.shuffle(candidates)
-        self.options = candidates[:5]
-
-        # Best option = highest WM connectivity to prompt
-        best_idx = 0
-        best_score = -1
+    def _get_correct_idx(self) -> int:
         for i, opt in enumerate(self.options):
-            score = self._token_quality(opt)
-            if score > best_score:
-                best_score = score
-                best_idx = i
-        self.correct_idx = best_idx
+            # Absorb first if haven't yet
+            if not self.absorbed_this_topic and opt == CTRL_ABSORB:
+                return i
+            # Then retrieve
+            if self.absorbed_this_topic and not self.output_buffer and opt == CTRL_RETRIEVE:
+                return i
+            # Then generate
+            if not self.output_buffer and opt == CTRL_GENERATE:
+                return i
+            # Then submit
+            if self.output_buffer and opt == CTRL_SUBMIT:
+                return i
+        return 0
 
-    def _token_quality(self, token: str) -> float:
+    def _get_absorbable_content(self) -> list[str]:
+        """Absorb the Llama response tokens."""
+        return list(self.current_entry["response_tokens"])
+
+    def _on_absorb(self, content, weight, info):
+        self.absorbed_this_topic = True
+        self.absorptions += 1
+        info["absorbed_topic"] = self.current_entry["topic"]
+        return 0.5  # positive for absorbing
+
+    def _do_retrieve(self, info: dict) -> float:
         if not self._wm:
             return 0.0
-        tid = self._wm.vocab.get(token)
-        if tid is None:
-            return 0.0
-        score = 0.0
-        for pt in self.prompt_buffer[-5:]:
-            pid = self._wm.vocab.get(pt)
-            if pid is not None:
-                score += self._wm._get_raw_edge_weight(pid, tid)
-        return score
 
-    def get_problem_tokens(self) -> list[str]:
-        return self.context_tokens + ["?"]
+        from .control_env import ALL_CONTROL_TOKENS
+        seed_tokens = self.working_buffer[-3:] if self.working_buffer else self.context_tokens[-3:]
+        exclude = set(self.working_buffer) | set(ALL_CONTROL_TOKENS)
+        new_tokens = []
 
-    def get_option_tokens(self) -> list[list[str]]:
-        return [[opt] for opt in self.options]
+        try:
+            pivots = self._wm.find_pivot_candidates(seed_tokens, k=15)
+            for token, score in pivots:
+                if token not in exclude and len(token) > 1 and not token.startswith("<"):
+                    new_tokens.append(token)
+                    exclude.add(token)
+                if len(new_tokens) >= 4:
+                    break
+        except Exception:
+            pass
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        self.round += 1
-        chosen = self.options[action] if action < len(self.options) else self.options[0]
-        correct = (action == self.correct_idx)
-        info = {"correct": correct, "phase": self.phase}
+        if len(new_tokens) < 3:
+            for seed in seed_tokens:
+                sid = self._wm.vocab.get(seed)
+                if sid is None:
+                    continue
+                for nb_id in list(self._wm._neighbors.get(sid, set()))[:6]:
+                    nb = self._wm.reverse_vocab.get(nb_id)
+                    if nb and nb not in exclude and len(nb) > 1 and not nb.startswith("<"):
+                        new_tokens.append(nb)
+                        exclude.add(nb)
+                    if len(new_tokens) >= 4:
+                        break
+                if len(new_tokens) >= 4:
+                    break
 
-        if self.phase == "intake":
-            reward = self._handle_intake(chosen, info)
-        else:
-            reward = self._handle_produce(chosen, correct, info)
+        self.working_buffer.extend(new_tokens)
+        self.context_tokens = (
+            ["topic:", self.current_entry["topic"]]
+            + ["context:"] + self.working_buffer[-6:]
+        )
+        info["retrieved"] = new_tokens
+        return 0.1 * len(new_tokens)
 
-        done = self.round >= self.max_rounds
-        if done:
-            info["avg_score"] = self.total_score / max(self.generations, 1)
-            info["total_generations"] = self.generations
-            info["total_absorptions"] = self.absorptions
-
-        return self._get_obs(), reward, done, info
-
-    def _handle_intake(self, chosen: str, info: dict) -> float:
-        self.intake_step += 1
-        entry = self.current_entry
-        reward = 0.0
-
-        if chosen == "absorb":
-            # Absorb response tokens to WM
-            if self._wm:
-                w = self._get_absorb_weight()
-                self._wm.observe_sequence(entry["response_tokens"],
-                                          weight_multiplier=w)
-                self.absorbed_this_episode = True
-                self.absorptions += 1
-            reward = 0.5  # Small positive for absorbing
-            info["absorbed"] = True
-            # Move to produce phase
-            self.phase = "produce"
-            self._setup_produce_options()
-
-        elif chosen == "skip":
-            # Skip without absorbing — go straight to produce
-            reward = 0.0
-            self.phase = "produce"
-            self._setup_produce_options()
-
-        elif chosen == "more_detail":
-            # Show more of the response
-            start = min(15 + self.intake_step * 10, len(entry["response_tokens"]))
-            end = min(start + 15, len(entry["response_tokens"]))
-            if start < len(entry["response_tokens"]):
-                extra = entry["response_tokens"][start:end]
-                self.context_tokens = (
-                    ["topic:", entry["topic"]]
-                    + ["continued:"]
-                    + extra
-                )
-            reward = -0.1  # Small cost for dithering
-            # Stay in intake but with updated view
-            if self.intake_step >= 3:
-                self.phase = "produce"
-                self._setup_produce_options()
-
-        elif chosen == "ask_related":
-            # Show a different cached response (if available)
-            others = [e for e in self._cache if e["topic"] != entry["topic"]]
-            if others:
-                related = random.choice(others)
-                self.context_tokens = (
-                    ["topic:", related["topic"]]
-                    + ["response:"]
-                    + related["response_tokens"][:15]
-                )
-                self.current_entry = related
-            reward = -0.1
-            if self.intake_step >= 3:
-                self.phase = "produce"
-                self._setup_produce_options()
-
-        elif chosen == "generate":
-            # Jump straight to produce
-            reward = 0.0
-            self.phase = "produce"
-            self._setup_produce_options()
-
-        else:
-            self.phase = "produce"
-            self._setup_produce_options()
-
-        return reward
-
-    def _handle_produce(self, chosen: str, correct: bool, info: dict) -> float:
-        self.prompt_buffer.append(chosen)
-        self.prompt_step += 1
-
-        if self.prompt_step < PROMPT_LEN:
-            reward = 0.3 if correct else -0.1
-            self._setup_produce_options()
-            return reward
-
-        # Prompt complete — generate and score
-        reward, gen_info = self._generate_and_score()
-        info.update(gen_info)
-        info["phase"] = "generate"
-        self.generations += 1
-        self.total_score += reward
-
-        # Absorption bonus: if absorbed and score is good, extra reward
-        if self.absorbed_this_episode and reward > 0:
-            bonus = 0.5
-            reward += bonus
-            info["absorption_bonus"] = bonus
-
-        # Start new topic
-        self._start_new_topic()
-        return reward
-
-    def _generate_and_score(self) -> tuple[float, dict]:
+    def _do_generate(self, info: dict) -> float:
         if not self._textgen or not self._textgen._trained:
-            return 0.0, {"generated": "", "score_detail": "no textgen"}
+            return -0.1
 
-        gen_tokens = self._textgen.generate(
-            self.prompt_buffer, max_tokens=12,
-            temperature=0.8, top_k=30, repetition_penalty=1.3)
+        try:
+            prompt = self.working_buffer[-8:]
+            gen = self._textgen.generate(
+                prompt, max_tokens=12,
+                temperature=0.8, top_k=30, repetition_penalty=1.3)
+            new_tokens = gen[len(prompt):]
+            self.output_buffer = list(new_tokens)
+            self.generations += 1
+            info["generated"] = new_tokens
+            return 0.1
+        except Exception:
+            return -0.1
 
-        new_tokens = gen_tokens[len(self.prompt_buffer):]
-        if not new_tokens:
-            return -0.5, {"generated": "", "score_detail": "empty"}
+    def _on_submit(self, info: dict) -> float:
+        """Score output quality."""
+        tokens = self.output_buffer
+        info["output"] = " ".join(tokens)
+        info["absorbed_this_topic"] = self.absorbed_this_topic
 
-        text = " ".join(gen_tokens)
+        if not tokens:
+            return -0.5
 
         # WM coverage
         wm_coverage = 0.0
         if self._wm:
-            known = sum(1 for t in new_tokens if t in self._wm.vocab)
-            wm_coverage = known / len(new_tokens)
+            known = sum(1 for t in tokens if t in self._wm.vocab)
+            wm_coverage = known / len(tokens)
 
-        # Diversity
-        diversity = len(set(new_tokens)) / len(new_tokens)
+        diversity = len(set(tokens)) / len(tokens)
 
-        # Bigram coherence
         bigram_score = 0.0
-        if self._wm and len(new_tokens) >= 2:
+        if self._wm and len(tokens) >= 2:
             hits = 0
-            all_tokens = self.prompt_buffer + new_tokens
-            total_bigrams = len(new_tokens) - 1
-            for i in range(len(self.prompt_buffer) - 1, len(all_tokens) - 1):
-                t1 = all_tokens[i]
-                t2 = all_tokens[i + 1]
-                id1 = self._wm.vocab.get(t1)
-                id2 = self._wm.vocab.get(t2)
+            all_tokens = self.working_buffer[-3:] + tokens
+            for i in range(len(all_tokens) - 1):
+                id1 = self._wm.vocab.get(all_tokens[i])
+                id2 = self._wm.vocab.get(all_tokens[i + 1])
                 if id1 is not None and id2 is not None:
-                    w = self._wm._get_raw_edge_weight(id1, id2)
-                    if w > 0:
+                    if self._wm._get_raw_edge_weight(id1, id2) > 0:
                         hits += 1
-            bigram_score = hits / max(total_bigrams, 1)
+            bigram_score = hits / max(len(all_tokens) - 1, 1)
 
-        # Topic relevance: do generated tokens relate to the topic?
-        topic_raw = self.current_entry.get("topic", "").lower()
-        topic_tokens = [t for t in re.sub(r'[^a-z0-9\s]', '', topic_raw).split() if t]
-        topic_score = 0.0
-        if self._wm and topic_tokens:
-            topic_hits = 0
-            for t in new_tokens:
-                tid = self._wm.vocab.get(t)
-                if tid is None:
-                    continue
-                for tt in topic_tokens:
-                    ttid = self._wm.vocab.get(tt)
-                    if ttid is not None:
-                        w = self._wm._get_raw_edge_weight(tid, ttid)
-                        if w > 0:
-                            topic_hits += 1
-                            break
-            topic_score = topic_hits / len(new_tokens)
-
-        quality = (0.3 * wm_coverage + 0.2 * diversity
-                   + 0.25 * bigram_score + 0.25 * topic_score)
+        quality = 0.4 * wm_coverage + 0.3 * diversity + 0.3 * bigram_score
         reward = quality * 4.0 - 1.0
 
-        return reward, {
-            "generated": text,
-            "wm_coverage": round(wm_coverage, 3),
-            "diversity": round(diversity, 3),
-            "bigram_coherence": round(bigram_score, 3),
-            "topic_relevance": round(topic_score, 3),
-            "quality": round(quality, 3),
-            "absorbed_first": self.absorbed_this_episode,
-        }
+        info["quality"] = round(quality, 3)
+        info["wm_coverage"] = round(wm_coverage, 3)
 
-    def obs_size(self) -> int:
-        return self.OBS_SIZE
+        self.total_score += max(reward, 0)
+        self.round_num += 1
 
-    def num_actions(self) -> int:
-        return self.NUM_ACTIONS
+        if self.round_num < self.max_rounds:
+            self._start_new_topic()
+            self.submitted = False
 
-    def _get_obs(self) -> torch.Tensor:
-        return torch.zeros(self.OBS_SIZE)
+        return reward
 
-    def render(self, screen=None) -> None:
-        pass
+    def _on_done(self, info):
+        info["avg_score"] = self.total_score / max(self.generations, 1)
+        info["total_generations"] = self.generations
+        info["total_absorptions"] = self.absorptions
+        info["rounds_completed"] = self.round_num
+
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        self.steps_this_round += 1
+        obs, reward, done, info = super().step(action)
+        if not done:
+            reward += -0.02
+        return obs, reward, done, info

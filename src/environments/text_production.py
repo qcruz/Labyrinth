@@ -1,30 +1,29 @@
 """
-Text Production — AN learns to use TextGen as an internal tool.
+Text Production — AN learns retrieval policies for quality text generation.
 
-The AN builds prompts by selecting tokens, then TextGen generates a
-continuation. Reward is based on the quality of the combined output
-(prompt + generation), measured by fast heuristics:
-  - WM coverage: fraction of generated tokens that exist in WM
-  - Diversity: unique tokens / total (penalizes repetition)
-  - Coherence: bigram hits against WM edges (structural plausibility)
-
-Episode structure:
+The AN controls the generation pipeline using universal control tokens:
   1. Topic presented as context tokens
-  2. AN selects prompt tokens (PROMPT_LEN rounds)
-  3. TextGen generates continuation
-  4. Quality scored, reward given
-  5. Repeat with new topic
+  2. `retrieve` — pull WM neighbors into working buffer (build prompt context)
+  3. `generate` — call TextGen with working buffer as prompt
+  4. `review` — assess output quality via confidence
+  5. `generate` again if unsatisfied
+  6. `submit` — output scored for quality (WM coverage, diversity, coherence)
 
-The AN learns which prompt tokens lead to better TextGen output —
-effectively learning to "prompt engineer" its own internal tool.
+The AN learns which retrieval strategies produce the best TextGen output —
+effectively learning to "prompt engineer" its own internal tool through
+control tokens rather than direct token selection.
+
+Multiple rounds per episode — each submit scores and starts a new topic.
 """
 
 import random
 import torch
-from .base import Environment
+from .control_env import (
+    ControlEnv, CTRL_RETRIEVE, CTRL_GENERATE, CTRL_REVIEW,
+    CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP, CTRL_OPTION_STATE,
+)
 
 
-# Topic prompts — short context that frames what to write about
 TOPICS = [
     {"context": ["write", "about", "the", "sun", "and", "light"],
      "seed": ["the", "sun"]},
@@ -58,248 +57,184 @@ TOPICS = [
      "seed": ["language", "is"]},
 ]
 
-# Prompt-building phase length
-PROMPT_LEN = 3
 
-
-class TextProductionEnv(Environment):
+class TextProductionEnv(ControlEnv):
     """
-    Text production environment using TextGen as an internal tool.
+    AN learns retrieval policies for quality text generation.
 
-    Requires a WM and TextGen tool to be set before use.
-    The AN selects prompt tokens, TextGen generates, and the output
-    is scored for quality.
+    Requires WM and TextGen via set_tools().
+    Multiple rounds per episode — each submit scores and starts a new topic.
     """
 
-    OBS_SIZE = 32
-    NUM_ACTIONS = 5
-
-    def __init__(self, max_rounds: int = 20):
+    def __init__(self, max_rounds: int = 20, max_steps_per_round: int = 8):
+        super().__init__(max_steps=max_rounds * max_steps_per_round)
         self.max_rounds = max_rounds
-        self._wm = None
-        self._textgen = None
+        self.max_steps_per_round = max_steps_per_round
 
-        # Episode state
-        self.round = 0
-        self.prompt_step = 0
-        self.prompt_buffer: list[str] = []
         self.current_topic: dict = {}
-        self.context_tokens: list[str] = []
-        self.options: list[str] = []
-        self.correct_idx: int = 0
-
-        # Scoring
+        self.round_num = 0
+        self.steps_this_round = 0
         self.total_score = 0.0
         self.generations = 0
 
-    def set_tools(self, wm, textgen):
-        """Set the WM and TextGen tool references."""
-        self._wm = wm
-        self._textgen = textgen
+    def set_tools(self, wm, textgen=None, an=None):
+        super().set_tools(wm, textgen, an)
 
-    def reset(self) -> torch.Tensor:
-        self.round = 0
-        self.prompt_step = 0
-        self.prompt_buffer = []
+    def _on_reset(self):
+        self.round_num = 0
+        self.steps_this_round = 0
         self.total_score = 0.0
         self.generations = 0
         self._new_topic()
-        return self._get_obs()
 
     def _new_topic(self):
-        """Pick a new topic and set up prompt-building phase."""
         self.current_topic = random.choice(TOPICS)
-        self.prompt_buffer = list(self.current_topic["seed"])
-        self.prompt_step = 0
-        self._setup_prompt_options()
+        self.working_buffer = list(self.current_topic["seed"])
+        self.output_buffer = []
+        self.steps_this_round = 0
+        self.context_tokens = self.current_topic["context"] + ["prompt:"] + self.working_buffer
 
-    def _setup_prompt_options(self):
-        """Generate 5 candidate tokens for the AN to pick from."""
-        self.context_tokens = (
-            self.current_topic["context"]
-            + ["prompt:"]
-            + self.prompt_buffer
-        )
+    def _is_control_available(self, token: str) -> bool:
+        if token == CTRL_OPTION_STATE:
+            return False
+        if token == CTRL_SKIP:
+            return False
+        if token == CTRL_SUBMIT:
+            return len(self.output_buffer) > 0
+        if token == CTRL_REVIEW:
+            return len(self.output_buffer) > 0
+        if token == CTRL_GENERATE:
+            return self._textgen is not None and hasattr(self._textgen, 'generate')
+        return True
 
-        candidates = []
-
-        # TextGen suggestions based on current prompt
-        if (self._textgen and hasattr(self._textgen, 'generate')
-                and self._textgen._trained):
-            try:
-                gen = self._textgen.generate(
-                    self.prompt_buffer, max_tokens=8,
-                    temperature=1.0, top_k=30)
-                new_tokens = gen[len(self.prompt_buffer):]
-                for t in new_tokens:
-                    if (t not in candidates
-                            and t not in ("<PAD>", "<UNK>", "<BOS>", "<EOS>", ".")
-                            and t not in self.prompt_buffer[-3:]):
-                        candidates.append(t)
-                    if len(candidates) >= 8:
-                        break
-            except Exception:
-                pass
-
-        # WM pivot supplements
-        if self._wm and len(candidates) < 8:
-            try:
-                pivots = self._wm.find_pivot_candidates(
-                    self.prompt_buffer[-3:], k=15)
-                for token, _ in pivots:
-                    if (token not in candidates and token != "REPLY"
-                            and token not in self.prompt_buffer[-3:]
-                            and len(token) > 1):
-                        candidates.append(token)
-                    if len(candidates) >= 8:
-                        break
-            except Exception:
-                pass
-
-        # Fallback common tokens
-        if len(candidates) < 5:
-            fallback = ["the", "is", "and", "a", "to", "in", "of", "that",
-                        "for", "it", "with", "on", "was", "are", "be",
-                        "from", "has", "which", "can", "an"]
-            for t in fallback:
-                if t not in candidates and t not in self.prompt_buffer[-3:]:
-                    candidates.append(t)
-                if len(candidates) >= 8:
-                    break
-
-        # Pick 5: shuffle to avoid positional bias
-        random.shuffle(candidates)
-        self.options = candidates[:5]
-
-        # Score options — best token gets correct_idx for BCE training
-        # "Best" = token that appears in WM edges connected to prompt tokens
-        best_idx = 0
-        best_score = -1
+    def _get_correct_idx(self) -> int:
         for i, opt in enumerate(self.options):
-            score = self._token_quality(opt)
-            if score > best_score:
-                best_score = score
-                best_idx = i
-        self.correct_idx = best_idx
+            if not self.output_buffer and opt == CTRL_RETRIEVE:
+                return i
+            if self.working_buffer and not self.output_buffer and opt == CTRL_GENERATE:
+                return i
+            if self.output_buffer and opt == CTRL_SUBMIT:
+                return i
+        return 0
 
-    def _token_quality(self, token: str) -> float:
-        """Score a candidate token by WM connectivity to prompt buffer."""
+    def _do_retrieve(self, info: dict) -> float:
+        """Retrieve WM neighbors to enrich the prompt buffer."""
         if not self._wm:
             return 0.0
-        score = 0.0
-        tid = self._wm.vocab.get(token)
-        if tid is None:
-            return 0.0
-        # Check edges to recent prompt tokens
-        for pt in self.prompt_buffer[-5:]:
-            pid = self._wm.vocab.get(pt)
-            if pid is not None:
-                score += self._wm._get_raw_edge_weight(pid, tid)
-        return score
 
-    def get_problem_tokens(self) -> list[str]:
-        return self.context_tokens + ["?"]
+        from .control_env import ALL_CONTROL_TOKENS
+        seed_tokens = self.working_buffer[-3:] if self.working_buffer else self.context_tokens[-3:]
+        exclude = set(self.working_buffer) | set(ALL_CONTROL_TOKENS)
+        new_tokens = []
 
-    def get_option_tokens(self) -> list[list[str]]:
-        return [[opt] for opt in self.options]
+        # Pivot candidates
+        try:
+            pivots = self._wm.find_pivot_candidates(seed_tokens, k=15)
+            for token, score in pivots:
+                if token not in exclude and len(token) > 1 and not token.startswith("<"):
+                    new_tokens.append(token)
+                    exclude.add(token)
+                if len(new_tokens) >= 4:
+                    break
+        except Exception:
+            pass
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        self.round += 1
-        chosen = self.options[action] if action < len(self.options) else self.options[0]
-        correct = (action == self.correct_idx)
+        # Neighbor fallback
+        if len(new_tokens) < 3:
+            for seed in seed_tokens:
+                sid = self._wm.vocab.get(seed)
+                if sid is None:
+                    continue
+                for nb_id in list(self._wm._neighbors.get(sid, set()))[:6]:
+                    nb = self._wm.reverse_vocab.get(nb_id)
+                    if nb and nb not in exclude and len(nb) > 1 and not nb.startswith("<"):
+                        new_tokens.append(nb)
+                        exclude.add(nb)
+                    if len(new_tokens) >= 4:
+                        break
+                if len(new_tokens) >= 4:
+                    break
 
-        # Prompt-building phase: add chosen token
-        self.prompt_buffer.append(chosen)
-        self.prompt_step += 1
+        self.working_buffer.extend(new_tokens)
+        # Update context to show current buffer state
+        self.context_tokens = (
+            self.current_topic["context"] + ["prompt:"] + self.working_buffer[-6:]
+        )
+        info["retrieved"] = new_tokens
+        return 0.1 * len(new_tokens)
 
-        info = {"correct": correct, "phase": "prompt"}
-
-        if self.prompt_step < PROMPT_LEN:
-            # Still building prompt — small reward for good token choice
-            reward = 0.5 if correct else -0.2
-            self._setup_prompt_options()
-        else:
-            # Prompt complete — generate and score
-            reward, gen_info = self._generate_and_score()
-            info.update(gen_info)
-            info["phase"] = "generate"
-            self.generations += 1
-            self.total_score += reward
-            # Start new topic
-            self._new_topic()
-
-        done = self.round >= self.max_rounds
-        if done:
-            info["avg_score"] = (self.total_score / max(self.generations, 1))
-            info["total_generations"] = self.generations
-
-        return self._get_obs(), reward, done, info
-
-    def _generate_and_score(self) -> tuple[float, dict]:
-        """Generate text from prompt and score the output."""
+    def _do_generate(self, info: dict) -> float:
+        """Call TextGen with working buffer as prompt."""
         if not self._textgen or not self._textgen._trained:
-            return 0.0, {"generated": "", "score_detail": "no textgen"}
+            return -0.1
 
-        gen_tokens = self._textgen.generate(
-            self.prompt_buffer, max_tokens=12,
-            temperature=0.8, top_k=30, repetition_penalty=1.3)
+        try:
+            gen = self._textgen.generate(
+                self.working_buffer[-8:], max_tokens=12,
+                temperature=0.8, top_k=30, repetition_penalty=1.3)
+            new_tokens = gen[len(self.working_buffer[-8:]):]
+            self.output_buffer = list(new_tokens)
+            info["generated"] = new_tokens
+            return 0.1
+        except Exception:
+            return -0.1
 
-        # Only score the generated part (after prompt)
-        new_tokens = gen_tokens[len(self.prompt_buffer):]
+    def _on_submit(self, info: dict) -> float:
+        """Score generated output for quality."""
+        new_tokens = self.output_buffer
+        info["output"] = " ".join(new_tokens)
+
         if not new_tokens:
-            return -0.5, {"generated": "", "score_detail": "empty generation"}
+            return -0.5
 
-        text = " ".join(gen_tokens)
-
-        # Score 1: WM coverage — fraction of tokens that exist in WM
+        # WM coverage
         wm_coverage = 0.0
         if self._wm:
             known = sum(1 for t in new_tokens if t in self._wm.vocab)
             wm_coverage = known / len(new_tokens)
 
-        # Score 2: Diversity — unique / total (penalizes repetition)
+        # Diversity
         diversity = len(set(new_tokens)) / len(new_tokens)
 
-        # Score 3: Bigram coherence — check if consecutive token pairs
-        # have WM edges (structural plausibility)
+        # Bigram coherence
         bigram_score = 0.0
         if self._wm and len(new_tokens) >= 2:
             hits = 0
-            total_bigrams = len(new_tokens) - 1
-            all_tokens = self.prompt_buffer + new_tokens
-            for i in range(len(self.prompt_buffer) - 1,
-                           len(all_tokens) - 1):
-                t1 = all_tokens[i]
-                t2 = all_tokens[i + 1]
-                id1 = self._wm.vocab.get(t1)
-                id2 = self._wm.vocab.get(t2)
+            all_tokens = self.working_buffer[-3:] + new_tokens
+            for i in range(len(all_tokens) - 1):
+                id1 = self._wm.vocab.get(all_tokens[i])
+                id2 = self._wm.vocab.get(all_tokens[i + 1])
                 if id1 is not None and id2 is not None:
-                    w = self._wm._get_raw_edge_weight(id1, id2)
-                    if w > 0:
+                    if self._wm._get_raw_edge_weight(id1, id2) > 0:
                         hits += 1
-            bigram_score = hits / max(total_bigrams, 1)
+            bigram_score = hits / max(len(all_tokens) - 1, 1)
 
-        # Combined score: weighted sum → reward
-        quality = (0.4 * wm_coverage + 0.3 * diversity + 0.3 * bigram_score)
-        # Scale to [-1, 3] range
+        quality = 0.4 * wm_coverage + 0.3 * diversity + 0.3 * bigram_score
         reward = quality * 4.0 - 1.0
 
-        return reward, {
-            "generated": text,
-            "wm_coverage": round(wm_coverage, 3),
-            "diversity": round(diversity, 3),
-            "bigram_coherence": round(bigram_score, 3),
-            "quality": round(quality, 3),
-        }
+        info["wm_coverage"] = round(wm_coverage, 3)
+        info["diversity"] = round(diversity, 3)
+        info["bigram_coherence"] = round(bigram_score, 3)
+        info["quality"] = round(quality, 3)
 
-    def obs_size(self) -> int:
-        return self.OBS_SIZE
+        self.total_score += reward
+        self.generations += 1
+        self.round_num += 1
 
-    def num_actions(self) -> int:
-        return self.NUM_ACTIONS
+        if self.round_num < self.max_rounds:
+            self._new_topic()
+            self.submitted = False  # allow continued play
 
-    def _get_obs(self) -> torch.Tensor:
-        return torch.zeros(self.OBS_SIZE)
+        return reward
 
-    def render(self, screen=None) -> None:
-        pass
+    def _on_done(self, info):
+        info["avg_score"] = self.total_score / max(self.generations, 1)
+        info["total_generations"] = self.generations
+        info["rounds_completed"] = self.round_num
+
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        self.steps_this_round += 1
+        obs, reward, done, info = super().step(action)
+        if not done:
+            reward += -0.02  # step penalty
+        return obs, reward, done, info

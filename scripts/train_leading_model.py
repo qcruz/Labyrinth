@@ -305,15 +305,15 @@ def main(args):
         log(f"TextGen trained: loss={tg_stats['final_loss']:.4f}, "
             f"vocab={len(tg.token_to_id)}")
         tp = TextProductionEnv(max_rounds=20)
-        tp.set_tools(wm, tg)
+        tp.set_tools(wm, tg, an=an)
         domains.append(("TextProd", tp))
-        li = LlamaInteractionEnv(max_rounds=30)
+        li = LlamaInteractionEnv(max_rounds=10)
         li.set_tools(wm, tg, an=an)
         domains.append(("LlamaInt", li))
-        fg = FactsGenEnv(difficulty=3, max_rounds=30)
-        fg.set_tools(wm, tg)
+        fg = FactsGenEnv(difficulty=3, max_rounds=10)
+        fg.set_tools(wm, tg, an=an)
         domains.append(("FactsGen", fg))
-        tr = TextReviewEnv(max_rounds=30)
+        tr = TextReviewEnv(max_rounds=10)
         tr.set_tools(wm, tg, an=an)
         domains.append(("TextReview", tr))
         mg = MathGenEnv(auto_generate=True)
@@ -349,30 +349,34 @@ def main(args):
     num_rounds = args.eps // batch_size
     optimizer = torch.optim.Adam(an.parameters(), lr=3e-4)
 
-    # TextFidelity phased curriculum (integrated into interleaved loop)
+    # TextFidelity phased curriculum (control token scaffold reduction)
     # Phase boundaries as fraction of total rounds:
-    #   0-25%:  auto_generate, pred=1 (learn submit only)
-    #   25-50%: auto_generate, pred=3 (harder predictions, still scaffolded)
-    #   50-75%: manual generate, pred=3 (learn generate control)
-    #   75-100%: manual generate, pred=5 (scale up)
+    #   0-30%:  submit+generate only, short predictions (learn basic workflow)
+    #   30-60%: add retrieve (learn to enrich context before generating)
+    #   60-85%: add review (learn to assess and re-generate)
+    #   85-100%: full controls including absorb (learn selective WM write)
     fidelity_phases = [
-        (0.00, dict(context_len=5, predict_len=1, max_steps=6, max_content_options=4,
-                    show_targets=False, show_absorb=False, auto_generate=True)),
-        (0.25, dict(context_len=8, predict_len=3, max_steps=10, max_content_options=4,
-                    show_targets=False, show_absorb=False, auto_generate=True)),
-        (0.50, dict(context_len=8, predict_len=3, max_steps=15, max_content_options=4,
-                    show_targets=False, show_absorb=False, auto_generate=False)),
-        (0.75, dict(context_len=10, predict_len=5, max_steps=20, max_content_options=6,
-                    show_targets=False, show_absorb=True, auto_generate=False)),
+        (0.00, dict(context_len=5, predict_len=3, max_steps=10,
+                    enabled_controls=["submit", "generate"])),
+        (0.30, dict(context_len=8, predict_len=5, max_steps=15,
+                    enabled_controls=["submit", "generate", "retrieve"])),
+        (0.60, dict(context_len=8, predict_len=5, max_steps=20,
+                    enabled_controls=["submit", "generate", "retrieve", "review"])),
+        (0.85, dict(context_len=10, predict_len=5, max_steps=25,
+                    enabled_controls=None)),  # all controls
     ]
     fidelity_env = None
     fidelity_phase_idx = -1
 
     def make_fidelity_env(phase_kw):
+        # Separate ControlEnv params from TextFidelity params
+        enabled = phase_kw.pop("enabled_controls", None)
         env = TextFidelityEnv(
             articles_known=fidelity_articles["known"],
             articles_unknown=fidelity_articles["unknown"],
             **phase_kw)
+        if enabled is not None:
+            env._enabled_controls = set(enabled)
         env.set_tools(wm, tg, an=an)
         return env
 
@@ -415,11 +419,12 @@ def main(args):
             if new_phase != fidelity_phase_idx:
                 fidelity_phase_idx = new_phase
                 _, phase_kw = fidelity_phases[fidelity_phase_idx]
-                fidelity_env = make_fidelity_env(phase_kw)
+                fidelity_env = make_fidelity_env(dict(phase_kw))  # copy — pop modifies
+                ctrls = phase_kw.get('enabled_controls')
+                ctrl_str = "ALL" if ctrls is None else ", ".join(ctrls)
                 log(f"  Fidelity phase {fidelity_phase_idx}: "
                     f"pred={phase_kw['predict_len']} "
-                    f"auto={'Y' if phase_kw['auto_generate'] else 'N'} "
-                    f"absorb={'Y' if phase_kw['show_absorb'] else 'N'}")
+                    f"controls=[{ctrl_str}]")
 
         # Update Llama conversation phase if needed
         if args.with_llama and tg:
