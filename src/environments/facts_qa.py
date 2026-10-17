@@ -1,45 +1,45 @@
 """
-Facts Q&A — Relational knowledge retrieval from factual triples.
+Facts Q&A — Relational knowledge retrieval via control tokens.
 
-The agent sees a partial triple (entity + relation) and must predict
-the missing entity from 5 options. Tests whether the WM can absorb
-structured factual knowledge and whether the AN can retrieve it.
+The agent sees a partial triple (entity + relation) in context and uses
+control tokens to answer:
+  1. Question presented as context (entity + relation + "?")
+  2. `retrieve` (optional) — pull WM neighbors to strengthen signal
+  3. `optionState` — switch to content selection mode, see 5 answer options
+  4. Pick correct answer — scored, advance to next question
 
-This is a third domain alongside math and text — relational facts use
-a different vocabulary and structure than either.
+Tests whether the WM can absorb structured factual knowledge and whether
+the AN can retrieve and select correct answers through the control workflow.
 
-Actions: 0-4 (select answer from options)
-
-The token-native path uses observe_tokens() + get_problem_tokens().
+Multiple rounds per episode — each answer scores and advances.
 """
 
 import random
 import torch
-from .base import Environment
+from .control_env import (
+    ControlEnv, CTRL_RETRIEVE, CTRL_GENERATE, CTRL_REVIEW,
+    CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP, CTRL_OPTION_STATE,
+)
 
 from ..data_generators.facts_generator import (
     CAPITALS, CONTINENTS, ELEMENTS, CATEGORIES, DAYS, MONTHS,
 )
 
 
-# Question templates: (context_tokens, correct_answer, distractor_pool_fn)
 def _build_questions() -> list[tuple[list[str], str, list[str]]]:
     """Build all possible questions from the fact database."""
     questions = []
 
-    # Capital questions: "France has_capital ?" -> Paris
     for country, capital in CAPITALS.items():
         all_capitals = list(CAPITALS.values())
         questions.append(
             ([country, "has_capital"], capital, [c for c in all_capitals if c != capital])
         )
-        # Reverse: "Paris is_capital_of ?" -> France
         all_countries = list(CAPITALS.keys())
         questions.append(
             ([capital, "is_capital_of"], country, [c for c in all_countries if c != country])
         )
 
-    # Continent questions: "France is_in ?" -> Europe
     for continent, countries in CONTINENTS.items():
         all_continents = list(CONTINENTS.keys())
         for country in countries:
@@ -48,7 +48,6 @@ def _build_questions() -> list[tuple[list[str], str, list[str]]]:
                  [c for c in all_continents if c != continent])
             )
 
-    # Element symbol: "oxygen has_symbol ?" -> O
     for element, props in ELEMENTS.items():
         all_symbols = [p["symbol"] for p in ELEMENTS.values()]
         questions.append(
@@ -56,7 +55,6 @@ def _build_questions() -> list[tuple[list[str], str, list[str]]]:
              [s for s in all_symbols if s != props["symbol"]])
         )
 
-    # Taxonomy: "cat is_a ?" -> mammal
     for category, members in CATEGORIES.items():
         all_categories = list(CATEGORIES.keys())
         for member in members:
@@ -65,7 +63,6 @@ def _build_questions() -> list[tuple[list[str], str, list[str]]]:
                  [c for c in all_categories if c != category])
             )
 
-    # Temporal: "Monday followed_by ?" -> Tuesday
     for i, day in enumerate(DAYS):
         next_day = DAYS[(i + 1) % len(DAYS)]
         questions.append(
@@ -83,80 +80,108 @@ def _build_questions() -> list[tuple[list[str], str, list[str]]]:
     return questions
 
 
-class FactsQAEnv(Environment):
+class FactsQAEnv(ControlEnv):
     """
-    Factual knowledge retrieval environment.
+    Factual Q&A via control tokens with optionState.
 
-    Each round presents an entity + relation and 5 candidate answers.
-    The agent picks the correct completion of the triple.
+    Each round: question in context → retrieve (optional) → optionState →
+    pick answer → scored → next question.
+
+    Multiple rounds per episode.
     """
 
-    OBS_SIZE = 32
-    NUM_ACTIONS = 5
-
-    def __init__(self, difficulty: int = 1):
-        self.difficulty = difficulty
-        self.round = 0
-        self.max_rounds = 100
-        self.streak = 0
-        self.correct_count = 0
-        self.total_count = 0
-
-        self.context_tokens: list[str] = []
-        self.options: list[str] = []
-        self.correct_idx: int = 0
+    def __init__(self, difficulty: int = 1, max_rounds: int = 100,
+                 max_steps_per_round: int = 4):
+        super().__init__(max_steps=max_rounds * max_steps_per_round)
+        self.max_rounds = max_rounds
+        self.max_steps_per_round = max_steps_per_round
 
         all_questions = _build_questions()
-
         if difficulty <= 1:
-            # Capitals + taxonomy only
             self.questions = [q for q in all_questions
                               if q[0][1] in ("has_capital", "is_capital_of", "is_a")]
         elif difficulty <= 2:
-            # Add continents + elements
             self.questions = [q for q in all_questions
                               if q[0][1] in ("has_capital", "is_capital_of", "is_a",
                                              "is_in", "has_symbol")]
         else:
             self.questions = all_questions
 
-    def reset(self) -> torch.Tensor:
-        self.round = 0
+        self.current_question: list[str] = []
+        self.correct_answer: str = ""
+        self._answer_options: list[str] = []
+        self._answer_correct_idx: int = 0
+
+        self.round_num = 0
+        self.steps_this_round = 0
         self.streak = 0
         self.correct_count = 0
         self.total_count = 0
-        self._generate_problem()
-        return self._get_obs()
 
-    def _generate_problem(self) -> None:
+    def set_tools(self, wm, textgen=None, an=None):
+        super().set_tools(wm, textgen, an)
+
+    def _on_reset(self):
+        self.round_num = 0
+        self.steps_this_round = 0
+        self.streak = 0
+        self.correct_count = 0
+        self.total_count = 0
+        self._new_question()
+
+    def _new_question(self):
         context, correct, distractors = random.choice(self.questions)
-        self.context_tokens = list(context)
+        self.current_question = list(context)
+        self.correct_answer = correct
+        self.steps_this_round = 0
 
-        self.correct_idx = random.randint(0, 4)
-        self.options = []
-
+        # Build answer options (5 choices, correct at random position)
+        self._answer_correct_idx = random.randint(0, 4)
         pool = list(distractors)
         random.shuffle(pool)
-
+        self._answer_options = []
         for i in range(5):
-            if i == self.correct_idx:
-                self.options.append(correct)
+            if i == self._answer_correct_idx:
+                self._answer_options.append(correct)
+            elif pool:
+                self._answer_options.append(pool.pop())
             else:
-                if pool:
-                    self.options.append(pool.pop())
-                else:
-                    self.options.append(f"unknown{i}")
+                self._answer_options.append(f"unknown{i}")
 
-    def get_problem_tokens(self) -> list[str]:
-        return self.context_tokens + ["?"]
+        # Context shows the question
+        self.context_tokens = self.current_question + ["?"]
+        self.working_buffer = list(self.current_question)
+        self.output_buffer = []
 
-    def get_option_tokens(self) -> list[list[str]]:
-        return [[opt] for opt in self.options]
+    def _is_control_available(self, token: str) -> bool:
+        # No generate/review/submit/absorb/skip for MC — just retrieve + optionState
+        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP):
+            return False
+        return True
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        self.round += 1
+    def _get_correct_idx(self) -> int:
+        """Guide: optionState immediately (or retrieve first)."""
+        for i, opt in enumerate(self.options):
+            # If we haven't retrieved yet, retrieve first
+            if len(self.working_buffer) <= len(self.current_question) and opt == CTRL_RETRIEVE:
+                return i
+            # Otherwise, enter option state
+            if opt == CTRL_OPTION_STATE:
+                return i
+        return 0
+
+    def _get_content_options(self) -> tuple[list[str], int]:
+        """Return answer options for content selection."""
+        return list(self._answer_options), self._answer_correct_idx
+
+    def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
+        """Score the answer selection."""
         self.total_count += 1
-        correct = (action == self.correct_idx)
+        correct = (idx == self._answer_correct_idx)
+        info["correct"] = correct
+        info["selected"] = option
+        info["expected"] = self.correct_answer
+        info["question"] = " ".join(self.current_question)
 
         if correct:
             self.streak += 1
@@ -166,61 +191,67 @@ class FactsQAEnv(Environment):
             self.streak = 0
             reward = -1.0
 
-        done = self.round >= self.max_rounds
+        self.round_num += 1
+
+        if self.round_num < self.max_rounds:
+            self._new_question()
+        else:
+            self.submitted = True  # end episode
+
+        return reward
+
+    def _do_retrieve(self, info: dict) -> float:
+        """Retrieve WM neighbors related to the question."""
+        if not self._wm:
+            return 0.0
+
+        from .control_env import ALL_CONTROL_TOKENS
+        seed_tokens = self.working_buffer[-3:]
+        exclude = set(self.working_buffer) | set(ALL_CONTROL_TOKENS)
+        new_tokens = []
+
+        try:
+            pivots = self._wm.find_pivot_candidates(seed_tokens, k=15)
+            for token, score in pivots:
+                if token not in exclude and len(token) > 1 and not token.startswith("<"):
+                    new_tokens.append(token)
+                    exclude.add(token)
+                if len(new_tokens) >= 4:
+                    break
+        except Exception:
+            pass
+
+        if len(new_tokens) < 3:
+            for seed in seed_tokens:
+                sid = self._wm.vocab.get(seed)
+                if sid is None:
+                    continue
+                for nb_id in list(self._wm._neighbors.get(sid, set()))[:6]:
+                    nb = self._wm.reverse_vocab.get(nb_id)
+                    if nb and nb not in exclude and len(nb) > 1 and not nb.startswith("<"):
+                        new_tokens.append(nb)
+                        exclude.add(nb)
+                    if len(new_tokens) >= 4:
+                        break
+                if len(new_tokens) >= 4:
+                    break
+
+        self.working_buffer.extend(new_tokens)
+        self.context_tokens = self.current_question + ["context:"] + self.working_buffer[-5:] + ["?"]
+        info["retrieved"] = new_tokens
+        return 0.1 * len(new_tokens)
+
+    def _on_done(self, info):
         accuracy = self.correct_count / max(self.total_count, 1)
+        info["accuracy"] = accuracy
+        info["correct_count"] = self.correct_count
+        info["total_count"] = self.total_count
+        info["streak"] = self.streak
+        info["score"] = self.correct_count
 
-        info = {
-            "correct": correct,
-            "streak": self.streak,
-            "accuracy": accuracy,
-            "score": self.correct_count,
-        }
-
-        if not done:
-            self._generate_problem()
-
-        return self._get_obs(), reward, done, info
-
-    def obs_size(self) -> int:
-        return self.OBS_SIZE
-
-    def num_actions(self) -> int:
-        return self.NUM_ACTIONS
-
-    def _get_obs(self) -> torch.Tensor:
-        return torch.zeros(self.OBS_SIZE)
-
-    def render(self, screen=None) -> None:
-        if screen is None:
-            return
-        import pygame
-
-        screen.fill((25, 35, 30))
-        font_lg = pygame.font.SysFont("monospace", 24, bold=True)
-        font_md = pygame.font.SysFont("monospace", 18)
-        font_sm = pygame.font.SysFont("monospace", 14)
-
-        context = " ".join(self.context_tokens) + " ___"
-        surf = font_lg.render(context, True, (200, 255, 200))
-        screen.blit(surf, (300 - surf.get_width() // 2, 80))
-
-        for i, opt in enumerate(self.options):
-            x = 30 + i * 115
-            y = 200
-            color = (60, 160, 80) if i == self.correct_idx else (60, 70, 65)
-            pygame.draw.rect(screen, color, (x, y, 100, 45), 0, 8)
-            label = font_md.render(opt, True, (255, 255, 255))
-            screen.blit(label, (x + 50 - label.get_width() // 2, y + 10))
-            idx_label = font_sm.render(f"[{i}]", True, (150, 150, 150))
-            screen.blit(idx_label, (x + 50 - idx_label.get_width() // 2, y + 50))
-
-        accuracy = self.correct_count / max(self.total_count, 1)
-        stats = [
-            f"Round: {self.round}/{self.max_rounds}",
-            f"Score: {self.correct_count}",
-            f"Streak: {self.streak}",
-            f"Accuracy: {accuracy:.0%}",
-        ]
-        for i, s in enumerate(stats):
-            surf = font_sm.render(s, True, (140, 160, 150))
-            screen.blit(surf, (20, 330 + i * 25))
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        self.steps_this_round += 1
+        obs, reward, done, info = super().step(action)
+        if not done and not self._in_option_state:
+            reward += -0.02  # step penalty (not during content selection)
+        return obs, reward, done, info

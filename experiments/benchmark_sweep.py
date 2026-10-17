@@ -253,6 +253,8 @@ def run_msi_checkpoint(wm, an, eval_eps):
 
     for name, env_fn in benchmarks:
         env = env_fn()
+        if hasattr(env, 'set_tools'):
+            env.set_tools(wm, an=an)
         print(f"    {name}...", end="", flush=True)
         acc, _ = eval_checkpoint(wm, an, env, eval_eps)
         ns = nscore(acc)
@@ -320,6 +322,8 @@ def run_msi_per_domain(train_eps, eval_eps):
         wm_copy = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
         wm_copy.load_state_dict(wm.state_dict())
         env = env_fn()
+        if hasattr(env, 'set_tools'):
+            env.set_tools(wm_copy)
         print(f"    {name}...", end="", flush=True)
         acc, _ = train_and_eval(wm_copy, env, train_eps, eval_eps)
         ns = nscore(acc)

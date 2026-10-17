@@ -202,6 +202,8 @@ def main(args):
 
         for level_name, wm in wm_levels:
             env = env_fn()
+            if hasattr(env, 'set_tools'):
+                env.set_tools(wm, an=an)
             acc = eval_benchmark(wm, an, env, args.eval)
             results[bench_name][level_name] = acc
             row += f" {acc:>9.1%}"

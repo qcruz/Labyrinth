@@ -235,10 +235,7 @@ def main(args):
     log("Creating training domains...")
     # Training domains
     domains = [
-        ("FactsQA", FactsQAEnv(difficulty=3)),
         ("TokenMath", TokenMathEnv()),
-        ("Category", CategoryMembershipEnv()),
-        ("Sequence", SequenceCompletionEnv()),
         ("TextPred", TextPredictionEnv(difficulty=1)),
         ("TopicCont", TopicContinuationEnv(difficulty=1)),
         ("RoomNav", RoomNavigationEnv()),
@@ -269,6 +266,17 @@ def main(args):
     src_eval.set_tools(wm, an=an)
     domains.append(("SourceEval", src_eval))
 
+    # MC environments (ControlEnv subclasses — need WM for retrieve + control tokens)
+    facts_qa = FactsQAEnv(difficulty=3)
+    facts_qa.set_tools(wm, an=an)
+    domains.append(("FactsQA", facts_qa))
+    cat_mem = CategoryMembershipEnv()
+    cat_mem.set_tools(wm, an=an)
+    domains.append(("Category", cat_mem))
+    seq_comp = SequenceCompletionEnv()
+    seq_comp.set_tools(wm, an=an)
+    domains.append(("Sequence", seq_comp))
+
     log(f"  Base domains: {len(domains)}")
     # Audio domains (need WM for token observation)
     al = AudioListenEnv(difficulty=1, rounds=20)
@@ -286,24 +294,52 @@ def main(args):
 
     log(f"  +Audio domains: {len(domains)}")
     # TextProduction needs WM + TextGen
+    # Try loading TextGen from existing checkpoint first
+    tg = None
+    leading_ckpt_path = os.path.join(
+        os.path.dirname(os.path.dirname(__file__)), "checkpoints", "leading_model.pt")
+    if os.path.exists(leading_ckpt_path):
+        try:
+            ckpt_data = torch.load(leading_ckpt_path, weights_only=False, map_location="cpu")
+            if "textgen" in ckpt_data:
+                from src.tools.text_gen import TextGenTool as TGLoad
+                tg_cfg = ckpt_data["textgen"].get("config", {})
+                tg = TGLoad(
+                    embed_dim=tg_cfg.get("embed_dim", 128),
+                    hidden_dim=tg_cfg.get("hidden_dim", 256),
+                    num_layers=tg_cfg.get("num_layers", 2))
+                tg.load_state_dict(ckpt_data["textgen"])
+                log(f"TextGen loaded from checkpoint: vocab={len(tg.token_to_id)}, "
+                    f"trained={tg._trained}")
+            del ckpt_data
+        except Exception as e:
+            log(f"Failed to load TextGen from checkpoint: {e}")
+            tg = None
+
+    # If no checkpoint TextGen, train from scratch
+    if tg is None:
+        log("Loading corpus for TextGen training...")
+        corpus = load_corpus()
+        sequences = corpus.get("sequences", [])
+        if sequences:
+            stats = corpus_stats(corpus)
+            log(f"TextGen corpus: {stats['sequences']} seqs, "
+                f"{stats['total_tokens']} tokens")
+            tg = TextGenTool(embed_dim=128, hidden_dim=256, num_layers=2)
+            tg.build_vocab(sequences)
+            for token in wm.vocab:
+                if token not in tg.token_to_id:
+                    tg.token_to_id[token] = len(tg.token_to_id)
+            tg.id_to_token = {v: k for k, v in tg.token_to_id.items()}
+            tg_stats = tg.train(sequences, epochs=50, lr=1e-3, batch_size=64,
+                                 max_seq_len=50, verbose=True)
+            log(f"TextGen trained: loss={tg_stats['final_loss']:.4f}, "
+                f"vocab={len(tg.token_to_id)}")
+
     log("Loading corpus...")
     corpus = load_corpus()
     sequences = corpus.get("sequences", [])
-    if sequences:
-        stats = corpus_stats(corpus)
-        log(f"TextGen corpus: {stats['sequences']} seqs, "
-            f"{stats['total_tokens']} tokens")
-        tg = TextGenTool(embed_dim=128, hidden_dim=256, num_layers=2)
-        tg.build_vocab(sequences)
-        # Ensure WM tokens are in TextGen vocab (so factual tokens aren't UNK)
-        for token in wm.vocab:
-            if token not in tg.token_to_id:
-                tg.token_to_id[token] = len(tg.token_to_id)
-        tg.id_to_token = {v: k for k, v in tg.token_to_id.items()}
-        tg_stats = tg.train(sequences, epochs=50, lr=1e-3, batch_size=64,
-                             max_seq_len=50, verbose=True)
-        log(f"TextGen trained: loss={tg_stats['final_loss']:.4f}, "
-            f"vocab={len(tg.token_to_id)}")
+    if tg is not None and sequences:
         tp = TextProductionEnv(max_rounds=20)
         tp.set_tools(wm, tg, an=an)
         domains.append(("TextProd", tp))
@@ -329,9 +365,7 @@ def main(args):
             n_known = int(n * 0.6)
             known_articles = long_seqs[:n_known]
             unknown_articles = long_seqs[n_known:]
-            # Absorb known articles into WM
-            for seq in known_articles:
-                wm.observe_sequence(seq)
+            # Leading WM already has all corpus data absorbed — skip re-absorption
             log(f"TextFidelity: {len(known_articles)} known + "
                 f"{len(unknown_articles)} unknown articles")
             fidelity_articles = {"known": known_articles, "unknown": unknown_articles}
@@ -339,8 +373,7 @@ def main(args):
             fidelity_articles = None
             log("Not enough long sequences for TextFidelity")
     else:
-        log("No TextGen corpus — skipping TextProduction domain")
-        tg = None
+        log("No TextGen or corpus — skipping TextGen-dependent domains")
         fidelity_articles = None
 
     # Interleaved training: collect from all domains each round, update together.

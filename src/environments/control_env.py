@@ -87,6 +87,11 @@ class ControlEnv(Environment):
         self.options: list[str] = []
         self.correct_idx: int = 0
 
+        # Option state: content selection mode
+        self._in_option_state: bool = False
+        self._content_options: list[str] = []
+        self._content_correct_idx: int = 0
+
         # Cooldowns: prevent spamming same control token
         self._last_control: str = ""
         self._consecutive_same: int = 0
@@ -152,6 +157,9 @@ class ControlEnv(Environment):
         self.submitted = False
         self.working_buffer = []
         self.output_buffer = []
+        self._in_option_state = False
+        self._content_options = []
+        self._content_correct_idx = 0
         self._last_control = ""
         self._consecutive_same = 0
         self._on_reset()
@@ -159,7 +167,13 @@ class ControlEnv(Environment):
         return torch.zeros(self.OBS_SIZE)
 
     def _refresh_options(self):
-        """Build option set from available control tokens."""
+        """Build option set from available control tokens (or content in option state)."""
+        if self._in_option_state:
+            # Content selection mode: show content options
+            self.options = list(self._content_options)
+            self.correct_idx = self._content_correct_idx
+            return
+
         self.options = self._available_controls()
         if not self.options:
             # Fallback: always have skip and submit
@@ -172,6 +186,31 @@ class ControlEnv(Environment):
         self.step_count += 1
         chosen = self.options[action] if action < len(self.options) else self.options[0]
         correct = (action == self.correct_idx)
+
+        # ── Content selection mode ──
+        if self._in_option_state:
+            info = {"correct": correct, "content_selected": chosen,
+                    "step": self.step_count, "confidence": self._get_confidence()}
+            reward = self._on_content_selected(action, chosen, info)
+            self._in_option_state = False
+
+            # Check done
+            done = False
+            if self.submitted:
+                done = True
+            elif self.step_count >= self.max_steps:
+                reward += -1.0
+                info["timeout"] = True
+                done = True
+
+            if done:
+                self._on_done(info)
+            if not done:
+                self._refresh_options()
+
+            return torch.zeros(self.OBS_SIZE), reward, done, info
+
+        # ── Control token mode ──
         info = {"correct": correct, "control": chosen,
                 "step": self.step_count, "confidence": self._get_confidence()}
 
@@ -317,8 +356,17 @@ class ControlEnv(Environment):
         return self._on_skip(info)
 
     def _do_option_state(self, info: dict) -> float:
-        """Present content options for selection. Subclass must implement."""
-        return self._on_option_state(info)
+        """Enter content selection mode. Next step shows content options."""
+        content_opts, correct_idx = self._get_content_options()
+        if not content_opts:
+            info["option_state_empty"] = True
+            return -0.1
+        self._in_option_state = True
+        self._content_options = content_opts
+        self._content_correct_idx = correct_idx
+        info["entering_option_state"] = True
+        info["num_content_options"] = len(content_opts)
+        return 0.0  # neutral — reward comes from selection
 
     # ── Subclass hooks ──
 
@@ -342,8 +390,14 @@ class ControlEnv(Environment):
         """Called on skip. Return reward."""
         return 0.0
 
-    def _on_option_state(self, info: dict) -> float:
-        """Handle content option selection. Return reward."""
+    def _get_content_options(self) -> tuple[list[str], int]:
+        """Return (options_list, correct_idx) for content selection.
+        Override in subclasses that use optionState."""
+        return [], 0
+
+    def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
+        """Handle content option selection. Return reward.
+        Override in subclasses that use optionState."""
         return 0.0
 
     def _on_done(self, info: dict):

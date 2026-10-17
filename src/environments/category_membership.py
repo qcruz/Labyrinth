@@ -1,20 +1,25 @@
 """
-Category Membership — "Which of these is a [category]?"
+Category Membership — "Which of these is a [category]?" via control tokens.
 
-The agent sees a category name and must identify which of 5 options
-belongs to that category. This inverts the FactsQA structure: instead
-of "cat is_a ?" -> mammal, it's "mammal includes ?" -> cat.
+The agent sees a category name in context and uses control tokens to identify
+which option belongs to that category:
+  1. Category + relation presented as context
+  2. `retrieve` (optional) — pull WM neighbors for signal
+  3. `optionState` — switch to content selection, see 5 candidates
+  4. Pick correct member — scored, advance to next question
 
-Tests whether the WM can answer from the "one-to-many" side of a
-relation (one category, many members) rather than the "many-to-one"
-side that FactsQA primarily tests.
+Inverts the FactsQA structure: "mammal includes ?" -> cat (one-to-many)
+vs FactsQA's "cat is_a ?" -> mammal (many-to-one).
 
-Actions: 0-4 (select answer from options)
+Multiple rounds per episode.
 """
 
 import random
 import torch
-from .base import Environment
+from .control_env import (
+    ControlEnv, CTRL_RETRIEVE, CTRL_GENERATE, CTRL_REVIEW,
+    CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP, CTRL_OPTION_STATE,
+)
 
 from ..data_generators.facts_generator import (
     CATEGORIES, CONTINENTS, ELEMENTS, CAPITALS,
@@ -25,7 +30,6 @@ def _build_membership_questions() -> list[tuple[list[str], str, list[str]]]:
     """Build all membership questions: category -> member."""
     questions = []
 
-    # Taxonomy: "mammal includes ?" -> cat (from many options)
     all_members = []
     for members in CATEGORIES.values():
         all_members.extend(members)
@@ -37,7 +41,6 @@ def _build_membership_questions() -> list[tuple[list[str], str, list[str]]]:
                 ([category, "includes"], member, distractors)
             )
 
-    # Continents: "Europe contains ?" -> France
     all_countries = list(CAPITALS.keys())
     for continent, countries in CONTINENTS.items():
         for country in countries:
@@ -46,7 +49,6 @@ def _build_membership_questions() -> list[tuple[list[str], str, list[str]]]:
                 ([continent, "contains"], country, distractors)
             )
 
-    # Element state: "gas includes ?" -> oxygen
     state_groups: dict[str, list[str]] = {}
     for elem, props in ELEMENTS.items():
         state_groups.setdefault(props["state"], []).append(elem)
@@ -62,78 +64,98 @@ def _build_membership_questions() -> list[tuple[list[str], str, list[str]]]:
     return questions
 
 
-class CategoryMembershipEnv(Environment):
+class CategoryMembershipEnv(ControlEnv):
     """
-    Category membership environment.
+    Category membership via control tokens with optionState.
 
-    Each round presents a category and 5 candidates. The agent picks
-    which one belongs to that category.
+    Each round: category in context → retrieve (optional) → optionState →
+    pick member → scored → next question.
     """
 
-    OBS_SIZE = 32
-    NUM_ACTIONS = 5
-
-    def __init__(self, difficulty: int = 1):
-        self.difficulty = difficulty
-        self.round = 0
-        self.max_rounds = 100
-        self.streak = 0
-        self.correct_count = 0
-        self.total_count = 0
-
-        self.context_tokens: list[str] = []
-        self.options: list[str] = []
-        self.correct_idx: int = 0
+    def __init__(self, difficulty: int = 1, max_rounds: int = 100,
+                 max_steps_per_round: int = 4):
+        super().__init__(max_steps=max_rounds * max_steps_per_round)
+        self.max_rounds = max_rounds
+        self.max_steps_per_round = max_steps_per_round
 
         all_questions = _build_membership_questions()
-
         if difficulty <= 1:
-            # Taxonomy only
             categories = set(CATEGORIES.keys())
             self.questions = [q for q in all_questions
                               if q[0][0] in categories]
         elif difficulty <= 2:
-            # Add continents
             self.questions = [q for q in all_questions
                               if q[0][1] in ("includes", "contains")]
         else:
             self.questions = all_questions
 
-    def reset(self) -> torch.Tensor:
-        self.round = 0
+        self.current_question: list[str] = []
+        self.correct_answer: str = ""
+        self._answer_options: list[str] = []
+        self._answer_correct_idx: int = 0
+
+        self.round_num = 0
+        self.steps_this_round = 0
         self.streak = 0
         self.correct_count = 0
         self.total_count = 0
-        self._generate_problem()
-        return torch.zeros(self.OBS_SIZE)
 
-    def _generate_problem(self) -> None:
+    def set_tools(self, wm, textgen=None, an=None):
+        super().set_tools(wm, textgen, an)
+
+    def _on_reset(self):
+        self.round_num = 0
+        self.steps_this_round = 0
+        self.streak = 0
+        self.correct_count = 0
+        self.total_count = 0
+        self._new_question()
+
+    def _new_question(self):
         context, correct, distractors = random.choice(self.questions)
-        self.context_tokens = list(context)
+        self.current_question = list(context)
+        self.correct_answer = correct
+        self.steps_this_round = 0
 
-        self.correct_idx = random.randint(0, 4)
+        self._answer_correct_idx = random.randint(0, 4)
         pool = list(distractors)
         random.shuffle(pool)
-
-        self.options = []
+        self._answer_options = []
         for i in range(5):
-            if i == self.correct_idx:
-                self.options.append(correct)
+            if i == self._answer_correct_idx:
+                self._answer_options.append(correct)
             elif pool:
-                self.options.append(pool.pop())
+                self._answer_options.append(pool.pop())
             else:
-                self.options.append(f"unknown{i}")
+                self._answer_options.append(f"unknown{i}")
 
-    def get_problem_tokens(self) -> list[str]:
-        return self.context_tokens + ["?"]
+        self.context_tokens = self.current_question + ["?"]
+        self.working_buffer = list(self.current_question)
+        self.output_buffer = []
 
-    def get_option_tokens(self) -> list[list[str]]:
-        return [[opt] for opt in self.options]
+    def _is_control_available(self, token: str) -> bool:
+        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP):
+            return False
+        return True
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        self.round += 1
+    def _get_correct_idx(self) -> int:
+        for i, opt in enumerate(self.options):
+            if len(self.working_buffer) <= len(self.current_question) and opt == CTRL_RETRIEVE:
+                return i
+            if opt == CTRL_OPTION_STATE:
+                return i
+        return 0
+
+    def _get_content_options(self) -> tuple[list[str], int]:
+        return list(self._answer_options), self._answer_correct_idx
+
+    def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
         self.total_count += 1
-        correct = (action == self.correct_idx)
+        correct = (idx == self._answer_correct_idx)
+        info["correct"] = correct
+        info["selected"] = option
+        info["expected"] = self.correct_answer
+        info["question"] = " ".join(self.current_question)
 
         if correct:
             self.streak += 1
@@ -143,26 +165,65 @@ class CategoryMembershipEnv(Environment):
             self.streak = 0
             reward = -1.0
 
-        done = self.round >= self.max_rounds
+        self.round_num += 1
+        if self.round_num < self.max_rounds:
+            self._new_question()
+        else:
+            self.submitted = True
+
+        return reward
+
+    def _do_retrieve(self, info: dict) -> float:
+        if not self._wm:
+            return 0.0
+
+        from .control_env import ALL_CONTROL_TOKENS
+        seed_tokens = self.working_buffer[-3:]
+        exclude = set(self.working_buffer) | set(ALL_CONTROL_TOKENS)
+        new_tokens = []
+
+        try:
+            pivots = self._wm.find_pivot_candidates(seed_tokens, k=15)
+            for token, score in pivots:
+                if token not in exclude and len(token) > 1 and not token.startswith("<"):
+                    new_tokens.append(token)
+                    exclude.add(token)
+                if len(new_tokens) >= 4:
+                    break
+        except Exception:
+            pass
+
+        if len(new_tokens) < 3:
+            for seed in seed_tokens:
+                sid = self._wm.vocab.get(seed)
+                if sid is None:
+                    continue
+                for nb_id in list(self._wm._neighbors.get(sid, set()))[:6]:
+                    nb = self._wm.reverse_vocab.get(nb_id)
+                    if nb and nb not in exclude and len(nb) > 1 and not nb.startswith("<"):
+                        new_tokens.append(nb)
+                        exclude.add(nb)
+                    if len(new_tokens) >= 4:
+                        break
+                if len(new_tokens) >= 4:
+                    break
+
+        self.working_buffer.extend(new_tokens)
+        self.context_tokens = self.current_question + ["context:"] + self.working_buffer[-5:] + ["?"]
+        info["retrieved"] = new_tokens
+        return 0.1 * len(new_tokens)
+
+    def _on_done(self, info):
         accuracy = self.correct_count / max(self.total_count, 1)
+        info["accuracy"] = accuracy
+        info["correct_count"] = self.correct_count
+        info["total_count"] = self.total_count
+        info["streak"] = self.streak
+        info["score"] = self.correct_count
 
-        info = {
-            "correct": correct,
-            "streak": self.streak,
-            "accuracy": accuracy,
-            "score": self.correct_count,
-        }
-
-        if not done:
-            self._generate_problem()
-
-        return torch.zeros(self.OBS_SIZE), reward, done, info
-
-    def obs_size(self) -> int:
-        return self.OBS_SIZE
-
-    def num_actions(self) -> int:
-        return self.NUM_ACTIONS
-
-    def render(self, screen=None) -> None:
-        pass
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        self.steps_this_round += 1
+        obs, reward, done, info = super().step(action)
+        if not done and not self._in_option_state:
+            reward += -0.02
+        return obs, reward, done, info
