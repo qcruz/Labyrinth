@@ -4,6 +4,34 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
+## Session 41 — 2026-10-17 | P1: optionState migration, WM scaling, curriculum comparison
+
+**Priority worked:** P1 (Control Token Architecture migration + WM performance)
+
+**Key results:**
+- **optionState migration complete**: FactsQA, Category, Sequence (S40), plus Calibration and TextPred (this session) now use ControlEnv with optionState. Two-step workflow: retrieve → optionState → pick answer.
+- **Probabilistic neighbor thinning**: Nodes with >100 neighbors use exponential decay `p = exp(-(i-100)/100)` to skip evaluation. 7-12x speedup on WM operations (activate 225→18.5ms, observe 107→11ms).
+- **Decoupled training/benchmark WMs**: Training builds minimal ~242-node WM (15 min for 200 eps). Benchmarks load full 45K-node leading WM. Previously training loaded 45K WM = ~100 min.
+- **Phased curriculum wins**: Compared 4 strategies (default/weighted/phased/400eps). Phased (core-first half, all-domains second half) gave best mean accuracy (81.7%) and fastest training (9.8 min). Adopted as default.
+- **TextGen loaded from checkpoint**: No more 5-hour retraining. WM corpus re-absorption also removed.
+- **BENCHMARK_TRACKER.md** created for uniform results tracking (Empty/Training/Leading WM × all benchmarks).
+- **Sandbox observation**: Greedy = 99.5% game page. Stochastic = 94.5% game, explores 4/5 pages. Policies converging (Δ=10%).
+
+**MSI: 1.81** (down from 4.41 — expected regression from optionState migration). MC envs at ~50%, need retraining.
+**CLS: +62.0 pp** (7/7 CL benefit, 7/7 above 50% at leading WM).
+
+**Curriculum comparison** (30 eval eps, leading WM):
+| Variant | Mean Accuracy | Training Time |
+|---------|--------------|---------------|
+| A: Default | 78.8% | 14.0 min |
+| B: Weighted | 74.6% | 20.4 min |
+| C: Phased | 81.7% | 9.8 min |
+| D: 400 eps | 78.3% | 36.9 min |
+
+**Next session:** Full 200 eps phased training run to recover MC env accuracy. Investigate Calibration/GapDetect instability. Increase TextPred difficulty/variety. Continue P1 migration (GapDetect, TopicCont still old-style).
+
+---
+
 ## Session 40 — 2026-10-17 | P6→P7→P8→P9 + Control Token Architecture Design
 
 **Priorities worked:** P6 (MSI+CLS automation), P7 (Llama scaffold reduction), P8 (CLUTRR training integration), P9 (Source evaluation + confidence-weighted absorption), P1 (Control token architecture design)

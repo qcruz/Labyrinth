@@ -6,11 +6,13 @@ Actionable priorities only. Completed results live in `SESSION_LOG.md`. Mileston
 
 ## Current Scores
 
-**MSI: 4.41** | Facts 100% | Math 98.9% | Category 100% | Sequence 100% | Calibration 98.3% | GapDetect 69.4% | TextPred 18.0% | TopicCont 98.9%
+**MSI: 1.81** (post-migration, needs retraining) | Math 97.6% | Facts 45.3% | Category 48.8% | Sequence 50.0% | TextPred 55.2% | TopicCont 97.4% | Calibration 49.3% | GapDetect 44.8%
 
-**CLS: +63.7 pp** | 5/7 STRONG CL, 1 MODERATE (Calibration), 1 WEAK (TextPred) | 7/7 domains show CL benefit
+**CLS: +62.0 pp** | 4 STRONG CL, 3 MODERATE CL | 7/7 domains show CL benefit | 7/7 above 50% at leading WM
 
-**Training:** 30 domains (incl. CoopAcq, Kinship, SourceEval + TextFidelity + LlamaConv phased), interleaved. TextGen corpus: 1.68M tokens (43K seqs, incl. 10 books).
+**Previous best MSI: 4.41** (pre-optionState migration). MC envs regressed due to interface change — AN needs retraining on optionState workflow.
+
+**Training:** 30 domains, phased curriculum (core-only first half, all domains second half). Minimal training WM (~242 nodes). Full leading WM (45K nodes, 2.8M edges) for benchmarks. TextGen corpus: 1.68M tokens (43K seqs, incl. 10 books).
 
 ---
 
@@ -19,12 +21,9 @@ Actionable priorities only. Completed results live in `SESSION_LOG.md`. Mileston
 Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not just 5-way selection.
 
 ### Next Steps
-- **Control Token Architecture migration** (S40 design spec): Migrate ALL environments from mixed content+control option sets to control-only options. Content moves to context buffer, acted on by control tokens. See CLAUDE.md "Action Space Design" for full spec. Migration phases:
-  1. Build `ControlEnv` base class with universal control token handling, buffer management, step limits, and safeguards
-  2. Prototype on ONE environment (SourceEvaluationEnv) — control-only options, validate training works
-  3. Migrate workflow envs (TextFidelity, LlamaConversation, LlamaInteraction, CoopAcq, TextReview, TextProd, FactsGen, MathGen)
-  4. Add `optionState` control token for multiple-choice envs (FactsQA, Category, Sequence, etc.)
-  5. Full training run + MSI/CLS to validate no regression
+- **Full training run + MSI/CLS** to validate optionState migration (MC envs regressed to ~50% — need retraining on new interface)
+- **Increase difficulty/variety** for Calibration and TextPred (prepared but untested)
+- **Migrate remaining old-style envs**: GapDetect, TopicCont still use flat `Environment` base. Consider ControlEnv migration.
 - Edit/refine environment: AN evaluates TextGen output and re-prompts when quality is low
 - Confidence head extension: BCE training on text quality (not just option correctness)
 - **WM traversal optimization** — batch decay implemented (S39, 4.8x speedup), neighbor index rebuild on load fixed. Further: lazy decay on read (compute accumulated decay per-edge on access instead of global sweep).
@@ -33,13 +32,13 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 - **Research & evaluate new control tokens** (CONTINUOUS): Maintain a candidate list of potential control tokens. Evaluate each by: (a) how many environments it would apply to, (b) whether existing tokens can already accomplish the same thing, (c) training cost to introduce. Current candidates: `selfAssess`, `textOutput`, `audioOutput`, `imageOutput`, `rankOptions`. Add candidates as needs emerge. Introduce only after validation that existing vocabulary is insufficient.
 
 ### Known Gaps
+- **MC env regression post-optionState**: FactsQA/Category/Sequence at ~50% on MSI (were 100%). AN trained on new 2-step workflow but hasn't converged. CLS shows 86-100% at leading WM level — the AN can do it, MSI eval may differ.
+- **Training WM vs Leading WM accuracy gap**: Training WM (242 nodes) gives 100% on MC envs, but leading WM (45K nodes) drops to 80-86%. Retrieval noise from large graph dilutes signal.
 - **Generation gap: 67pp** (100% option selection vs 33% text generation). TextGen doesn't produce answer tokens — generates statistical continuations instead.
 - TextReview improved to 75% decision accuracy (S38), but never regenerates (0% regen rate). Needs scaffold reduction for reject behavior.
-- AN has zero base competency at empty WM (21.1% ≈ random). Is this fundamental?
-- **TextPred: 18% → 52% with books + neighbor fix** (S39). Root cause was missing vocab + broken neighbor index on checkpoint load. Needs retraining to validate with full corpus WM.
-- **GapDetect plateaued at 69%** despite being in training. May need curriculum or env tuning.
+- AN has zero base competency at empty WM (16.3% ≈ random). Entirely WM-dependent.
+- **Calibration/GapDetect inconsistent**: 33-73% across curriculum variants. May need difficulty tuning or more focused training.
 - StreamingQA: enriched WM noise drops accuracy (83→47%). BWT positive (+8.3%) = genuine compounding, but base accuracy suffers.
-- **Mixed content+control options** (identified S40): AN ignores control tokens when competing with content tokens in flat option space. Content tokens have richer WM signal and dominate softmax. Control token architecture migration will fix this.
 
 ---
 
@@ -203,7 +202,7 @@ Creative environments are worked through the normal priority cycle but serve a c
 
 | Challenge | Severity | Status |
 |-----------|----------|--------|
-| WM graph traversal cost (300+ nodes = slow) | **BLOCKING** | Needs optimization |
+| WM graph traversal cost (45K nodes) | High | Probabilistic thinning (7-12x speedup). Training decoupled from full WM. |
 | Sequence index growth (unbounded) | High | Needs compression |
 | Edge weight saturation (function words) | Medium | IDF partial fix |
 | Retrieved candidate comparison | Medium | Architecture blocker for P3 |
