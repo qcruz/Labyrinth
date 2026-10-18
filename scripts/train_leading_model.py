@@ -78,6 +78,9 @@ from src.environments.audio_simon import AudioSimonEnv
 from src.environments.audio_pitch import AudioPitchEnv
 from src.environments.audio_morse import AudioMorseEnv
 from src.tools.audio_tool import AudioTool
+from src.environments.reading_comprehension import ReadingComprehensionEnv
+from src.environments.literary_understanding import LiteraryUnderstandingEnv
+from src.environments.signal_recognition import SignalRecognitionEnv
 
 
 LEADING_WM_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)),
@@ -267,6 +270,19 @@ def main(args):
     text_pred.set_tools(wm, an=an)
     domains.append(("TextPred", text_pred))
 
+    # Literary curriculum environments
+    read_comp = ReadingComprehensionEnv(difficulty=1, max_rounds=20)
+    read_comp.set_tools(wm, an=an)
+    domains.append(("ReadComp", read_comp))
+    lit_und = LiteraryUnderstandingEnv(difficulty=1, max_rounds=20)
+    lit_und.set_tools(wm, an=an)
+    domains.append(("LitUnd", lit_und))
+
+    # Signal recognition — pure AN pattern detection (no WM needed)
+    signal = SignalRecognitionEnv(difficulty=1, max_rounds=20)
+    signal.set_tools(wm, an=an)
+    domains.append(("Signal", signal))
+
     log(f"  Base domains: {len(domains)}")
     # Audio domains (need WM for token observation)
     al = AudioListenEnv(difficulty=1, rounds=20)
@@ -430,7 +446,8 @@ def main(args):
     # Curriculum setup
     weak_domains = {"Calibration", "GapDetect", "TextPred", "FactsQA", "Category", "Sequence"}
     core_domains = {"TokenMath", "FactsQA", "Category", "Sequence", "TopicCont",
-                    "Calibration", "GapDetect", "TextPred", "RoomNav"}
+                    "Calibration", "GapDetect", "TextPred", "RoomNav",
+                    "ReadComp", "LitUnd", "Signal"}
 
     if args.curriculum == "weighted":
         log(f"\nWeighted curriculum: 2x eps for weak domains")

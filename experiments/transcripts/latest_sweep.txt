@@ -1,7 +1,7 @@
 =================================================================
-  BENCHMARK SWEEP — 2026-10-17 20:17:54
+  BENCHMARK SWEEP — 2026-10-18 10:10:46
   Mode: checkpoint
-  Tag: auto-200eps-29dom
+  Tag: auto-200eps-32dom
   Checkpoint: checkpoints/leading_model.pt | Eval: 50 eps
 =================================================================
 
@@ -9,18 +9,18 @@
   1. MODEL STRENGTH INDEX (checkpoint)
 ─────────────────────────────────────────────────────────────────
   Leading WM loaded: 45808 nodes, 2845084 edges
-  Trained: 200 eps/domain, 30 domains
+  Trained: 200 eps/domain, 33 domains
 
-  MSI = 1.8070  (K=1.513 E=1.033 A=1.156)
-  Time: 284.9s
+  MSI = 1.6358  (K=1.338 E=1.022 A=1.196)
+  Time: 1177.7s
 
 ─────────────────────────────────────────────────────────────────
   2. CREATIVITY (Compositional Novelty)
 ─────────────────────────────────────────────────────────────────
-  Direct-only:  direct=100.0%  trans=7.8%
+  Direct-only:  direct=100.0%  trans=0.0%
   Mixed:        direct=100.0%  trans=100.0%
   Best transitive: 100.0%
-  Time: 19.0s
+  Time: 17.4s
 
 ─────────────────────────────────────────────────────────────────
   3. ABSORPTION CAPACITY
@@ -28,32 +28,32 @@
   Nodes: 180 -> 239 (+59)
   Fact retention: 4/4
   Dilution: NONE
-  Time: 0.1s
+  Time: 0.0s
 
 =================================================================
   SWEEP SUMMARY (checkpoint)
 =================================================================
   Metric                                Value
   ────────────────────────────────────────────
-  MSI                                  1.8070
-    Knowledge (K)                       1.513
-    Efficiency (E)                      1.033
-    Alignment (A)                       1.156
-    Math                               97.6%
-    FactsQA                            45.3%
-    Category                           48.8%
+  MSI                                  1.6358
+    Knowledge (K)                       1.338
+    Efficiency (E)                      1.022
+    Alignment (A)                       1.196
+    Math                               98.5%
+    FactsQA                             0.2%
+    Category                            0.2%
     Sequence                           50.0%
-    TextPred                           55.2%
-    TopicCont                          97.4%
-    Calibration                        49.3%
-    GapDetection                       44.8%
+    TextPred                            0.2%
+    TopicCont                          96.7%
+    Calibration                         4.2%
+    GapDetection                       51.4%
   Creativity (best trans)             100.0%
   Absorption (dilution)                  NONE
-  Total time                           304.0s
+  Total time                          1195.1s
 
   ── Regression Check ──
-  REGRESSION: FactsQA = 45.3% (expected >= 90%)
-  REGRESSION: Category = 48.8% (expected >= 90%)
+  REGRESSION: FactsQA = 0.2% (expected >= 90%)
+  REGRESSION: Category = 0.2% (expected >= 90%)
   REGRESSION: Sequence = 50.0% (expected >= 90%)
 
 =================================================================

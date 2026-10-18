@@ -27,7 +27,18 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 | Signal d=1 (empty WM) | 19.0% | — | 20% |
 | Signal d=1 (full WM) | 18.5% | — | 20% |
 
-**Next session:** Lite training run covering expanded option space + new envs (ReadComp, LitUnd, Signal). Sandbox observation with library + games. Update leading WM with new book corpus. Continue P1 cycle.
+**Training run (200 eps, 33 domains, 14.6 min):**
+- ReadComp d=1: 36% → **74%** at leading WM (+38pp)
+- ReadComp d=2: 32% → **69%** at leading WM (+37pp)
+- LitUnd d=1: 14% → **28%** at leading WM (+14pp)
+- LitUnd d=2: 23% → **40%** at leading WM (+17pp)
+- Signal d=1: 19% → 18% empty WM (flat), 28.5% small WM
+- MSI: 1.64 (MC envs at 0% on leading WM — WM scale issue, not training)
+- CLS: +16.3 pp (3/7 CL benefit). FactsQA/Category 100% at partial WM, 0% at leading.
+- **Key finding**: MC envs work perfectly at 242-346 node WM, fail at 45K. Retrieval noise drowns control token signal at scale. Needs investigation.
+- **Performance concern**: TextPred/CLS benchmarks very slow on leading WM despite batch decay + thinning. Needs investigation.
+
+**Next session:** Investigate WM scaling issue (control token signal at 45K nodes). Sandbox observation with new library + games. Continue P1 cycle.
 
 ---
 

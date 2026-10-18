@@ -337,7 +337,12 @@ class ControlEnv(Environment):
         return self._on_submit(info)
 
     def _do_absorb(self, info: dict) -> float:
-        """Absorb context content into WM, weighted by confidence."""
+        """Absorb context content into WM, weighted by confidence.
+
+        Reward scales with novelty: absorbing unfamiliar tokens (low/zero
+        WM connectivity) gives higher reward than absorbing well-known tokens.
+        This teaches the AN to seek novel content.
+        """
         if not self._wm:
             return 0.0
 
@@ -345,11 +350,43 @@ class ControlEnv(Environment):
         if not content:
             return 0.0
 
+        # Measure novelty BEFORE absorption
+        novelty = self._measure_novelty(content)
+        info["novelty"] = novelty
+
         w = self._get_absorb_weight()
         self._wm.observe_sequence(content, weight_multiplier=w)
         info["absorbed"] = content
         info["absorb_weight"] = w
         return self._on_absorb(content, w, info)
+
+    def _measure_novelty(self, tokens: list[str]) -> float:
+        """Measure how novel a token sequence is to the WM.
+
+        Returns 0.0 (fully familiar) to 1.0 (completely novel).
+        Based on fraction of tokens absent or weakly connected in WM.
+        """
+        if not self._wm or not tokens:
+            return 0.5
+
+        novel_count = 0
+        content_count = 0
+        for t in tokens:
+            if len(t) <= 1 or not t.isalpha():
+                continue
+            content_count += 1
+            tid = self._wm.vocab.get(t)
+            if tid is None:
+                novel_count += 1  # not in WM at all
+            else:
+                # Low connectivity = partially novel
+                n_neighbors = len(self._wm._neighbors.get(tid, set()))
+                if n_neighbors < 5:
+                    novel_count += 0.5
+
+        if content_count == 0:
+            return 0.5
+        return min(1.0, novel_count / content_count)
 
     def _do_skip(self, info: dict) -> float:
         """Skip current content."""
@@ -383,8 +420,14 @@ class ControlEnv(Environment):
         return 0.0
 
     def _on_absorb(self, content: list[str], weight: float, info: dict) -> float:
-        """Called after absorption. Return reward."""
-        return 0.5  # default: small positive for absorbing
+        """Called after absorption. Reward scales with novelty.
+
+        Novel content (not in WM) = up to +2.0.
+        Familiar content (well-connected in WM) = +0.1.
+        This teaches the AN to prefer absorbing new information.
+        """
+        novelty = info.get("novelty", 0.5)
+        return 0.1 + novelty * 1.9  # range: 0.1 (familiar) to 2.0 (fully novel)
 
     def _on_skip(self, info: dict) -> float:
         """Called on skip. Return reward."""

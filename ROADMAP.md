@@ -6,9 +6,9 @@ Actionable priorities only. Completed results live in `SESSION_LOG.md`. Mileston
 
 ## Current Scores
 
-**MSI: 1.81** (post-migration, needs retraining) | Math 97.6% | Facts 45.3% | Category 48.8% | Sequence 50.0% | TextPred 55.2% | TopicCont 97.4% | Calibration 49.3% | GapDetect 44.8%
+**MSI: 1.64** (S42, WM scale blocker on MC envs) | Math 98.5% | Facts 0.2% | Category 0.2% | Sequence 50.0% | TextPred 0.2% | TopicCont 96.7% | Calibration 4.2% | GapDetect 51.4%
 
-**CLS: +62.0 pp** | 4 STRONG CL, 3 MODERATE CL | 7/7 domains show CL benefit | 7/7 above 50% at leading WM
+**CLS: +16.3 pp** | 2 STRONG CL, 1 WEAK, 4 NEGATIVE | 3/7 domains show CL benefit | MC envs 100% at small WM, 0% at leading (scale blocker)
 
 **Previous best MSI: 4.41** (pre-optionState migration). MC envs regressed due to interface change — AN needs retraining on optionState workflow.
 
@@ -21,7 +21,8 @@ Actionable priorities only. Completed results live in `SESSION_LOG.md`. Mileston
 Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not just 5-way selection.
 
 ### Next Steps
-- **Full training run + MSI/CLS** to validate optionState migration (MC envs regressed to ~50% — need retraining on new interface)
+- **CRITICAL: WM scaling blocker for MC envs**: FactsQA/Category 100% at 242-346 node WM, 0% at 45K leading WM. Control token signal drowned by retrieval noise at scale. Investigate: compact state normalization, control token boosting, training on intermediate WM sizes, or thinning the option-state signal path.
+- **Benchmark performance on leading WM**: TextPred/CLS very slow despite batch decay + thinning. Investigate whether thinning is actually applied during benchmark eval, profile hot paths.
 - **Increase difficulty/variety** for Calibration and TextPred (prepared but untested)
 - **Migrate remaining old-style envs**: GapDetect, TopicCont still use flat `Environment` base. Consider ControlEnv migration.
 - Edit/refine environment: AN evaluates TextGen output and re-prompts when quality is low
@@ -31,8 +32,8 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 - **Research & evaluate new control tokens** (CONTINUOUS): Maintain candidate list. Current candidates: `selfAssess`, `textOutput`, `audioOutput`, `imageOutput`, `rankOptions`.
 
 ### Known Gaps
-- **MC env regression post-optionState**: FactsQA/Category/Sequence at ~50% on MSI (were 100%). Needs retraining.
-- **Training WM vs Leading WM accuracy gap**: Small WM gives 100%, large WM drops to 80-86%. Retrieval noise.
+- **MC envs fail at WM scale**: FactsQA/Category 100% at small WM, 0% at 45K nodes (S42). Not a training issue — AN learned optionState. Retrieval noise at scale overwhelms control token signal.
+- **Training WM vs Leading WM accuracy gap**: Small WM gives 100%, large WM drops to 0% on MC envs. Root cause identified: WM scale.
 - **Generation gap: 67pp**: TextGen generates statistical continuations, not answers.
 - **AN zero base competency**: 16.3% at empty WM = random. Signal recognition (P4) aims to fix.
 - **Calibration/GapDetect inconsistent**: 33-73% across variants. Migrated to ControlEnv (S41), untested.
