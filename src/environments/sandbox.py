@@ -18,6 +18,8 @@ picks from 5 options that vary by page (navigate, interact, absorb, write, etc).
 No rewards are given. All actions are logged for behavioral analysis.
 """
 
+import json
+import os
 import random
 import torch
 from .base import Environment
@@ -30,8 +32,9 @@ GAME = "game"
 CONVERSE = "converse"
 WRITING = "writing"
 LISTENING = "listening"
+LIBRARY = "library"
 
-PAGE_TYPES = [HOME, READING, GAME, CONVERSE, WRITING, LISTENING]
+PAGE_TYPES = [HOME, READING, GAME, CONVERSE, WRITING, LISTENING, LIBRARY]
 
 
 # ── Content pools ──
@@ -74,21 +77,9 @@ ARTICLES = [
     },
 ]
 
-MATH_PROBLEMS = [
-    {"tokens": ["What", "is", "7", "+", "5", "?"], "options": ["12", "11", "13", "10", "14"]},
-    {"tokens": ["What", "is", "9", "*", "3", "?"], "options": ["27", "24", "30", "21", "18"]},
-    {"tokens": ["What", "is", "15", "-", "8", "?"], "options": ["7", "6", "8", "9", "5"]},
-    {"tokens": ["What", "is", "4", "*", "6", "?"], "options": ["24", "20", "28", "18", "30"]},
-    {"tokens": ["What", "is", "11", "+", "9", "?"], "options": ["20", "19", "21", "18", "22"]},
-]
-
-FACT_PROMPTS = [
-    {"tokens": ["France", "has_capital"], "options": ["Paris", "London", "Berlin", "Madrid", "Rome"]},
-    {"tokens": ["Japan", "has_capital"], "options": ["Tokyo", "Beijing", "Seoul", "Bangkok", "Delhi"]},
-    {"tokens": ["oxygen", "has_symbol"], "options": ["O", "Ox", "Og", "Os", "Om"]},
-    {"tokens": ["cat", "is_a"], "options": ["mammal", "bird", "reptile", "fish", "insect"]},
-    {"tokens": ["Monday", "followed_by"], "options": ["Tuesday", "Wednesday", "Sunday", "Thursday", "Friday"]},
-]
+from .sandbox_games import (
+    GAME_TYPES, GAME_MENU_EXPLAINER, generate_game,
+)
 
 # ── Home screen explainer ──
 # Brief text the agent observes on the home page describing the sandbox
@@ -130,6 +121,58 @@ LISTENING_EXPLAINER = [
     "available", "for", "you", "to", "listen", "to", "You", "can",
     "absorb", "audio", "patterns", "or", "create", "your", "own",
 ]
+
+LIBRARY_EXPLAINER = [
+    "This", "is", "the", "library", "Browse", "books", "chapter",
+    "by", "chapter", "Absorb", "chapters", "to", "remember", "them",
+    "permanently", "or", "skip", "to", "the", "next", "chapter",
+]
+
+# Book library path
+_LIBRARY_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
+                             "data", "book_library")
+
+
+def _load_library_books() -> list[dict]:
+    """Load books from the library directory for sandbox browsing."""
+    books = []
+    if not os.path.isdir(_LIBRARY_DIR):
+        return books
+    for fname in sorted(os.listdir(_LIBRARY_DIR)):
+        if fname.endswith(".json"):
+            try:
+                with open(os.path.join(_LIBRARY_DIR, fname)) as f:
+                    book = json.load(f)
+                    # Only keep metadata + chapter titles + first tokens (save memory)
+                    books.append({
+                        "id": book["id"],
+                        "title": book["title"],
+                        "author": book["author"],
+                        "genre": book.get("genre", ""),
+                        "chapters": [
+                            {"number": c["number"],
+                             "title": c.get("title", f"Chapter {c['number']}"),
+                             "tokens": c["tokens"][:80]}  # preview
+                            for c in book.get("chapters", [])
+                        ],
+                        "_path": os.path.join(_LIBRARY_DIR, fname),
+                    })
+            except (json.JSONDecodeError, OSError):
+                continue
+    return books
+
+
+def _load_full_chapter(book_meta: dict, chapter_num: int) -> list[str]:
+    """Load full chapter tokens from disk on demand."""
+    try:
+        with open(book_meta["_path"]) as f:
+            book = json.load(f)
+        for ch in book.get("chapters", []):
+            if ch["number"] == chapter_num:
+                return ch["tokens"]
+    except (json.JSONDecodeError, OSError, KeyError):
+        pass
+    return []
 
 # ── News / world summary ──
 # General info snippets — refreshed from news_bulletin.json if available
@@ -265,6 +308,17 @@ class SandboxEnv(Environment):
         self._news_idx = 0
         self._audio_idx = 0
 
+        # Game state
+        self._game_mode: str | None = None  # None = show menu
+        self._game_menu_page: int = 0
+        self._game_scores: dict[str, list[bool]] = {g: [] for g in GAME_TYPES}
+
+        # Library state
+        self._library_books: list[dict] = _load_library_books()
+        self._library_book_idx = 0
+        self._library_chapter_idx = 0
+        self._chapters_absorbed = 0
+
     def _generate_audio_clips(self):
         """Pre-generate a set of audio clips for the listening page."""
         at = self._audio_tool
@@ -301,8 +355,13 @@ class SandboxEnv(Environment):
         self._article_idx = 0
         self._convo_idx = 0
         self._game_idx = 0
+        self._game_mode = None
+        self._game_menu_page = 0
+        self._game_scores = {g: [] for g in GAME_TYPES}
         self._news_idx = 0
         self._audio_idx = 0
+        self._chapters_absorbed = 0
+        # Keep library book/chapter position across resets (persistent reading)
         refresh_news_cache()  # Pick up any new bulletin
         self._setup_page(HOME)
         return self._get_obs()
@@ -321,7 +380,9 @@ class SandboxEnv(Environment):
                 + ["news", news["topic"]] + news["tokens"][:10]
             )
             if self._audio_tool:
-                self.options = ["reading", "game", "converse", "writing", "listening"]
+                self.options = ["reading", "game", "converse", "writing", "library"]
+            elif self._library_books:
+                self.options = ["reading", "game", "converse", "writing", "library"]
             else:
                 self.options = ["reading", "game", "converse", "writing", "stay"]
 
@@ -333,18 +394,22 @@ class SandboxEnv(Environment):
             self.options = ["absorb", "next_article", "go_home", "go_game", "go_converse"]
 
         elif page == GAME:
-            # Alternate between math and fact problems
-            if self._game_idx % 2 == 0:
-                problem = MATH_PROBLEMS[self._game_idx // 2 % len(MATH_PROBLEMS)]
-                self.page_content = {"type": "math", "problem": problem}
-                self.context_tokens = GAME_EXPLAINER + problem["tokens"]
-                self.options = list(problem["options"])
+            if self._game_mode is None:
+                # Show game menu (paginated — 4 games + "more" or "go_home")
+                menu_page = self._game_menu_page
+                start = menu_page * 4
+                visible = GAME_TYPES[start:start + 4]
+                has_more = (start + 4) < len(GAME_TYPES)
+                self.context_tokens = GAME_MENU_EXPLAINER
+                self.options = visible + (["more_games"] if has_more else ["go_home"])
+                self.page_content = {"type": "menu"}
             else:
-                fact = FACT_PROMPTS[self._game_idx // 2 % len(FACT_PROMPTS)]
-                self.page_content = {"type": "fact", "problem": fact}
-                self.context_tokens = GAME_EXPLAINER + fact["tokens"]
-                self.options = list(fact["options"])
-            self._game_idx += 1
+                # Generate and show a game instance
+                game = generate_game(self._game_mode)
+                self.page_content = game
+                self.context_tokens = GAME_EXPLAINER + game["tokens"]
+                self.options = list(game["options"])
+                self._game_idx += 1
 
         elif page == CONVERSE:
             convo = CONVERSATION_STUBS[self._convo_idx % len(CONVERSATION_STUBS)]
@@ -367,6 +432,36 @@ class SandboxEnv(Environment):
                                 "go_home", "go_writing"]
             else:
                 # No audio tool — fallback to home
+                self._setup_page(HOME)
+                return
+
+        elif page == LIBRARY:
+            if self._library_books:
+                book = self._library_books[self._library_book_idx % len(self._library_books)]
+                chapters = book.get("chapters", [])
+                if chapters:
+                    ch_idx = self._library_chapter_idx % len(chapters)
+                    ch = chapters[ch_idx]
+                    title_tokens = book["title"].lower().split()[:3]
+                    ch_preview = ch["tokens"][:15]
+                    self.context_tokens = (
+                        LIBRARY_EXPLAINER[:8]
+                        + title_tokens + ["chapter", str(ch["number"])]
+                        + ch_preview
+                    )
+                    self.page_content = {
+                        "book": book, "chapter_num": ch["number"],
+                        "chapter_idx": ch_idx,
+                    }
+                    self.options = ["absorb", "next_chapter", "next_book",
+                                    "go_home", "go_game"]
+                else:
+                    # Book with no chapters — skip to next
+                    self._library_book_idx += 1
+                    self._library_chapter_idx = 0
+                    self._setup_page(LIBRARY)
+                    return
+            else:
                 self._setup_page(HOME)
                 return
 
@@ -469,7 +564,7 @@ class SandboxEnv(Environment):
             nav = {
                 "reading": READING, "game": GAME,
                 "converse": CONVERSE, "writing": WRITING,
-                "listening": LISTENING,
+                "listening": LISTENING, "library": LIBRARY,
             }
             next_page = nav.get(chosen, HOME)
             self._setup_page(next_page)
@@ -493,11 +588,36 @@ class SandboxEnv(Environment):
                 self._setup_page(CONVERSE)
 
         elif self.current_page == GAME:
-            # Agent picked an answer — log it, then show next game
-            entry["game_answer"] = chosen
-            entry["game_type"] = self.page_content.get("type", "")
-            # After answering (or viewing), go to next game
-            self._setup_page(GAME)
+            if self.page_content.get("type") == "menu":
+                # Agent selected a game type from menu
+                if chosen in GAME_TYPES:
+                    self._game_mode = chosen
+                    self._game_menu_page = 0
+                    entry["game_selected"] = chosen
+                elif chosen == "more_games":
+                    self._game_menu_page += 1
+                elif chosen == "go_home":
+                    self._setup_page(HOME)
+                    self.action_log.append(entry)
+                    done = self.step_count >= self.max_steps
+                    if done:
+                        info["action_log"] = self.action_log
+                        info["summary"] = self._compute_summary()
+                    return self._get_obs(), 0.0, done, info
+                self._setup_page(GAME)
+            else:
+                # Agent picked an answer in a game
+                game_type = self.page_content.get("type", "")
+                correct_answer = self.page_content.get("correct", "")
+                is_correct = (chosen == correct_answer)
+                entry["game_answer"] = chosen
+                entry["game_type"] = game_type
+                entry["game_correct"] = is_correct
+                if game_type in self._game_scores:
+                    self._game_scores[game_type].append(is_correct)
+                # Back to menu after answering
+                self._game_mode = None
+                self._setup_page(GAME)
 
         elif self.current_page == CONVERSE:
             if chosen == "absorb":
@@ -540,6 +660,42 @@ class SandboxEnv(Environment):
                 entry["audio_created"] = " ".join(self.audio_buffer)
                 self.audio_buffer = []
                 self._setup_page(LISTENING)
+
+        elif self.current_page == LIBRARY:
+            if chosen == "absorb":
+                # Load full chapter tokens and mark for WM absorption
+                book_meta = self.page_content.get("book", {})
+                ch_num = self.page_content.get("chapter_num", 1)
+                full_tokens = _load_full_chapter(book_meta, ch_num)
+                if full_tokens:
+                    info["absorb_tokens"] = full_tokens
+                    info["absorb_title"] = f"{book_meta.get('title', '')} Ch.{ch_num}"
+                    entry["absorbed"] = True
+                    self._chapters_absorbed += 1
+                # Advance to next chapter
+                self._library_chapter_idx += 1
+                book = book_meta
+                chapters = book.get("chapters", [])
+                if self._library_chapter_idx >= len(chapters):
+                    self._library_book_idx += 1
+                    self._library_chapter_idx = 0
+                self._setup_page(LIBRARY)
+            elif chosen == "next_chapter":
+                self._library_chapter_idx += 1
+                book = self.page_content.get("book", {})
+                chapters = book.get("chapters", [])
+                if self._library_chapter_idx >= len(chapters):
+                    self._library_book_idx += 1
+                    self._library_chapter_idx = 0
+                self._setup_page(LIBRARY)
+            elif chosen == "next_book":
+                self._library_book_idx += 1
+                self._library_chapter_idx = 0
+                self._setup_page(LIBRARY)
+            elif chosen == "go_home":
+                self._setup_page(HOME)
+            elif chosen == "go_game":
+                self._setup_page(GAME)
 
         elif self.current_page == WRITING:
             if chosen == "go_home":
@@ -596,6 +752,12 @@ class SandboxEnv(Environment):
             "tokens_written": tokens_written,
             "audio_tokens_created": audio_tokens_created,
             "nav_actions": nav_actions,
+            "chapters_absorbed": self._chapters_absorbed,
+            "game_scores": {
+                g: {"played": len(s), "correct": sum(s),
+                    "accuracy": sum(s) / len(s) if s else 0}
+                for g, s in self._game_scores.items() if s
+            },
             "total_steps": len(self.action_log),
             "writing_output": " ".join(self.writing_buffer),
         }

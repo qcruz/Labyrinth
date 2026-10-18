@@ -91,6 +91,8 @@ def run_sandbox(wm, an, steps=200, time_limit=60, textgen=None, greedy=False):
         "absorptions": summary.get("absorptions", 0),
         "game_attempts": summary.get("game_attempts", 0),
         "tokens_written": summary.get("tokens_written", 0),
+        "chapters_absorbed": summary.get("chapters_absorbed", 0),
+        "game_scores": summary.get("game_scores", {}),
         "nav_actions": summary.get("nav_actions", 0),
         "total_steps": total,
         "elapsed_sec": round(elapsed, 1),
@@ -112,12 +114,19 @@ def print_results(sb, label):
     print(f"  Absorptions:     {sb['absorptions']}")
     print(f"  Game attempts:   {sb['game_attempts']}")
     print(f"  Tokens written:  {sb['tokens_written']}")
+    if sb.get("chapters_absorbed", 0) > 0:
+        print(f"  Chapters read:   {sb['chapters_absorbed']}")
     print(f"  Time:            {sb['elapsed_sec']}s")
     print(f"\n  Page activity:")
     for page in PAGE_TYPES:
         pct = sb["activity_pct"].get(page, 0)
         bar = "#" * int(pct / 2)
         print(f"    {page:<12} {pct:>5.1f}% {bar}")
+    if sb.get("game_scores"):
+        print(f"\n  Game scores:")
+        for game, stats in sb["game_scores"].items():
+            print(f"    {game:<12} {stats['correct']}/{stats['played']} "
+                  f"({stats['accuracy']:.0%})")
     if sb["tokens_written"] > 0:
         written = [e.get("wrote") for e in sb["action_log"] if e.get("wrote")]
         print(f"\n  Writing output: \"{' '.join(written)}\"")
