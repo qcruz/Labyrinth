@@ -9,11 +9,11 @@ Interleaved training collects experiences from ALL domains each round
 and updates on the combined batch — prevents catastrophic forgetting
 that occurs with sequential per-domain training.
 
-Run in background for longer training:
-    python3 -u scripts/train_leading_model.py --eps 200 &
+Training uses a minimal WM (~346 nodes) for speed. Benchmarks swap
+in the full leading WM (45K+ nodes) for evaluation.
 
-Quick training for testing:
-    python3 -u scripts/train_leading_model.py --eps 50 --lite
+Usage:
+    python3 -u scripts/train_leading_model.py --eps 200
 """
 
 import argparse
@@ -84,30 +84,17 @@ LEADING_WM_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)),
                                "checkpoints", "leading_wm.pt")
 
 
-def build_wm(seed=42, lite=False):
-    """Build or load WM. Full mode loads pre-built leading WM if available."""
+def build_wm(seed=42):
+    """Build a minimal training WM from teaching data (~346 nodes).
+
+    Training uses a small WM for speed. Benchmarks swap in the full
+    leading WM (45K+ nodes) for evaluation.
+    """
     random.seed(seed)
-
-    # Full mode: load pre-built leading WM (has full corpus + all data)
-    if not lite and os.path.exists(LEADING_WM_PATH):
-        state = torch.load(LEADING_WM_PATH, weights_only=False, map_location="cpu")
-        cfg = state["wm_config"]
-        wm = TokenGraphWorldModel(
-            node_dim=cfg["node_dim"],
-            max_window_nodes=cfg["max_window_nodes"],
-        )
-        wm.load_state_dict(state["world_model"])
-        return wm
-
-    # Lite mode or no pre-built WM: build minimal WM from facts only
     wm = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
-    if lite:
-        data = list(facts_starter_library("standard"))
-    else:
-        data = list(starter_library("standard")) + list(facts_starter_library("standard"))
+    data = list(starter_library("standard")) + list(facts_starter_library("standard"))
     random.shuffle(data)
     wm.pre_teach(data, verbose=False)
-
     return wm
 
 
@@ -223,12 +210,11 @@ def main(args):
     start = time.time()
     random.seed(args.seed); torch.manual_seed(args.seed)
 
-    log(f"Loading/building WM (lite={args.lite})...")
-    wm = build_wm(args.seed, lite=args.lite)
+    log("Building training WM...")
+    wm = build_wm(args.seed)
     an = build_an(wm)
     diag = wm.get_diagnostics()
-    mode = "loaded leading_wm.pt" if not args.lite and os.path.exists(LEADING_WM_PATH) else "built from scratch"
-    log(f"WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges ({mode})")
+    log(f"WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges (training WM)")
     log(f"State: {wm.compact_output_size(5)}d flat, "
         f"{wm.compact_num_signals()} channels")
 
@@ -556,8 +542,6 @@ if __name__ == "__main__":
     parser.add_argument("--eps", type=int, default=100,
                         help="Training episodes per domain")
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--lite", action="store_true",
-                        help="Use smaller WM (facts only, ~180 nodes) for faster training")
     parser.add_argument("--bce", type=float, default=0.5,
                         help="BCE confidence loss weight (0 = disabled)")
     parser.add_argument("--no-benchmark", action="store_true",

@@ -1,25 +1,26 @@
 =================================================================
-  BENCHMARK SWEEP — 2026-10-16 21:12:23
+  BENCHMARK SWEEP — 2026-10-17 20:17:54
   Mode: checkpoint
+  Tag: auto-200eps-29dom
   Checkpoint: checkpoints/leading_model.pt | Eval: 50 eps
 =================================================================
 
 ─────────────────────────────────────────────────────────────────
   1. MODEL STRENGTH INDEX (checkpoint)
 ─────────────────────────────────────────────────────────────────
-  Loaded: 7462 nodes, 326651 edges
-  Trained: 200 eps/domain, 27 domains
+  Leading WM loaded: 45808 nodes, 2845084 edges
+  Trained: 200 eps/domain, 30 domains
 
-  MSI = 4.4060  (K=1.821 E=1.064 A=2.274)
-  Time: 22.7s
+  MSI = 1.8070  (K=1.513 E=1.033 A=1.156)
+  Time: 284.9s
 
 ─────────────────────────────────────────────────────────────────
   2. CREATIVITY (Compositional Novelty)
 ─────────────────────────────────────────────────────────────────
-  Direct-only:  direct=100.0%  trans=0.0%
+  Direct-only:  direct=100.0%  trans=7.8%
   Mixed:        direct=100.0%  trans=100.0%
   Best transitive: 100.0%
-  Time: 17.1s
+  Time: 19.0s
 
 ─────────────────────────────────────────────────────────────────
   3. ABSORPTION CAPACITY
@@ -34,24 +35,26 @@
 =================================================================
   Metric                                Value
   ────────────────────────────────────────────
-  MSI                                  4.4060
-    Knowledge (K)                       1.821
-    Efficiency (E)                      1.064
-    Alignment (A)                       2.274
-    Math                               98.9%
-    FactsQA                           100.0%
-    Category                          100.0%
-    Sequence                          100.0%
-    TextPred                           18.0%
-    TopicCont                          98.9%
-    Calibration                        98.3%
-    GapDetection                       69.4%
+  MSI                                  1.8070
+    Knowledge (K)                       1.513
+    Efficiency (E)                      1.033
+    Alignment (A)                       1.156
+    Math                               97.6%
+    FactsQA                            45.3%
+    Category                           48.8%
+    Sequence                           50.0%
+    TextPred                           55.2%
+    TopicCont                          97.4%
+    Calibration                        49.3%
+    GapDetection                       44.8%
   Creativity (best trans)             100.0%
   Absorption (dilution)                  NONE
-  Total time                            39.9s
+  Total time                           304.0s
 
   ── Regression Check ──
-  All benchmarks within expected ranges
+  REGRESSION: FactsQA = 45.3% (expected >= 90%)
+  REGRESSION: Category = 48.8% (expected >= 90%)
+  REGRESSION: Sequence = 50.0% (expected >= 90%)
 
 =================================================================
   Results appended to experiments/sweep_history.json

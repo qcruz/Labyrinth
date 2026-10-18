@@ -511,10 +511,28 @@ def main(args):
             sys.exit(1)
 
         result = load_checkpoint(ckpt_path)
-        wm, an = result["wm"], result["an"]
+        an = result["an"]
         meta = result.get("metadata", {})
-        diag = wm.get_diagnostics()
-        log(f"  Loaded: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
+
+        # Load full leading WM for benchmarks (training checkpoint has minimal WM)
+        leading_wm_path = os.path.join(os.path.dirname(os.path.dirname(__file__)),
+                                        "checkpoints", "leading_wm.pt")
+        if os.path.exists(leading_wm_path):
+            state = torch.load(leading_wm_path, weights_only=False, map_location="cpu")
+            cfg = state["wm_config"]
+            wm = TokenGraphWorldModel(
+                node_dim=cfg["node_dim"],
+                max_window_nodes=cfg["max_window_nodes"],
+            )
+            wm.load_state_dict(state["world_model"])
+            log(f"  Leading WM loaded: {wm.get_diagnostics()['total_nodes']} nodes, "
+                f"{wm.get_diagnostics()['total_edges']} edges")
+        else:
+            wm = result["wm"]
+            log(f"  No leading WM found, using checkpoint WM")
+            diag = wm.get_diagnostics()
+            log(f"  WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
+
         if meta:
             log(f"  Trained: {meta.get('eps_per_domain', '?')} eps/domain, "
                 f"{meta.get('num_domains', '?')} domains")

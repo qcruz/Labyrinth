@@ -373,16 +373,53 @@ class TokenGraphWorldModel(nn.Module):
             w += e2["weight"]
         return w
 
-    def _get_top_neighbors(self, node_id: int) -> list[tuple[int, float]]:
-        """Get top-K neighbors by IDF-normalized edge weight."""
+    # Probabilistic neighbor thinning parameters
+    _nb_thin_threshold: int = 100   # evaluate all neighbors up to this count
+    _nb_thin_scale: float = 100.0   # exponential decay scale past threshold
+
+    def _get_top_neighbors(self, node_id: int,
+                           full: bool = False) -> list[tuple[int, float]]:
+        """Get top-K neighbors by IDF-normalized edge weight.
+
+        Uses probabilistic thinning for nodes with many neighbors:
+        all neighbors up to _nb_thin_threshold are evaluated, then
+        evaluation probability decays exponentially. This bounds
+        computation while still sampling the full neighbor space.
+
+        Args:
+            full: If True, skip thinning and evaluate all neighbors.
+                  Use when the AN needs complete neighbor data.
+        """
+        import math as _math
+        import random as _random
+
         nb_ids = self._neighbors.get(node_id, set())
+        n_neighbors = len(nb_ids)
         neighbors: list[tuple[int, float]] = []
 
-        for nb_id in nb_ids:
-            raw_w = self._get_raw_edge_weight(node_id, nb_id)
-            if raw_w > 0:
-                w = self._idf_weight(node_id, nb_id, raw_w)
-                neighbors.append((nb_id, w))
+        # Small neighbor sets: evaluate all (no thinning needed)
+        if full or n_neighbors <= self._nb_thin_threshold:
+            for nb_id in nb_ids:
+                raw_w = self._get_raw_edge_weight(node_id, nb_id)
+                if raw_w > 0:
+                    w = self._idf_weight(node_id, nb_id, raw_w)
+                    neighbors.append((nb_id, w))
+        else:
+            # Probabilistic thinning: guaranteed first threshold,
+            # then exponentially decreasing evaluation probability
+            threshold = self._nb_thin_threshold
+            scale = self._nb_thin_scale
+            i = 0
+            for nb_id in nb_ids:
+                i += 1
+                if i > threshold:
+                    p = _math.exp(-(i - threshold) / scale)
+                    if _random.random() > p:
+                        continue
+                raw_w = self._get_raw_edge_weight(node_id, nb_id)
+                if raw_w > 0:
+                    w = self._idf_weight(node_id, nb_id, raw_w)
+                    neighbors.append((nb_id, w))
 
         neighbors.sort(key=lambda x: -x[1])
         return neighbors[:self.top_k_neighbors]
@@ -853,9 +890,24 @@ class TokenGraphWorldModel(nn.Module):
         context_id_set = set(context_ids)
 
         # Score all potential pivots by max recency to any context token
+        # Uses probabilistic thinning for high-degree nodes
+        import math as _math
+        import random as _random
+        thin_threshold = self._nb_thin_threshold
+        thin_scale = self._nb_thin_scale
+
         pivot_scores: dict[int, float] = {}
         for ctx_id in context_ids:
-            for nb_id in self._neighbors.get(ctx_id, set()):
+            nb_set = self._neighbors.get(ctx_id, set())
+            use_thinning = len(nb_set) > thin_threshold
+            i = 0
+            for nb_id in nb_set:
+                if use_thinning:
+                    i += 1
+                    if i > thin_threshold:
+                        p = _math.exp(-(i - thin_threshold) / thin_scale)
+                        if _random.random() > p:
+                            continue
                 if nb_id in option_id_set or nb_id in noise_ids or nb_id in context_id_set:
                     continue
                 e1 = self._edges.get((ctx_id, nb_id))
