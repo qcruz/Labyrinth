@@ -16,67 +16,69 @@ Actionable priorities only. Completed results live in `SESSION_LOG.md`. Mileston
 
 ---
 
-## Priority 1 — Literary Curriculum & Reading
+## Priority 1 — Full Integration & Benchmark Retooling
 
-Build a literature-based education, training, and evaluation pipeline. Fiction focus — diverse eras, styles, genres to stimulate creative development.
+Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not just 5-way selection.
 
 ### Next Steps
-- **Reading comprehension environment**: After reading a book/chapter, test recall — character names, plot events, relationships, settings. MC format via optionState.
-- **Literary understanding environment**: Inference questions — why did X happen, what follows from Y, what would character do. Tests deeper comprehension beyond recall.
-- **Book library**: Curate 20+ fiction titles from Project Gutenberg spanning eras/styles (classic, gothic, adventure, romance, sci-fi, humor, fable, myth). Process into chapter-segmented format for incremental reading.
-- **Initial testing**: Load current leading model, run literary curriculum against existing WM (which has 10 books absorbed). Measure baseline recall/comprehension before any new training.
-- **Sandbox reading room** (feeds into P11): Agent browses books chapter by chapter. Each chapter read permanently updates leading WM. Agent decides: next_chapter / switch_book / go_home via optionState. Track which books and genres the agent gravitates toward.
-- **Cross-domain transfer tracking**: Does reading fiction improve TextPred, TopicCont, or other benchmarks? Measure before and after book absorption.
+- **Full training run + MSI/CLS** to validate optionState migration (MC envs regressed to ~50% — need retraining on new interface)
+- **Increase difficulty/variety** for Calibration and TextPred (prepared but untested)
+- **Migrate remaining old-style envs**: GapDetect, TopicCont still use flat `Environment` base. Consider ControlEnv migration.
+- Edit/refine environment: AN evaluates TextGen output and re-prompts when quality is low
+- Confidence head extension: BCE training on text quality (not just option correctness)
+- **WM traversal optimization** — batch decay implemented (S39, 4.8x speedup), probabilistic thinning (S41, 7-12x). Further: lazy decay on read.
+- Full-loop benchmark: built (S37). Baseline: 33% gen vs 100% option. Track with `full_loop_benchmark.py`.
+- **Research & evaluate new control tokens** (CONTINUOUS): Maintain candidate list. Current candidates: `selfAssess`, `textOutput`, `audioOutput`, `imageOutput`, `rankOptions`.
+
+### Known Gaps
+- **MC env regression post-optionState**: FactsQA/Category/Sequence at ~50% on MSI (were 100%). Needs retraining.
+- **Training WM vs Leading WM accuracy gap**: Small WM gives 100%, large WM drops to 80-86%. Retrieval noise.
+- **Generation gap: 67pp**: TextGen generates statistical continuations, not answers.
+- **AN zero base competency**: 16.3% at empty WM = random. Signal recognition (P4) aims to fix.
+- **Calibration/GapDetect inconsistent**: 33-73% across variants. Migrated to ControlEnv (S41), untested.
+- GapDetect, TopicCont still use old flat `Environment` base — migration candidates.
+
+### Validated
+- **Phased curriculum** (S41): Core domains first half, all domains second half. Default for training.
+- **Decoupled WM** (S41): Minimal training WM (~242 nodes) for speed. Full leading WM for benchmarks.
+- **Probabilistic neighbor thinning** (S41): 7-12x speedup on large WM operations.
 
 ---
 
-## Priority 2 — Sandbox Expansion & Game Library
-
-The agent strongly prefers games (99.5% greedy, 94.5% stochastic). Expand game options to observe preference differentiation. Add new sandbox pages for richer self-directed experience.
+## Priority 2 — Self-Directed Learning (AN → WM Write)
 
 ### Next Steps
-- **Logic puzzles**: Sudoku (grid completion), crossword-style (word from clues), logic grid puzzles (constraint satisfaction). Multiple difficulty levels.
-- **Strategy games**: Simple board games (Connect 4, Othello), resource management, planning-horizon tasks.
-- **Cooperative games**: Two-agent coordination tasks, shared-goal puzzles.
-- **Creative games**: Pattern design, sequence composition, open-ended construction.
-- **Sandbox game menu**: Expand game page into sub-categories. Agent picks game type, then plays. Track top scores per game type over time across sessions.
-- **Reading room in sandbox**: Books available as sandbox option (see P1). Agent chooses to read, WM permanently updated.
-- **Automated agent interactions & self-play**: Two AN instances competing in games. Score tracking across sessions. Observe emergent strategies.
-- **Preference analysis**: After expansion, run sandbox observations. Which game types does the agent prefer? Does preference change with training?
+- Medium-difficulty compounding test: re-test at scale on logical extrapolation (60-80% baseline)
+- TextReview confidence signal: wired in (S37), needs training run to validate
+- Error correction via AN control token: AN learns `absorb` action to reinforce correct answers into WM
 
 ---
 
-## Priority 3 — TextGen Corpus & Architecture
-
-Grow the corpus with fiction focus. Prepare for next TextGen training cycle.
+## Priority 3 — Conversational Ability & Text Generation
 
 ### Next Steps
-- **Gutenberg fiction collection**: Download 20+ public domain novels. Process into tokenized sequences. Focus on variety — different centuries, genres, prose styles.
-- **Chapter-segmented format**: Books stored as ordered chapters for incremental WM absorption and reading curriculum.
-- **Corpus target**: 5M+ tokens (current: 1.68M). Heavy fiction bias to develop narrative/creative signal.
-- **TextGen architecture scaling** (future): Current 2L/4h/128d → evaluate 4L/8h/256d. Benchmark perplexity on held-out fiction.
-- **Dialogue corpus**: Conversation-heavy texts (plays, dialogue-rich novels) for conversational ability development.
-- **Training pipeline**: Once corpus is built, retrain TextGen and measure PPL improvement (current baseline: PPL 13).
-
-### TextGen Buildout Phases
-1. **Corpus expansion** — 20+ fiction books, chapter-segmented, 5M+ tokens
-2. **Architecture evaluation** — benchmark current vs scaled model on new corpus
-3. **Retrain** — full corpus training with best architecture
-4. **Fine-tuning** — dialogue/narrative structure specialization
-5. **Evaluation** — perplexity on held-out fiction, coherence scoring, generation quality in sandbox
+- **TextGen corpus expansion** (fiction focus): 20+ Gutenberg novels, chapter-segmented, target 5M+ tokens. Diverse eras/styles (classic, gothic, adventure, romance, sci-fi, humor, fable, myth).
+- **Dialogue corpus**: Conversation-heavy texts (plays, dialogue-rich novels) for conversational ability.
+- **TextGen architecture scaling** (future): Current 2L/4h/128d → evaluate 4L/8h/256d. Benchmark PPL on held-out fiction.
+- **TextGen buildout phases**: 1) Corpus expansion, 2) Architecture evaluation, 3) Full retrain, 4) Dialogue/narrative fine-tuning, 5) Generation quality evaluation.
+- Review/edit environment: train AN to evaluate TextGen output and re-prompt
+- **Human chat interface**: built (S39). Baseline: incoherent (untrained on conversation).
+- Llama chat as sandbox option
 
 ---
 
-## Priority 4 — AN Signal Recognition & Novelty
+## Priority 4 — Model Insight (In-Sight)
 
-Give the AN intrinsic pattern/signal recognition capability independent of WM content. The AN should have minimal base ability to bootstrap its own WM building from scratch.
+Core identity. Measured through benchmarks.
 
 ### Next Steps
-- **Signal recognition environment**: Present raw token sequences with embedded patterns (repeating subsequences, arithmetic progressions, symmetry, anomalies, outliers). AN identifies which option contains the "signal" vs noise. No WM needed — pure AN pattern detection. Could be particularly powerful as a general capability.
-- **Novelty search training**: Train AN to seek and engage with novel content. Low confidence on new input = novelty signal. Pairs with reading curriculum — AN should *want* new chapters because they're novel.
-- **Pattern types to train**: Repetition detection, sequence prediction (without WM), symmetry/asymmetry, statistical anomaly, temporal patterns.
-- **Measure**: AN base competency at empty WM should rise above random (currently 16.3%). Signal recognition should give the AN transferable skills that work across domains.
-- **Bootstrap test**: Can an AN trained on signal recognition build a useful WM from scratch by choosing what to absorb?
+- **AN signal recognition environment**: Present raw token sequences with embedded patterns (repetition, arithmetic progressions, symmetry, anomalies, outliers). AN identifies signal vs noise. No WM needed — pure AN pattern detection. Particularly powerful as a general transferable capability.
+- **Novelty search training**: Train AN to seek and engage with novel content. Low confidence = novelty signal. Pairs with reading curriculum — AN should *want* new content because it's novel.
+- **Pattern types**: Repetition detection, sequence prediction (without WM), symmetry/asymmetry, statistical anomaly, temporal patterns.
+- **Bootstrap test**: Can a signal-trained AN build a useful WM from scratch by choosing what to absorb?
+- **Measure**: AN base competency at empty WM should rise above random (currently 16.3%).
+- TextPred improvement: now in training, richer WM text should help
+- **CL Robustness tracking**: measure insight at fixed AN budget across growing WM sizes
 
 ---
 
@@ -95,7 +97,7 @@ Phase 1 (current): Simple waveforms. Phase 2: Musical patterns. Phase 3: Speech.
 
 ### New Domains
 - Coding domain: expression evaluation, code completion
-- Game library expansion (see P2)
+- Game library expansion (see P11)
 
 ---
 
@@ -107,21 +109,19 @@ Phase 1 (current): Simple waveforms. Phase 2: Musical patterns. Phase 3: Speech.
 - Experiment runner with config files
 - Corpus growth automation (scheduled Gutenberg/wiki collection)
 - Scale testing: 10K, 100K, 1M pre-teaching, memory footprint tracking
-- **CL Robustness experiment**: train AN once at 50 eps, grow WM incrementally, measure performance at each WM size
 - **Game score tracking system**: Persistent score logs per game type, trend visualization across sessions
+- **CL Robustness experiment**: train AN once at 50 eps, grow WM incrementally, measure performance at each WM size
 
 ### Validated
-- **MSI+CLS automation** (S40): Both benchmarks run automatically after every training run via `train_leading_model.py`. Skip with `--no-benchmark`.
-- **Phased curriculum** (S41): Core domains first half, all domains second half. Default for training.
-- **Decoupled WM** (S41): Minimal training WM (~242 nodes) for speed. Full leading WM for benchmarks.
+- **MSI+CLS automation** (S40): Both benchmarks run automatically after every training run.
 
 ---
 
 ## Priority 7 — Multi-Agent & Self-Play
 
 ### Next Steps
-- **Self-play arena**: Two AN instances at different training levels competing in games. Score tracking, strategy emergence.
-- Validate TextFidelity under-writing fix (cutoff 0.5 + write reward) in full training run
+- **Self-play arena**: Two AN instances competing in games. Score tracking, strategy emergence.
+- Validate TextFidelity under-writing fix in full training run
 - Live Llama validation: confirm offline grades translate to live improvement
 - Shared world building: multiple agents contributing to shared WM
 - Multi-agent targets (Mistral, Gemma, Phi via ollama)
@@ -134,8 +134,8 @@ Phase 1 (current): Simple waveforms. Phase 2: Musical patterns. Phase 3: Speech.
 ## Priority 8 — Public Benchmarks
 
 ### Next Steps
-- **StreamingQA**: baselined (S37) — 83.3% final accuracy, zero forgetting (BWT=0%), +2.2% forward transfer
-- CLUTRR: re-measure after training run with Kinship in training domains (baseline: 2-hop 68%, 3-hop 64%)
+- **StreamingQA**: baselined (S37) — 83.3% final accuracy, zero forgetting (BWT=0%)
+- CLUTRR: re-measure after training run with Kinship in training domains
 - SuperGLUE subset (BoolQ, CB, RTE)
 - ARC (AI2 Reasoning Challenge)
 
@@ -148,7 +148,7 @@ Phase 1 (current): Simple waveforms. Phase 2: Musical patterns. Phase 3: Speech.
 
 ### Next Steps
 - Phase 3: Self-play with two AN instances at different WM levels
-- Phase 5: Symmetric self-play — similar-level agents, nuanced competency detection
+- Phase 5: Symmetric self-play — nuanced competency detection
 - Reputation-based partner selection in more complex scenarios
 
 ### Validated
@@ -158,12 +158,10 @@ Phase 1 (current): Simple waveforms. Phase 2: Musical patterns. Phase 3: Speech.
 
 ## Priority 10 — External Research & Integration
 
-Track published research: continual learning, graph neural networks, sparse retrieval, neuro-symbolic integration, cooperative multi-agent learning.
-
 ### Key Papers (reviewed S39)
-- **DRIFT** (Sun et al., 2026): Task-free continual graph learning. Validates Labyrinth's task-free interleaved approach.
+- **DRIFT** (Sun et al., 2026): Task-free continual graph learning. Validates Labyrinth's approach.
 - **NeSyBiCL** (Banayeeanzade & Rostami, 2025): System 1/2 split validates WM+AN architecture.
-- **CCKS** (2026): Cautious knowledge sharing for multi-agent RL. Relevant to P9.
+- **CCKS** (2026): Cautious knowledge sharing for multi-agent RL.
 - **Knowledge Graphs as Grounded World Models** (2026): Direct parallel to WM token graph.
 
 ---
@@ -171,9 +169,14 @@ Track published research: continual learning, graph neural networks, sparse retr
 ## Priority 11 — Integration & Sandbox
 
 ### Next Steps
+- **Literary curriculum & reading room**: Agent browses books chapter by chapter. Each chapter read permanently updates leading WM. Agent decides: next_chapter / switch_book / go_home via optionState. Track book/genre preferences.
+- **Reading comprehension environment**: After reading, test recall — character names, plot events, relationships, settings. MC format via optionState.
+- **Literary understanding environment**: Inference questions — why did X happen, what follows, what would character do. Deeper comprehension.
+- **Book library**: 20+ fiction titles from Gutenberg, chapter-segmented. Diverse eras/styles.
+- **Game expansion**: Logic puzzles (sudoku, crosswords, constraint satisfaction), strategy games (Connect 4, Othello, resource management), cooperative games (shared-goal puzzles), creative games (pattern design, open-ended construction). Multiple difficulty levels per game.
+- **Sandbox game menu**: Expand game page into sub-categories. Agent picks game type, plays. Track top scores per game over time.
+- **Cross-domain transfer tracking**: Does reading fiction improve TextPred, TopicCont, or other benchmarks?
 - Variable-width sandbox options: expand beyond 5 per page
-- Reading room (see P1): books available as sandbox activity
-- Game expansion (see P2): more game types, score tracking
 - Periodic sandbox observation: re-run after every few sessions
 
 ### Validated
@@ -181,14 +184,20 @@ Track published research: continual learning, graph neural networks, sparse retr
 
 ---
 
-## Known Gaps & Technical Debt
+## Creative Domains (Cross-Priority)
 
-- **MC env regression post-optionState**: FactsQA/Category/Sequence at ~50% on MSI (were 100%). Needs retraining.
-- **Training WM vs Leading WM accuracy gap**: Small WM gives 100%, large WM drops to 80-86%. Retrieval noise.
-- **Generation gap: 67pp**: TextGen generates statistical continuations, not answers.
-- **AN zero base competency**: 16.3% at empty WM = random. P4 signal recognition aims to fix.
-- **Calibration/GapDetect inconsistent**: 33-73% across variants. Migrated to ControlEnv (S41), untested.
-- GapDetect, TopicCont still use old flat `Environment` base — migration candidates.
+Creative environments serve a cross-cutting goal: **self-directed experiences that enrich WM in ways structured training cannot**. Evaluation is exploration breadth and cross-domain transfer, NOT output quality.
+
+### Planned
+- **StoryEnv** (P3/P11): narrative construction, transfer to TopicCont/TextPred
+- **CompositionEnv** (P5): audio pattern creation, transfer to AudioListen/AudioMorse
+- **CanvasEnv** (P5): visual composition, transfer to image classification
+- **PuzzleGenEnv** (P4): problem creation, transfer to problem solving
+- **MetaLearningEnv** (P4/P6): self-directed curriculum selection
+
+### Intrinsic Motivation Signals
+- Novelty (WM node existence), Competence (confidence trajectory), Curiosity (prediction error), Coverage (WM expansion)
+- Infrastructure exists in WM + AN confidence head. Needs environments that use these as reward.
 
 ---
 
