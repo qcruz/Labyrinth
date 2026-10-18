@@ -12,7 +12,7 @@ Actionable priorities only. Completed results live in `SESSION_LOG.md`. Mileston
 
 **Previous best MSI: 4.41** (pre-optionState migration). MC envs regressed due to interface change — AN needs retraining on optionState workflow.
 
-**Training:** 30 domains, phased curriculum (core-only first half, all domains second half). Minimal training WM (~242 nodes). Full leading WM (45K nodes, 2.8M edges) for benchmarks. TextGen corpus: 1.68M tokens (43K seqs, incl. 10 books).
+**Training:** 30 domains, phased curriculum (core-only first half, all domains second half). Minimal training WM (~242 nodes). Full leading WM (45K nodes, 2.8M edges) for benchmarks. TextGen corpus: 2.56M tokens (78K seqs, incl. 18 books). New envs (ReadComp, LitUnd, Signal) untrained.
 
 ---
 
@@ -57,8 +57,8 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 ## Priority 3 — Conversational Ability & Text Generation
 
 ### Next Steps
-- **TextGen corpus expansion** (fiction focus): 20+ Gutenberg novels, chapter-segmented, target 5M+ tokens. Diverse eras/styles (classic, gothic, adventure, romance, sci-fi, humor, fable, myth).
 - **Dialogue corpus**: Conversation-heavy texts (plays, dialogue-rich novels) for conversational ability.
+- **TextGen corpus expansion** (continued): 8 books added (S42, 2.56M tokens). Add remaining Gutenberg titles as needed. Target 5M+ tokens.
 - **TextGen architecture scaling** (future): Current 2L/4h/128d → evaluate 4L/8h/256d. Benchmark PPL on held-out fiction.
 - **TextGen buildout phases**: 1) Corpus expansion, 2) Architecture evaluation, 3) Full retrain, 4) Dialogue/narrative fine-tuning, 5) Generation quality evaluation.
 - Review/edit environment: train AN to evaluate TextGen output and re-prompt
@@ -72,13 +72,15 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 Core identity. Measured through benchmarks.
 
 ### Next Steps
-- **AN signal recognition environment**: Present raw token sequences with embedded patterns (repetition, arithmetic progressions, symmetry, anomalies, outliers). AN identifies signal vs noise. No WM needed — pure AN pattern detection. Particularly powerful as a general transferable capability.
+- **Train AN on SignalRecognitionEnv**: Include in training domains. Measure empty-WM accuracy after training — target >30% (currently 19%, random=20%). Track cross-domain transfer.
 - **Novelty search training**: Train AN to seek and engage with novel content. Low confidence = novelty signal. Pairs with reading curriculum — AN should *want* new content because it's novel.
-- **Pattern types**: Repetition detection, sequence prediction (without WM), symmetry/asymmetry, statistical anomaly, temporal patterns.
 - **Bootstrap test**: Can a signal-trained AN build a useful WM from scratch by choosing what to absorb?
-- **Measure**: AN base competency at empty WM should rise above random (currently 16.3%).
+- **Measure**: AN base competency at empty WM should rise above random (currently 19% on signal tasks).
 - TextPred improvement: now in training, richer WM text should help
 - **CL Robustness tracking**: measure insight at fixed AN budget across growing WM sizes
+
+### Validated
+- **SignalRecognitionEnv** (S42): Built. 9 pattern types × 3 difficulty levels. Baseline: ~20% (random). Empty WM = Full WM confirms pure AN task.
 
 ---
 
@@ -169,18 +171,18 @@ Phase 1 (current): Simple waveforms. Phase 2: Musical patterns. Phase 3: Speech.
 ## Priority 11 — Integration & Sandbox
 
 ### Next Steps
-- **Literary curriculum & reading room**: Agent browses books chapter by chapter. Each chapter read permanently updates leading WM. Agent decides: next_chapter / switch_book / go_home via optionState. Track book/genre preferences.
-- **Reading comprehension environment**: After reading, test recall — character names, plot events, relationships, settings. MC format via optionState.
-- **Literary understanding environment**: Inference questions — why did X happen, what follows, what would character do. Deeper comprehension.
-- **Book library**: 20+ fiction titles from Gutenberg, chapter-segmented. Diverse eras/styles.
-- **Game expansion**: Logic puzzles (sudoku, crosswords, constraint satisfaction), strategy games (Connect 4, Othello, resource management), cooperative games (shared-goal puzzles), creative games (pattern design, open-ended construction). Multiple difficulty levels per game.
-- **Sandbox game menu**: Expand game page into sub-categories. Agent picks game type, plays. Track top scores per game over time.
-- **Cross-domain transfer tracking**: Does reading fiction improve TextPred, TopicCont, or other benchmarks?
+- **Cross-domain transfer tracking**: Does reading fiction improve TextPred, TopicCont, or other benchmarks? Measure after training with literary envs.
+- **Game expansion (continued)**: Crosswords, constraint satisfaction, Othello, resource management, cooperative games, creative games. Multiple difficulty levels per game.
 - Variable-width sandbox options: expand beyond 5 per page
 - Periodic sandbox observation: re-run after every few sessions
+- **Train on ReadingComprehension + LiteraryUnderstanding**: Include in training domains. Track accuracy improvement and WM-advantage delta.
 
 ### Validated
 - **Human chat interface** (S39): `scripts/chat_sandbox.py`. Interactive REPL, transcript logging.
+- **Book library** (S42): 25 fiction titles from Gutenberg, chapter-segmented JSON. 3.1M tokens, 854 chapters, 10 genres. `scripts/fetch_gutenberg.py`.
+- **Literary curriculum** (S42): ReadingComprehensionEnv (recall) + LiteraryUnderstandingEnv (inference). Baseline: ReadComp 36% guided, LitUnd ~20%.
+- **Sandbox library page** (S42): Browse books chapter by chapter, absorb to WM. Position persists.
+- **Sandbox game menu** (S42): 9 game types (math, facts, sudoku, scramble, pattern, oddoneout, connect4, snake, tamagotchi). Paginated menu, per-game score tracking.
 
 ---
 

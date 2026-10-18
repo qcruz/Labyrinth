@@ -4,6 +4,33 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
+## Session 42 — 2026-10-18 | P3/P4/P5/P11: Literary curriculum, sandbox expansion, corpus, signal recognition
+
+**Priorities worked:** P11 (Literary curriculum + sandbox expansion), P3 (TextGen corpus), P4 (AN signal recognition), P5 (domain expansion)
+
+**Key results:**
+- **Gutenberg book library**: 25 fiction books fetched (3.1M tokens, 854 chapters). Diverse eras (1532-1902), 10 genres. `scripts/fetch_gutenberg.py` with curl backend (SSL fix).
+- **ReadingComprehensionEnv**: MC recall from book chapters — word presence, co-occurrence, next word. ControlEnv + optionState. Baseline: 36% guided (d=1) vs 20% chance. WM signal confirmed (+16pp above random).
+- **LiteraryUnderstandingEnv**: Inference questions — attribution, sequence prediction, temporal ordering. Baseline: ~20% (at chance, needs training).
+- **Sandbox library page**: Agent browses 25 books chapter by chapter, absorbs to WM permanently. Position persists across resets.
+- **Sandbox game expansion**: 9 game types with paginated menu (math, facts, sudoku, scramble, pattern, oddoneout, connect4, snake, tamagotchi). Per-game score tracking. Generators create fresh instances each play.
+- **TextGen corpus expansion**: 8 diverse books added (Alice, Yellow Wallpaper, Time Machine, Christmas Carol, Frankenstein, Study in Scarlet, Tom Sawyer, The Prince). Corpus: 43K → 78K sequences, 1.68M → 2.56M tokens.
+- **SignalRecognitionEnv**: Pure AN pattern detection — 9 pattern types (repetition, outlier, parity, arithmetic, alternating, mirror, geometric, embedded, anomaly) across 3 difficulty levels. Baseline: ~20% (random) at both empty and full WM. Confirms AN has zero base pattern detection — key training target.
+
+**Baselines (leading model, no training on new envs):**
+| Environment | Guided | Random | Chance |
+|---|---|---|---|
+| ReadComp d=1 | 36.0% | 14.7% | 20% |
+| ReadComp d=2 | 32.0% | 22.0% | 20% |
+| LitUnd d=1 | 14.0% | 18.7% | 20% |
+| LitUnd d=2 | 23.3% | 19.3% | 20% |
+| Signal d=1 (empty WM) | 19.0% | — | 20% |
+| Signal d=1 (full WM) | 18.5% | — | 20% |
+
+**Next session:** Lite training run covering expanded option space + new envs (ReadComp, LitUnd, Signal). Sandbox observation with library + games. Update leading WM with new book corpus. Continue P1 cycle.
+
+---
+
 ## Session 41 — 2026-10-17 | P1: optionState migration, WM scaling, curriculum comparison
 
 **Priority worked:** P1 (Control Token Architecture migration + WM performance)
