@@ -262,8 +262,9 @@ def run_msi_checkpoint(wm, an, eval_eps):
         results[name] = {"accuracy": acc, "nscore": ns}
         print(f" {acc:.1%}")
 
-    # Calibration
+    # Calibration (ControlEnv — needs set_tools)
     cal_env = ConfidenceCalibrationEnv(difficulty=1)
+    cal_env.set_tools(wm, an=an)
     print(f"    Calibration...", end="", flush=True)
     acc, cal_stats = eval_checkpoint(wm, an, cal_env, eval_eps)
     ns = nscore(acc)

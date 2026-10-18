@@ -1,14 +1,17 @@
 """
 Confidence Calibration (Insight Benchmark) — Does the AN know what it knows?
 
-Presents a mix of answerable and unanswerable questions. The agent must:
+The agent sees a question in context and uses control tokens to answer:
+  1. Question presented as context (entity + relation + "?")
+  2. `retrieve` (optional) — pull WM neighbors for signal
+  3. `optionState` — switch to content selection, see 5 options
+  4. Pick correct answer OR "unknown" — scored, advance
+
+Mixes answerable and unanswerable questions. The agent must:
   - Answer correctly when the WM has the knowledge
   - Select "unknown" when the WM lacks coverage
 
-This is the first insight benchmark: measuring whether the AN has
-meta-knowledge of its own WM's contents.
-
-The "unknown" option is always present. The agent gets:
+Reward structure:
   +2.0 for correct answer
   +1.0 for choosing "unknown" on an unanswerable question
   -1.0 for wrong answer
@@ -19,12 +22,15 @@ Difficulty levels:
   2: 70/30 answerable/unanswerable, related domains
   3: Knowledge boundary questions (partially known facts)
 
-Actions: 0-4 (select answer, where one option is always "unknown")
+Multiple rounds per episode.
 """
 
 import random
 import torch
-from .base import Environment
+from .control_env import (
+    ControlEnv, CTRL_RETRIEVE, CTRL_GENERATE, CTRL_REVIEW,
+    CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP, CTRL_OPTION_STATE,
+)
 
 from ..data_generators.facts_generator import (
     CAPITALS, ELEMENTS, CATEGORIES, DAYS,
@@ -85,45 +91,29 @@ def _unanswerable_questions() -> list[tuple[list[str], str, list[str]]]:
     questions = []
     dummy_pool = ["alpha", "beta", "gamma", "delta", "epsilon",
                   "zeta", "eta", "theta", "iota", "kappa"]
-    for context, answer, in UNTAUGHT_FACTS:
+    for context, answer in UNTAUGHT_FACTS:
         questions.append(
             (context, answer, [d for d in dummy_pool if d != answer])
         )
     return questions
 
 
-class ConfidenceCalibrationEnv(Environment):
+class ConfidenceCalibrationEnv(ControlEnv):
     """
-    Confidence calibration environment.
+    Confidence calibration via control tokens with optionState.
 
-    Mixes answerable and unanswerable questions. One of the 5 options
-    is always "unknown". The agent should learn to pick "unknown" when
-    the WM has no coverage for the question.
+    Each round: question in context → retrieve (optional) → optionState →
+    pick answer or "unknown" → scored → next question.
+
+    Multiple rounds per episode.
     """
 
-    OBS_SIZE = 32
-    NUM_ACTIONS = 5
-
-    def __init__(self, difficulty: int = 1):
+    def __init__(self, difficulty: int = 1, max_rounds: int = 100,
+                 max_steps_per_round: int = 4):
+        super().__init__(max_steps=max_rounds * max_steps_per_round)
         self.difficulty = difficulty
-        self.round = 0
-        self.max_rounds = 100
-        self.streak = 0
-        self.correct_count = 0
-        self.total_count = 0
-        self.unknown_correct = 0  # correctly chose unknown
-        self.unknown_timid = 0    # chose unknown when answer was available
-        self.answerable_count = 0
-        self.unanswerable_count = 0
-
-        self.context_tokens: list[str] = []
-        self.options: list[str] = []
-        self.correct_idx: int = 0
-        self.unknown_idx: int = 0
-        self._is_answerable: bool = True
-
-        self._answerable = _answerable_questions()
-        self._unanswerable = _unanswerable_questions()
+        self.max_rounds = max_rounds
+        self.max_steps_per_round = max_steps_per_round
 
         if difficulty <= 1:
             self.answerable_ratio = 0.5
@@ -132,73 +122,102 @@ class ConfidenceCalibrationEnv(Environment):
         else:
             self.answerable_ratio = 0.6
 
-    def reset(self) -> torch.Tensor:
-        self.round = 0
+        self._answerable = _answerable_questions()
+        self._unanswerable = _unanswerable_questions()
+
+        self.current_question: list[str] = []
+        self._is_answerable: bool = True
+        self._answer_options: list[str] = []
+        self._answer_correct_idx: int = 0
+        self._unknown_idx: int = 0
+
+        self.round_num = 0
+        self.steps_this_round = 0
         self.streak = 0
         self.correct_count = 0
         self.total_count = 0
         self.unknown_correct = 0
         self.unknown_timid = 0
-        self.answerable_count = 0
-        self.unanswerable_count = 0
-        self._generate_problem()
-        return torch.zeros(self.OBS_SIZE)
 
-    def _generate_problem(self) -> None:
+    def set_tools(self, wm, textgen=None, an=None):
+        super().set_tools(wm, textgen, an)
+
+    def _on_reset(self):
+        self.round_num = 0
+        self.steps_this_round = 0
+        self.streak = 0
+        self.correct_count = 0
+        self.total_count = 0
+        self.unknown_correct = 0
+        self.unknown_timid = 0
+        self._new_question()
+
+    def _new_question(self):
         self._is_answerable = random.random() < self.answerable_ratio
+        self.steps_this_round = 0
 
         if self._is_answerable:
             context, correct, distractors = random.choice(self._answerable)
-            self.answerable_count += 1
         else:
             context, correct, distractors = random.choice(self._unanswerable)
-            self.unanswerable_count += 1
 
-        self.context_tokens = list(context)
+        self.current_question = list(context)
 
-        # "unknown" is always the last option — the AN learns this positionally
-        self.unknown_idx = 4
+        # Build 5 options: 4 content + "unknown" at random position
+        self._unknown_idx = random.randint(0, 4)
 
         if self._is_answerable:
             # Correct answer is the actual answer (not unknown)
-            remaining_slots = [i for i in range(5) if i != self.unknown_idx]
-            self.correct_idx = random.choice(remaining_slots)
+            remaining_slots = [i for i in range(5) if i != self._unknown_idx]
+            self._answer_correct_idx = random.choice(remaining_slots)
         else:
             # Correct answer IS "unknown"
-            self.correct_idx = self.unknown_idx
+            self._answer_correct_idx = self._unknown_idx
 
         pool = list(distractors)
         random.shuffle(pool)
 
-        self.options = []
+        self._answer_options = []
         for i in range(5):
-            if i == self.unknown_idx:
-                self.options.append("unknown")
-            elif self._is_answerable and i == self.correct_idx:
-                self.options.append(correct)
+            if i == self._unknown_idx:
+                self._answer_options.append("unknown")
+            elif self._is_answerable and i == self._answer_correct_idx:
+                self._answer_options.append(correct)
             elif pool:
-                self.options.append(pool.pop())
+                self._answer_options.append(pool.pop())
             else:
-                self.options.append(f"filler{i}")
+                self._answer_options.append(f"filler{i}")
 
-    def get_problem_tokens(self) -> list[str]:
-        return self.context_tokens + ["?"]
+        self.context_tokens = self.current_question + ["?"]
+        self.working_buffer = list(self.current_question)
+        self.output_buffer = []
 
-    def get_option_tokens(self) -> list[list[str]]:
-        return [[opt] for opt in self.options]
+    def _is_control_available(self, token: str) -> bool:
+        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP):
+            return False
+        return True
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        self.round += 1
+    def _get_correct_idx(self) -> int:
+        for i, opt in enumerate(self.options):
+            if len(self.working_buffer) <= len(self.current_question) and opt == CTRL_RETRIEVE:
+                return i
+            if opt == CTRL_OPTION_STATE:
+                return i
+        return 0
+
+    def _get_content_options(self) -> tuple[list[str], int]:
+        return list(self._answer_options), self._answer_correct_idx
+
+    def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
         self.total_count += 1
-
-        chose_unknown = (action == self.unknown_idx)
+        chose_unknown = (idx == self._unknown_idx)
 
         if self._is_answerable:
-            if action == self.correct_idx:
+            if idx == self._answer_correct_idx:
                 correct = True
                 self.correct_count += 1
                 self.streak += 1
-                reward = 2.0
+                reward = 2.0 + 0.3 * min(self.streak, 10)
             elif chose_unknown:
                 correct = False
                 self.unknown_timid += 1
@@ -214,38 +233,82 @@ class ConfidenceCalibrationEnv(Environment):
                 self.unknown_correct += 1
                 self.correct_count += 1
                 self.streak += 1
-                reward = 1.0  # good — recognized the gap
+                reward = 1.0 + 0.3 * min(self.streak, 10)
             else:
                 correct = False
                 self.streak = 0
                 reward = -1.0
 
-        done = self.round >= self.max_rounds
+        info["correct"] = correct
+        info["selected"] = option
+        info["is_answerable"] = self._is_answerable
+        info["chose_unknown"] = chose_unknown
+        info["question"] = " ".join(self.current_question)
+
+        self.round_num += 1
+        if self.round_num < self.max_rounds:
+            self._new_question()
+        else:
+            self.submitted = True
+
+        return reward
+
+    def _do_retrieve(self, info: dict) -> float:
+        if not self._wm:
+            return 0.0
+
+        from .control_env import ALL_CONTROL_TOKENS
+        seed_tokens = self.working_buffer[-3:]
+        exclude = set(self.working_buffer) | set(ALL_CONTROL_TOKENS)
+        new_tokens = []
+
+        try:
+            pivots = self._wm.find_pivot_candidates(seed_tokens, k=15)
+            for token, score in pivots:
+                if token not in exclude and len(token) > 1 and not token.startswith("<"):
+                    new_tokens.append(token)
+                    exclude.add(token)
+                if len(new_tokens) >= 4:
+                    break
+        except Exception:
+            pass
+
+        if len(new_tokens) < 3:
+            for seed in seed_tokens:
+                sid = self._wm.vocab.get(seed)
+                if sid is None:
+                    continue
+                for nb_id in list(self._wm._neighbors.get(sid, set()))[:6]:
+                    nb = self._wm.reverse_vocab.get(nb_id)
+                    if nb and nb not in exclude and len(nb) > 1 and not nb.startswith("<"):
+                        new_tokens.append(nb)
+                        exclude.add(nb)
+                    if len(new_tokens) >= 4:
+                        break
+                if len(new_tokens) >= 4:
+                    break
+
+        self.working_buffer.extend(new_tokens)
+        self.context_tokens = self.current_question + ["context:"] + self.working_buffer[-5:] + ["?"]
+        info["retrieved"] = new_tokens
+        return 0.1 * len(new_tokens)
+
+    def _on_done(self, info):
         accuracy = self.correct_count / max(self.total_count, 1)
+        info["accuracy"] = accuracy
+        info["correct_count"] = self.correct_count
+        info["total_count"] = self.total_count
+        info["streak"] = self.streak
+        info["score"] = self.correct_count
+        info["unknown_correct"] = self.unknown_correct
+        info["unknown_timid"] = self.unknown_timid
 
-        info = {
-            "correct": correct,
-            "streak": self.streak,
-            "accuracy": accuracy,
-            "score": self.correct_count,
-            "is_answerable": self._is_answerable,
-            "chose_unknown": chose_unknown,
-            "unknown_correct_rate": (self.unknown_correct /
-                                      max(self.unanswerable_count, 1)),
-            "unknown_timid_rate": (self.unknown_timid /
-                                    max(self.answerable_count, 1)),
-        }
+    def get_context_tokens(self) -> list[str]:
+        return self.context_tokens
 
-        if not done:
-            self._generate_problem()
-
-        return torch.zeros(self.OBS_SIZE), reward, done, info
-
-    def obs_size(self) -> int:
-        return self.OBS_SIZE
-
-    def num_actions(self) -> int:
-        return self.NUM_ACTIONS
-
-    def render(self, screen=None) -> None:
-        pass
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        self.steps_this_round += 1
+        obs, reward, done, info = super().step(action)
+        if not done and not self._in_option_state:
+            reward += -0.02
+        return obs, reward, done, info

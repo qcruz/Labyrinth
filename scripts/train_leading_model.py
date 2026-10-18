@@ -222,7 +222,6 @@ def main(args):
     # Training domains
     domains = [
         ("TokenMath", TokenMathEnv()),
-        ("TextPred", TextPredictionEnv(difficulty=1)),
         ("TopicCont", TopicContinuationEnv(difficulty=1)),
         ("RoomNav", RoomNavigationEnv()),
         ("RPS", RockPaperScissorsEnv()),
@@ -232,7 +231,6 @@ def main(args):
         ("CardWar", CardWarEnv()),
         ("Logic", LogicPuzzleEnv(difficulty=1)),
         ("AdvMath", AdvancedMathEnv(difficulty=3)),
-        ("Calibration", ConfidenceCalibrationEnv(difficulty=1)),
         ("GapDetect", GapDetectionEnv()),
         ("Kinship", KinshipReasoningEnv(difficulty=3, rounds=30)),
     ]
@@ -262,6 +260,12 @@ def main(args):
     seq_comp = SequenceCompletionEnv()
     seq_comp.set_tools(wm, an=an)
     domains.append(("Sequence", seq_comp))
+    calib = ConfidenceCalibrationEnv(difficulty=1)
+    calib.set_tools(wm, an=an)
+    domains.append(("Calibration", calib))
+    text_pred = TextPredictionEnv(difficulty=1)
+    text_pred.set_tools(wm, an=an)
+    domains.append(("TextPred", text_pred))
 
     log(f"  Base domains: {len(domains)}")
     # Audio domains (need WM for token observation)
@@ -423,7 +427,23 @@ def main(args):
         env.set_tools(wm, tg, an=an)
         return env
 
-    log(f"\nInterleaved training: {num_rounds} rounds × {len(domains)} domains "
+    # Curriculum setup
+    weak_domains = {"Calibration", "GapDetect", "TextPred", "FactsQA", "Category", "Sequence"}
+    core_domains = {"TokenMath", "FactsQA", "Category", "Sequence", "TopicCont",
+                    "Calibration", "GapDetect", "TextPred", "RoomNav"}
+
+    if args.curriculum == "weighted":
+        log(f"\nWeighted curriculum: 2x eps for weak domains")
+        log(f"  Weak: {', '.join(sorted(weak_domains))}")
+    elif args.curriculum == "phased":
+        phase_boundary = num_rounds // 2
+        log(f"\nPhased curriculum: core-only rounds 1-{phase_boundary}, "
+            f"all domains rounds {phase_boundary+1}-{num_rounds}")
+        log(f"  Core: {', '.join(sorted(core_domains))}")
+    else:
+        log(f"\nDefault curriculum: equal eps across all domains")
+
+    log(f"Interleaved training: {num_rounds} rounds × {len(domains)} domains "
         f"× {batch_size} eps = {args.eps} eps/domain")
 
     for round_i in range(num_rounds):
@@ -462,9 +482,20 @@ def main(args):
                     f"auto_submit={phase_kw['auto_submit_len']}")
 
         all_steps = []
-        for name, env in domains:
+
+        # Select domains for this round based on curriculum
+        if args.curriculum == "phased" and round_i < num_rounds // 2:
+            round_domains = [(n, e) for n, e in domains if n in core_domains]
+        else:
+            round_domains = domains
+
+        for name, env in round_domains:
             steps = collect_episodes(wm, an, env, batch_size=batch_size)
             all_steps.extend(steps)
+            # Weighted: extra batch for weak domains
+            if args.curriculum == "weighted" and name in weak_domains:
+                extra = collect_episodes(wm, an, env, batch_size=batch_size)
+                all_steps.extend(extra)
 
         # Add fidelity episodes to the interleaved batch
         if fidelity_env:
@@ -542,6 +573,12 @@ if __name__ == "__main__":
     parser.add_argument("--eps", type=int, default=100,
                         help="Training episodes per domain")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--curriculum", choices=["default", "weighted", "phased"],
+                        default="phased",
+                        help="Training curriculum: "
+                             "default=equal eps, "
+                             "weighted=2x eps for weak domains, "
+                             "phased=core domains first then all")
     parser.add_argument("--bce", type=float, default=0.5,
                         help="BCE confidence loss weight (0 = disabled)")
     parser.add_argument("--no-benchmark", action="store_true",

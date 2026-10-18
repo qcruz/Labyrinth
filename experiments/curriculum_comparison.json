@@ -1,0 +1,189 @@
+{
+  "timestamp": "2026-10-17 22:21:33",
+  "experiments": {
+    "A: Default (200 eps, equal)": {
+      "train_time": 837.1,
+      "bench_time": 217.9,
+      "results": {
+        "FactsQA": {
+          "Empty": 0.3,
+          "Training": 1.0,
+          "Leading": 0.8
+        },
+        "TokenMath": {
+          "Empty": 0.3333,
+          "Training": 1.0,
+          "Leading": 0.9667
+        },
+        "Category": {
+          "Empty": 0.1,
+          "Training": 1.0,
+          "Leading": 0.9333
+        },
+        "Sequence": {
+          "Empty": 0.1333,
+          "Training": 1.0,
+          "Leading": 1.0
+        },
+        "Calibration": {
+          "Empty": 0.0667,
+          "Training": 0.5333,
+          "Leading": 0.6667
+        },
+        "GapDetect": {
+          "Empty": 0.2333,
+          "Training": 0.3667,
+          "Leading": 0.4667
+        },
+        "TextPred": {
+          "Empty": 0.1,
+          "Training": 0.2333,
+          "Leading": 0.5
+        },
+        "TopicCont": {
+          "Empty": 0.3333,
+          "Training": 0.2,
+          "Leading": 0.9667
+        }
+      }
+    },
+    "B: Weighted (2x weak domains)": {
+      "train_time": 1222.2,
+      "bench_time": 219.3,
+      "results": {
+        "FactsQA": {
+          "Empty": 0.3,
+          "Training": 1.0,
+          "Leading": 0.6667
+        },
+        "TokenMath": {
+          "Empty": 0.3333,
+          "Training": 1.0,
+          "Leading": 1.0
+        },
+        "Category": {
+          "Empty": 0.1667,
+          "Training": 1.0,
+          "Leading": 1.0
+        },
+        "Sequence": {
+          "Empty": 0.3,
+          "Training": 1.0,
+          "Leading": 1.0
+        },
+        "Calibration": {
+          "Empty": 0.1667,
+          "Training": 0.5333,
+          "Leading": 0.3333
+        },
+        "GapDetect": {
+          "Empty": 0.2,
+          "Training": 0.5,
+          "Leading": 0.3667
+        },
+        "TextPred": {
+          "Empty": 0.1,
+          "Training": 0.1667,
+          "Leading": 0.6333
+        },
+        "TopicCont": {
+          "Empty": 0.3667,
+          "Training": 0.1333,
+          "Leading": 0.9667
+        }
+      }
+    },
+    "C: Phased (core first, then all)": {
+      "train_time": 585.7,
+      "bench_time": 214.8,
+      "results": {
+        "FactsQA": {
+          "Empty": 0.2,
+          "Training": 1.0,
+          "Leading": 0.8667
+        },
+        "TokenMath": {
+          "Empty": 0.2,
+          "Training": 1.0,
+          "Leading": 1.0
+        },
+        "Category": {
+          "Empty": 0.0667,
+          "Training": 1.0,
+          "Leading": 1.0
+        },
+        "Sequence": {
+          "Empty": 0.2333,
+          "Training": 1.0,
+          "Leading": 1.0
+        },
+        "Calibration": {
+          "Empty": 0.1,
+          "Training": 0.5667,
+          "Leading": 0.4667
+        },
+        "GapDetect": {
+          "Empty": 0.2667,
+          "Training": 0.4,
+          "Leading": 0.7333
+        },
+        "TextPred": {
+          "Empty": 0.2,
+          "Training": 0.2333,
+          "Leading": 0.5
+        },
+        "TopicCont": {
+          "Empty": 0.1,
+          "Training": 0.1,
+          "Leading": 0.9667
+        }
+      }
+    },
+    "D: More eps (400, equal)": {
+      "train_time": 2213.1,
+      "bench_time": 240.4,
+      "results": {
+        "FactsQA": {
+          "Empty": 0.1,
+          "Training": 1.0,
+          "Leading": 0.8667
+        },
+        "TokenMath": {
+          "Empty": 0.1667,
+          "Training": 1.0,
+          "Leading": 0.9667
+        },
+        "Category": {
+          "Empty": 0.2,
+          "Training": 1.0,
+          "Leading": 1.0
+        },
+        "Sequence": {
+          "Empty": 0.2667,
+          "Training": 1.0,
+          "Leading": 1.0
+        },
+        "Calibration": {
+          "Empty": 0.2667,
+          "Training": 1.0,
+          "Leading": 0.4333
+        },
+        "GapDetect": {
+          "Empty": 0.1667,
+          "Training": 0.1,
+          "Leading": 0.3667
+        },
+        "TextPred": {
+          "Empty": 0.1667,
+          "Training": 0.2667,
+          "Leading": 0.6667
+        },
+        "TopicCont": {
+          "Empty": 0.3,
+          "Training": 0.1667,
+          "Leading": 0.9667
+        }
+      }
+    }
+  }
+}

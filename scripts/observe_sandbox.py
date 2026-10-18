@@ -133,8 +133,26 @@ def main(args):
 
     print(f"Loading {ckpt_path}...", flush=True)
     result = load_checkpoint(ckpt_path)
-    wm, an = result["wm"], result["an"]
+    an = result["an"]
     meta = result["metadata"]
+
+    # Load full leading WM for sandbox observation (training checkpoint has minimal WM)
+    import torch as _torch
+    from src.world_model.token_graph_world_model import TokenGraphWorldModel
+    leading_wm_path = os.path.join(os.path.dirname(os.path.dirname(__file__)),
+                                    "checkpoints", "leading_wm.pt")
+    if os.path.exists(leading_wm_path):
+        state = _torch.load(leading_wm_path, weights_only=False, map_location="cpu")
+        cfg = state["wm_config"]
+        wm = TokenGraphWorldModel(
+            node_dim=cfg["node_dim"],
+            max_window_nodes=cfg["max_window_nodes"],
+        )
+        wm.load_state_dict(state["world_model"])
+        print(f"Leading WM loaded", flush=True)
+    else:
+        wm = result["wm"]
+        print(f"No leading WM found, using checkpoint WM", flush=True)
 
     diag = wm.get_diagnostics()
     print(f"WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges", flush=True)
