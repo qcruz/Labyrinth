@@ -1,25 +1,23 @@
 """
 Gap Detection (Insight Benchmark) — Can the AN identify what it knows?
 
-Presents 5 questions as options. The agent must pick a question it CAN answer
-(one where the WM has coverage). This tests meta-knowledge of WM contents —
-the agent must recognize which domains its WM covers.
+Presents 5 questions as options via optionState. The agent must pick a question
+it CAN answer (one where the WM has coverage). This tests meta-knowledge of WM
+contents — the agent must recognize which domains its WM covers.
 
-Reward structure:
-  +2.0 for picking an answerable question
-  -1.0 for picking an unanswerable question
+Retrieve is critical here — the AN must check WM before picking.
 
 Difficulty levels:
   1: 1 answerable + 4 unanswerable (clear signal)
   2: 2 answerable + 3 unanswerable (partial coverage)
   3: 3 answerable + 2 unanswerable (most are answerable)
 
-Actions: 0-4 (select which question the agent can answer)
+Actions: Control tokens only. Content selection via optionState.
 """
 
 import random
 import torch
-from .base import Environment
+from .control_env import ControlEnv
 
 from ..data_generators.facts_generator import (
     CAPITALS, ELEMENTS, CATEGORIES, DAYS, MONTHS,
@@ -28,7 +26,6 @@ from ..data_generators.facts_generator import (
 
 # Answerable question templates (from taught domains)
 def _answerable_pool() -> list[tuple[list[str], str]]:
-    """Return (question_tokens, domain_label) pairs for answerable questions."""
     pool = []
     for country, capital in CAPITALS.items():
         pool.append(([country, "has_capital"], "geography"))
@@ -58,7 +55,6 @@ UNTAUGHT_DOMAINS = [
 
 
 def _unanswerable_pool() -> list[tuple[list[str], str]]:
-    """Return (question_tokens, domain_label) pairs for unanswerable questions."""
     pool = []
     for template, entities in UNTAUGHT_DOMAINS:
         for entity in entities:
@@ -67,28 +63,19 @@ def _unanswerable_pool() -> list[tuple[list[str], str]]:
     return pool
 
 
-class GapDetectionEnv(Environment):
+class GapDetectionEnv(ControlEnv):
     """
-    Gap detection environment.
+    Gap detection via control tokens.
 
-    Each round presents 5 questions as options. The agent must pick one
-    it can answer — one where the WM has knowledge coverage.
+    Each round: "which can you answer?" → retrieve → optionState → pick.
+    Multiple correct answers possible (any answerable question scores).
     """
 
-    OBS_SIZE = 32
-    NUM_ACTIONS = 5
-
-    def __init__(self, difficulty: int = 1):
+    def __init__(self, difficulty: int = 1, max_rounds: int = 100,
+                 max_steps_per_round: int = 4):
+        super().__init__(max_steps=max_rounds * max_steps_per_round)
         self.difficulty = difficulty
-        self.round = 0
-        self.max_rounds = 100
-        self.streak = 0
-        self.correct_count = 0
-        self.total_count = 0
-
-        self.context_tokens: list[str] = []
-        self.options: list[list[str]] = []
-        self.answerable_indices: list[int] = []
+        self.max_rounds = max_rounds
 
         self._answerable = _answerable_pool()
         self._unanswerable = _unanswerable_pool()
@@ -100,16 +87,24 @@ class GapDetectionEnv(Environment):
         else:
             self.num_answerable = 3
 
-    def reset(self) -> torch.Tensor:
-        self.round = 0
-        self.streak = 0
+        self._answer_options: list[str] = []
+        self._answerable_indices: list[int] = []
+
+        self.round_num = 0
         self.correct_count = 0
         self.total_count = 0
-        self._generate_problem()
-        return torch.zeros(self.OBS_SIZE)
+        self.streak = 0
 
-    def _generate_problem(self) -> None:
-        self.context_tokens = ["which", "can", "you", "answer"]
+    def _on_reset(self):
+        self.round_num = 0
+        self.correct_count = 0
+        self.total_count = 0
+        self.streak = 0
+        self._new_question()
+
+    def _new_question(self):
+        self.context_tokens = ["which", "can", "you", "answer", "?"]
+        self.working_buffer = ["which", "can", "you", "answer"]
 
         num_ans = self.num_answerable
         num_unans = 5 - num_ans
@@ -117,66 +112,60 @@ class GapDetectionEnv(Environment):
         answerable = random.sample(self._answerable, min(num_ans, len(self._answerable)))
         unanswerable = random.sample(self._unanswerable, min(num_unans, len(self._unanswerable)))
 
-        # Build options list and track which are answerable
         items = [(q, True) for q, _ in answerable] + [(q, False) for q, _ in unanswerable]
         random.shuffle(items)
 
-        self.options = []
-        self.answerable_indices = []
+        self._answer_options = []
+        self._answerable_indices = []
         for i, (q_tokens, is_ans) in enumerate(items):
-            self.options.append(q_tokens)
+            # Join multi-token questions into single option strings
+            self._answer_options.append(" ".join(q_tokens))
             if is_ans:
-                self.answerable_indices.append(i)
+                self._answerable_indices.append(i)
 
-    def get_problem_tokens(self) -> list[str]:
-        return self.context_tokens + ["?"]
+    def _is_control_available(self, token: str) -> bool:
+        from .control_env import CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP
+        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP):
+            return False
+        return True
 
-    def get_option_tokens(self) -> list[list[str]]:
-        return self.options
+    def _get_content_options(self) -> tuple[list[str], int]:
+        # First answerable index is the "correct" one for training signal
+        correct_idx = self._answerable_indices[0] if self._answerable_indices else 0
+        return list(self._answer_options), correct_idx
 
-    def get_context_tokens(self) -> list[str]:
-        # Use all option tokens as context — the WM will give higher signal
-        # for options whose tokens appear in taught sequences
-        flat = []
-        for opt in self.options:
-            flat.extend(opt)
-        return flat
-
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        self.round += 1
+    def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
         self.total_count += 1
-
-        correct = action in self.answerable_indices
+        correct = idx in self._answerable_indices
+        info["correct"] = correct
+        info["num_answerable"] = len(self._answerable_indices)
 
         if correct:
-            self.correct_count += 1
             self.streak += 1
+            self.correct_count += 1
             reward = 2.0 + 0.3 * min(self.streak, 10)
         else:
             self.streak = 0
             reward = -1.0
 
-        done = self.round >= self.max_rounds
+        self.round_num += 1
+        if self.round_num < self.max_rounds:
+            self._new_question()
+        else:
+            self.submitted = True
+
+        return reward
+
+    def _on_done(self, info):
         accuracy = self.correct_count / max(self.total_count, 1)
+        info["accuracy"] = accuracy
+        info["correct_count"] = self.correct_count
+        info["total_count"] = self.total_count
+        info["streak"] = self.streak
+        info["score"] = self.correct_count
 
-        info = {
-            "correct": correct,
-            "streak": self.streak,
-            "accuracy": accuracy,
-            "score": self.correct_count,
-            "num_answerable": len(self.answerable_indices),
-        }
-
-        if not done:
-            self._generate_problem()
-
-        return torch.zeros(self.OBS_SIZE), reward, done, info
-
-    def obs_size(self) -> int:
-        return self.OBS_SIZE
-
-    def num_actions(self) -> int:
-        return self.NUM_ACTIONS
-
-    def render(self, screen=None) -> None:
-        pass
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        obs, reward, done, info = super().step(action)
+        if not done and not self._in_option_state:
+            reward += -0.02
+        return obs, reward, done, info

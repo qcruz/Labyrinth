@@ -377,7 +377,7 @@ class TextPredictionEnv(ControlEnv):
             + ["->"]
         )
         info["retrieved"] = new_tokens
-        return 0.1 * len(new_tokens)
+        return -0.1
 
     def _on_done(self, info):
         accuracy = self.correct_count / max(self.total_count, 1)

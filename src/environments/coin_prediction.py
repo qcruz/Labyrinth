@@ -1,5 +1,5 @@
 """
-Coin Prediction — Pattern detection in sequences.
+Coin Prediction — Pattern detection in sequences via control tokens.
 
 A biased coin flips with hidden patterns. The agent must predict the
 next flip by detecting patterns in the sequence history.
@@ -11,38 +11,22 @@ Patterns:
   - "fibonacci": HH T HHH T HHHHH T ... (Fibonacci-length runs)
   - "mixed": rotates through patterns every 10 flips
 
-The agent sees recent flip history as WM tokens and predicts next.
-Teaches sequence pattern recognition and probabilistic reasoning.
-
-Actions: 0=heads, 1=tails, 2=heads_confident, 3=tails_confident, 4=skip
-  confident = higher reward if correct, higher penalty if wrong
-  skip = small negative (opportunity cost)
+Actions: Control tokens only. Predictions via optionState:
+  heads, tails, heads_confident, tails_confident, skip
 """
 
 import random
 import torch
-from .base import Environment
+from .control_env import ControlEnv
 
 
-class CoinPredictionEnv(Environment):
+class CoinPredictionEnv(ControlEnv):
 
-    OBS_SIZE = 32
-    NUM_ACTIONS = 5
-
-    def __init__(self, pattern: str = "mixed", max_flips: int = 50):
+    def __init__(self, pattern: str = "mixed", max_flips: int = 50,
+                 max_steps_per_round: int = 4):
+        super().__init__(max_steps=max_flips * max_steps_per_round)
         self.pattern_type = pattern
-        self.max_flips = max_flips
-
-        self.flip_count = 0
-        self.correct_count = 0
-        self.confident_correct = 0
-        self.confident_total = 0
-        self.total_count = 0
-        self.skips = 0
-
-        self.history: list[str] = []
-        self.context_tokens: list[str] = []
-        self.options: list[str] = []
+        self.max_rounds = max_flips
 
         self._patterns = ["biased", "alternating", "streak", "fibonacci"]
         self._pattern_idx = 0
@@ -55,17 +39,26 @@ class CoinPredictionEnv(Environment):
         self._fib_pos = 0
         self._fib_current = "H"
 
-    def _next_flip(self) -> str:
-        p = self._current_pattern
+        self.history: list[str] = []
+        self._next_actual: str = "H"
+        self._answer_options: list[str] = []
+        self._answer_correct_idx: int = 0
 
+        self.round_num = 0
+        self.correct_count = 0
+        self.total_count = 0
+        self.confident_correct = 0
+        self.confident_total = 0
+        self.skips = 0
+
+    def _compute_next_flip(self) -> str:
+        p = self._current_pattern
         if p == "biased":
             return "H" if random.random() < 0.7 else "T"
-
         elif p == "alternating":
             if not self.history:
                 return "H"
             return "T" if self.history[-1] == "H" else "H"
-
         elif p == "streak":
             self._streak_count += 1
             if self._streak_count >= self._streak_target:
@@ -73,7 +66,6 @@ class CoinPredictionEnv(Environment):
                 self._streak_target = random.randint(3, 5)
                 self._streak_current = "T" if self._streak_current == "H" else "H"
             return self._streak_current
-
         elif p == "fibonacci":
             self._fib_pos += 1
             if self._fib_pos > self._fib_b:
@@ -83,18 +75,16 @@ class CoinPredictionEnv(Environment):
                 self._fib_a = old_b
                 self._fib_current = "T" if self._fib_current == "H" else "H"
             return self._fib_current
-
         return random.choice(["H", "T"])
 
-    def reset(self) -> torch.Tensor:
-        self.flip_count = 0
+    def _on_reset(self):
+        self.round_num = 0
         self.correct_count = 0
+        self.total_count = 0
         self.confident_correct = 0
         self.confident_total = 0
-        self.total_count = 0
         self.skips = 0
         self.history = []
-
         self._streak_count = 0
         self._streak_target = random.randint(3, 5)
         self._streak_current = "H"
@@ -110,33 +100,41 @@ class CoinPredictionEnv(Environment):
         else:
             self._current_pattern = self.pattern_type
 
-        self._setup_prediction()
-        return torch.zeros(self.OBS_SIZE)
+        self._new_question()
 
-    def _setup_prediction(self):
+    def _new_question(self):
+        self._next_actual = self._compute_next_flip()
+
         recent = self.history[-10:] if self.history else ["start"]
-        self.context_tokens = ["coin", "predict"] + recent
-        self.options = ["heads", "tails", "heads_confident",
-                        "tails_confident", "skip"]
+        self.context_tokens = ["coin", "predict"] + recent + ["?"]
+        self.working_buffer = list(recent)
 
-    def get_problem_tokens(self) -> list[str]:
-        return self.context_tokens + ["?"]
+        self._answer_options = ["heads", "tails", "heads_confident",
+                                "tails_confident", "skip"]
+        # Correct = confident match of actual outcome
+        if self._next_actual == "H":
+            self._answer_correct_idx = 2  # heads_confident
+        else:
+            self._answer_correct_idx = 3  # tails_confident
 
-    def get_option_tokens(self) -> list[list[str]]:
-        return [[opt] for opt in self.options]
+    def _is_control_available(self, token: str) -> bool:
+        from .control_env import CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP
+        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP):
+            return False
+        return True
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        self.flip_count += 1
+    def _get_content_options(self) -> tuple[list[str], int]:
+        return list(self._answer_options), self._answer_correct_idx
 
-        actual = self._next_flip()
+    def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
+        actual = self._next_actual
         self.history.append(actual)
 
-        # Mixed mode: rotate pattern every 10 flips
-        if self.pattern_type == "mixed" and self.flip_count % 10 == 0:
+        # Rotate pattern in mixed mode
+        if self.pattern_type == "mixed" and len(self.history) % 10 == 0:
             self._pattern_idx += 1
             self._current_pattern = self._patterns[
                 self._pattern_idx % len(self._patterns)]
-            # Reset pattern state
             self._streak_count = 0
             self._streak_target = random.randint(3, 5)
             self._streak_current = actual
@@ -145,15 +143,13 @@ class CoinPredictionEnv(Environment):
             self._fib_pos = 0
             self._fib_current = actual
 
-        chosen = self.options[action]
-
-        if chosen == "skip":
+        if option == "skip":
             reward = -0.1
             self.skips += 1
             correct = False
         else:
-            is_confident = "confident" in chosen
-            predicted = "H" if "heads" in chosen else "T"
+            is_confident = "confident" in option
+            predicted = "H" if "heads" in option else "T"
             correct = (predicted == actual)
 
             if is_confident:
@@ -164,38 +160,34 @@ class CoinPredictionEnv(Environment):
                 else:
                     reward = -1.5
             else:
-                if correct:
-                    reward = 1.0
-                else:
-                    reward = -0.5
+                reward = 1.0 if correct else -0.5
 
             if correct:
                 self.correct_count += 1
             self.total_count += 1
 
-        done = self.flip_count >= self.max_flips
+        info["correct"] = correct
+        info["actual"] = actual
+        info["pattern"] = self._current_pattern
+
+        self.round_num += 1
+        if self.round_num < self.max_rounds:
+            self._new_question()
+        else:
+            self.submitted = True
+
+        return reward
+
+    def _on_done(self, info):
         accuracy = self.correct_count / max(self.total_count, 1)
+        info["accuracy"] = accuracy
+        info["correct_count"] = self.correct_count
+        info["total_count"] = self.total_count
+        info["skips"] = self.skips
+        info["score"] = self.correct_count
 
-        info = {
-            "correct": correct,
-            "accuracy": accuracy,
-            "actual": actual,
-            "pattern": self._current_pattern,
-            "confident_accuracy": (self.confident_correct /
-                                   max(self.confident_total, 1)),
-            "skips": self.skips,
-        }
-
-        if not done:
-            self._setup_prediction()
-
-        return torch.zeros(self.OBS_SIZE), reward, done, info
-
-    def obs_size(self) -> int:
-        return self.OBS_SIZE
-
-    def num_actions(self) -> int:
-        return self.NUM_ACTIONS
-
-    def render(self, screen=None) -> None:
-        pass
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        obs, reward, done, info = super().step(action)
+        if not done and not self._in_option_state:
+            reward += -0.02
+        return obs, reward, done, info

@@ -92,6 +92,10 @@ class ControlEnv(Environment):
         self._content_options: list[str] = []
         self._content_correct_idx: int = 0
 
+        # Retrieve-gates-content: WM signal on content options is only
+        # available after the AN explicitly retrieves
+        self._has_retrieved: bool = False
+
         # Cooldowns: prevent spamming same control token
         self._last_control: str = ""
         self._consecutive_same: int = 0
@@ -101,11 +105,12 @@ class ControlEnv(Environment):
         self._wm = wm
         self._textgen = textgen
         self._an = an
-        # Register control tokens in WM vocabulary
+        # Register control tokens in WM vocabulary and mark for zero signal
         if self._wm:
             for ct in ALL_CONTROL_TOKENS:
                 if ct not in self._wm.vocab:
                     self._wm.observe_sequence([ct])
+            self._wm.register_control_tokens(ALL_CONTROL_TOKENS)
 
     def _get_absorb_weight(self) -> float:
         """AN confidence as absorption weight."""
@@ -160,6 +165,7 @@ class ControlEnv(Environment):
         self._in_option_state = False
         self._content_options = []
         self._content_correct_idx = 0
+        self._has_retrieved = False
         self._last_control = ""
         self._consecutive_same = 0
         self._on_reset()
@@ -193,6 +199,7 @@ class ControlEnv(Environment):
                     "step": self.step_count, "confidence": self._get_confidence()}
             reward = self._on_content_selected(action, chosen, info)
             self._in_option_state = False
+            self._has_retrieved = False  # reset for next round
 
             # Check done
             done = False
@@ -231,6 +238,7 @@ class ControlEnv(Environment):
         reward = 0.0
 
         if chosen == CTRL_RETRIEVE:
+            self._has_retrieved = True
             reward = self._do_retrieve(info)
 
         elif chosen == CTRL_GENERATE:
@@ -279,14 +287,19 @@ class ControlEnv(Environment):
     # ── Default control implementations ──
 
     def _do_retrieve(self, info: dict) -> float:
-        """Pull WM neighbors into working buffer."""
-        if not self._wm:
-            return 0.0
+        """Pull WM neighbors into working buffer.
 
-        # Use current context to find relevant tokens
+        Always returns -0.1 — retrieve has a small cost. The AN should
+        learn to use it strategically (before content selection) rather
+        than spamming it. Combined with the step penalty, this creates
+        clear incentive to move toward optionState.
+        """
+        if not self._wm:
+            return -0.1
+
         seed_tokens = self.context_tokens[-5:] if self.context_tokens else []
         if not seed_tokens:
-            return 0.0
+            return -0.1
 
         try:
             pivots = self._wm.find_pivot_candidates(seed_tokens, k=10)
@@ -300,9 +313,9 @@ class ControlEnv(Environment):
                     break
             self.working_buffer.extend(new_tokens)
             info["retrieved"] = new_tokens
-            return 0.1 * len(new_tokens)  # small reward for enriching buffer
+            return -0.1
         except Exception:
-            return 0.0
+            return -0.1
 
     def _do_generate(self, info: dict) -> float:
         """Call TextGen with working buffer as prompt."""
@@ -403,7 +416,7 @@ class ControlEnv(Environment):
         self._content_correct_idx = correct_idx
         info["entering_option_state"] = True
         info["num_content_options"] = len(content_opts)
-        return 0.0  # neutral — reward comes from selection
+        return 0.2  # small positive — incentivize entering content selection
 
     # ── Subclass hooks ──
 
@@ -448,7 +461,20 @@ class ControlEnv(Environment):
         pass
 
     def _get_correct_idx(self) -> int:
-        """Return index of the correct control action. Override in subclass."""
+        """Return index of the correct control action.
+
+        Default policy: retrieve first, then optionState.
+        Override in subclass for different workflows.
+        """
+        # If retrieve is available and hasn't been called yet, prefer it
+        if not self._has_retrieved:
+            for i, opt in enumerate(self.options):
+                if opt == CTRL_RETRIEVE:
+                    return i
+        # Otherwise, prefer optionState
+        for i, opt in enumerate(self.options):
+            if opt == CTRL_OPTION_STATE:
+                return i
         return 0
 
     def _get_absorbable_content(self) -> list[str]:
@@ -458,12 +484,31 @@ class ControlEnv(Environment):
     # ── Interface ──
 
     def get_problem_tokens(self) -> list[str]:
+        # Control-only steps: return empty so WM observe_tokens is a no-op,
+        # keeping embedding state clean for the control decision
+        if not self._in_option_state:
+            return []
         return self.context_tokens + ["?"]
 
     def get_option_tokens(self) -> list[list[str]]:
         return [[opt] for opt in self.options]
 
+    def should_zero_context(self) -> bool:
+        """Whether the WM context tensor should be zeroed for this step.
+
+        True when all options are control tokens — the AN's decision should
+        be purely reward-driven, not biased by WM embedding state.
+        Also true for content selection without prior retrieve.
+        """
+        if not self._in_option_state:
+            return True  # control-only step
+        if not self._has_retrieved:
+            return True  # content without retrieve
+        return False
+
     def get_context_tokens(self) -> list[str]:
+        if self.should_zero_context():
+            return []
         return self.context_tokens
 
     def obs_size(self) -> int:

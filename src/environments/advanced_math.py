@@ -1,17 +1,17 @@
 """
-Advanced Math — Multi-step arithmetic, word problems, and algebra.
+Advanced Math — Multi-step arithmetic, word problems, and algebra via control tokens.
 
 Extends beyond TokenMath with:
   d1: Two-step arithmetic (a + b - c, a * b + c)
   d2: Word problems ("Alice has 5 apples, gives 2, how many left?")
   d3: Simple algebra ("x + 3 = 7, what is x?"), fractions, percentages
 
-Actions: 0-4 (select answer from options)
+Actions: Control tokens only. Content selection via optionState.
 """
 
 import random
 import torch
-from .base import Environment
+from .control_env import ControlEnv
 
 
 def _two_step_problems() -> list[tuple[list[str], int, list[int]]]:
@@ -55,7 +55,6 @@ def _word_problems() -> list[tuple[list[str], int, list[int]]]:
     for _ in range(30):
         name = random.choice(names)
         item = random.choice(items)
-
         ptype = random.choice(["give", "receive", "combine", "split"])
 
         if ptype == "give":
@@ -109,13 +108,11 @@ def _algebra_problems() -> list[tuple[list[str], int, list[int]]]:
             op = random.choice(["+", "-", "*"])
             if op == "+":
                 result = x + b
-                context = ["x", "+", str(b), "=", str(result), "what", "is", "x"]
             elif op == "-":
                 result = x - b
-                context = ["x", "-", str(b), "=", str(result), "what", "is", "x"]
             else:
                 result = x * b
-                context = ["x", "*", str(b), "=", str(result), "what", "is", "x"]
+            context = ["x", op, str(b), "=", str(result), "what", "is", "x"]
             answer = x
 
         elif ptype == "percentage":
@@ -143,26 +140,23 @@ def _algebra_problems() -> list[tuple[list[str], int, list[int]]]:
     return problems
 
 
-class AdvancedMathEnv(Environment):
+class AdvancedMathEnv(ControlEnv):
     """
-    Multi-step math, word problems, and simple algebra.
+    Multi-step math, word problems, and simple algebra via control tokens.
     """
 
-    OBS_SIZE = 32
-    NUM_ACTIONS = 5
-
-    def __init__(self, difficulty: int = 1, rounds: int = 50):
+    def __init__(self, difficulty: int = 1, max_rounds: int = 50,
+                 max_steps_per_round: int = 4):
+        super().__init__(max_steps=max_rounds * max_steps_per_round)
         self.difficulty = difficulty
-        self.max_rounds = rounds
-        self.round = 0
+        self.max_rounds = max_rounds
+
+        self._answer_options: list[str] = []
+        self._answer_correct_idx: int = 0
+
+        self.round_num = 0
         self.correct_count = 0
         self.total_count = 0
-
-        self.context_tokens: list[str] = []
-        self.options: list[str] = []
-        self.correct_idx: int = 0
-
-        self._rebuild_problems()
 
     def _rebuild_problems(self):
         if self.difficulty <= 1:
@@ -173,45 +167,44 @@ class AdvancedMathEnv(Environment):
             self.problems = (_two_step_problems() + _word_problems()
                              + _algebra_problems())
 
-    def reset(self) -> torch.Tensor:
-        self.round = 0
+    def _on_reset(self):
+        self.round_num = 0
         self.correct_count = 0
         self.total_count = 0
         self._rebuild_problems()
-        self._generate_problem()
-        return torch.zeros(self.OBS_SIZE)
+        self._new_question()
 
-    def _generate_problem(self):
+    def _new_question(self):
         context, answer, distractors = random.choice(self.problems)
-        self.context_tokens = list(context)
+        self.context_tokens = list(context) + ["?"]
+        self.working_buffer = list(context)
 
-        self.correct_idx = random.randint(0, 4)
-        self.options = []
+        self._answer_correct_idx = random.randint(0, 4)
+        self._answer_options = []
         pool = [str(d) for d in distractors]
         random.shuffle(pool)
 
         for i in range(5):
-            if i == self.correct_idx:
-                self.options.append(str(answer))
+            if i == self._answer_correct_idx:
+                self._answer_options.append(str(answer))
+            elif pool:
+                self._answer_options.append(pool.pop())
             else:
-                if pool:
-                    self.options.append(pool.pop())
-                else:
-                    self.options.append(str(answer + random.randint(1, 10)))
+                self._answer_options.append(str(answer + random.randint(1, 10)))
 
-    def get_problem_tokens(self) -> list[str]:
-        return self.context_tokens + ["?"]
+    def _is_control_available(self, token: str) -> bool:
+        from .control_env import CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP
+        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP):
+            return False
+        return True
 
-    def get_option_tokens(self) -> list[list[str]]:
-        return [[opt] for opt in self.options]
+    def _get_content_options(self) -> tuple[list[str], int]:
+        return list(self._answer_options), self._answer_correct_idx
 
-    def get_context_tokens(self) -> list[str]:
-        return self.context_tokens
-
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        self.round += 1
+    def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
         self.total_count += 1
-        correct = (action == self.correct_idx)
+        correct = (idx == self._answer_correct_idx)
+        info["correct"] = correct
 
         if correct:
             self.correct_count += 1
@@ -219,21 +212,23 @@ class AdvancedMathEnv(Environment):
         else:
             reward = -1.0
 
-        done = self.round >= self.max_rounds
+        self.round_num += 1
+        if self.round_num < self.max_rounds:
+            self._new_question()
+        else:
+            self.submitted = True
+
+        return reward
+
+    def _on_done(self, info):
         accuracy = self.correct_count / max(self.total_count, 1)
+        info["accuracy"] = accuracy
+        info["correct_count"] = self.correct_count
+        info["total_count"] = self.total_count
+        info["score"] = self.correct_count
 
-        info = {"correct": correct, "accuracy": accuracy}
-
-        if not done:
-            self._generate_problem()
-
-        return torch.zeros(self.OBS_SIZE), reward, done, info
-
-    def obs_size(self) -> int:
-        return self.OBS_SIZE
-
-    def num_actions(self) -> int:
-        return self.NUM_ACTIONS
-
-    def render(self, screen=None) -> None:
-        pass
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        obs, reward, done, info = super().step(action)
+        if not done and not self._in_option_state:
+            reward += -0.02
+        return obs, reward, done, info

@@ -1,21 +1,22 @@
 """
-Room Navigation — Learn to explore a graph of rooms.
+Room Navigation — Learn to explore a graph of rooms via control tokens.
 
 The agent moves between connected rooms. Each room has content tokens
 that get observed by the WM. Reward for visiting new rooms, penalty
 for staying put. Teaches navigation and exploration as transferable skills.
 
 Room graph:
-    library ── lab ── garden
+    library -- lab -- garden
        |        |        |
-    kitchen ── workshop ── attic
+    kitchen -- workshop -- attic
 
-Actions: 0-4 map to available destinations (adjacent rooms + stay)
+Actions: Control tokens only. Content selection via optionState:
+  Adjacent rooms + stay (up to 5 options).
 """
 
 import random
 import torch
-from .base import Environment
+from .control_env import ControlEnv
 
 
 ROOMS = {
@@ -54,104 +55,102 @@ ROOMS = {
 ROOM_NAMES = list(ROOMS.keys())
 
 
-class RoomNavigationEnv(Environment):
+class RoomNavigationEnv(ControlEnv):
     """
-    Navigate a room graph. Rewarded for exploration.
+    Navigate a room graph via control tokens.
 
     Context tokens: current room name + room content tokens.
-    Options: up to 4 adjacent rooms + "stay".
+    Options via optionState: up to 4 adjacent rooms + "stay".
     Reward: +2 for entering a new room, -0.5 for staying, +5 bonus for all rooms.
     """
 
-    OBS_SIZE = 32
-    NUM_ACTIONS = 5
+    def __init__(self, max_moves: int = 30, max_steps_per_move: int = 4):
+        super().__init__(max_steps=max_moves * max_steps_per_move)
+        self.max_moves = max_moves
 
-    def __init__(self, max_steps: int = 30):
-        self.max_steps = max_steps
         self.current_room = ""
         self.visited: set[str] = set()
-        self.step_count = 0
-        self.options: list[str] = []
-        self.context_tokens: list[str] = []
+        self.move_count = 0
 
-    def reset(self) -> torch.Tensor:
-        self.current_room = random.choice(ROOM_NAMES)
-        self.visited = {self.current_room}
-        self.step_count = 0
-        self._setup_options()
-        return self._get_obs()
+        self._answer_options: list[str] = []
+        self._answer_correct_idx: int = 0
 
-    def _setup_options(self):
-        """Build options for current room."""
+    def _new_question(self):
         room = ROOMS[self.current_room]
+        self.context_tokens = [self.current_room] + room["tokens"][:6] + ["?"]
+        self.working_buffer = [self.current_room] + room["tokens"][:6]
+
         adjacent = list(room["adjacent"])
         random.shuffle(adjacent)
 
-        self.options = []
+        self._answer_options = []
         for dest in adjacent[:4]:
-            self.options.append(dest)
-        # Pad to 4 destinations + stay
-        while len(self.options) < 4:
-            self.options.append(self.current_room)  # Duplicate = stay
-        self.options.append("stay")
+            self._answer_options.append(dest)
+        while len(self._answer_options) < 4:
+            self._answer_options.append(self.current_room)
+        self._answer_options.append("stay")
 
-        self.context_tokens = [self.current_room] + room["tokens"][:6]
+        # Correct = first unvisited adjacent room, else stay
+        self._answer_correct_idx = len(self._answer_options) - 1  # default: stay
+        for i, opt in enumerate(self._answer_options):
+            if opt != "stay" and opt != self.current_room and opt not in self.visited:
+                self._answer_correct_idx = i
+                break
 
-    def get_problem_tokens(self) -> list[str]:
-        return self.context_tokens + ["?"]
+    def _on_reset(self):
+        self.current_room = random.choice(ROOM_NAMES)
+        self.visited = {self.current_room}
+        self.move_count = 0
+        self._new_question()
 
-    def get_option_tokens(self) -> list[list[str]]:
-        return [[opt] for opt in self.options]
+    def _is_control_available(self, token: str) -> bool:
+        from .control_env import CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP
+        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP):
+            return False
+        return True
 
-    def get_context_tokens(self) -> list[str]:
-        return self.context_tokens
+    def _get_content_options(self) -> tuple[list[str], int]:
+        return list(self._answer_options), self._answer_correct_idx
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        self.step_count += 1
-        chosen = self.options[action] if action < len(self.options) else "stay"
-
+    def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
+        self.move_count += 1
         reward = 0.0
         new_room = False
 
-        if chosen == "stay" or chosen == self.current_room:
+        if option == "stay" or option == self.current_room:
             reward = -0.5
         else:
-            self.current_room = chosen
-            if chosen not in self.visited:
-                self.visited.add(chosen)
+            self.current_room = option
+            if option not in self.visited:
+                self.visited.add(option)
                 reward = 2.0
                 new_room = True
             else:
-                reward = 0.0  # Revisit — neutral
+                reward = 0.0
 
-        # Bonus for visiting all rooms
         all_visited = len(self.visited) == len(ROOM_NAMES)
         if all_visited and new_room:
             reward += 5.0
 
-        done = self.step_count >= self.max_steps or all_visited
+        info["room"] = self.current_room
+        info["visited"] = len(self.visited)
+        info["total_rooms"] = len(ROOM_NAMES)
+        info["new_room"] = new_room
 
-        self._setup_options()
+        if self.move_count >= self.max_moves or all_visited:
+            self.submitted = True
+        else:
+            self._new_question()
 
-        info = {
-            "room": self.current_room,
-            "visited": len(self.visited),
-            "total_rooms": len(ROOM_NAMES),
-            "all_visited": all_visited,
-            "new_room": new_room,
-            "accuracy": len(self.visited) / len(ROOM_NAMES),
-        }
+        return reward
 
-        return self._get_obs(), reward, done, info
+    def _on_done(self, info):
+        info["accuracy"] = len(self.visited) / len(ROOM_NAMES)
+        info["all_visited"] = len(self.visited) == len(ROOM_NAMES)
+        info["score"] = len(self.visited)
 
-    def obs_size(self) -> int:
-        return self.OBS_SIZE
-
-    def num_actions(self) -> int:
-        return self.NUM_ACTIONS
-
-    def _get_obs(self) -> torch.Tensor:
-        return torch.zeros(self.OBS_SIZE)
-
-    def render(self, screen=None) -> None:
-        pass
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        obs, reward, done, info = super().step(action)
+        if not done and not self._in_option_state:
+            reward += -0.02
+        return obs, reward, done, info

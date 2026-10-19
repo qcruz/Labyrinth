@@ -9,6 +9,53 @@ Each entry shows per-benchmark accuracy at all 3 levels, plus overall scores.
 
 ---
 
+## Run 002 — 2026-10-18 (S42 training + WM scale blocker fix)
+
+**Config**: 200 eps/domain, 30 domains (added ReadComp, LitUnd, Signal), phased curriculum
+**Training WM**: 242 nodes | **Leading WM**: 45,808 nodes, 2,845,084 edges
+**TextGen corpus**: 2.56M tokens (78K seqs, +8 books)
+**Fix applied**: Control token zero-signal — control tokens get zero compact state at all WM sizes
+
+### Per-Benchmark Accuracy (post-training, pre-fix)
+
+| Benchmark    | Empty WM | Training WM | Leading WM | Delta (Leading - Empty) |
+|--------------|----------|-------------|------------|------------------------|
+| FactsQA      |     —    |    100.0%   |     0.2%   |          —             |
+| TokenMath    |     —    |     98.5%   |      —     |          —             |
+| Category     |     —    |    100.0%   |     0.2%   |          —             |
+| Sequence     |     —    |    100.0%   |    50.0%   |          —             |
+| TextPred     |     —    |       —     |     0.2%   |          —             |
+| TopicCont    |     —    |       —     |    96.7%   |          —             |
+| Calibration  |     —    |       —     |     4.2%   |          —             |
+| GapDetect    |     —    |       —     |    51.4%   |          —             |
+
+### Post-Fix Spot Check (leading WM only)
+
+| Benchmark | Before Fix | After Fix | Change |
+|-----------|-----------|-----------|--------|
+| FactsQA   |    0.2%   |   47.5%   | +47.3% |
+| Category  |    0.2%   |   50.0%   | +49.8% |
+
+### Analysis
+
+**Root cause identified**: Control tokens (`retrieve`, `submit`, etc.) are real English words in the 45K WM with 24-168 neighbors. They get strong non-zero 12-channel compact state signal. `optionState` (made-up token) gets zero signal. AN trained at 242-node WM where ALL control tokens had zero signal → can't generalize when some controls suddenly have strong signal at scale.
+
+**Fix**: `wm.register_control_tokens()` marks control tokens for zero compact state signal. `get_compact_state_structured()` zeros their option tensor rows. Control tokens should be chosen based on context, not their WM connectivity as English words.
+
+**Result**: MC envs recovered from 0% to ~50% on leading WM. AN correctly picks `optionState` 100% of the time now. Remaining accuracy gap (50% vs 100%) is content selection skill, not control token selection.
+
+**New domains baselined**:
+- ReadingComprehension: 74% guided (leading WM), 36% at small WM
+- LiteraryUnderstanding: 28-40% guided (leading WM), ~20% baseline
+- SignalRecognition: ~20% (random) at all WM sizes — no base AN competency yet
+
+**Action items**:
+- Retrain AN with fix applied (control tokens will be zero-signal during training AND benchmark)
+- Full MSI+CLS run with fix to get updated scores
+- Investigate remaining content selection accuracy gap (50% vs 100% at training WM)
+
+---
+
 ## Run 001 — 2026-10-17 20:17
 
 **Config**: 200 eps/domain, 30 domains, 40 rounds interleaved

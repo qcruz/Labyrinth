@@ -197,7 +197,7 @@ class FactsGenEnv(ControlEnv):
             + ["answer:"]
         )
         info["retrieved"] = new_tokens
-        return 0.1 * len(new_tokens)
+        return -0.1
 
     def _do_generate(self, info: dict) -> float:
         """Generate answer text from working buffer."""

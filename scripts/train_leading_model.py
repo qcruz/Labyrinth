@@ -123,9 +123,14 @@ def collect_episodes(wm, an, env, batch_size=5):
         env.reset(); wm.reset_memory(); done = False
         while not done:
             tokens = env.get_problem_tokens()
-            wm.observe_tokens(tokens, read_only=True)
+            if tokens:
+                wm.observe_tokens(tokens, read_only=True)
             ctx_t, opt_t = wm.get_compact_state_structured(
                 env.get_option_tokens(), context_tokens=env.get_context_tokens())
+            # Zero context for control-only steps (prevents WM embedding
+            # state from biasing control token selection)
+            if hasattr(env, 'should_zero_context') and env.should_zero_context():
+                ctx_t = torch.zeros_like(ctx_t)
             with torch.no_grad():
                 logits, value = an((ctx_t, opt_t))
                 dist = torch.distributions.Categorical(F.softmax(logits, dim=-1))
@@ -222,26 +227,62 @@ def main(args):
         f"{wm.compact_num_signals()} channels")
 
     log("Creating training domains...")
-    # Training domains
-    domains = [
-        ("TokenMath", TokenMathEnv()),
-        ("TopicCont", TopicContinuationEnv(difficulty=1)),
-        ("RoomNav", RoomNavigationEnv()),
-        ("RPS", RockPaperScissorsEnv()),
-        ("TicTacToe", TicTacToeEnv()),
-        ("NumGuess", NumberGuessingEnv()),
-        ("CoinPred", CoinPredictionEnv()),
-        ("CardWar", CardWarEnv()),
-        ("Logic", LogicPuzzleEnv(difficulty=1)),
-        ("AdvMath", AdvancedMathEnv(difficulty=3)),
-        ("GapDetect", GapDetectionEnv()),
-        ("Kinship", KinshipReasoningEnv(difficulty=3, rounds=30)),
-    ]
+    domains = []
 
-    # Novelty needs WM ref
+    # Novelty needs WM ref (not yet migrated to ControlEnv)
     nov = NoveltySearchEnv()
     nov.set_wm(wm)
-    domains.insert(4, ("Novelty", nov))
+    domains.append(("Novelty", nov))
+
+    # Game/binary envs (ControlEnv — need set_tools)
+    room_nav = RoomNavigationEnv()
+    room_nav.set_tools(wm, an=an)
+    domains.append(("RoomNav", room_nav))
+
+    rps = RockPaperScissorsEnv()
+    rps.set_tools(wm, an=an)
+    domains.append(("RPS", rps))
+
+    ttt = TicTacToeEnv()
+    ttt.set_tools(wm, an=an)
+    domains.append(("TicTacToe", ttt))
+
+    num_guess = NumberGuessingEnv()
+    num_guess.set_tools(wm, an=an)
+    domains.append(("NumGuess", num_guess))
+
+    coin_pred = CoinPredictionEnv()
+    coin_pred.set_tools(wm, an=an)
+    domains.append(("CoinPred", coin_pred))
+
+    card_war = CardWarEnv()
+    card_war.set_tools(wm, an=an)
+    domains.append(("CardWar", card_war))
+
+    # MC envs (ControlEnv — need set_tools)
+    token_math = TokenMathEnv()
+    token_math.set_tools(wm, an=an)
+    domains.append(("TokenMath", token_math))
+
+    topic_cont = TopicContinuationEnv(difficulty=1)
+    topic_cont.set_tools(wm, an=an)
+    domains.append(("TopicCont", topic_cont))
+
+    logic = LogicPuzzleEnv(difficulty=1)
+    logic.set_tools(wm, an=an)
+    domains.append(("Logic", logic))
+
+    adv_math = AdvancedMathEnv(difficulty=3)
+    adv_math.set_tools(wm, an=an)
+    domains.append(("AdvMath", adv_math))
+
+    gap_detect = GapDetectionEnv()
+    gap_detect.set_tools(wm, an=an)
+    domains.append(("GapDetect", gap_detect))
+
+    kinship = KinshipReasoningEnv(difficulty=3, rounds=30)
+    kinship.set_tools(wm, an=an)
+    domains.append(("Kinship", kinship))
 
     # Cooperative acquisition needs WM + AN for confidence-weighted absorb
     coop = CooperativeAcquisitionEnv(max_rounds=20)

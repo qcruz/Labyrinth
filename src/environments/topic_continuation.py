@@ -1,8 +1,8 @@
 """
-Topic Continuation — Pick the on-topic response given conversational context.
+Topic Continuation — Pick the on-topic response via control tokens.
 
-The agent sees a short conversational exchange (2-3 turns on a topic)
-and must pick which of 5 response tokens continues the topic coherently.
+The agent sees a short conversational exchange and must pick which of 5
+response tokens continues the topic coherently via optionState.
 One option is on-topic, four are from different topics.
 
 This tests whether the AN can use WM knowledge to maintain topical
@@ -10,15 +10,15 @@ coherence — a core conversational sub-skill.
 
 Difficulty levels:
   1: Single topic, clear on/off-topic distinction
-  2: Related topics (e.g., animals vs specific animals)
+  2: Related topics
   3: Subtle topic shifts
 
-Actions: 0-4 (select answer from options)
+Actions: Control tokens only. Content selection via optionState.
 """
 
 import random
 import torch
-from .base import Environment
+from .control_env import ControlEnv
 
 
 # Topic clusters: each topic has context patterns and continuation tokens
@@ -115,28 +115,19 @@ def topic_continuation_starter_library(tier: str = "standard") -> list[list[str]
     return result
 
 
-class TopicContinuationEnv(Environment):
+class TopicContinuationEnv(ControlEnv):
     """
-    Topic continuation environment.
+    Topic continuation via control tokens.
 
-    Each round: given a context from one topic, pick the continuation
-    token that belongs to the same topic.
+    Each round: context from one topic → retrieve → optionState →
+    pick the continuation that belongs to the same topic.
     """
 
-    OBS_SIZE = 32
-    NUM_ACTIONS = 5
-
-    def __init__(self, difficulty: int = 1):
+    def __init__(self, difficulty: int = 1, max_rounds: int = 100,
+                 max_steps_per_round: int = 4):
+        super().__init__(max_steps=max_rounds * max_steps_per_round)
         self.difficulty = difficulty
-        self.round = 0
-        self.max_rounds = 100
-        self.streak = 0
-        self.correct_count = 0
-        self.total_count = 0
-
-        self.context_tokens: list[str] = []
-        self.options: list[str] = []
-        self.correct_idx: int = 0
+        self.max_rounds = max_rounds
 
         topic_names = list(TOPICS.keys())
         if difficulty <= 1:
@@ -146,50 +137,59 @@ class TopicContinuationEnv(Environment):
         else:
             self.active_topics = topic_names
 
-    def reset(self) -> torch.Tensor:
-        self.round = 0
-        self.streak = 0
+        self._answer_options: list[str] = []
+        self._answer_correct_idx: int = 0
+
+        self.round_num = 0
         self.correct_count = 0
         self.total_count = 0
-        self._generate_problem()
-        return torch.zeros(self.OBS_SIZE)
+        self.streak = 0
 
-    def _generate_problem(self) -> None:
-        # Pick a topic and a context from it
+    def _on_reset(self):
+        self.round_num = 0
+        self.correct_count = 0
+        self.total_count = 0
+        self.streak = 0
+        self._new_question()
+
+    def _new_question(self):
         topic_name = random.choice(self.active_topics)
         topic = TOPICS[topic_name]
-        self.context_tokens = list(random.choice(topic["contexts"]))
-
-        # Correct answer: a continuation from the same topic
+        context = list(random.choice(topic["contexts"]))
         correct = random.choice(topic["continuations"])
 
-        # Distractors: continuations from OTHER topics
         other_topics = [t for t in self.active_topics if t != topic_name]
         distractors = []
         for ot in other_topics:
             distractors.extend(TOPICS[ot]["continuations"])
         random.shuffle(distractors)
 
-        self.correct_idx = random.randint(0, 4)
-        self.options = []
+        self._answer_correct_idx = random.randint(0, 4)
+        self._answer_options = []
         for i in range(5):
-            if i == self.correct_idx:
-                self.options.append(correct)
+            if i == self._answer_correct_idx:
+                self._answer_options.append(correct)
             elif distractors:
-                self.options.append(distractors.pop())
+                self._answer_options.append(distractors.pop())
             else:
-                self.options.append(f"unknown{i}")
+                self._answer_options.append(f"unknown{i}")
 
-    def get_problem_tokens(self) -> list[str]:
-        return self.context_tokens + ["?"]
+        self.context_tokens = context + ["?"]
+        self.working_buffer = list(context)
 
-    def get_option_tokens(self) -> list[list[str]]:
-        return [[opt] for opt in self.options]
+    def _is_control_available(self, token: str) -> bool:
+        from .control_env import CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP
+        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP):
+            return False
+        return True
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        self.round += 1
+    def _get_content_options(self) -> tuple[list[str], int]:
+        return list(self._answer_options), self._answer_correct_idx
+
+    def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
         self.total_count += 1
-        correct = (action == self.correct_idx)
+        correct = (idx == self._answer_correct_idx)
+        info["correct"] = correct
 
         if correct:
             self.streak += 1
@@ -199,26 +199,24 @@ class TopicContinuationEnv(Environment):
             self.streak = 0
             reward = -1.0
 
-        done = self.round >= self.max_rounds
+        self.round_num += 1
+        if self.round_num < self.max_rounds:
+            self._new_question()
+        else:
+            self.submitted = True
+
+        return reward
+
+    def _on_done(self, info):
         accuracy = self.correct_count / max(self.total_count, 1)
+        info["accuracy"] = accuracy
+        info["correct_count"] = self.correct_count
+        info["total_count"] = self.total_count
+        info["streak"] = self.streak
+        info["score"] = self.correct_count
 
-        info = {
-            "correct": correct,
-            "streak": self.streak,
-            "accuracy": accuracy,
-            "score": self.correct_count,
-        }
-
-        if not done:
-            self._generate_problem()
-
-        return torch.zeros(self.OBS_SIZE), reward, done, info
-
-    def obs_size(self) -> int:
-        return self.OBS_SIZE
-
-    def num_actions(self) -> int:
-        return self.NUM_ACTIONS
-
-    def render(self, screen=None) -> None:
-        pass
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        obs, reward, done, info = super().step(action)
+        if not done and not self._in_option_state:
+            reward += -0.02
+        return obs, reward, done, info

@@ -1,9 +1,9 @@
 """
-Logic Puzzles — Deductive reasoning from given premises.
+Logic Puzzles — Deductive reasoning from given premises via control tokens.
 
 Tests whether the AN can use WM-stored premises to derive conclusions.
 Each round presents premises as context and asks the agent to pick
-the correct conclusion from 5 options.
+the correct conclusion via optionState.
 
 Puzzle types:
   - Syllogisms: "All A are B. X is A. Therefore X is ?"
@@ -11,12 +11,12 @@ Puzzle types:
   - Set membership: "A is in {X,Y,Z}. B is not in {X,Y}. B is ?"
   - Conditional: "If A then B. A is true. Therefore B is ?"
 
-Actions: 0-4 (select conclusion from options)
+Actions: Control tokens only. Content selection via optionState.
 """
 
 import random
 import torch
-from .base import Environment
+from .control_env import ControlEnv
 
 
 def _generate_syllogisms() -> list[tuple[list[str], str, list[str]]]:
@@ -32,7 +32,6 @@ def _generate_syllogisms() -> list[tuple[list[str], str, list[str]]]:
     problems = []
     for category, members in categories.items():
         for member in members:
-            # "All [members] are [category]. X is a [member-type]. X is ?"
             context = ["all", members[0], "are", category,
                        member, "is", "a", members[0].lower()]
             distractors = [c for c in categories.keys() if c != category]
@@ -49,11 +48,8 @@ def _generate_ordering() -> list[tuple[list[str], str, list[str]]]:
 
     problems = []
     for prop in properties:
-        # Pick 3-4 names for a chain
         chain = random.sample(names, 4)
-        # chain[0] > chain[1] > chain[2] > chain[3]
 
-        # "A is [prop] than B. B is [prop] than C. Who is most [prop]?"
         context = [chain[0], "is", prop, "than", chain[1],
                    chain[1], "is", prop, "than", chain[2],
                    "who", "is", "most", prop]
@@ -62,7 +58,6 @@ def _generate_ordering() -> list[tuple[list[str], str, list[str]]]:
             [n for n in names if n not in chain], 1)
         problems.append((context, correct, distractors))
 
-        # "Who is least [prop]?"
         context2 = [chain[0], "is", prop, "than", chain[1],
                     chain[1], "is", prop, "than", chain[2],
                     "who", "is", "least", prop]
@@ -71,7 +66,6 @@ def _generate_ordering() -> list[tuple[list[str], str, list[str]]]:
             [n for n in names if n not in chain], 2)
         problems.append((context2, correct2, distractors2))
 
-        # Middle: "Who is between A and C?"
         context3 = [chain[0], "is", prop, "than", chain[1],
                     chain[1], "is", prop, "than", chain[2],
                     "who", "is", "between", chain[0], "and", chain[2]]
@@ -103,7 +97,6 @@ def _generate_conditionals() -> list[tuple[list[str], str, list[str]]]:
          ["fails", "quits", "sleeps", "forgets"]),
     ]
 
-    # Modus tollens: if A then B, not B, therefore not A
     tollens = [
         (["if", "it", "rains", "then", "ground", "is", "wet",
           "ground", "is", "not", "wet"], "not_raining",
@@ -119,7 +112,6 @@ def _generate_conditionals() -> list[tuple[list[str], str, list[str]]]:
 def _generate_set_problems() -> list[tuple[list[str], str, list[str]]]:
     """Generate set membership / elimination problems."""
     problems = []
-
     items = ["red", "blue", "green", "yellow", "purple",
              "orange", "pink", "black", "white", "brown"]
 
@@ -129,7 +121,6 @@ def _generate_set_problems() -> list[tuple[list[str], str, list[str]]]:
         eliminated = [x for x in subset if x != target]
         random.shuffle(eliminated)
 
-        # "The answer is one of [a,b,c,d,e]. It is not [a]. Not [b]. Not [c]. Not [d]. It is?"
         context = ["answer", "is", "one", "of"] + subset
         for e in eliminated:
             context.extend(["not", e])
@@ -141,32 +132,30 @@ def _generate_set_problems() -> list[tuple[list[str], str, list[str]]]:
     return problems
 
 
-class LogicPuzzleEnv(Environment):
+class LogicPuzzleEnv(ControlEnv):
     """
-    Deductive reasoning environment.
+    Deductive reasoning via control tokens.
 
-    Each round presents premises and asks for a conclusion.
-    Tests whether the agent can follow logical rules.
+    Each round: premises in context → retrieve → optionState → pick conclusion.
     """
 
-    OBS_SIZE = 32
-    NUM_ACTIONS = 5
-
-    def __init__(self, difficulty: int = 1, rounds: int = 50):
+    def __init__(self, difficulty: int = 1, max_rounds: int = 50,
+                 max_steps_per_round: int = 4):
+        super().__init__(max_steps=max_rounds * max_steps_per_round)
         self.difficulty = difficulty
-        self.max_rounds = rounds
-        self.round = 0
+        self.max_rounds = max_rounds
+
+        self._answer_options: list[str] = []
+        self._answer_correct_idx: int = 0
+
+        self.round_num = 0
         self.correct_count = 0
         self.total_count = 0
 
-        self.context_tokens: list[str] = []
-        self.options: list[str] = []
-        self.correct_idx: int = 0
-
-        # Build problem pool based on difficulty
-        if difficulty <= 1:
+    def _rebuild_problems(self):
+        if self.difficulty <= 1:
             self.problems = _generate_conditionals()
-        elif difficulty <= 2:
+        elif self.difficulty <= 2:
             self.problems = (_generate_conditionals()
                              + _generate_syllogisms())
         else:
@@ -175,50 +164,44 @@ class LogicPuzzleEnv(Environment):
                              + _generate_ordering()
                              + _generate_set_problems())
 
-    def reset(self) -> torch.Tensor:
-        self.round = 0
+    def _on_reset(self):
+        self.round_num = 0
         self.correct_count = 0
         self.total_count = 0
-        # Re-randomize ordering problems each reset
-        if self.difficulty >= 3:
-            self.problems = (_generate_conditionals()
-                             + _generate_syllogisms()
-                             + _generate_ordering()
-                             + _generate_set_problems())
-        self._generate_problem()
-        return torch.zeros(self.OBS_SIZE)
+        self._rebuild_problems()
+        self._new_question()
 
-    def _generate_problem(self):
+    def _new_question(self):
         context, correct, distractors = random.choice(self.problems)
-        self.context_tokens = list(context)
+        self.context_tokens = list(context) + ["?"]
+        self.working_buffer = list(context)
 
-        self.correct_idx = random.randint(0, 4)
-        self.options = []
+        self._answer_correct_idx = random.randint(0, 4)
+        self._answer_options = []
         pool = list(distractors)
         random.shuffle(pool)
 
         for i in range(5):
-            if i == self.correct_idx:
-                self.options.append(correct)
+            if i == self._answer_correct_idx:
+                self._answer_options.append(correct)
+            elif pool:
+                self._answer_options.append(pool.pop())
             else:
-                if pool:
-                    self.options.append(pool.pop())
-                else:
-                    self.options.append(f"wrong{i}")
+                self._answer_options.append(f"wrong{i}")
 
-    def get_problem_tokens(self) -> list[str]:
-        return self.context_tokens + ["?"]
+    def _is_control_available(self, token: str) -> bool:
+        from .control_env import CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP
+        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP):
+            return False
+        return True
 
-    def get_option_tokens(self) -> list[list[str]]:
-        return [[opt] for opt in self.options]
+    def _get_content_options(self) -> tuple[list[str], int]:
+        return list(self._answer_options), self._answer_correct_idx
 
-    def get_context_tokens(self) -> list[str]:
-        return self.context_tokens
-
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        self.round += 1
+    def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
         self.total_count += 1
-        correct = (action == self.correct_idx)
+        correct = (idx == self._answer_correct_idx)
+        info["correct"] = correct
 
         if correct:
             self.correct_count += 1
@@ -226,21 +209,21 @@ class LogicPuzzleEnv(Environment):
         else:
             reward = -1.0
 
-        done = self.round >= self.max_rounds
+        self.round_num += 1
+        if self.round_num < self.max_rounds:
+            self._new_question()
+        else:
+            self.submitted = True
+
+        return reward
+
+    def _on_done(self, info):
         accuracy = self.correct_count / max(self.total_count, 1)
+        info["accuracy"] = accuracy
+        info["score"] = self.correct_count
 
-        info = {"correct": correct, "accuracy": accuracy}
-
-        if not done:
-            self._generate_problem()
-
-        return torch.zeros(self.OBS_SIZE), reward, done, info
-
-    def obs_size(self) -> int:
-        return self.OBS_SIZE
-
-    def num_actions(self) -> int:
-        return self.NUM_ACTIONS
-
-    def render(self, screen=None) -> None:
-        pass
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        obs, reward, done, info = super().step(action)
+        if not done and not self._in_option_state:
+            reward += -0.02
+        return obs, reward, done, info

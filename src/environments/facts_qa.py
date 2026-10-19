@@ -159,16 +159,7 @@ class FactsQAEnv(ControlEnv):
             return False
         return True
 
-    def _get_correct_idx(self) -> int:
-        """Guide: optionState immediately (or retrieve first)."""
-        for i, opt in enumerate(self.options):
-            # If we haven't retrieved yet, retrieve first
-            if len(self.working_buffer) <= len(self.current_question) and opt == CTRL_RETRIEVE:
-                return i
-            # Otherwise, enter option state
-            if opt == CTRL_OPTION_STATE:
-                return i
-        return 0
+    # Uses base class _get_correct_idx: retrieve → optionState
 
     def _get_content_options(self) -> tuple[list[str], int]:
         """Return answer options for content selection."""
@@ -239,7 +230,7 @@ class FactsQAEnv(ControlEnv):
         self.working_buffer.extend(new_tokens)
         self.context_tokens = self.current_question + ["context:"] + self.working_buffer[-5:] + ["?"]
         info["retrieved"] = new_tokens
-        return 0.1 * len(new_tokens)
+        return -0.1  # small cost — retrieve is a tool, not a goal
 
     def _on_done(self, info):
         accuracy = self.correct_count / max(self.total_count, 1)

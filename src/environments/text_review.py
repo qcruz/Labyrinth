@@ -172,7 +172,7 @@ class TextReviewEnv(ControlEnv):
             self.current_topic["context"] + ["prompt:"] + self.working_buffer[-6:]
         )
         info["retrieved"] = new_tokens
-        return 0.1 * len(new_tokens)
+        return -0.1
 
     def _do_generate(self, info: dict) -> float:
         """Call TextGen with working buffer."""

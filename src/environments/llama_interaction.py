@@ -202,7 +202,7 @@ class LlamaInteractionEnv(ControlEnv):
             + ["context:"] + self.working_buffer[-6:]
         )
         info["retrieved"] = new_tokens
-        return 0.1 * len(new_tokens)
+        return -0.1
 
     def _do_generate(self, info: dict) -> float:
         if not self._textgen or not self._textgen._trained:

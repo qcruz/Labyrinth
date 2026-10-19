@@ -372,7 +372,7 @@ class ReadingComprehensionEnv(ControlEnv):
         self.working_buffer.extend(new_tokens)
         self.context_tokens = self.context_tokens[:-1] + ["context:"] + self.working_buffer[-5:] + ["?"]
         info["retrieved"] = new_tokens
-        return 0.1 * len(new_tokens)
+        return -0.1
 
     def _on_done(self, info):
         accuracy = self.correct_count / max(self.total_count, 1)

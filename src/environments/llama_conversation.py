@@ -192,11 +192,12 @@ class LlamaConversationEnv(Environment):
         self._wm = wm
         self._textgen = textgen
         self._an = an
-        # Ensure control tokens exist in WM vocabulary
+        # Ensure control tokens exist in WM vocabulary and are zero-signal
         if self._wm:
             for ct in ALL_CONTROL_TOKENS:
                 if ct not in self._wm.vocab:
                     self._wm.observe_sequence([ct])
+            self._wm.register_control_tokens(ALL_CONTROL_TOKENS)
 
     def _get_absorb_weight(self) -> float:
         """Use AN confidence as absorption weight when available."""

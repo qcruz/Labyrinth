@@ -1,5 +1,5 @@
 """
-Kinship Reasoning — CLUTRR-style compositional generalization.
+Kinship Reasoning — CLUTRR-style compositional generalization via control tokens.
 
 Given family relationship facts, infer indirect relationships.
 Tests systematic generalization: train on k-hop, test on k+1 hop.
@@ -9,19 +9,15 @@ Hop levels:
   d2: 2-hop composition ("A is B's parent, B is C's parent" → A is C's grandparent)
   d3: 3-hop composition ("A→B→C→D" → A is D's great-grandparent)
 
-Relations: parent, child, sibling, spouse, grandparent, grandchild,
-           uncle/aunt, nephew/niece, cousin
-
-Actions: 0-4 (select relationship from options)
+Actions: Control tokens only. Content selection via optionState.
 """
 
 import random
 import torch
-from .base import Environment
+from .control_env import ControlEnv
 
 
 # ── Kinship relation composition rules ──
-# (rel_A_to_B, rel_B_to_C) → rel_A_to_C
 COMPOSITION_RULES = {
     ("parent", "parent"): "grandparent",
     ("parent", "sibling"): "uncle_aunt",
@@ -48,19 +44,16 @@ ALL_RELATIONS = [
     "parent_in_law", "sibling_in_law",
 ]
 
-# ── Name pools ──
 NAMES = [
     "Alice", "Bob", "Carol", "Dave", "Eve", "Frank", "Grace", "Hank",
     "Iris", "Jack", "Kate", "Leo", "Maya", "Noah", "Olivia", "Pete",
     "Quinn", "Rosa", "Sam", "Tina", "Uma", "Vic", "Wendy", "Xander",
 ]
 
-# ── Direct (1-hop) relations for teaching ──
 DIRECT_RELATIONS = ["parent", "child", "sibling", "spouse"]
 
 
 def _generate_1hop() -> list[tuple[list[str], str, list[str]]]:
-    """Generate 1-hop direct relationship problems."""
     problems = []
     for _ in range(30):
         a, b = random.sample(NAMES, 2)
@@ -73,11 +66,9 @@ def _generate_1hop() -> list[tuple[list[str], str, list[str]]]:
 
 
 def _generate_2hop() -> list[tuple[list[str], str, list[str]]]:
-    """Generate 2-hop compositional problems."""
     problems = []
     for _ in range(30):
         a, b, c = random.sample(NAMES, 3)
-        # Pick a valid composition
         valid_pairs = [(r1, r2) for (r1, r2) in COMPOSITION_RULES.keys()
                        if r1 in DIRECT_RELATIONS and r2 in DIRECT_RELATIONS]
         r1, r2 = random.choice(valid_pairs)
@@ -93,17 +84,14 @@ def _generate_2hop() -> list[tuple[list[str], str, list[str]]]:
 
 
 def _generate_3hop() -> list[tuple[list[str], str, list[str]]]:
-    """Generate 3-hop compositional problems."""
     problems = []
     for _ in range(20):
         a, b, c, d = random.sample(NAMES, 4)
-        # Build a valid 3-hop chain
         valid_pairs = [(r1, r2) for (r1, r2) in COMPOSITION_RULES.keys()
                        if r1 in DIRECT_RELATIONS and r2 in DIRECT_RELATIONS]
         r1, r2 = random.choice(valid_pairs)
         mid_rel = COMPOSITION_RULES[(r1, r2)]
 
-        # Find a third relation that composes with mid_rel
         third_options = [(mid_rel, r3) for r3 in DIRECT_RELATIONS
                          if (mid_rel, r3) in COMPOSITION_RULES]
         if not third_options:
@@ -122,29 +110,37 @@ def _generate_3hop() -> list[tuple[list[str], str, list[str]]]:
     return problems
 
 
-class KinshipReasoningEnv(Environment):
+class KinshipReasoningEnv(ControlEnv):
     """
-    CLUTRR-style kinship reasoning.
-
-    Tests compositional generalization: can the agent compose
-    relationship chains it hasn't seen during training?
+    CLUTRR-style kinship reasoning via control tokens.
     """
 
-    OBS_SIZE = 32
-    NUM_ACTIONS = 5
-
-    def __init__(self, difficulty: int = 1, rounds: int = 50):
+    def __init__(self, difficulty: int = 1, rounds: int = 50,
+                 max_steps_per_round: int = 4):
+        super().__init__(max_steps=rounds * max_steps_per_round)
         self.difficulty = difficulty
         self.max_rounds = rounds
-        self.round = 0
+
+        self._answer_options: list[str] = []
+        self._answer_correct_idx: int = 0
+
+        self.round_num = 0
         self.correct_count = 0
         self.total_count = 0
 
-        self.context_tokens: list[str] = []
-        self.options: list[str] = []
-        self.correct_idx: int = 0
-
-        self._rebuild_problems()
+    def get_teaching_sequences(self) -> list[list[str]]:
+        """Return sequences for WM pre-teaching."""
+        seqs = []
+        for _ in range(5):
+            for r1, r2 in COMPOSITION_RULES.keys():
+                a, b, c = random.sample(NAMES, 3)
+                seqs.append([a, "is", b + "'s", r1])
+                seqs.append([b, "is", c + "'s", r2])
+                composed = COMPOSITION_RULES[(r1, r2)]
+                seqs.append([a, "is", c + "'s", composed])
+        for rel in ALL_RELATIONS:
+            seqs.append(["relation", rel])
+        return seqs
 
     def _rebuild_problems(self):
         if self.difficulty <= 1:
@@ -155,61 +151,44 @@ class KinshipReasoningEnv(Environment):
             self.problems = (_generate_1hop() + _generate_2hop()
                              + _generate_3hop())
 
-    def get_teaching_sequences(self) -> list[list[str]]:
-        """Return sequences for WM pre-teaching."""
-        seqs = []
-        # Teach direct relations
-        for _ in range(5):
-            for r1, r2 in COMPOSITION_RULES.keys():
-                a, b, c = random.sample(NAMES, 3)
-                seqs.append([a, "is", b + "'s", r1])
-                seqs.append([b, "is", c + "'s", r2])
-                composed = COMPOSITION_RULES[(r1, r2)]
-                seqs.append([a, "is", c + "'s", composed])
-        # Teach relation names
-        for rel in ALL_RELATIONS:
-            seqs.append(["relation", rel])
-        return seqs
-
-    def reset(self) -> torch.Tensor:
-        self.round = 0
+    def _on_reset(self):
+        self.round_num = 0
         self.correct_count = 0
         self.total_count = 0
         self._rebuild_problems()
-        self._generate_problem()
-        return torch.zeros(self.OBS_SIZE)
+        self._new_question()
 
-    def _generate_problem(self):
+    def _new_question(self):
         context, correct, distractors = random.choice(self.problems)
-        self.context_tokens = list(context)
+        self.context_tokens = list(context) + ["?"]
+        self.working_buffer = list(context)
 
-        self.correct_idx = random.randint(0, 4)
-        self.options = []
+        self._answer_correct_idx = random.randint(0, 4)
+        self._answer_options = []
         pool = list(distractors)
         random.shuffle(pool)
 
         for i in range(5):
-            if i == self.correct_idx:
-                self.options.append(correct)
+            if i == self._answer_correct_idx:
+                self._answer_options.append(correct)
+            elif pool:
+                self._answer_options.append(pool.pop())
             else:
-                if pool:
-                    self.options.append(pool.pop())
-                else:
-                    self.options.append(f"unknown_{i}")
+                self._answer_options.append(f"unknown_{i}")
 
-    def get_problem_tokens(self) -> list[str]:
-        return self.context_tokens + ["?"]
+    def _is_control_available(self, token: str) -> bool:
+        from .control_env import CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP
+        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP):
+            return False
+        return True
 
-    def get_option_tokens(self) -> list[list[str]]:
-        return [[opt] for opt in self.options]
+    def _get_content_options(self) -> tuple[list[str], int]:
+        return list(self._answer_options), self._answer_correct_idx
 
-    def get_context_tokens(self) -> list[str]:
-        return self.context_tokens
-
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        self.round += 1
+    def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
         self.total_count += 1
-        correct = (action == self.correct_idx)
+        correct = (idx == self._answer_correct_idx)
+        info["correct"] = correct
 
         if correct:
             self.correct_count += 1
@@ -217,20 +196,21 @@ class KinshipReasoningEnv(Environment):
         else:
             reward = -1.0
 
-        done = self.round >= self.max_rounds
+        self.round_num += 1
+        if self.round_num < self.max_rounds:
+            self._new_question()
+        else:
+            self.submitted = True
+
+        return reward
+
+    def _on_done(self, info):
         accuracy = self.correct_count / max(self.total_count, 1)
-        info = {"correct": correct, "accuracy": accuracy}
+        info["accuracy"] = accuracy
+        info["score"] = self.correct_count
 
-        if not done:
-            self._generate_problem()
-
-        return torch.zeros(self.OBS_SIZE), reward, done, info
-
-    def obs_size(self) -> int:
-        return self.OBS_SIZE
-
-    def num_actions(self) -> int:
-        return self.NUM_ACTIONS
-
-    def render(self, screen=None) -> None:
-        pass
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        obs, reward, done, info = super().step(action)
+        if not done and not self._in_option_state:
+            reward += -0.02
+        return obs, reward, done, info

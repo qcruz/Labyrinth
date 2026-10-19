@@ -103,6 +103,9 @@ class TokenGraphWorldModel(nn.Module):
         self._session_start_seq: int | None = None  # sequence counter at session start
         self._session_sequences: set[int] = set()    # seq IDs added in current session
 
+        # ── Control tokens (zero-signal in compact state) ──
+        self._control_tokens: set[str] = set()
+
         # ── Bookkeeping ──
         self._timestamp: int = 0
         self._total_tokens_observed: int = 0
@@ -126,6 +129,16 @@ class TokenGraphWorldModel(nn.Module):
         self._edge_weight_ema.append(0.0)
 
         return node_id
+
+    def register_control_tokens(self, tokens: list[str]) -> None:
+        """Mark tokens as control tokens — their compact state signal is zeroed.
+
+        Control tokens are workflow primitives (retrieve, submit, etc.) that
+        may exist as common English words in the WM graph. Zeroing their
+        per-option signal prevents WM connectivity from biasing the AN's
+        control token selection.
+        """
+        self._control_tokens.update(tokens)
 
     def observe_sequence(self, tokens: list[str],
                          weight_multiplier: float = 1.0,
@@ -1566,6 +1579,13 @@ class TokenGraphWorldModel(nn.Module):
             unpos_t, nb_overlap_t, edge_rec_t, multihop_rec_t, pivot_aff_t,
             opt_cov_t, abs_aff_t, familiarity_t
         ], dim=-1)
+
+        # Zero out signal for control tokens — their WM connectivity as
+        # English words is noise, not signal for workflow decisions
+        if self._control_tokens:
+            for i, opt in enumerate(flat_options):
+                if opt in self._control_tokens:
+                    option_tensor[i] = 0.0
 
         # Context: embeddings + meta + coverage
         coverage = torch.tensor([rich["context_coverage"]], dtype=torch.float32)

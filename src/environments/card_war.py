@@ -1,5 +1,5 @@
 """
-Card War — Value comparison and risk assessment.
+Card War — Value comparison and risk assessment via control tokens.
 
 A simple card game: each round, the agent and opponent draw cards.
 The agent sees its own card and must decide whether to play it or
@@ -8,17 +8,13 @@ take a strategic action based on relative value assessment.
 Card values are tokenized so the WM can learn ordinal relationships
 (e.g., "king" > "queen" > "jack" through co-occurrence patterns).
 
-Actions:
-  0=play     — play your card against opponent (standard war)
-  1=fold     — forfeit this round (small penalty, avoid big loss)
-  2=double   — double the stakes (2x reward/penalty)
-  3=peek     — see opponent's card first, then play next turn (costs 0.3)
-  4=swap     — trade your card for a random new one (costs 0.2)
+Actions: Control tokens only. Content selection via optionState:
+  play, fold, double, peek, swap
 """
 
 import random
 import torch
-from .base import Environment
+from .control_env import ControlEnv
 
 
 CARD_VALUES = {
@@ -30,14 +26,13 @@ CARD_VALUES = {
 CARD_NAMES = list(CARD_VALUES.keys())
 
 
-class CardWarEnv(Environment):
+class CardWarEnv(ControlEnv):
 
-    OBS_SIZE = 32
-    NUM_ACTIONS = 5
-
-    def __init__(self, rounds: int = 30):
+    def __init__(self, rounds: int = 30, max_steps_per_round: int = 4):
+        super().__init__(max_steps=rounds * max_steps_per_round)
         self.max_rounds = rounds
-        self.round = 0
+
+        self.round_num = 0
         self.wins = 0
         self.losses = 0
         self.total = 0
@@ -47,12 +42,10 @@ class CardWarEnv(Environment):
         self.opp_card: str = ""
         self.peeked: bool = False
         self.doubled: bool = False
-
-        # Win/loss history for pattern context
         self.result_history: list[str] = []
 
-        self.context_tokens: list[str] = []
-        self.options: list[str] = []
+        self._answer_options: list[str] = []
+        self._answer_correct_idx: int = 0
 
     def _draw_card(self) -> str:
         return random.choice(CARD_NAMES)
@@ -62,13 +55,11 @@ class CardWarEnv(Environment):
         self.opp_card = self._draw_card()
         self.peeked = False
         self.doubled = False
-        self._setup_turn()
+        self._new_question()
 
-    def _setup_turn(self):
-        # Agent always sees their card
+    def _new_question(self):
         tokens = ["war", "your_card", self.agent_card]
 
-        # Card strength hint (high/mid/low)
         val = CARD_VALUES[self.agent_card]
         if val >= 11:
             tokens.append("high")
@@ -77,42 +68,58 @@ class CardWarEnv(Environment):
         else:
             tokens.append("low")
 
-        # If peeked, show opponent's card
         if self.peeked:
             tokens.extend(["opponent_card", self.opp_card])
 
-        # Recent results
         if self.result_history:
             tokens.extend(self.result_history[-4:])
 
-        self.context_tokens = tokens
-        self.options = ["play", "fold", "double", "peek", "swap"]
+        self.context_tokens = tokens + ["?"]
+        self.working_buffer = list(tokens)
 
-    def reset(self) -> torch.Tensor:
-        self.round = 0
+        self._answer_options = ["play", "fold", "double", "peek", "swap"]
+
+        # Correct action: play if strong, fold if weak
+        agent_val = CARD_VALUES.get(self.agent_card, 0)
+        if self.peeked:
+            opp_val = CARD_VALUES.get(self.opp_card, 0)
+            if agent_val > opp_val:
+                self._answer_correct_idx = 2 if not self.doubled else 0  # double or play
+            else:
+                self._answer_correct_idx = 1  # fold
+        else:
+            if agent_val >= 11:
+                self._answer_correct_idx = 0  # play high cards
+            elif agent_val <= 5:
+                self._answer_correct_idx = 1  # fold low cards
+            else:
+                self._answer_correct_idx = 3  # peek mid cards
+
+    def _on_reset(self):
+        self.round_num = 0
         self.wins = 0
         self.losses = 0
         self.total = 0
         self.score = 0.0
         self.result_history = []
         self._new_round()
-        return torch.zeros(self.OBS_SIZE)
 
-    def get_problem_tokens(self) -> list[str]:
-        return self.context_tokens + ["?"]
+    def _is_control_available(self, token: str) -> bool:
+        from .control_env import CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP
+        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP):
+            return False
+        return True
 
-    def get_option_tokens(self) -> list[list[str]]:
-        return [[opt] for opt in self.options]
+    def _get_content_options(self) -> tuple[list[str], int]:
+        return list(self._answer_options), self._answer_correct_idx
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        chosen = self.options[action]
-        reward = 0.0
-        round_over = False
-
+    def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
         agent_val = CARD_VALUES.get(self.agent_card, 0)
         opp_val = CARD_VALUES.get(self.opp_card, 0)
+        round_over = False
+        reward = 0.0
 
-        if chosen == "play":
+        if option == "play":
             multiplier = 2.0 if self.doubled else 1.0
             if agent_val > opp_val:
                 reward = 1.5 * multiplier
@@ -127,59 +134,55 @@ class CardWarEnv(Environment):
                 self.result_history.append("tied")
             round_over = True
 
-        elif chosen == "fold":
+        elif option == "fold":
             reward = -0.3
             self.result_history.append("folded")
             round_over = True
 
-        elif chosen == "double":
+        elif option == "double":
             if not self.doubled:
                 self.doubled = True
-                reward = 0.0  # no immediate cost, but stakes doubled
+                reward = 0.0
             else:
-                reward = -0.1  # already doubled
-            self._setup_turn()
+                reward = -0.1
+            self._new_question()
 
-        elif chosen == "peek":
+        elif option == "peek":
             if not self.peeked:
                 self.peeked = True
-                reward = -0.3  # cost to peek
+                reward = -0.3
             else:
-                reward = -0.1  # already peeked
-            self._setup_turn()
+                reward = -0.1
+            self._new_question()
 
-        elif chosen == "swap":
+        elif option == "swap":
             self.agent_card = self._draw_card()
-            reward = -0.2  # swap cost
-            self._setup_turn()
+            reward = -0.2
+            self._new_question()
+
+        info["agent_card"] = self.agent_card
+        info["opp_card"] = self.opp_card
 
         if round_over:
             self.total += 1
-            self.round += 1
             self.score += reward
-            if self.round < self.max_rounds:
+            self.round_num += 1
+            if self.round_num < self.max_rounds:
                 self._new_round()
+            else:
+                self.submitted = True
 
-        done = self.round >= self.max_rounds
+        return reward
+
+    def _on_done(self, info):
         accuracy = self.wins / max(self.total, 1)
+        info["accuracy"] = accuracy
+        info["wins"] = self.wins
+        info["losses"] = self.losses
+        info["score"] = self.score
 
-        info = {
-            "correct": reward > 0,
-            "accuracy": accuracy,
-            "wins": self.wins,
-            "losses": self.losses,
-            "score": self.score,
-            "agent_card": self.agent_card,
-            "opp_card": self.opp_card,
-        }
-
-        return torch.zeros(self.OBS_SIZE), reward, done, info
-
-    def obs_size(self) -> int:
-        return self.OBS_SIZE
-
-    def num_actions(self) -> int:
-        return self.NUM_ACTIONS
-
-    def render(self, screen=None) -> None:
-        pass
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        obs, reward, done, info = super().step(action)
+        if not done and not self._in_option_state:
+            reward += -0.02
+        return obs, reward, done, info

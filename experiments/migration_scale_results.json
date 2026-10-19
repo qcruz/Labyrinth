@@ -1,0 +1,113 @@
+{
+  "FactsQA": {
+    "timestamp": "2026-10-18 19:23",
+    "train_eps": 100,
+    "eval_eps": 20,
+    "scales": {
+      "Empty": {
+        "accuracy": 21.0,
+        "avg_reward": -40.21,
+        "avg_steps": 200.0,
+        "control_usage": {
+          "optionState": 2000
+        },
+        "correct": 420,
+        "total": 2000,
+        "nodes": 0,
+        "edges": 0,
+        "time": 26.0
+      },
+      "Partial": {
+        "accuracy": 0.0,
+        "avg_reward": -167.34,
+        "avg_steps": 400.0,
+        "control_usage": {
+          "retrieve": 8000
+        },
+        "correct": 0,
+        "total": 20,
+        "nodes": 180,
+        "edges": 1316,
+        "time": 37.2
+      },
+      "Full": {
+        "accuracy": 0.0,
+        "avg_reward": -167.5,
+        "avg_steps": 400.0,
+        "control_usage": {
+          "retrieve": 8000
+        },
+        "correct": 0,
+        "total": 20,
+        "nodes": 340,
+        "edges": 3498,
+        "time": 39.7
+      },
+      "Vocab+": {
+        "accuracy": 0.0,
+        "avg_reward": -167.27,
+        "avg_steps": 400.0,
+        "control_usage": {
+          "retrieve": 8000
+        },
+        "correct": 0,
+        "total": 20,
+        "nodes": 432,
+        "edges": 5107,
+        "time": 41.7
+      },
+      "1K": {
+        "accuracy": 0.0,
+        "avg_reward": -166.91,
+        "avg_steps": 400.0,
+        "control_usage": {
+          "retrieve": 8000
+        },
+        "correct": 0,
+        "total": 20,
+        "nodes": 1005,
+        "edges": 15079,
+        "time": 44.5
+      },
+      "5K": {
+        "accuracy": 0.0,
+        "avg_reward": -163.22,
+        "avg_steps": 400.0,
+        "control_usage": {
+          "retrieve": 8000
+        },
+        "correct": 0,
+        "total": 20,
+        "nodes": 5004,
+        "edges": 111388,
+        "time": 75.2
+      },
+      "15K": {
+        "accuracy": 0.0,
+        "avg_reward": -156.94,
+        "avg_steps": 400.0,
+        "control_usage": {
+          "retrieve": 8000
+        },
+        "correct": 0,
+        "total": 20,
+        "nodes": 15004,
+        "edges": 482465,
+        "time": 245.6
+      },
+      "Leading": {
+        "accuracy": 0.0,
+        "avg_reward": -156.04,
+        "avg_steps": 400.0,
+        "control_usage": {
+          "retrieve": 8000
+        },
+        "correct": 0,
+        "total": 20,
+        "nodes": 45808,
+        "edges": 2845084,
+        "time": 300.3
+      }
+    }
+  }
+}

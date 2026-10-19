@@ -195,7 +195,7 @@ class TextFidelityEnv(ControlEnv):
         info["retrieved"] = new_tokens
         info["n_retrieves"] = self.n_retrieves
         info["buffer_size"] = len(self.working_buffer)
-        return 0.1 * len(new_tokens)
+        return -0.1
 
     def _do_generate(self, info: dict) -> float:
         """Call TextGen with working buffer + context as prompt."""
