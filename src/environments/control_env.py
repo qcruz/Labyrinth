@@ -132,6 +132,8 @@ class ControlEnv(Environment):
         self._textgen = textgen
         self._an = an
         if self._wm:
+            # Register control tokens so their WM signal is zeroed
+            self._wm.register_control_tokens(ALL_CONTROL_TOKENS)
             # Give each control token a unique WM neighborhood
             for seq in self._CONTROL_IDENTITY_SEQS * 5:
                 self._wm.observe_sequence(seq)
