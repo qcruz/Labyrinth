@@ -71,6 +71,41 @@ The AN was trained on a 242-node WM but evaluated on a 45K-node WM. This analysi
 3. **Simplify for MC envs**: For environments that only need optionState, remove retrieve from the action space entirely. Retrieve is meaningful for generative tasks but adds complexity for simple MC.
 4. **Two-phase step**: Instead of separate control→content steps, make optionState a single compound action that immediately presents content.
 
+**Variant Comparison Results (3 seeds × 100 train × 20 eval, Full WM 340 nodes):**
+
+| Variant | Seed 42 | Seed 123 | Seed 999 | Avg | Time |
+|---|---|---|---|---|---|
+| Baseline | 0.0% | 0.0% | 0.0% | 0.0% | 80.6s |
+| V1: Ctrl Embeds | 0.0% | 0.0% | 0.0% | 0.0% | 79.9s |
+| V3: Curriculum (30 eps) | 19.7% | 0.0% | 20.4% | 13.4% | 78.2s |
+| V4: Compound optionState | 20.2% | 18.9% | 20.5% | 19.9% | 35.6s |
+
+**Analysis:**
+- **V1 (embeddings) failed** — one-hot embeddings in the option signal don't break the retrieve trap. The AN still converges to retrieve because the reward gradient is clearer (small negative vs. delayed optionState reward).
+- **V3 (curriculum) partially works** — 2/3 seeds learn, 1 seed reverts to retrieve after curriculum ends. The forced episodes create good training signal but don't guarantee the learned policy persists.
+- **V4 (compound) is the clear winner** — consistent ~20% across all seeds, 2x faster training. Eliminates the control token learning problem entirely for MC envs by auto-entering optionState.
+- **~20% = random on 5-way MC** — the AN reaches content selection but doesn't yet learn to pick correctly. Expected: 100 eps is insufficient for content discrimination, AND context is zeroed (no retrieve → no WM signal on content options).
+
+**Recommended approach:** Implement V4 (compound optionState) for all MC environments. The control step adds no value for MC tasks — retrieve→optionState is a fixed workflow that should be automated. The AN's actual learning challenge is content selection, not control token ordering.
+
+**V4+ (Compound + Auto-Retrieve) — the definitive fix:**
+
+| Variant | Seed 42 | Seed 123 | Seed 999 | Avg | Time |
+|---|---|---|---|---|---|
+| V4: Compound (no retrieve) | 20.2% | 18.9% | 20.5% | 19.9% | 36.6s |
+| **V4+: Compound + Auto-Retrieve** | **89.9%** | **91.0%** | **90.0%** | **90.3%** | 50.8s |
+
+V4 without retrieve = 20% (random on 5-way). The AN reaches content but can't distinguish options because `should_zero_context()` returns True when `_has_retrieved` is False. With auto-retrieve, the WM pulls relevant neighbors into working buffer, context is non-zero, and the AN gets meaningful 12-channel signals per content option. 90% accuracy, consistent across all seeds.
+
+**Conclusion:** For MC environments, the workflow should be: **auto-retrieve → auto-optionState → AN picks content**. The control token step is eliminated. The AN's only learning challenge is content discrimination using WM signal — which is the actual point of continual learning.
+
+**Implementation plan:**
+1. Add `compound_mode` flag to ControlEnv base class
+2. MC envs (FactsQA, Category, Sequence, etc.) enable compound mode by default
+3. Generative envs (TextFidelity, TextProd, etc.) keep full control token workflow
+4. The training loop auto-executes retrieve→optionState, AN only sees content steps
+5. This eliminates the control token learning blocker for MC while preserving the full control architecture for generative tasks
+
 ### 2. TokenMath
 
 *(pending)*

@@ -504,8 +504,11 @@ class TokenGraphWorldModel(nn.Module):
         seed_ids are the token IDs actually used for matching (may be a
         suffix of the original context).
         """
+        # Filter query placeholders that represent unknowns, not content
+        _query_placeholders = {"?", "??", "???", "_", "__", "___"}
         if context_tokens is not None:
-            all_ids = [self.vocab[t] for t in context_tokens if t in self.vocab]
+            all_ids = [self.vocab[t] for t in context_tokens
+                       if t in self.vocab and t not in _query_placeholders]
         else:
             all_ids = [nid for nid, score in self._activation_scores.items()
                        if score >= 1.0]
@@ -902,7 +905,8 @@ class TokenGraphWorldModel(nn.Module):
         noise_ids = {self.vocab[t] for t in noise if t in self.vocab}
         context_id_set = set(context_ids)
 
-        # Score all potential pivots by max recency to any context token
+        # Score all potential pivots by structural strength (weight × count)
+        # This avoids recency bias where corpus words outrank math/fact tokens
         # Uses probabilistic thinning for high-degree nodes
         import math as _math
         import random as _random
@@ -925,10 +929,12 @@ class TokenGraphWorldModel(nn.Module):
                     continue
                 e1 = self._edges.get((ctx_id, nb_id))
                 e2 = self._edges.get((nb_id, ctx_id))
-                rec = max(e1.get("recency", 0.0) if e1 else 0.0,
-                          e2.get("recency", 0.0) if e2 else 0.0)
-                if nb_id not in pivot_scores or rec > pivot_scores[nb_id]:
-                    pivot_scores[nb_id] = rec
+                # Use weight × count for pivot ranking (structural strength)
+                w1 = (e1["weight"] * e1["count"]) if e1 else 0.0
+                w2 = (e2["weight"] * e2["count"]) if e2 else 0.0
+                strength = max(w1, w2)
+                if nb_id not in pivot_scores or strength > pivot_scores[nb_id]:
+                    pivot_scores[nb_id] = strength
 
         sorted_pivots = sorted(pivot_scores.items(), key=lambda x: -x[1])[:top_pivots]
         if not sorted_pivots:
@@ -1096,6 +1102,41 @@ class TokenGraphWorldModel(nn.Module):
 
         return scores
 
+    def compute_sequence_cooccurrence(self, context_tokens: list[str],
+                                      option_tokens: list[list[str]]) -> list[float]:
+        """Score options by sequence co-occurrence with context tokens.
+
+        For each option, counts how many observed sequences contain BOTH the
+        option token AND all content context tokens. This captures compositional
+        relationships (e.g. "7+3=10" as a sequence) that pairwise edge scores
+        miss at scale.
+
+        Uses progressive relaxation: tries all context tokens first, then
+        drops the least specific ones until matches are found.
+        """
+        # Filter context to content tokens only (skip punctuation, short tokens)
+        content = [t for t in context_tokens
+                   if t in self.vocab and len(t) >= 1 and t != "?"]
+        if not content:
+            return [0.0] * len(option_tokens)
+
+        # Try full conjunction first, then relax by removing tokens
+        # until we get matches (prioritize longer/rarer tokens)
+        for drop in range(len(content)):
+            if drop == 0:
+                filter_tokens = content
+            else:
+                # Drop shortest tokens first (they're least specific)
+                by_len = sorted(content, key=lambda t: len(t))
+                filter_tokens = by_len[drop:]
+            if len(filter_tokens) < 2:
+                break
+            scores = self.query_with_pivot(filter_tokens, option_tokens)
+            if any(s > 0 for s in scores):
+                return scores
+
+        return [0.0] * len(option_tokens)
+
     def score_sequence_coherence(self, tokens: list[str]) -> dict:
         """Score how well a token sequence's internal ordering matches WM patterns.
 
@@ -1170,13 +1211,17 @@ class TokenGraphWorldModel(nn.Module):
         sequences. Domain-agnostic: works for math results, related facts,
         next words, etc.
         """
-        seed_ids = [self.vocab[t] for t in context_tokens if t in self.vocab]
-        if not seed_ids:
+        # Skip query placeholders that won't appear in stored sequences
+        skip_tokens = {"?", "???", "_", "__"}
+        seed_pairs = [(pos, self.vocab[t]) for pos, t in enumerate(context_tokens)
+                      if t in self.vocab and t not in skip_tokens]
+        if not seed_pairs:
             return []
+        seed_ids = [sid for _, sid in seed_pairs]
 
         # Positional intersection for context
         context_seqs: set[int] | None = None
-        for pos, seed_id in enumerate(seed_ids):
+        for pos, seed_id in seed_pairs:
             pos_seqs = self._token_pos_sequences.get((seed_id, pos), set())
             if context_seqs is None:
                 context_seqs = set(pos_seqs)
@@ -1191,12 +1236,25 @@ class TokenGraphWorldModel(nn.Module):
         context_id_set = set(seed_ids)
         token_counts: dict[int, int] = defaultdict(int)
 
-        # Use activated nodes as candidate pool (efficient — avoids full vocab scan)
-        candidate_ids = set(self._activated_ids[:k * 6])
-        # Also add neighbors of seed nodes for broader coverage
+        # Build candidate pool from strongest neighbors of context tokens
+        # (not _activated_ids which gets polluted by corpus noise at scale)
+        candidate_ids = set()
         for sid in seed_ids:
-            for nb_id in list(self._neighbors.get(sid, set()))[:10]:
-                candidate_ids.add(nb_id)
+            nb_set = self._neighbors.get(sid, set())
+            if len(nb_set) <= k * 6:
+                candidate_ids.update(nb_set)
+            else:
+                # Rank by edge weight to get structurally relevant neighbors
+                scored = []
+                for nb_id in nb_set:
+                    e1 = self._edges.get((sid, nb_id))
+                    e2 = self._edges.get((nb_id, sid))
+                    w = max((e1["weight"] if e1 else 0.0),
+                            (e2["weight"] if e2 else 0.0))
+                    scored.append((nb_id, w))
+                scored.sort(key=lambda x: -x[1])
+                for nb_id, _ in scored[:k * 6]:
+                    candidate_ids.add(nb_id)
 
         for token_id in candidate_ids:
             if token_id in context_id_set:
@@ -1573,11 +1631,16 @@ class TokenGraphWorldModel(nn.Module):
         familiarity = self.compute_option_familiarity(option_tokens)
         familiarity_t = torch.tensor(familiarity, dtype=torch.float32)
 
-        # Stack signals: (N, 12)
+        # Sequence co-occurrence (compositional signal)
+        seq_cooc = self.compute_sequence_cooccurrence(
+            context_tokens or [], option_tokens)
+        seq_cooc_t = torch.tensor(seq_cooc, dtype=torch.float32)
+
+        # Stack signals: (N, 13)
         option_tensor = torch.stack([
             blended, outside, match_count, affinity_t,
             unpos_t, nb_overlap_t, edge_rec_t, multihop_rec_t, pivot_aff_t,
-            opt_cov_t, abs_aff_t, familiarity_t
+            opt_cov_t, abs_aff_t, familiarity_t, seq_cooc_t
         ], dim=-1)
 
         # Zero out signal for control tokens — their WM connectivity as
@@ -1599,7 +1662,7 @@ class TokenGraphWorldModel(nn.Module):
 
     def compact_num_signals(self) -> int:
         """Number of per-option signal channels."""
-        return 12
+        return 13
 
     def compact_output_size(self, num_options: int = 5) -> int:
         """Size of the compact state tensor (flat format)."""

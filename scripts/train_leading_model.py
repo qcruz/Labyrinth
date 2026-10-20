@@ -127,10 +127,6 @@ def collect_episodes(wm, an, env, batch_size=5):
                 wm.observe_tokens(tokens, read_only=True)
             ctx_t, opt_t = wm.get_compact_state_structured(
                 env.get_option_tokens(), context_tokens=env.get_context_tokens())
-            # Zero context for control-only steps (prevents WM embedding
-            # state from biasing control token selection)
-            if hasattr(env, 'should_zero_context') and env.should_zero_context():
-                ctx_t = torch.zeros_like(ctx_t)
             with torch.no_grad():
                 logits, value = an((ctx_t, opt_t))
                 dist = torch.distributions.Categorical(F.softmax(logits, dim=-1))
@@ -429,52 +425,71 @@ def main(args):
     num_rounds = args.eps // batch_size
     optimizer = torch.optim.Adam(an.parameters(), lr=3e-4)
 
-    # TextFidelity phased curriculum (control token scaffold reduction)
-    # Phase boundaries as fraction of total rounds:
-    #   0-30%:  submit+generate only, short predictions (learn basic workflow)
-    #   30-60%: add retrieve (learn to enrich context before generating)
-    #   60-85%: add review (learn to assess and re-generate)
-    #   85-100%: full controls including absorb (learn selective WM write)
+    # ── Global control token scaffold reduction ──
+    # Applied to ALL ControlEnv domains. The AN learns one control at a time.
+    # Phase 1: optionState only — learn content selection workflow
+    # Phase 2: + retrieve — learn to enrich context before selecting
+    # Phase 3: + generate, submit — generative envs come alive
+    # Phase 4: all controls (review, absorb, skip)
+    if args.no_scaffold:
+        CONTROL_PHASES = [(0.00, None)]  # all controls from start
+    else:
+        CONTROL_PHASES = [
+            (0.00, {"optionState"}),
+            (0.25, {"optionState", "retrieve"}),
+            (0.50, {"optionState", "retrieve", "generate", "submit"}),
+            (0.75, None),  # all controls
+        ]
+    current_control_phase = -1
+
+    # ── Domain tier expansion ──
+    # Tier 1: Core MC — learn basic content selection
+    # Tier 2: + remaining MC/games — broader skill transfer
+    # Tier 3: + generative — TextGen-dependent envs
+    # Tier 4: + all remaining (audio, cooperative, novelty)
+    TIER_1 = {"FactsQA", "Category", "Sequence", "TokenMath", "Calibration", "Signal"}
+    TIER_2 = {"GapDetect", "TopicCont", "Kinship", "Logic", "AdvMath",
+              "ReadComp", "LitUnd", "RoomNav", "RPS", "TicTacToe",
+              "NumGuess", "CoinPred", "CardWar", "TextPred", "SourceEval"}
+    TIER_3 = {"TextProd", "LlamaInt", "FactsGen", "TextReview", "MathGen"}
+    TIER_4 = {"AudioListen", "AudioSimon", "AudioPitch", "AudioMorse",
+              "CoopAcq", "Novelty"}
+    ALL_TIERS = TIER_1 | TIER_2 | TIER_3 | TIER_4
+    if args.no_scaffold:
+        DOMAIN_TIERS = [(0.00, ALL_TIERS)]  # all domains from start
+    else:
+        DOMAIN_TIERS = [
+            (0.00, TIER_1),
+            (0.25, TIER_1 | TIER_2),
+            (0.50, TIER_1 | TIER_2 | TIER_3),
+            (0.75, ALL_TIERS),
+        ]
+    current_domain_tier = -1
+
+    # TextFidelity internal phasing (complexity, not controls — controls come from global phase)
     fidelity_phases = [
-        (0.00, dict(context_len=5, predict_len=3, max_steps=10,
-                    enabled_controls=["submit", "generate"])),
-        (0.30, dict(context_len=8, predict_len=5, max_steps=15,
-                    enabled_controls=["submit", "generate", "retrieve"])),
-        (0.60, dict(context_len=8, predict_len=5, max_steps=20,
-                    enabled_controls=["submit", "generate", "retrieve", "review"])),
-        (0.85, dict(context_len=10, predict_len=5, max_steps=25,
-                    enabled_controls=None)),  # all controls
+        (0.00, dict(context_len=5, predict_len=3, max_steps=10)),
+        (0.30, dict(context_len=8, predict_len=5, max_steps=15)),
+        (0.60, dict(context_len=8, predict_len=5, max_steps=20)),
+        (0.85, dict(context_len=10, predict_len=5, max_steps=25)),
     ]
     fidelity_env = None
     fidelity_phase_idx = -1
 
     def make_fidelity_env(phase_kw):
-        # Separate ControlEnv params from TextFidelity params
-        enabled = phase_kw.pop("enabled_controls", None)
         env = TextFidelityEnv(
             articles_known=fidelity_articles["known"],
             articles_unknown=fidelity_articles["unknown"],
             **phase_kw)
-        if enabled is not None:
-            env._enabled_controls = set(enabled)
         env.set_tools(wm, tg, an=an)
         return env
 
-    # LlamaConversation phased curriculum (scaffold reduction)
-    # Phase boundaries as fraction of total rounds:
-    #   0-30%:  Content only — auto-submit after 8 tokens, no controls visible
-    #   30-60%: Add <submit> — AN learns when to stop writing
-    #   60-85%: Add <absorb> — AN learns when to re-absorb Llama's input
-    #   85-100%: Full controls — <feed_input> + <feed_self> added
+    # LlamaConversation internal phasing (complexity, not controls)
     llama_phases = [
-        (0.00, dict(max_exchanges=3, max_steps=15, enabled_controls=[],
-                    auto_submit_len=8)),
-        (0.30, dict(max_exchanges=3, max_steps=20, enabled_controls=["<submit>"],
-                    auto_submit_len=12)),
-        (0.60, dict(max_exchanges=3, max_steps=20, enabled_controls=["<submit>", "<absorb>"],
-                    auto_submit_len=12)),
-        (0.85, dict(max_exchanges=3, max_steps=25, enabled_controls=None,
-                    auto_submit_len=15)),
+        (0.00, dict(max_exchanges=3, max_steps=15, auto_submit_len=8)),
+        (0.30, dict(max_exchanges=3, max_steps=20, auto_submit_len=12)),
+        (0.60, dict(max_exchanges=3, max_steps=20, auto_submit_len=12)),
+        (0.85, dict(max_exchanges=3, max_steps=25, auto_submit_len=15)),
     ]
     llama_env = None
     llama_phase_idx = -1
@@ -484,30 +499,53 @@ def main(args):
         env.set_tools(wm, tg, an=an)
         return env
 
-    # Curriculum setup
-    weak_domains = {"Calibration", "GapDetect", "TextPred", "FactsQA", "Category", "Sequence"}
-    core_domains = {"TokenMath", "FactsQA", "Category", "Sequence", "TopicCont",
-                    "Calibration", "GapDetect", "TextPred", "RoomNav",
-                    "ReadComp", "LitUnd", "Signal"}
+    # Collect all ControlEnv instances for global control phase updates
+    all_control_envs = []
+    for name, env in domains:
+        if hasattr(env, '_enabled_controls'):
+            all_control_envs.append(env)
 
-    if args.curriculum == "weighted":
-        log(f"\nWeighted curriculum: 2x eps for weak domains")
-        log(f"  Weak: {', '.join(sorted(weak_domains))}")
-    elif args.curriculum == "phased":
-        phase_boundary = num_rounds // 2
-        log(f"\nPhased curriculum: core-only rounds 1-{phase_boundary}, "
-            f"all domains rounds {phase_boundary+1}-{num_rounds}")
-        log(f"  Core: {', '.join(sorted(core_domains))}")
-    else:
-        log(f"\nDefault curriculum: equal eps across all domains")
+    def apply_control_phase(controls_set):
+        """Set _enabled_controls on all ControlEnv instances."""
+        for env in all_control_envs:
+            env._enabled_controls = set(controls_set) if controls_set is not None else None
+        if fidelity_env and hasattr(fidelity_env, '_enabled_controls'):
+            fidelity_env._enabled_controls = set(controls_set) if controls_set is not None else None
+        if llama_env and hasattr(llama_env, '_enabled_controls'):
+            llama_env._enabled_controls = set(controls_set) if controls_set is not None else None
 
-    log(f"Interleaved training: {num_rounds} rounds × {len(domains)} domains "
-        f"× {batch_size} eps = {args.eps} eps/domain")
+    log(f"\nProgressive training: {num_rounds} rounds × {batch_size} eps/domain")
+    log(f"  Control phases: optionState → +retrieve → +generate/submit → all")
+    log(f"  Domain tiers: {len(TIER_1)} core → +{len(TIER_2)} expanded → "
+        f"+{len(TIER_3)} generative → +{len(TIER_4)} all")
+    log(f"  Total domains: {len(domains)}")
 
     for round_i in range(num_rounds):
         progress = round_i / max(num_rounds, 1)
 
-        # Update fidelity phase if needed
+        # ── Update global control phase ──
+        new_ctrl_phase = 0
+        for pi, (threshold, _) in enumerate(CONTROL_PHASES):
+            if progress >= threshold:
+                new_ctrl_phase = pi
+        if new_ctrl_phase != current_control_phase:
+            current_control_phase = new_ctrl_phase
+            _, ctrl_set = CONTROL_PHASES[current_control_phase]
+            apply_control_phase(ctrl_set)
+            ctrl_str = "ALL" if ctrl_set is None else ", ".join(sorted(ctrl_set))
+            log(f"  Control phase {current_control_phase}: [{ctrl_str}]")
+
+        # ── Update domain tier ──
+        new_tier = 0
+        for ti, (threshold, _) in enumerate(DOMAIN_TIERS):
+            if progress >= threshold:
+                new_tier = ti
+        if new_tier != current_domain_tier:
+            current_domain_tier = new_tier
+            _, active_names = DOMAIN_TIERS[current_domain_tier]
+            log(f"  Domain tier {current_domain_tier}: {len(active_names)} domains active")
+
+        # ── Update fidelity phase if needed ──
         if fidelity_articles and tg:
             new_phase = 0
             for pi, (threshold, _) in enumerate(fidelity_phases):
@@ -516,14 +554,17 @@ def main(args):
             if new_phase != fidelity_phase_idx:
                 fidelity_phase_idx = new_phase
                 _, phase_kw = fidelity_phases[fidelity_phase_idx]
-                fidelity_env = make_fidelity_env(dict(phase_kw))  # copy — pop modifies
-                ctrls = phase_kw.get('enabled_controls')
-                ctrl_str = "ALL" if ctrls is None else ", ".join(ctrls)
+                fidelity_env = make_fidelity_env(dict(phase_kw))
+                # Register with global control phase system
+                if fidelity_env not in all_control_envs:
+                    all_control_envs.append(fidelity_env)
+                _, ctrl_set = CONTROL_PHASES[current_control_phase]
+                if hasattr(fidelity_env, '_enabled_controls'):
+                    fidelity_env._enabled_controls = set(ctrl_set) if ctrl_set is not None else None
                 log(f"  Fidelity phase {fidelity_phase_idx}: "
-                    f"pred={phase_kw['predict_len']} "
-                    f"controls=[{ctrl_str}]")
+                    f"pred={phase_kw['predict_len']}")
 
-        # Update Llama conversation phase if needed
+        # ── Update Llama conversation phase if needed ──
         if args.with_llama and tg:
             new_phase = 0
             for pi, (threshold, _) in enumerate(llama_phases):
@@ -533,35 +574,30 @@ def main(args):
                 llama_phase_idx = new_phase
                 _, phase_kw = llama_phases[llama_phase_idx]
                 llama_env = make_llama_env(phase_kw)
-                ctrls = phase_kw.get('enabled_controls')
-                ctrl_str = "ALL" if ctrls is None else (", ".join(ctrls) if ctrls else "none")
+                if llama_env not in all_control_envs:
+                    all_control_envs.append(llama_env)
+                _, ctrl_set = CONTROL_PHASES[current_control_phase]
+                if hasattr(llama_env, '_enabled_controls'):
+                    llama_env._enabled_controls = set(ctrl_set) if ctrl_set is not None else None
                 log(f"  Llama phase {llama_phase_idx}: "
-                    f"controls=[{ctrl_str}] "
                     f"auto_submit={phase_kw['auto_submit_len']}")
 
+        # ── Collect episodes from active domains ──
         all_steps = []
+        _, active_names = DOMAIN_TIERS[current_domain_tier]
 
-        # Select domains for this round based on curriculum
-        if args.curriculum == "phased" and round_i < num_rounds // 2:
-            round_domains = [(n, e) for n, e in domains if n in core_domains]
-        else:
-            round_domains = domains
+        for name, env in domains:
+            if name in active_names:
+                steps = collect_episodes(wm, an, env, batch_size=batch_size)
+                all_steps.extend(steps)
 
-        for name, env in round_domains:
-            steps = collect_episodes(wm, an, env, batch_size=batch_size)
-            all_steps.extend(steps)
-            # Weighted: extra batch for weak domains
-            if args.curriculum == "weighted" and name in weak_domains:
-                extra = collect_episodes(wm, an, env, batch_size=batch_size)
-                all_steps.extend(extra)
-
-        # Add fidelity episodes to the interleaved batch
-        if fidelity_env:
+        # Add fidelity episodes (tier 3+ — generative env)
+        if fidelity_env and current_domain_tier >= 2:
             steps = collect_episodes(wm, an, fidelity_env, batch_size=batch_size)
             all_steps.extend(steps)
 
-        # Add Llama conversation episodes to the interleaved batch
-        if llama_env:
+        # Add Llama conversation episodes (tier 3+)
+        if llama_env and current_domain_tier >= 2:
             steps = collect_episodes(wm, an, llama_env, batch_size=batch_size)
             all_steps.extend(steps)
 
@@ -603,10 +639,10 @@ def main(args):
         log(f"Running post-training benchmarks...")
         log(f"{'='*60}")
 
-        # MSI benchmark sweep
+        # MSI benchmark sweep (moderate WM for faster post-training feedback)
         log("\n--- MSI Benchmark Sweep ---")
         msi_cmd = [sys.executable, "-u", "-m", "experiments.benchmark_sweep",
-                   "--tag", tag]
+                   "--tag", tag, "--wm-scale", "moderate"]
         msi_result = subprocess.run(msi_cmd, cwd=project_root,
                                     capture_output=False, text=True)
         if msi_result.returncode != 0:
@@ -631,12 +667,9 @@ if __name__ == "__main__":
     parser.add_argument("--eps", type=int, default=100,
                         help="Training episodes per domain")
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--curriculum", choices=["default", "weighted", "phased"],
-                        default="phased",
-                        help="Training curriculum: "
-                             "default=equal eps, "
-                             "weighted=2x eps for weak domains, "
-                             "phased=core domains first then all")
+    parser.add_argument("--no-scaffold", action="store_true",
+                        help="Disable progressive control/domain scaffolding "
+                             "(all controls and domains from round 1)")
     parser.add_argument("--bce", type=float, default=0.5,
                         help="BCE confidence loss weight (0 = disabled)")
     parser.add_argument("--no-benchmark", action="store_true",

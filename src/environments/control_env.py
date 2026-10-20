@@ -92,6 +92,11 @@ class ControlEnv(Environment):
         self._content_options: list[str] = []
         self._content_correct_idx: int = 0
 
+        # Retrieve query mode: targeted WM retrieval
+        self._in_retrieve_query: bool = False
+        self._retrieve_options: list[str] = []
+        self._retrieve_correct_idx: int = 0
+
         # Retrieve-gates-content: WM signal on content options is only
         # available after the AN explicitly retrieves
         self._has_retrieved: bool = False
@@ -101,27 +106,51 @@ class ControlEnv(Environment):
         self._consecutive_same: int = 0
         self._max_consecutive: int = 3  # penalize after 3 same in a row
 
+    # Identity sequences give each control token a unique WM neighborhood.
+    # The AN sees different 12-channel signals per control token, enabling
+    # it to learn workflow orchestration (when to retrieve vs optionState etc.)
+    # through reward signal alone — no zeroing, no special-case logic.
+    _CONTROL_IDENTITY_SEQS = [
+        ["retrieve", "search", "find", "lookup", "query", "fetch"],
+        ["retrieve", "neighbors", "context", "pull", "gather"],
+        ["optionState", "choose", "pick", "select", "decide", "option"],
+        ["optionState", "answer", "content", "choice", "respond"],
+        ["generate", "write", "compose", "create", "produce", "output"],
+        ["generate", "text", "words", "sentence", "draft"],
+        ["review", "check", "assess", "evaluate", "quality", "confidence"],
+        ["review", "inspect", "verify", "proofread"],
+        ["submit", "commit", "send", "finalize", "done", "complete"],
+        ["submit", "deliver", "finish", "accept"],
+        ["absorb", "learn", "memorize", "store", "remember", "retain"],
+        ["absorb", "integrate", "knowledge", "encode"],
+        ["skip", "pass", "ignore", "next", "decline", "abstain"],
+        ["skip", "bypass", "omit", "continue"],
+    ]
+
     def set_tools(self, wm, textgen=None, an=None):
         self._wm = wm
         self._textgen = textgen
         self._an = an
-        # Register control tokens in WM vocabulary and mark for zero signal
         if self._wm:
-            for ct in ALL_CONTROL_TOKENS:
-                if ct not in self._wm.vocab:
-                    self._wm.observe_sequence([ct])
-            self._wm.register_control_tokens(ALL_CONTROL_TOKENS)
+            # Give each control token a unique WM neighborhood
+            for seq in self._CONTROL_IDENTITY_SEQS * 5:
+                self._wm.observe_sequence(seq)
 
     def _get_absorb_weight(self) -> float:
         """AN confidence as absorption weight."""
         if self._an is not None and hasattr(self._an, 'last_confidence'):
-            return max(0.1, self._an.last_confidence.item())
+            c = self._an.last_confidence
+            val = c.item() if c.dim() == 0 else c.mean().item()
+            return max(0.1, val)
         return 1.0
 
     def _get_confidence(self) -> float:
         """Current AN confidence value."""
         if self._an is not None and hasattr(self._an, 'last_confidence'):
-            return self._an.last_confidence.item()
+            c = self._an.last_confidence
+            if c.dim() == 0:
+                return c.item()
+            return c.mean().item()
         return 0.5
 
     # ── Control token availability ──
@@ -165,6 +194,9 @@ class ControlEnv(Environment):
         self._in_option_state = False
         self._content_options = []
         self._content_correct_idx = 0
+        self._in_retrieve_query = False
+        self._retrieve_options = []
+        self._retrieve_correct_idx = 0
         self._has_retrieved = False
         self._last_control = ""
         self._consecutive_same = 0
@@ -173,19 +205,21 @@ class ControlEnv(Environment):
         return torch.zeros(self.OBS_SIZE)
 
     def _refresh_options(self):
-        """Build option set from available control tokens (or content in option state)."""
+        """Build option set from available control tokens (or content/retrieve query)."""
         if self._in_option_state:
-            # Content selection mode: show content options
             self.options = list(self._content_options)
             self.correct_idx = self._content_correct_idx
             return
 
+        if self._in_retrieve_query:
+            self.options = list(self._retrieve_options)
+            self.correct_idx = self._retrieve_correct_idx
+            return
+
         self.options = self._available_controls()
         if not self.options:
-            # Fallback: always have skip and submit
             self.options = [CTRL_SKIP, CTRL_SUBMIT]
 
-        # Let subclass set correct_idx
         self.correct_idx = self._get_correct_idx()
 
     def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
@@ -210,6 +244,26 @@ class ControlEnv(Environment):
                 info["timeout"] = True
                 done = True
 
+            if done:
+                self._on_done(info)
+            if not done:
+                self._refresh_options()
+
+            return torch.zeros(self.OBS_SIZE), reward, done, info
+
+        # ── Retrieve query mode: AN picks which token to query ──
+        if self._in_retrieve_query:
+            info = {"correct": correct, "retrieve_query": chosen,
+                    "step": self.step_count, "confidence": self._get_confidence()}
+            reward = self._execute_targeted_retrieve(chosen, info)
+            self._in_retrieve_query = False
+            self._has_retrieved = True
+
+            done = False
+            if self.step_count >= self.max_steps:
+                reward += -1.0
+                info["timeout"] = True
+                done = True
             if done:
                 self._on_done(info)
             if not done:
@@ -287,35 +341,104 @@ class ControlEnv(Environment):
     # ── Default control implementations ──
 
     def _do_retrieve(self, info: dict) -> float:
-        """Pull WM neighbors into working buffer.
+        """Enter retrieve query mode — next step the AN picks which token to query.
 
-        Always returns -0.1 — retrieve has a small cost. The AN should
-        learn to use it strategically (before content selection) rather
-        than spamming it. Combined with the step penalty, this creates
-        clear incentive to move toward optionState.
+        Returns small positive reward for initiating retrieval (the cost
+        comes from the extra step). The actual WM lookup happens when the
+        AN picks the query token in _execute_targeted_retrieve().
+        """
+        query_opts, correct_idx = self._get_retrieve_query_options()
+        if not query_opts:
+            info["retrieve_empty"] = True
+            return -0.1
+
+        self._in_retrieve_query = True
+        self._retrieve_options = query_opts
+        self._retrieve_correct_idx = correct_idx
+        info["entering_retrieve_query"] = True
+        info["num_query_options"] = len(query_opts)
+        return 0.0  # neutral — the value is in what you query
+
+    def _get_retrieve_query_options(self) -> tuple[list[str], int]:
+        """Build query token options from context. AN picks what to retrieve about.
+
+        Returns up to 5 unique content tokens from context. Correct idx
+        defaults to the first entity token (heuristic: longest token).
+        Subclasses can override for domain-specific query options.
+        """
+        # Collect unique content tokens from context
+        seen = set()
+        candidates = []
+        for t in self.context_tokens:
+            if (t not in seen and len(t) > 1
+                    and t not in ALL_CONTROL_TOKENS
+                    and not t.startswith("<") and t != "?"):
+                candidates.append(t)
+                seen.add(t)
+
+        if not candidates:
+            return [], 0
+
+        # Take up to 5
+        query_opts = candidates[:5]
+
+        # Heuristic correct: longest token is likely the entity
+        best_idx = 0
+        best_len = 0
+        for i, t in enumerate(query_opts):
+            if len(t) > best_len:
+                best_len = len(t)
+                best_idx = i
+
+        return query_opts, best_idx
+
+    def _execute_targeted_retrieve(self, query_token: str, info: dict) -> float:
+        """Execute WM retrieval focused on a specific query token.
+
+        Pulls neighbors of the query token into working buffer and
+        updates context with retrieved information.
         """
         if not self._wm:
             return -0.1
 
-        seed_tokens = self.context_tokens[-5:] if self.context_tokens else []
-        if not seed_tokens:
-            return -0.1
+        info["query_token"] = query_token
+        new_tokens = []
+        exclude = set(self.working_buffer) | set(ALL_CONTROL_TOKENS) | {query_token}
 
-        try:
-            pivots = self._wm.find_pivot_candidates(seed_tokens, k=10)
-            new_tokens = []
-            for token, score in pivots:
-                if (token not in self.working_buffer
-                        and token not in ALL_CONTROL_TOKENS
-                        and len(token) > 1):
-                    new_tokens.append(token)
+        # Primary: direct neighbors of the query token
+        qid = self._wm.vocab.get(query_token)
+        if qid is not None:
+            for nb_id in list(self._wm._neighbors.get(qid, set()))[:10]:
+                nb = self._wm.reverse_vocab.get(nb_id)
+                if (nb and nb not in exclude
+                        and len(nb) > 1 and not nb.startswith("<")):
+                    new_tokens.append(nb)
+                    exclude.add(nb)
                 if len(new_tokens) >= 5:
                     break
-            self.working_buffer.extend(new_tokens)
-            info["retrieved"] = new_tokens
-            return -0.1
-        except Exception:
-            return -0.1
+
+        # Fallback: pivot candidates seeded by the query token
+        if len(new_tokens) < 3:
+            try:
+                pivots = self._wm.find_pivot_candidates([query_token], k=10)
+                for token, score in pivots:
+                    if token not in exclude and len(token) > 1:
+                        new_tokens.append(token)
+                        exclude.add(token)
+                    if len(new_tokens) >= 5:
+                        break
+            except Exception:
+                pass
+
+        self.working_buffer.extend(new_tokens)
+        # Update context with retrieved info
+        if new_tokens:
+            self.context_tokens = (
+                self.context_tokens
+                + ["context:"] + new_tokens
+            )
+        info["retrieved"] = new_tokens
+        return -0.1  # small cost for the retrieval step
 
     def _do_generate(self, info: dict) -> float:
         """Call TextGen with working buffer as prompt."""
@@ -484,31 +607,12 @@ class ControlEnv(Environment):
     # ── Interface ──
 
     def get_problem_tokens(self) -> list[str]:
-        # Control-only steps: return empty so WM observe_tokens is a no-op,
-        # keeping embedding state clean for the control decision
-        if not self._in_option_state:
-            return []
-        return self.context_tokens + ["?"]
+        return self.context_tokens + ["?"] if self.context_tokens else []
 
     def get_option_tokens(self) -> list[list[str]]:
         return [[opt] for opt in self.options]
 
-    def should_zero_context(self) -> bool:
-        """Whether the WM context tensor should be zeroed for this step.
-
-        True when all options are control tokens — the AN's decision should
-        be purely reward-driven, not biased by WM embedding state.
-        Also true for content selection without prior retrieve.
-        """
-        if not self._in_option_state:
-            return True  # control-only step
-        if not self._has_retrieved:
-            return True  # content without retrieve
-        return False
-
     def get_context_tokens(self) -> list[str]:
-        if self.should_zero_context():
-            return []
         return self.context_tokens
 
     def obs_size(self) -> int:

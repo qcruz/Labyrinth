@@ -6,11 +6,13 @@ Actionable priorities only. Completed results live in `SESSION_LOG.md`. Mileston
 
 ## Current Scores
 
-**MSI: 1.64** (S42, WM scale blocker on MC envs) | Math 98.5% | Facts 0.2% | Category 0.2% | Sequence 50.0% | TextPred 0.2% | TopicCont 96.7% | Calibration 4.2% | GapDetect 51.4%
+**MSI: 1.64** (S42, pre-scale-fix) | Math 98.5% | Facts 0.2% | Category 0.2% | Sequence 50.0% | TextPred 0.2% | TopicCont 96.7% | Calibration 4.2% | GapDetect 51.4%
 
-**CLS: +16.3 pp** | 2 STRONG CL, 1 WEAK, 4 NEGATIVE | 3/7 domains show CL benefit | MC envs 100% at small WM, 0% at leading (scale blocker)
+**CLS: +16.3 pp** | 2 STRONG CL, 1 WEAK, 4 NEGATIVE | 3/7 domains show CL benefit
 
 **Previous best MSI: 4.41** (pre-optionState migration). MC envs regressed due to interface change — AN needs retraining on optionState workflow.
+
+**WM scale fix (S43):** TokenMath 100% at 2K+ nodes (was 0%). Three bugs fixed: query placeholder poisoning, recency-biased pivot selection, activation-polluted candidate pools. Channel 13 (seq_cooc) added. Need full training run + MSI/CLS to confirm at 45K leading WM.
 
 **Training:** 30 domains, phased curriculum (core-only first half, all domains second half). Minimal training WM (~242 nodes). Full leading WM (45K nodes, 2.8M edges) for benchmarks. TextGen corpus: 2.56M tokens (78K seqs, incl. 18 books). New envs (ReadComp, LitUnd, Signal) untrained.
 
@@ -21,7 +23,8 @@ Actionable priorities only. Completed results live in `SESSION_LOG.md`. Mileston
 Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not just 5-way selection.
 
 ### Next Steps
-- **CRITICAL: WM scaling blocker for MC envs**: FactsQA/Category 100% at 242-346 node WM, 0% at 45K leading WM. Control token signal drowned by retrieval noise at scale. Investigate: compact state normalization, control token boosting, training on intermediate WM sizes, or thinning the option-state signal path.
+- **Full training run with scale fixes**: Retrain leading model with 13-channel WM + all S43 fixes. Run MSI+CLS to confirm MC envs work at 45K leading WM. This is the validation step for the scale fix.
+- **Investigate 50% cap at moderate WM in multi-domain training**: FactsQA/Category/Sequence showed 50% at moderate WM (420 nodes) in S43 full multi-domain training, but 100% in isolation tests. May be domain interference.
 - **Benchmark performance on leading WM**: TextPred/CLS very slow despite batch decay + thinning. Investigate whether thinning is actually applied during benchmark eval, profile hot paths.
 - **Increase difficulty/variety** for Calibration and TextPred (prepared but untested)
 - **Migrate remaining old-style envs**: GapDetect, TopicCont still use flat `Environment` base. Consider ControlEnv migration.
@@ -32,14 +35,15 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 - **Research & evaluate new control tokens** (CONTINUOUS): Maintain candidate list. Current candidates: `selfAssess`, `textOutput`, `audioOutput`, `imageOutput`, `rankOptions`.
 
 ### Known Gaps
-- **MC envs fail at WM scale**: FactsQA/Category 100% at small WM, 0% at 45K nodes (S42). Not a training issue — AN learned optionState. Retrieval noise at scale overwhelms control token signal.
-- **Training WM vs Leading WM accuracy gap**: Small WM gives 100%, large WM drops to 0% on MC envs. Root cause identified: WM scale.
+- **MC envs scale fix needs validation at 45K**: S43 fixed TokenMath at 2K nodes (100%). Untested at full 45K leading WM. Need full training run.
 - **Generation gap: 67pp**: TextGen generates statistical continuations, not answers.
 - **AN zero base competency**: 16.3% at empty WM = random. Signal recognition (P4) aims to fix.
 - **Calibration/GapDetect inconsistent**: 33-73% across variants. Migrated to ControlEnv (S41), untested.
 - GapDetect, TopicCont still use old flat `Environment` base — migration candidates.
 
 ### Validated
+- **WM scale fix** (S43): Three bugs fixed — query placeholder poisoning in `_positional_intersect`, recency-biased pivot selection in `compute_multihop_edge_recency`, activation-polluted candidate pool in `find_pivot_candidates`. Channel 13 (seq_cooc) added for compositional co-occurrence signal. TokenMath 0%→100% at 2K+ nodes. All 13 channels now scale-stable.
+- **Progressive control scaffold** (S43): 4-phase control introduction (optionState → +retrieve → +generate/submit → all). 4-tier domain expansion. 2x faster training (9.6min vs 19.1min).
 - **Phased curriculum** (S41): Core domains first half, all domains second half. Default for training.
 - **Decoupled WM** (S41): Minimal training WM (~242 nodes) for speed. Full leading WM for benchmarks.
 - **Probabilistic neighbor thinning** (S41): 7-12x speedup on large WM operations.
@@ -76,6 +80,7 @@ Core identity. Measured through benchmarks.
 - **Train AN on SignalRecognitionEnv**: Include in training domains. Measure empty-WM accuracy after training — target >30% (currently 19%, random=20%). Track cross-domain transfer.
 - **Novelty search training**: Train AN to seek and engage with novel content. Low confidence = novelty signal. Pairs with reading curriculum — AN should *want* new content because it's novel.
 - **Bootstrap test**: Can a signal-trained AN build a useful WM from scratch by choosing what to absorb?
+- **Equivalence chaining**: AN examines potentially equivalent token sequences (e.g. 3+3=6, 3+6=9, 3+3+3=9) and evaluates equivalence via WM signals, then chains/extrapolates to build confidence before answering. Current pivot/hop/seq_cooc channels handle 1-2 hop reasoning. Deeper chaining options: (a) N-hop pivot chains, (b) sequence-level retrieve (surface top-K matching sequences as structured context for transformer cross-attention), (c) evaluate whether this emerges naturally from multi-retrieve loops. Sequence-level retrieve is the most powerful option — feeds the transformer full patterns to attend over rather than individual tokens.
 - **Measure**: AN base competency at empty WM should rise above random (currently 19% on signal tasks).
 - TextPred improvement: now in training, richer WM text should help
 - **CL Robustness tracking**: measure insight at fixed AN budget across growing WM sizes

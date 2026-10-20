@@ -120,8 +120,6 @@ def eval_benchmark(wm, an, env, eval_eps):
                 wm.observe_tokens(tokens, read_only=True)
             ctx_t, opt_t = wm.get_compact_state_structured(
                 env.get_option_tokens(), context_tokens=env.get_context_tokens())
-            if hasattr(env, 'should_zero_context') and env.should_zero_context():
-                ctx_t = torch.zeros_like(ctx_t)
             with torch.no_grad():
                 logits, _ = an((ctx_t, opt_t))
                 action = F.softmax(logits, dim=-1).argmax().item()

@@ -94,8 +94,6 @@ def eval_checkpoint(wm, an, env, eval_eps):
                 wm.observe_tokens(tokens, read_only=True)
             ctx_t, opt_t = wm.get_compact_state_structured(
                 env.get_option_tokens(), context_tokens=env.get_context_tokens())
-            if hasattr(env, 'should_zero_context') and env.should_zero_context():
-                ctx_t = torch.zeros_like(ctx_t)
             with torch.no_grad():
                 logits, _ = an((ctx_t, opt_t))
                 action = F.softmax(logits, dim=-1).argmax().item()
@@ -486,6 +484,7 @@ def main(args):
         log(f"  Train: {args.train} eps | Eval: {args.eval} eps")
     else:
         log(f"  Checkpoint: {args.checkpoint} | Eval: {args.eval} eps")
+        log(f"  WM scale: {args.wm_scale}")
     log("=" * 65)
 
     all_results = {
@@ -519,24 +518,34 @@ def main(args):
         an = result["an"]
         meta = result.get("metadata", {})
 
-        # Load full leading WM for benchmarks (training checkpoint has minimal WM)
-        leading_wm_path = os.path.join(os.path.dirname(os.path.dirname(__file__)),
-                                        "checkpoints", "leading_wm.pt")
-        if os.path.exists(leading_wm_path):
-            state = torch.load(leading_wm_path, weights_only=False, map_location="cpu")
-            cfg = state["wm_config"]
-            wm = TokenGraphWorldModel(
-                node_dim=cfg["node_dim"],
-                max_window_nodes=cfg["max_window_nodes"],
-            )
-            wm.load_state_dict(state["world_model"])
-            log(f"  Leading WM loaded: {wm.get_diagnostics()['total_nodes']} nodes, "
-                f"{wm.get_diagnostics()['total_edges']} edges")
-        else:
+        # Select WM scale for evaluation
+        if args.wm_scale == "training":
+            # Use the small WM from the checkpoint (~346 nodes)
             wm = result["wm"]
-            log(f"  No leading WM found, using checkpoint WM")
-            diag = wm.get_diagnostics()
-            log(f"  WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
+            log(f"  Using training WM (checkpoint)")
+        elif args.wm_scale == "moderate":
+            # Build a moderate WM: teaching data + domain vocab (~500-1500 nodes)
+            wm, _ = build_unified_wm()
+            log(f"  Using moderate WM (unified teaching data)")
+        else:
+            # Default: load full leading WM for benchmarks
+            leading_wm_path = os.path.join(os.path.dirname(os.path.dirname(__file__)),
+                                            "checkpoints", "leading_wm.pt")
+            if os.path.exists(leading_wm_path):
+                state = torch.load(leading_wm_path, weights_only=False, map_location="cpu")
+                cfg = state["wm_config"]
+                wm = TokenGraphWorldModel(
+                    node_dim=cfg["node_dim"],
+                    max_window_nodes=cfg["max_window_nodes"],
+                )
+                wm.load_state_dict(state["world_model"])
+            else:
+                wm = result["wm"]
+                log(f"  No leading WM found, using checkpoint WM")
+
+        diag = wm.get_diagnostics()
+        log(f"  WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges "
+            f"(scale: {args.wm_scale})")
 
         if meta:
             log(f"  Trained: {meta.get('eps_per_domain', '?')} eps/domain, "
@@ -678,6 +687,12 @@ if __name__ == "__main__":
                         help="Eval episodes per benchmark")
     parser.add_argument("--tag", type=str, default="",
                         help="Tag for this sweep (e.g. 'post-interleaved')")
+    parser.add_argument("--wm-scale", choices=["leading", "moderate", "training"],
+                        default="leading",
+                        help="WM scale for checkpoint eval: "
+                             "leading=full 45K+ WM, "
+                             "moderate=unified teaching data ~500 nodes, "
+                             "training=checkpoint's small WM ~346 nodes")
     parser.add_argument("--quick", action="store_true",
                         help="Quick mode: 20 eval eps")
     args = parser.parse_args()

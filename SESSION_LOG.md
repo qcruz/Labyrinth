@@ -4,6 +4,38 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
+## Session 43 — 2026-10-20 | P1: WM scale fix, progressive scaffold, channel 13
+
+**Priority worked:** P1 (WM scaling blocker resolution)
+
+**Key results:**
+- **WM scale blocker RESOLVED**: TokenMath went from 0% at 2K+ node WM to 100%. Three root causes identified and fixed:
+  1. **Query placeholder poisoning**: `"?"` token enters vocab at large scale (from corpus). Poisoned `_positional_intersect`, causing blended/outside channels to fall back to weak pairwise mode. Fix: filter query placeholders (`?`, `_`, etc.) from positional intersection and pivot candidate search.
+  2. **Recency-biased pivot selection**: `compute_multihop_edge_recency` ranked pivots by edge recency. Corpus words (recency=1.0) outranked math/fact tokens (recency=0.05-0.37). Fix: rank pivots by `weight × count` (structural strength) instead of recency.
+  3. **Activation-polluted candidate pool**: `find_pivot_candidates` used `_activated_ids` which gets flooded with corpus noise at scale. Fix: build candidate pool from weight-ranked neighbors of context tokens.
+- **Channel 13 (seq_cooc) added**: `compute_sequence_cooccurrence` — conjunction query across sequence index, scoring options by how many observed sequences contain BOTH the option AND all context tokens. Perfect scale stability (0.571 at both 242 and 2K+ nodes). Progressive relaxation drops least-specific tokens until matches found.
+- **Progressive control scaffold implemented**: 4-phase control introduction (optionState → +retrieve → +generate/submit → all controls). 4-tier domain expansion (6 core → 21 → 26 → 32). Training 2x faster (9.6min vs 19.1min for 40 rounds).
+- **Channel diagnostics** showed all 13 channels now scale-stable. Before fix: blended=0.122 (should be 1.0), pivot_aff=0.000, at large scale. After fix: blended=1.000, pivot_aff=1.000, matching small-scale values.
+- **Cleanup**: Removed `compound_mode`, `should_zero_context` from ControlEnv and all experiments/scripts. Benchmark sweep now evaluates at moderate WM scale by default.
+
+**Test results (test_channel13_tokenmath.py, 20 rounds, 3 domains):**
+| Scale | Nodes | TokenMath | Category | Sequence |
+|-------|-------|-----------|----------|----------|
+| Small | 308 | 100% | 100% | 100% |
+| Large | 2168 | 100% | 100% | 100% |
+
+**Files modified:**
+- `src/world_model/token_graph_world_model.py` — 3 bug fixes + channel 13
+- `src/environments/control_env.py` — cleanup (compound_mode, should_zero_context removed)
+- `scripts/train_leading_model.py` — progressive scaffold (4-phase controls + 4-tier domains)
+- `experiments/benchmark_sweep.py` — `--wm-scale` flag (leading/moderate/training)
+- `scripts/measure_cls.py` — should_zero_context cleanup
+- Various experiment files — cleanup
+
+**Next session:** Full training run with 13-channel WM to validate at 45K leading WM. Run MSI+CLS. Investigate 50% cap at moderate WM in multi-domain training.
+
+---
+
 ## Session 42 — 2026-10-18 | P3/P4/P5/P11: Literary curriculum, sandbox expansion, corpus, signal recognition
 
 **Priorities worked:** P11 (Literary curriculum + sandbox expansion), P3 (TextGen corpus), P4 (AN signal recognition), P5 (domain expansion)
