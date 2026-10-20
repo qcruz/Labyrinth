@@ -35,14 +35,14 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 - **Research & evaluate new control tokens** (CONTINUOUS): Maintain candidate list. Current candidates: `selfAssess`, `textOutput`, `audioOutput`, `imageOutput`, `rankOptions`.
 
 ### Known Gaps
-- **MC envs scale fix needs validation at 45K**: S43 fixed TokenMath at 2K nodes (100%). Untested at full 45K leading WM. Need full training run.
+- **MC envs scale fix needs full training validation**: S43 fixed TokenMath at 2K nodes (100%) and control token zeroing fix gives 100% at 45K on existing checkpoint. Need full retrain + MSI+CLS to confirm all domains.
 - **Generation gap: 67pp**: TextGen generates statistical continuations, not answers.
 - **AN zero base competency**: 16.3% at empty WM = random. Signal recognition (P4) aims to fix.
 - **Calibration/GapDetect inconsistent**: 33-73% across variants. Migrated to ControlEnv (S41), untested.
 - GapDetect, TopicCont still use old flat `Environment` base — migration candidates.
 
 ### Validated
-- **WM scale fix** (S43): Three bugs fixed — query placeholder poisoning in `_positional_intersect`, recency-biased pivot selection in `compute_multihop_edge_recency`, activation-polluted candidate pool in `find_pivot_candidates`. Channel 13 (seq_cooc) added for compositional co-occurrence signal. TokenMath 0%→100% at 2K+ nodes. All 13 channels now scale-stable.
+- **WM scale fix** (S43): Four bugs fixed — (1) query placeholder poisoning in `_positional_intersect`, (2) recency-biased pivot selection in `compute_multihop_edge_recency`, (3) activation-polluted candidate pool in `find_pivot_candidates`, (4) control tokens never registered on WM (zeroing never fired at 45K where "retrieve" is a vocab word). Channel 13 (seq_cooc) added. TokenMath 0%→100% at all WM scales. FactsQA/Category/Sequence 100% at 45K leading WM (was 0%).
 - **Progressive control scaffold** (S43): 4-phase control introduction (optionState → +retrieve → +generate/submit → all). 4-tier domain expansion. 2x faster training (9.6min vs 19.1min).
 - **Phased curriculum** (S41): Core domains first half, all domains second half. Default for training.
 - **Decoupled WM** (S41): Minimal training WM (~242 nodes) for speed. Full leading WM for benchmarks.
@@ -80,7 +80,11 @@ Core identity. Measured through benchmarks.
 - **Train AN on SignalRecognitionEnv**: Include in training domains. Measure empty-WM accuracy after training — target >30% (currently 19%, random=20%). Track cross-domain transfer.
 - **Novelty search training**: Train AN to seek and engage with novel content. Low confidence = novelty signal. Pairs with reading curriculum — AN should *want* new content because it's novel.
 - **Bootstrap test**: Can a signal-trained AN build a useful WM from scratch by choosing what to absorb?
-- **Equivalence chaining**: AN examines potentially equivalent token sequences (e.g. 3+3=6, 3+6=9, 3+3+3=9) and evaluates equivalence via WM signals, then chains/extrapolates to build confidence before answering. Current pivot/hop/seq_cooc channels handle 1-2 hop reasoning. Deeper chaining options: (a) N-hop pivot chains, (b) sequence-level retrieve (surface top-K matching sequences as structured context for transformer cross-attention), (c) evaluate whether this emerges naturally from multi-retrieve loops. Sequence-level retrieve is the most powerful option — feeds the transformer full patterns to attend over rather than individual tokens.
+- **Binary comparison architecture**: AN retrieves WM profile for token/sequence A, retrieves for B, and gets a differential signal — enabling equivalence checking, transitivity, analogy. Two options to test independently:
+  - **Option A — `compare` control token**: AN picks `compare`, selects token A, selects token B. WM returns comparison vector (shared neighbors, edge weight differential, sequence overlap). 3 steps per comparison. Generalizes to any pair. Test: build ComparisonEnv with equivalence/ordering tasks, train AN to use `compare`, measure accuracy vs baseline (no compare token).
+  - **Option C — Reference-anchored comparison**: AN uses `retrieve` to pull a reference token into a comparison buffer. All subsequent option scoring includes differential channels vs the reference (ref_blended, ref_match_cnt, ref_seq_cooc). 1 extra step, reuses existing retrieve. Test: add reference buffer to ControlEnv, add 3 differential channels to compact state, train on same tasks, compare accuracy and step efficiency vs Option A.
+  - **Test plan**: (1) Build ComparisonEnv with equivalence tasks (is 3+3 = 6? is Paris capital of France?), (2) Test Option A and Option C independently at small and large WM, (3) Compare accuracy, step count, and whether comparison transfers to existing benchmarks (TokenMath, FactsQA).
+- **Equivalence chaining** (builds on binary comparison): Once comparison works, chain comparisons to verify multi-step equivalences (3+3=6, 3+6=9, therefore 3+3+3=9). Evaluate whether this emerges from multi-retrieve loops or needs explicit architectural support.
 - **Measure**: AN base competency at empty WM should rise above random (currently 19% on signal tasks).
 - TextPred improvement: now in training, richer WM text should help
 - **CL Robustness tracking**: measure insight at fixed AN budget across growing WM sizes
@@ -112,6 +116,8 @@ Phase 1 (current): Simple waveforms. Phase 2: Musical patterns. Phase 3: Speech.
 ## Priority 6 — Tooling, Scale & Automation
 
 ### Next Steps
+- **WM compression — bloom filter for sequence index** (Phase 1): Replace `_token_pos_sequences` set[int] values with bloom filters. Expected ~10-20x memory reduction on sequence index. Preserves all query patterns (positional intersection, co-occurrence). Trade-off: ~1% false positive rate (negligible impact on channel accuracy), can't enumerate members (need candidate-based intersection). Test plan: (1) Profile current memory usage of sequence index at 45K nodes, (2) Implement bloom filter variant of `_token_pos_sequences`, (3) Compare memory, query speed, and channel accuracy at multiple WM scales, (4) Validate MSI/CLS unchanged. Consider cuckoo filter alternative (supports deletion, better space efficiency). Hybrid approach: keep `_token_sequences` (unpositioned) as exact sets for candidate generation, compress only positional index.
+- **WM compression — modular architecture** (Phase 2, after bloom filter validated): Split WM into domain modules (math, language, facts, fiction, etc.) loadable on demand. Reduces active memory, enables parallel growth. Design questions: module boundary detection (topic clustering vs manual), cross-module query (meta-index of shared tokens), module selection during inference (AN-directed or automatic). Discuss architecture in detail before implementation.
 - Expand MSI to include TextGen quality metrics
 - Automated regression suite: run after every commit
 - Experiment runner with config files
@@ -214,9 +220,9 @@ Creative environments serve a cross-cutting goal: **self-directed experiences th
 | Challenge | Severity | Status |
 |-----------|----------|--------|
 | WM graph traversal cost (45K nodes) | High | Probabilistic thinning (7-12x). Training decoupled. |
-| Sequence index growth (unbounded) | High | Needs compression |
+| Sequence index growth (unbounded) | High | Bloom filter compression planned (P6) |
 | Edge weight saturation (function words) | Medium | IDF partial fix |
-| Retrieved candidate comparison | Medium | Architecture blocker for P3 |
+| Retrieved candidate comparison | Medium | Binary comparison architecture planned (P4) |
 | Contradictory information | Medium | Recency partially addresses |
 | Token granularity (multi-word, homonyms) | Medium | Unaddressed |
 | AN base competency (zero at empty WM) | Medium | P4 signal recognition planned |
