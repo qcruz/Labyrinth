@@ -56,6 +56,7 @@ from src.environments.gap_detection import GapDetectionEnv
 from src.environments.topic_continuation import (
     TopicContinuationEnv, topic_continuation_starter_library,
 )
+from src.environments.signal_recognition import SignalRecognitionEnv
 
 # Import creativity benchmark components
 from experiments.creativity_benchmark import (
@@ -386,6 +387,54 @@ def _compute_cal_score(cal_stats):
     return max(0.0, unk_rate - timid_rate)
 
 
+def run_difficulty_sweep(wm, an, eval_eps, log_fn=print):
+    """Run all benchmarks at d1/d2/d3 + Signal Recognition."""
+    env_specs = [
+        ("Math",        TokenMathEnv,             {}),
+        ("FactsQA",     FactsQAEnv,               {}),
+        ("Category",    CategoryMembershipEnv,     {}),
+        ("Sequence",    SequenceCompletionEnv,     {}),
+        ("TextPred",    TextPredictionEnv,         {}),
+        ("TopicCont",   TopicContinuationEnv,      {}),
+        ("Calibration", ConfidenceCalibrationEnv,  {}),
+        ("GapDetect",   GapDetectionEnv,           {}),
+    ]
+
+    results = {}
+
+    # Header
+    log_fn(f"  {'Benchmark':<14} {'d1':>8} {'d2':>8} {'d3':>8}")
+    log_fn(f"  {'─' * 40}")
+
+    for name, env_cls, extra_kw in env_specs:
+        row = {}
+        cells = []
+        for d in [1, 2, 3]:
+            env = env_cls(difficulty=d, **extra_kw)
+            if hasattr(env, 'set_tools'):
+                env.set_tools(wm, an=an)
+            acc, _ = eval_checkpoint(wm, an, env, eval_eps)
+            row[f"d{d}"] = acc
+            cells.append(f"{acc:>7.0%}")
+        results[name] = row
+        log_fn(f"  {name:<14} {''.join(cells)}")
+
+    # Signal Recognition (no difficulty param — uses pattern_types)
+    log_fn(f"  {'─' * 40}")
+    sig_row = {}
+    cells = []
+    for d in [1, 2, 3]:
+        env = SignalRecognitionEnv(difficulty=d)
+        env.set_tools(wm, an=an)
+        acc, _ = eval_checkpoint(wm, an, env, eval_eps)
+        sig_row[f"d{d}"] = acc
+        cells.append(f"{acc:>7.0%}")
+    results["Signal"] = sig_row
+    log_fn(f"  {'Signal':<14} {''.join(cells)}")
+
+    return results
+
+
 def run_creativity_benchmark(train_eps):
     """Run creativity benchmark, return results dict."""
     taught_seqs, test_questions, direct_questions = build_transitive_chains()
@@ -560,6 +609,19 @@ def main(args):
     log(f"  Time: {t_msi:.1f}s")
     all_results["msi"] = msi_results
 
+    # ── 1b. Difficulty Sweep (optional) ──
+    if args.difficulty_sweep and not args.per_domain:
+        log(f"\n{'─' * 65}")
+        log(f"  1b. DIFFICULTY SWEEP (d1 / d2 / d3)")
+        log(f"{'─' * 65}")
+
+        t0 = time.time()
+        diff_results = run_difficulty_sweep(wm, an, args.eval, log_fn=log)
+        t_diff = time.time() - t0
+
+        log(f"\n  Time: {t_diff:.1f}s")
+        all_results["difficulty_sweep"] = diff_results
+
     # ── 2. Creativity ──
     log(f"\n{'─' * 65}")
     log("  2. CREATIVITY (Compositional Novelty)")
@@ -693,6 +755,8 @@ if __name__ == "__main__":
                              "leading=full 45K+ WM, "
                              "moderate=unified teaching data ~500 nodes, "
                              "training=checkpoint's small WM ~346 nodes")
+    parser.add_argument("--difficulty-sweep", action="store_true",
+                        help="Run all benchmarks at d1/d2/d3 + Signal Recognition")
     parser.add_argument("--quick", action="store_true",
                         help="Quick mode: 20 eval eps")
     args = parser.parse_args()

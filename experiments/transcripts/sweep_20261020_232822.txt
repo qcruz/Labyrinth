@@ -1,0 +1,80 @@
+=================================================================
+  BENCHMARK SWEEP — 2026-10-20 22:41:48
+  Mode: checkpoint
+  Tag: S44-difficulty-sweep
+  Checkpoint: checkpoints/leading_model.pt | Eval: 30 eps
+  WM scale: leading
+=================================================================
+
+─────────────────────────────────────────────────────────────────
+  1. MODEL STRENGTH INDEX (checkpoint)
+─────────────────────────────────────────────────────────────────
+  WM: 45808 nodes, 2845084 edges (scale: leading)
+  Trained: 200 eps/domain, 33 domains
+
+  MSI = 1.2728  (K=1.251 E=1.016 A=1.001)
+  Time: 618.3s
+
+─────────────────────────────────────────────────────────────────
+  1b. DIFFICULTY SWEEP (d1 / d2 / d3)
+─────────────────────────────────────────────────────────────────
+  Benchmark            d1       d2       d3
+  ────────────────────────────────────────
+  Math               49%    39%    28%
+  FactsQA            50%    50%    50%
+  Category           50%    50%    50%
+  Sequence           50%    17%     9%
+  TextPred           28%    24%    23%
+  TopicCont          49%    50%    50%
+  Calibration        25%    35%    30%
+  GapDetect          11%    21%    30%
+  ────────────────────────────────────────
+  Signal             62%    60%    64%
+
+  Time: 2155.8s
+
+─────────────────────────────────────────────────────────────────
+  2. CREATIVITY (Compositional Novelty)
+─────────────────────────────────────────────────────────────────
+  Direct-only:  direct=100.0%  trans=4.7%
+  Mixed:        direct=100.0%  trans=95.3%
+  Best transitive: 95.3%
+  Time: 19.5s
+
+─────────────────────────────────────────────────────────────────
+  3. ABSORPTION CAPACITY
+─────────────────────────────────────────────────────────────────
+  Nodes: 180 -> 239 (+59)
+  Fact retention: 4/4
+  Dilution: NONE
+  Time: 0.1s
+
+=================================================================
+  SWEEP SUMMARY (checkpoint)
+=================================================================
+  Metric                                Value
+  ────────────────────────────────────────────
+  MSI                                  1.2728
+    Knowledge (K)                       1.251
+    Efficiency (E)                      1.016
+    Alignment (A)                       1.001
+    Math                               49.4%
+    FactsQA                            50.0%
+    Category                           50.0%
+    Sequence                           50.0%
+    TextPred                           27.3%
+    TopicCont                          49.0%
+    Calibration                        24.8%
+    GapDetection                        9.9%
+  Creativity (best trans)              95.3%
+  Absorption (dilution)                  NONE
+  Total time                          2793.6s
+
+  ── Regression Check ──
+  REGRESSION: Math = 49.4% (expected >= 85%)
+  REGRESSION: FactsQA = 50.0% (expected >= 90%)
+  REGRESSION: Category = 50.0% (expected >= 90%)
+  REGRESSION: Sequence = 50.0% (expected >= 90%)
+
+=================================================================
+  Results appended to experiments/sweep_history.json

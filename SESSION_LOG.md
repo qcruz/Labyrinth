@@ -24,7 +24,22 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 - Stochastic: 88 facts (93%), 2 sudoku (0%), 9 scramble (11%)
 - Strong exploitation, minimal exploration — rational but narrow
 
-**Next session:** P2 work (self-directed learning). Investigate GapDetect regression. Consider MSI sweep at leading WM scale to get accurate headline numbers.
+**Difficulty sweep (leading WM, 30 eps each):**
+| Benchmark | d1 | d2 | d3 |
+|-----------|---:|---:|---:|
+| Math | 49% | 39% | 28% |
+| FactsQA | 50% | 50% | 50% |
+| Category | 50% | 50% | 50% |
+| Sequence | 50% | 17% | 9% |
+| TextPred | 28% | 24% | 23% |
+| TopicCont | 49% | 50% | 50% |
+| Calibration | 25% | 35% | 30% |
+| GapDetect | 11% | 21% | 30% |
+| Signal | 62% | 60% | 64% |
+
+Key finding: 50% ceiling on FactsQA/Category/Sequence in MSI sweep, but CLS shows 100% at leading WM — MSI eval path may have a bug (different from CLS eval). Sequence cliff at d2+ (arithmetic untrained). Signal ~62% stable across difficulty (pure AN). GapDetect/Calibration paradoxically improve at higher difficulty.
+
+**Next session:** Investigate MSI vs CLS discrepancy (50% vs 100% on same WM). P2 (self-directed learning). Sequence d2+ training. GapDetect ControlEnv migration.
 
 ---
 
