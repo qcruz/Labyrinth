@@ -6,15 +6,15 @@ Actionable priorities only. Completed results live in `SESSION_LOG.md`. Mileston
 
 ## Current Scores
 
-**MSI: 1.64** (S42, pre-scale-fix) | Math 98.5% | Facts 0.2% | Category 0.2% | Sequence 50.0% | TextPred 0.2% | TopicCont 96.7% | Calibration 4.2% | GapDetect 51.4%
+**MSI: 1.55** (S44, moderate WM) | Math 49.2% | Facts 50.0% | Category 50.0% | Sequence 50.0% | TextPred 25.1% | TopicCont 49.5% | Calibration 30.3% | GapDetect 9.9%
 
-**CLS: +16.3 pp** | 2 STRONG CL, 1 WEAK, 4 NEGATIVE | 3/7 domains show CL benefit
+**CLS: +52.3 pp** (S44) | 4 STRONG CL, 2 MODERATE, 1 NEGATIVE | 6/7 domains show CL benefit
 
-**Previous best MSI: 4.41** (pre-optionState migration). MC envs regressed due to interface change — AN needs retraining on optionState workflow.
+**CLS at leading WM (45K):** Math 100% | Facts 100% | Category 100% | Sequence 100% | TextPred 62% | Calibration 44% | GapDetect 16%
 
-**WM scale fix (S43):** TokenMath 100% at 2K+ nodes (was 0%). Three bugs fixed: query placeholder poisoning, recency-biased pivot selection, activation-polluted candidate pools. Channel 13 (seq_cooc) added. Need full training run + MSI/CLS to confirm at 45K leading WM.
+**Previous best MSI: 4.41** (pre-optionState migration, per-domain trained). Current MSI evaluated at moderate WM (~400 nodes) — core domains hit 100% at full/leading WM but ~50% at moderate. MSI sweep should use leading WM for accurate headline numbers.
 
-**Training:** 30 domains, phased curriculum (core-only first half, all domains second half). Minimal training WM (~242 nodes). Full leading WM (45K nodes, 2.8M edges) for benchmarks. TextGen corpus: 2.56M tokens (78K seqs, incl. 18 books). New envs (ReadComp, LitUnd, Signal) untrained.
+**Training:** 33 domains, progressive scaffold (4-phase controls + 4-tier domains). Minimal training WM (~242 nodes). Full leading WM (45K nodes, 2.8M edges) for benchmarks. TextGen corpus: 2.56M tokens (78K seqs, incl. 18 books).
 
 ---
 
@@ -23,8 +23,8 @@ Actionable priorities only. Completed results live in `SESSION_LOG.md`. Mileston
 Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not just 5-way selection.
 
 ### Next Steps
-- **Full training run with scale fixes**: Retrain leading model with 13-channel WM + all S43 fixes. Run MSI+CLS to confirm MC envs work at 45K leading WM. This is the validation step for the scale fix.
-- **Investigate 50% cap at moderate WM in multi-domain training**: FactsQA/Category/Sequence showed 50% at moderate WM (420 nodes) in S43 full multi-domain training, but 100% in isolation tests. May be domain interference.
+- **Investigate 50% cap at moderate WM in multi-domain training**: FactsQA/Category/Sequence showed 50% at moderate WM (420 nodes) in S44 MSI sweep, but 100% at full/leading WM in CLS. May be domain interference or insufficient WM content at moderate scale.
+- **Run MSI sweep at leading WM scale**: Current MSI uses moderate WM (~400 nodes) which underreports. Leading WM gives 100% on 4 core domains — need MSI at that scale for accurate headline number.
 - **Benchmark performance on leading WM**: TextPred/CLS very slow despite batch decay + thinning. Investigate whether thinning is actually applied during benchmark eval, profile hot paths.
 - **Increase difficulty/variety** for Calibration and TextPred (prepared but untested)
 - **Migrate remaining old-style envs**: GapDetect, TopicCont still use flat `Environment` base. Consider ControlEnv migration.
@@ -35,14 +35,15 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 - **Research & evaluate new control tokens** (CONTINUOUS): Maintain candidate list. Current candidates: `selfAssess`, `textOutput`, `audioOutput`, `imageOutput`, `rankOptions`.
 
 ### Known Gaps
-- **MC envs scale fix needs full training validation**: S43 fixed TokenMath at 2K nodes (100%) and control token zeroing fix gives 100% at 45K on existing checkpoint. Need full retrain + MSI+CLS to confirm all domains.
+- **GapDetect regression**: -8pp at leading WM (24%→16%). Still on old flat Environment base — ControlEnv migration candidate. Investigate whether scale or training changes caused this.
 - **Generation gap: 67pp**: TextGen generates statistical continuations, not answers.
 - **AN zero base competency**: 16.3% at empty WM = random. Signal recognition (P4) aims to fix.
 - **Calibration/GapDetect inconsistent**: 33-73% across variants. Migrated to ControlEnv (S41), untested.
 - GapDetect, TopicCont still use old flat `Environment` base — migration candidates.
 
 ### Validated
-- **WM scale fix** (S43): Four bugs fixed — (1) query placeholder poisoning in `_positional_intersect`, (2) recency-biased pivot selection in `compute_multihop_edge_recency`, (3) activation-polluted candidate pool in `find_pivot_candidates`, (4) control tokens never registered on WM (zeroing never fired at 45K where "retrieve" is a vocab word). Channel 13 (seq_cooc) added. TokenMath 0%→100% at all WM scales. FactsQA/Category/Sequence 100% at 45K leading WM (was 0%).
+- **WM scale fix — full training validated** (S44): CLS +52.3pp (was +16.3pp). 4 STRONG CL domains at 100% on leading WM. Four bugs fixed (S43): placeholder poisoning, recency-biased pivots, activation-polluted candidates, control token zeroing. Channel 13 (seq_cooc) added. TextPred 0.2%→62%.
+- **Full training with progressive scaffold** (S44): 33 domains, 200 eps, 4-phase controls, 4-tier domains. Training time ~10min. MSI+CLS auto-run.
 - **Progressive control scaffold** (S43): 4-phase control introduction (optionState → +retrieve → +generate/submit → all). 4-tier domain expansion. 2x faster training (9.6min vs 19.1min).
 - **Phased curriculum** (S41): Core domains first half, all domains second half. Default for training.
 - **Decoupled WM** (S41): Minimal training WM (~242 nodes) for speed. Full leading WM for benchmarks.

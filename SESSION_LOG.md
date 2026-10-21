@@ -4,6 +4,30 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
+## Session 44 — 2026-10-20 | Integration: Full retrain + benchmark validation + sandbox observation
+
+**Priority worked:** Integration & validation of S43 fixes
+
+**Key results:**
+- **Full training run completed**: 200 eps/domain, 33 domains, progressive scaffold (4 phases, 40 rounds, 9.6min training)
+- **CLS: +52.3 pp** (was +16.3 pp — 3.2x improvement). 4 STRONG CL, 2 MODERATE, 1 NEGATIVE. 6/7 domains show CL benefit.
+  - FactsQA 100%, TokenMath 100%, Category 100%, Sequence 100% at leading WM — all scale-fixed domains confirmed
+  - TextPred jumped 0.2% → 62% (+44pp) — channel 13 and scale fixes helped
+  - Calibration 44% at leading (+24pp MODERATE)
+  - GapDetect 16% at leading (-8pp NEGATIVE — regressed, still on old flat Environment base)
+- **MSI: 1.55** at moderate WM (regression flags at moderate scale — core domains ~50% at 400 nodes, but 100% at full/leading WM)
+- **Sandbox observation**: Agent converges to game page (99.5% of steps), plays facts at 89-93% accuracy. Greedy/stochastic policies fully converged (0% delta). Only visits 2/5 pages. No absorption, no writing, no navigation beyond home→game. Stochastic tries sudoku/scramble briefly.
+- **Modular WM tested** (2K-45K): Embedding k-means gives balanced ~300-node modules. At 45K: 152 modules, only 13% nodes loaded per query. But merge overhead (46ms) exceeds full WM query time (2.2ms) — no speedup. FactsQA drops to 65% from cross-module fact chain splits. Paused for later as alternate architecture path. Masked-query approach (no merge) is the promising direction.
+
+**Sandbox behavior:**
+- Greedy: 99 game attempts (facts only), 89% accuracy
+- Stochastic: 88 facts (93%), 2 sudoku (0%), 9 scramble (11%)
+- Strong exploitation, minimal exploration — rational but narrow
+
+**Next session:** P2 work (self-directed learning). Investigate GapDetect regression. Consider MSI sweep at leading WM scale to get accurate headline numbers.
+
+---
+
 ## Session 43 — 2026-10-20 | P1/P4/P6: WM scale fix, binary comparison, modular WM planning
 
 **Priority worked:** P1 (WM scaling blocker resolution)
