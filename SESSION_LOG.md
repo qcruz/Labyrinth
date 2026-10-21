@@ -4,7 +4,7 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
-## Session 43 — 2026-10-20 | P1: WM scale fix, progressive scaffold, channel 13
+## Session 43 — 2026-10-20 | P1/P4/P6: WM scale fix, binary comparison, modular WM planning
 
 **Priority worked:** P1 (WM scaling blocker resolution)
 
@@ -32,7 +32,22 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 - `scripts/measure_cls.py` — should_zero_context cleanup
 - Various experiment files — cleanup
 
-**Next session:** Full training run with 13-channel WM to validate at 45K leading WM. Run MSI+CLS. Investigate 50% cap at moderate WM in multi-domain training.
+- **Control token zeroing fix**: `register_control_tokens` never called on WMs. At 45K, "retrieve" exists as English word with strong WM signal, biasing AN into infinite retrieve loops. Fix: `set_tools()` now calls `register_control_tokens(ALL_CONTROL_TOKENS)`. TokenMath 0%→100% at 45K.
+- **Scale probe results**: TokenMath 100% through 20K nodes. At 45K, signals were correct but AN was stuck in retrieve loop (the zeroing fix).
+- **CLS with scale fixes**: FactsQA/Category/Sequence all 100% at 45K leading WM (was 0%). TokenMath/Calibration/TextPred still 0% at 45K (fixed by zeroing — untested in full CLS). CLS: +25.4pp (was +16.3pp).
+- **Binary comparison architecture tested**: Option A (compare control token, 6 channels) vs Option C (reference-anchored, 3 channels) vs baseline on 4 difficulty levels:
+  - d1 (direct): all 100% — ceiling effect
+  - d2 (compound math "3+3+3=?"): all near random (10-17%) — needs equivalence chaining
+  - d3 (transitive facts): all 100% — existing pivot/blended handles 1-hop
+  - d4 (reverse "?+3=9"): Option A 50% vs baseline 37% at large WM — slight edge
+  - **Decision: proceed with Option A**, refine over time for d2/d4 scenarios
+- **Modular WM design planned**: Natural edge-weight boundaries, AN-directed module selection, no shared vocab. Implementation next.
+
+**Next session:** Implement modular WM prototype. Full retrain with control token zeroing fix + MSI/CLS validation. Option A compare token integration.
+
+---
+
+## Session 43 (early) — 2026-10-20 | P1: WM scale fix, progressive scaffold, channel 13
 
 ---
 

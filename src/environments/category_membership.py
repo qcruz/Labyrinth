@@ -173,46 +173,6 @@ class CategoryMembershipEnv(ControlEnv):
 
         return reward
 
-    def _do_retrieve(self, info: dict) -> float:
-        if not self._wm:
-            return 0.0
-
-        from .control_env import ALL_CONTROL_TOKENS
-        seed_tokens = self.working_buffer[-3:]
-        exclude = set(self.working_buffer) | set(ALL_CONTROL_TOKENS)
-        new_tokens = []
-
-        try:
-            pivots = self._wm.find_pivot_candidates(seed_tokens, k=15)
-            for token, score in pivots:
-                if token not in exclude and len(token) > 1 and not token.startswith("<"):
-                    new_tokens.append(token)
-                    exclude.add(token)
-                if len(new_tokens) >= 4:
-                    break
-        except Exception:
-            pass
-
-        if len(new_tokens) < 3:
-            for seed in seed_tokens:
-                sid = self._wm.vocab.get(seed)
-                if sid is None:
-                    continue
-                for nb_id in list(self._wm._neighbors.get(sid, set()))[:6]:
-                    nb = self._wm.reverse_vocab.get(nb_id)
-                    if nb and nb not in exclude and len(nb) > 1 and not nb.startswith("<"):
-                        new_tokens.append(nb)
-                        exclude.add(nb)
-                    if len(new_tokens) >= 4:
-                        break
-                if len(new_tokens) >= 4:
-                    break
-
-        self.working_buffer.extend(new_tokens)
-        self.context_tokens = self.current_question + ["context:"] + self.working_buffer[-5:] + ["?"]
-        info["retrieved"] = new_tokens
-        return -0.1
-
     def _on_done(self, info):
         accuracy = self.correct_count / max(self.total_count, 1)
         info["accuracy"] = accuracy
