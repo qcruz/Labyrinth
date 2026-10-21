@@ -124,10 +124,12 @@ def eval_benchmark(wm, an, env, eval_eps):
                 logits, _ = an((ctx_t, opt_t))
                 action = F.softmax(logits, dim=-1).argmax().item()
             obs, reward, done, info = env.step(action)
-            if done:
-                if info.get("correct", False):
-                    correct += 1
-                total += 1
+            # Only count content selections, not control token steps
+            if "content_selected" not in info and "control" in info:
+                continue
+            total += 1
+            if info.get("correct"):
+                correct += 1
     return correct / max(total, 1)
 
 

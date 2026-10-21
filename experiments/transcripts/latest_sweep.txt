@@ -1,7 +1,7 @@
 =================================================================
-  BENCHMARK SWEEP — 2026-10-20 22:41:48
+  BENCHMARK SWEEP — 2026-10-20 23:40:53
   Mode: checkpoint
-  Tag: S44-difficulty-sweep
+  Tag: S44-fixed-counting
   Checkpoint: checkpoints/leading_model.pt | Eval: 30 eps
   WM scale: leading
 =================================================================
@@ -12,34 +12,34 @@
   WM: 45808 nodes, 2845084 edges (scale: leading)
   Trained: 200 eps/domain, 33 domains
 
-  MSI = 1.2728  (K=1.251 E=1.016 A=1.001)
-  Time: 618.3s
+  MSI = 1.8210  (K=1.725 E=1.047 A=1.008)
+  Time: 591.6s
 
 ─────────────────────────────────────────────────────────────────
   1b. DIFFICULTY SWEEP (d1 / d2 / d3)
 ─────────────────────────────────────────────────────────────────
   Benchmark            d1       d2       d3
   ────────────────────────────────────────
-  Math               49%    39%    28%
-  FactsQA            50%    50%    50%
-  Category           50%    50%    50%
-  Sequence           50%    17%     9%
-  TextPred           28%    24%    23%
-  TopicCont          49%    50%    50%
-  Calibration        25%    35%    30%
-  GapDetect          11%    21%    30%
+  Math               99%    80%    59%
+  FactsQA           100%   100%   100%
+  Category          100%   100%   100%
+  Sequence          100%    33%    19%
+  TextPred           55%    47%    46%
+  TopicCont          98%    98%   100%
+  Calibration        49%    69%    59%
+  GapDetect          20%    41%    59%
   ────────────────────────────────────────
-  Signal             62%    60%    64%
+  Signal             25%    21%    25%
 
-  Time: 2155.8s
+  Time: 1872.2s
 
 ─────────────────────────────────────────────────────────────────
   2. CREATIVITY (Compositional Novelty)
 ─────────────────────────────────────────────────────────────────
-  Direct-only:  direct=100.0%  trans=4.7%
-  Mixed:        direct=100.0%  trans=95.3%
-  Best transitive: 95.3%
-  Time: 19.5s
+  Direct-only:  direct=100.0%  trans=14.1%
+  Mixed:        direct=100.0%  trans=100.0%
+  Best transitive: 100.0%
+  Time: 17.5s
 
 ─────────────────────────────────────────────────────────────────
   3. ABSORPTION CAPACITY
@@ -47,34 +47,31 @@
   Nodes: 180 -> 239 (+59)
   Fact retention: 4/4
   Dilution: NONE
-  Time: 0.1s
+  Time: 0.0s
 
 =================================================================
   SWEEP SUMMARY (checkpoint)
 =================================================================
   Metric                                Value
   ────────────────────────────────────────────
-  MSI                                  1.2728
-    Knowledge (K)                       1.251
-    Efficiency (E)                      1.016
-    Alignment (A)                       1.001
-    Math                               49.4%
-    FactsQA                            50.0%
-    Category                           50.0%
-    Sequence                           50.0%
-    TextPred                           27.3%
-    TopicCont                          49.0%
-    Calibration                        24.8%
-    GapDetection                        9.9%
-  Creativity (best trans)              95.3%
+  MSI                                  1.8210
+    Knowledge (K)                       1.725
+    Efficiency (E)                      1.047
+    Alignment (A)                       1.008
+    Math                               98.8%
+    FactsQA                           100.0%
+    Category                          100.0%
+    Sequence                          100.0%
+    TextPred                           56.7%
+    TopicCont                          97.9%
+    Calibration                        49.4%
+    GapDetection                       21.3%
+  Creativity (best trans)             100.0%
   Absorption (dilution)                  NONE
-  Total time                          2793.6s
+  Total time                          2481.3s
 
   ── Regression Check ──
-  REGRESSION: Math = 49.4% (expected >= 85%)
-  REGRESSION: FactsQA = 50.0% (expected >= 90%)
-  REGRESSION: Category = 50.0% (expected >= 90%)
-  REGRESSION: Sequence = 50.0% (expected >= 90%)
+  All benchmarks within expected ranges
 
 =================================================================
   Results appended to experiments/sweep_history.json

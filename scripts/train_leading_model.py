@@ -256,7 +256,7 @@ def main(args):
     domains.append(("CardWar", card_war))
 
     # MC envs (ControlEnv — need set_tools)
-    token_math = TokenMathEnv()
+    token_math = TokenMathEnv(difficulty=2)
     token_math.set_tools(wm, an=an)
     domains.append(("TokenMath", token_math))
 
@@ -272,7 +272,7 @@ def main(args):
     adv_math.set_tools(wm, an=an)
     domains.append(("AdvMath", adv_math))
 
-    gap_detect = GapDetectionEnv()
+    gap_detect = GapDetectionEnv(difficulty=3)
     gap_detect.set_tools(wm, an=an)
     domains.append(("GapDetect", gap_detect))
 
@@ -294,16 +294,16 @@ def main(args):
     facts_qa = FactsQAEnv(difficulty=3)
     facts_qa.set_tools(wm, an=an)
     domains.append(("FactsQA", facts_qa))
-    cat_mem = CategoryMembershipEnv()
+    cat_mem = CategoryMembershipEnv(difficulty=2)
     cat_mem.set_tools(wm, an=an)
     domains.append(("Category", cat_mem))
-    seq_comp = SequenceCompletionEnv()
+    seq_comp = SequenceCompletionEnv(difficulty=2)
     seq_comp.set_tools(wm, an=an)
     domains.append(("Sequence", seq_comp))
-    calib = ConfidenceCalibrationEnv(difficulty=1)
+    calib = ConfidenceCalibrationEnv(difficulty=2)
     calib.set_tools(wm, an=an)
     domains.append(("Calibration", calib))
-    text_pred = TextPredictionEnv(difficulty=1)
+    text_pred = TextPredictionEnv(difficulty=2)
     text_pred.set_tools(wm, an=an)
     domains.append(("TextPred", text_pred))
 
@@ -316,7 +316,7 @@ def main(args):
     domains.append(("LitUnd", lit_und))
 
     # Signal recognition — pure AN pattern detection (no WM needed)
-    signal = SignalRecognitionEnv(difficulty=1, max_rounds=20)
+    signal = SignalRecognitionEnv(difficulty=2, max_rounds=20)
     signal.set_tools(wm, an=an)
     domains.append(("Signal", signal))
 

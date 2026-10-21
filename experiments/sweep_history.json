@@ -1483,5 +1483,125 @@
       "Sequence: 50.0% < 90%"
     ],
     "total_time_s": 2793.6355102062225
+  },
+  {
+    "timestamp": "2026-10-20 23:40:53",
+    "tag": "S44-fixed-counting",
+    "mode": "checkpoint",
+    "eval_eps": 30,
+    "msi": {
+      "Math": {
+        "accuracy": 0.9883333333333333,
+        "nscore": 0.9854166666666666
+      },
+      "FactsQA": {
+        "accuracy": 1.0,
+        "nscore": 1.0
+      },
+      "Category": {
+        "accuracy": 1.0,
+        "nscore": 1.0
+      },
+      "Sequence": {
+        "accuracy": 1.0,
+        "nscore": 1.0
+      },
+      "TextPred": {
+        "accuracy": 0.567,
+        "nscore": 0.4587499999999999
+      },
+      "TopicCont": {
+        "accuracy": 0.9786666666666667,
+        "nscore": 0.9733333333333333
+      },
+      "Calibration": {
+        "accuracy": 0.49366666666666664,
+        "nscore": 0.36708333333333326
+      },
+      "GapDetection": {
+        "accuracy": 0.21333333333333335,
+        "nscore": 0.01666666666666667
+      },
+      "_msi": {
+        "MSI": 1.8210012123681738,
+        "K": 1.72515625,
+        "E": 1.0468336509065441,
+        "A": 1.0083333333333333,
+        "k_raw": 0.72515625,
+        "cal_score": 0.0,
+        "gap_score": 0.01666666666666667,
+        "wm_nodes": 45818,
+        "wm_edges": 2845402
+      }
+    },
+    "difficulty_sweep": {
+      "Math": {
+        "d1": 0.989,
+        "d2": 0.7973333333333333,
+        "d3": 0.591
+      },
+      "FactsQA": {
+        "d1": 1.0,
+        "d2": 1.0,
+        "d3": 1.0
+      },
+      "Category": {
+        "d1": 1.0,
+        "d2": 1.0,
+        "d3": 1.0
+      },
+      "Sequence": {
+        "d1": 1.0,
+        "d2": 0.3263333333333333,
+        "d3": 0.192
+      },
+      "TextPred": {
+        "d1": 0.5523333333333333,
+        "d2": 0.468,
+        "d3": 0.4646666666666667
+      },
+      "TopicCont": {
+        "d1": 0.9783333333333334,
+        "d2": 0.9836666666666667,
+        "d3": 0.9953333333333333
+      },
+      "Calibration": {
+        "d1": 0.49366666666666664,
+        "d2": 0.69,
+        "d3": 0.5896666666666667
+      },
+      "GapDetect": {
+        "d1": 0.201,
+        "d2": 0.4093333333333333,
+        "d3": 0.589
+      },
+      "Signal": {
+        "d1": 0.24666666666666667,
+        "d2": 0.20533333333333334,
+        "d3": 0.252
+      }
+    },
+    "creativity": {
+      "direct_only": {
+        "direct_acc": 1.0,
+        "trans_acc": 0.140625
+      },
+      "mixed": {
+        "direct_acc": 1.0,
+        "trans_acc": 1.0
+      },
+      "best_transitive": 1.0
+    },
+    "absorption": {
+      "nodes_pre": 180,
+      "nodes_post": 239,
+      "nodes_added": 59,
+      "edges_added": 374,
+      "fact_retention": 4,
+      "fact_total": 4,
+      "dilution": false
+    },
+    "regressions": [],
+    "total_time_s": 2481.3394770622253
   }
 ]

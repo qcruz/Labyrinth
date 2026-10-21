@@ -101,6 +101,9 @@ def eval_checkpoint(wm, an, env, eval_eps):
             obs, reward, done, info = env.step(action)
             if info.get("phase") == "teach":
                 continue
+            # Only count content selections, not control token steps
+            if "content_selected" not in info and "control" in info:
+                continue
             total += 1
             if info.get("correct"):
                 correct += 1
