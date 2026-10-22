@@ -91,6 +91,7 @@ class TokenGraphWorldModel(nn.Module):
         # ── Current activation state (set by activate()) ──
         self._activated_ids: list[int] = []
         self._activation_scores: dict[int, float] = {}
+        self._activation_cache_key: tuple[int, ...] | None = None
 
         # ── Sequence inverted index ──
         # token_id → set of sequence IDs that contained this token
@@ -105,6 +106,13 @@ class TokenGraphWorldModel(nn.Module):
 
         # ── Control tokens (zero-signal in compact state) ──
         self._control_tokens: set[str] = set()
+
+        # ── Channel overrides (Phase 2: AN-directed retrieval) ──
+        # Channels listed in _disabled_channels are zeroed in compact state
+        # unless an override value exists in _channel_overrides.
+        # Query tokens compute channel values on demand and store them here.
+        self._disabled_channels: set[int] = set()       # channel indices to skip
+        self._channel_overrides: dict[int, list[float]] = {}  # idx → per-option values
 
         # ── Bookkeeping ──
         self._timestamp: int = 0
@@ -139,6 +147,22 @@ class TokenGraphWorldModel(nn.Module):
         control token selection.
         """
         self._control_tokens.update(tokens)
+
+    def disable_channel(self, channel_idx: int) -> None:
+        """Disable a pre-computed channel. It will be zero unless overridden."""
+        self._disabled_channels.add(channel_idx)
+
+    def enable_channel(self, channel_idx: int) -> None:
+        """Re-enable a pre-computed channel."""
+        self._disabled_channels.discard(channel_idx)
+
+    def set_channel_override(self, channel_idx: int, values: list[float]) -> None:
+        """Set per-option override values for a channel (from query token)."""
+        self._channel_overrides[channel_idx] = values
+
+    def clear_channel_overrides(self) -> None:
+        """Clear all query-computed channel overrides (call at episode reset)."""
+        self._channel_overrides.clear()
 
     def observe_sequence(self, tokens: list[str],
                          weight_multiplier: float = 1.0,
@@ -386,22 +410,21 @@ class TokenGraphWorldModel(nn.Module):
             w += e2["weight"]
         return w
 
-    # Probabilistic neighbor thinning parameters
-    _nb_thin_threshold: int = 100   # evaluate all neighbors up to this count
-    _nb_thin_scale: float = 100.0   # exponential decay scale past threshold
+    # Sparse neighbor sampling parameters
+    _nb_thin_threshold: int = 50    # evaluate all neighbors up to this count
+    _nb_thin_scale: float = 50.0    # expected additional samples from remainder
 
     def _get_top_neighbors(self, node_id: int,
                            full: bool = False) -> list[tuple[int, float]]:
         """Get top-K neighbors by IDF-normalized edge weight.
 
-        Uses probabilistic thinning for nodes with many neighbors:
-        all neighbors up to _nb_thin_threshold are evaluated, then
-        evaluation probability decays exponentially. This bounds
-        computation while still sampling the full neighbor space.
+        For high-degree nodes (>threshold neighbors), evaluates the first
+        `threshold` neighbors fully, then randomly samples from the remainder.
+        Sample size is scale * (1 - exp(-remainder/scale)), approximating
+        the old probabilistic thinning but without iterating the full set.
 
         Args:
-            full: If True, skip thinning and evaluate all neighbors.
-                  Use when the AN needs complete neighbor data.
+            full: If True, evaluate all neighbors (no sampling).
         """
         import math as _math
         import random as _random
@@ -410,7 +433,7 @@ class TokenGraphWorldModel(nn.Module):
         n_neighbors = len(nb_ids)
         neighbors: list[tuple[int, float]] = []
 
-        # Small neighbor sets: evaluate all (no thinning needed)
+        # Small neighbor sets: evaluate all
         if full or n_neighbors <= self._nb_thin_threshold:
             for nb_id in nb_ids:
                 raw_w = self._get_raw_edge_weight(node_id, nb_id)
@@ -418,17 +441,26 @@ class TokenGraphWorldModel(nn.Module):
                     w = self._idf_weight(node_id, nb_id, raw_w)
                     neighbors.append((nb_id, w))
         else:
-            # Probabilistic thinning: guaranteed first threshold,
-            # then exponentially decreasing evaluation probability
             threshold = self._nb_thin_threshold
             scale = self._nb_thin_scale
-            i = 0
-            for nb_id in nb_ids:
-                i += 1
-                if i > threshold:
-                    p = _math.exp(-(i - threshold) / scale)
-                    if _random.random() > p:
-                        continue
+            nb_list = list(nb_ids)
+            remainder = n_neighbors - threshold
+
+            # First `threshold` neighbors: evaluate all
+            for nb_id in nb_list[:threshold]:
+                raw_w = self._get_raw_edge_weight(node_id, nb_id)
+                if raw_w > 0:
+                    w = self._idf_weight(node_id, nb_id, raw_w)
+                    neighbors.append((nb_id, w))
+
+            # Remainder: random sample (no iteration over full set)
+            n_sample = int(scale * (1.0 - _math.exp(-remainder / scale)))
+            n_sample = max(n_sample, 10)
+            if remainder > n_sample:
+                sampled = _random.sample(nb_list[threshold:], n_sample)
+            else:
+                sampled = nb_list[threshold:]
+            for nb_id in sampled:
                 raw_w = self._get_raw_edge_weight(node_id, nb_id)
                 if raw_w > 0:
                     w = self._idf_weight(node_id, nb_id, raw_w)
@@ -906,8 +938,7 @@ class TokenGraphWorldModel(nn.Module):
         context_id_set = set(context_ids)
 
         # Score all potential pivots by structural strength (weight × count)
-        # This avoids recency bias where corpus words outrank math/fact tokens
-        # Uses probabilistic thinning for high-degree nodes
+        # Uses sparse random sampling for high-degree nodes
         import math as _math
         import random as _random
         thin_threshold = self._nb_thin_threshold
@@ -916,15 +947,22 @@ class TokenGraphWorldModel(nn.Module):
         pivot_scores: dict[int, float] = {}
         for ctx_id in context_ids:
             nb_set = self._neighbors.get(ctx_id, set())
-            use_thinning = len(nb_set) > thin_threshold
-            i = 0
-            for nb_id in nb_set:
-                if use_thinning:
-                    i += 1
-                    if i > thin_threshold:
-                        p = _math.exp(-(i - thin_threshold) / thin_scale)
-                        if _random.random() > p:
-                            continue
+            n_nb = len(nb_set)
+
+            if n_nb > thin_threshold:
+                # Sparse sampling: first threshold + random sample of remainder
+                nb_list = list(nb_set)
+                remainder = n_nb - thin_threshold
+                n_sample = int(thin_scale * (1.0 - _math.exp(-remainder / thin_scale)))
+                n_sample = max(n_sample, 10)
+                if remainder > n_sample:
+                    evaluate = nb_list[:thin_threshold] + _random.sample(nb_list[thin_threshold:], n_sample)
+                else:
+                    evaluate = nb_list
+            else:
+                evaluate = nb_set
+
+            for nb_id in evaluate:
                 if nb_id in option_id_set or nb_id in noise_ids or nb_id in context_id_set:
                     continue
                 e1 = self._edges.get((ctx_id, nb_id))
@@ -1637,11 +1675,25 @@ class TokenGraphWorldModel(nn.Module):
         seq_cooc_t = torch.tensor(seq_cooc, dtype=torch.float32)
 
         # Stack signals: (N, 13)
-        option_tensor = torch.stack([
+        channels = [
             blended, outside, match_count, affinity_t,
             unpos_t, nb_overlap_t, edge_rec_t, multihop_rec_t, pivot_aff_t,
             opt_cov_t, abs_aff_t, familiarity_t, seq_cooc_t
-        ], dim=-1)
+        ]
+        option_tensor = torch.stack(channels, dim=-1)
+
+        # Apply channel overrides / disabled channels (Phase 2 query tokens)
+        if self._disabled_channels:
+            for ch_idx in self._disabled_channels:
+                if ch_idx in self._channel_overrides:
+                    override = self._channel_overrides[ch_idx]
+                    n = min(len(override), num_options)
+                    option_tensor[:n, ch_idx] = torch.tensor(
+                        override[:n], dtype=torch.float32)
+                    if n < num_options:
+                        option_tensor[n:, ch_idx] = 0.0
+                else:
+                    option_tensor[:, ch_idx] = 0.0
 
         # Zero out signal for control tokens — their WM connectivity as
         # English words is noise, not signal for workflow decisions
@@ -1716,8 +1768,11 @@ class TokenGraphWorldModel(nn.Module):
         """
         if not read_only:
             self.observe_sequence(tokens)
-        token_ids = [self.vocab[t] for t in tokens if t in self.vocab]
-        self.activate(token_ids)
+        token_ids = tuple(self.vocab[t] for t in tokens if t in self.vocab)
+        # Skip re-activation if same tokens (e.g. control token → optionState cycle)
+        if token_ids != self._activation_cache_key:
+            self._activation_cache_key = token_ids
+            self.activate(list(token_ids))
 
     def begin_session(self) -> None:
         """Start an ephemeral session. Sequences added during a session
@@ -1762,6 +1817,8 @@ class TokenGraphWorldModel(nn.Module):
             self.end_session()
         self._activated_ids = []
         self._activation_scores = {}
+        self._activation_cache_key = None
+        self._channel_overrides.clear()
 
     def hard_reset(self) -> None:
         """Full reset — wipe all learned knowledge."""
@@ -1780,6 +1837,7 @@ class TokenGraphWorldModel(nn.Module):
         self._sequence_counter = 0
         self._activated_ids = []
         self._activation_scores = {}
+        self._activation_cache_key = None
         self._timestamp = 0
         self._total_tokens_observed = 0
 

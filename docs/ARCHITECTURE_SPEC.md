@@ -3,7 +3,7 @@
 Full specification of the World Model (Summer), Action Network (Talk), and TextGen tool.
 Updated after each Integration & Update session.
 
-Last updated: 2026-10-16 (Session 33)
+Last updated: 2026-10-21 (Session 45)
 
 ---
 
@@ -17,7 +17,7 @@ Last updated: 2026-10-16 (Session 33)
 - **Index:** Sequence inverted index for triangulation (`self._token_pos_sequences`)
 - **IDF normalization:** `_idf_weight()` reduces stop-word dominance
 
-### Output Interface — 12-Channel Compact State
+### Output Interface — 13-Channel Compact State
 
 | # | Channel | Method | Description |
 |---|---------|--------|-------------|
@@ -33,13 +33,14 @@ Last updated: 2026-10-16 (Session 33)
 | 10 | Option coverage | `compute_option_coverage()` | Fraction of WM sequences per option |
 | 11 | Absolute affinity | `compute_absolute_affinity()` | Log-scaled raw edge weight |
 | 12 | Option familiarity | `compute_option_familiarity()` | Neighbor density per option |
+| 13 | Sequence co-occurrence | `compute_sequence_cooccurrence()` | Conjunction query on sequence index |
 
 ### Context Vector
 69d total: 32d plain mean + 32d weighted mean + 4d graph meta + 1d context coverage
 
 ### Output Formats
 - **Flat:** `get_compact_state_tensor()` -> single tensor (129d for 5 options)
-- **Structured:** `get_compact_state_structured()` -> `(context[69], options[N, 12])` for variable N
+- **Structured:** `get_compact_state_structured()` -> `(context[69], options[N, 13])` for variable N
 
 ### Additional Capabilities
 - `find_pivot_candidates()` — domain-general multi-hop pivot discovery
@@ -112,15 +113,55 @@ Same trained network handles 2, 3, 5, 10+ options. Option count inferred from in
 
 ### Corpus
 - Persistent at `data/text_corpus/corpus.json`
-- 162K tokens (3105 seqs) — Llama responses + Wikipedia text
+- 2.56M tokens (78K seqs) — Llama responses + Wikipedia + 18 Gutenberg books
 - Grows via `add_llama_batch()`, `add_wiki_batch()`, and conversation training
-- Target: 500K+ tokens for generalization
+- Target: 5M+ tokens for generalization
 
 ### Integration
 - AN selects prompt tokens from WM-scored candidates
 - TextGen generates continuation
 - AN evaluates output (confidence head) and decides accept/edit/regenerate
 - Generated text can be absorbed back into WM (self-directed learning)
+
+---
+
+## Control Token Architecture
+
+AN interacts with environments through control tokens only. Content never competes with controls.
+
+### Control Token Vocabulary
+
+| Token | Phase | Purpose |
+|-------|-------|---------|
+| `optionState` | 1 | Present content options, AN selects answer |
+| `retrieve` | 2 | Targeted WM retrieval — AN picks query token, WM returns neighbors |
+| `generate` | 3 | Call TextGen with working buffer as prompt |
+| `submit` | 3 | Commit output to environment for grading |
+| `query_direct` | 3 | AN picks token → WM returns top-K neighbors + edge weights |
+| `query_compare` | 3 | AN picks two tokens → WM returns 6-channel comparison vector |
+| `query_sequence` | 3 | AN picks token → WM returns positional co-occurrence continuations |
+| `review` | 4 | Assess output quality via confidence head |
+| `absorb` | 4 | Take context into WM, confidence-weighted |
+| `skip` | 4 | Pass on current content |
+
+### Phase 2 AN-Directed Retrieval
+
+Query tokens enable the AN to drive its own WM retrieval strategy:
+- **`query_direct`**: Two-step. Returns top-5 neighbors with weights. Results appended to context as `neighbors: [...]`.
+- **`query_compare`**: Three-step (pick A, pick B, compare). Returns 6-channel vector: shared_seq_frac, neighbor_overlap, edge_strength, positional_match, seq_cooccurrence, pivot_reachability. Results appended as `compare(A,B): [channel:value, ...]`.
+- **`query_sequence`**: Two-step. Returns tokens that follow the query token in stored sequences. Results appended as `sequence: [...]`.
+
+Key insight: pre-computed channels (13ch) are globally-scoped and break at scale. AN-directed queries are locally-scoped and scale-invariant.
+
+### Progressive Control Scaffold (Training)
+
+4-phase introduction during training:
+1. `optionState` only (0-25%)
+2. `+ retrieve` (25-50%)
+3. `+ generate, submit, query_direct, query_compare, query_sequence` (50-75%)
+4. All controls (75-100%)
+
+4-tier domain expansion runs in parallel.
 
 ---
 
@@ -144,5 +185,7 @@ Script: `scripts/train_leading_model.py`
 
 - **PPO hyperparameters:** lr=3e-4, gamma=0.99, lambda=0.95, clip=0.2, entropy_coef=0.05, epochs=4, batch=5
 - **Confidence BCE:** weight=0.5, trained jointly with PPO loss
-- **WM pre-teach:** `facts_starter_library` (lite) or `starter_library + facts_starter_library` (full)
+- **WM:** Minimal training WM (~242 nodes) for speed. Full leading WM (45K nodes, 2.8M edges) for benchmarks.
+- **Progressive scaffold:** 4-phase controls, 4-tier domains. See Control Token Architecture above.
+- **Domains:** 33 training domains across MC, games, generative, audio, cooperative.
 - **Observation:** `scripts/observe_sandbox.py` loads checkpoint, runs sandbox with zero reward

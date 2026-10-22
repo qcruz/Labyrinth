@@ -437,7 +437,8 @@ def main(args):
         CONTROL_PHASES = [
             (0.00, {"optionState"}),
             (0.25, {"optionState", "retrieve"}),
-            (0.50, {"optionState", "retrieve", "generate", "submit"}),
+            (0.50, {"optionState", "retrieve", "generate", "submit",
+                     "query_direct", "query_compare", "query_sequence"}),
             (0.75, None),  # all controls
         ]
     current_control_phase = -1

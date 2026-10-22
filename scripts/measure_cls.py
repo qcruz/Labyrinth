@@ -124,8 +124,8 @@ def eval_benchmark(wm, an, env, eval_eps):
                 logits, _ = an((ctx_t, opt_t))
                 action = F.softmax(logits, dim=-1).argmax().item()
             obs, reward, done, info = env.step(action)
-            # Only count content selections, not control token steps
-            if "content_selected" not in info and "control" in info:
+            # Only count content selections, not control/query steps
+            if "content_selected" not in info and ("control" in info or "query" in info):
                 continue
             total += 1
             if info.get("correct"):

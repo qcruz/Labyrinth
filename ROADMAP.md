@@ -81,11 +81,32 @@ Core identity. Measured through benchmarks.
 - **Train AN on SignalRecognitionEnv**: Include in training domains. Measure empty-WM accuracy after training — target >30% (currently 19%, random=20%). Track cross-domain transfer.
 - **Novelty search training**: Train AN to seek and engage with novel content. Low confidence = novelty signal. Pairs with reading curriculum — AN should *want* new content because it's novel.
 - **Bootstrap test**: Can a signal-trained AN build a useful WM from scratch by choosing what to absorb?
-- **Binary comparison — Option A (`compare` control token)**: SELECTED (S43 testing). AN picks `compare`, selects token A, selects token B. WM returns 6-channel comparison vector (shared_seq_frac, neighbor_overlap, edge_strength, positional_match, seq_cooc, pivot_reachable). Tested: +13pp on reverse math (d4), near random on compound math (d2). Next: integrate as real control token in ControlEnv, refine comparison channels (current shared/nb/edge channels too noisy — need better normalization or channel selection), add ComparisonEnv for focused training.
-- **Equivalence chaining** (builds on compare): Chain comparisons to verify multi-step equivalences (3+3=6, 3+6=9, therefore 3+3+3=9). d2 compound math at ~10% confirms this needs explicit support — current architecture can't decompose multi-step problems. Explore: decomposition step that breaks compound context into sub-queries.
+- **AN-directed retrieval (Phase 2)**: Transition from pre-computed channels to AN-directed WM queries. Add specialized query control tokens (`query_direct`, `query_compare`, `query_sequence`) that return raw WM data to a fixed-size result buffer. AN learns which queries are useful per task. Pre-computed channels remain as fast default. See phased plan below.
+- **Binary comparison — `compare` control token**: SELECTED (S43 testing). AN picks `compare`, selects token A, selects token B. WM returns 6-channel comparison vector. Tested: +13pp on reverse math (d4), near random on compound math (d2). Part of Phase 2 query token expansion.
+- **Equivalence chaining** (builds on compare): Chain comparisons to verify multi-step equivalences (3+3=6, 3+6=9, therefore 3+3+3=9). d2 compound math at ~10% confirms this needs explicit support.
 - **Measure**: AN base competency at empty WM should rise above random (currently 19% on signal tasks).
 - TextPred improvement: now in training, richer WM text should help
 - **CL Robustness tracking**: measure insight at fixed AN budget across growing WM sizes
+
+### AN-Directed Retrieval — Phased Plan
+
+Transition from pre-computed WM channels to AN-directed queries. Goal: the AN learns to extract what it needs from the WM directly, making the system scale-invariant (local queries don't depend on global WM size).
+
+**Phase 1 (current):** 13 pre-computed channels. AN uses `retrieve` to enrich context. WM computes all signals.
+
+**Phase 2 (active):** Add specialized query control tokens alongside existing channels:
+- `query_direct` — AN picks a token, WM returns top-K neighbors + edge weights into result buffer
+- `query_compare` — AN picks two tokens, WM returns comparison vector (from S43 Option A)
+- `query_sequence` — AN picks a token + context, WM returns positional co-occurrence hits
+- Result buffer: fixed-size tensor (e.g. K×4: token_embedding, edge_weight, frequency, recency) appended to context
+- Pre-computed 13 channels remain as fast default — AN can ignore queries and use channels alone
+- Training: introduce all query tokens, measure if AN learns to use them productively
+
+**Phase 3 (future):** As AN masters query tokens, measure channel usage. Channels the AN ignores in favor of direct queries can be dropped. AN drives its own retrieval strategy.
+
+**Phase 4 (target):** Primary signal comes from AN-directed queries. Only minimal pre-computed signals remain (embeddings, basic coverage). The AN is its own retrieval engine. WM is a passive data store.
+
+**Key insight:** Pre-computed channels are globally-scoped (must work at every WM size). AN-directed queries are locally-scoped (ask about specific tokens/neighborhoods). Local queries are inherently scale-invariant — "top 5 neighbors of X" is the same answer at 1K or 1M nodes.
 
 ### Validated
 - **SignalRecognitionEnv** (S42): Built. 9 pattern types × 3 difficulty levels. Baseline: ~20% (random). Empty WM = Full WM confirms pure AN task.
@@ -114,7 +135,8 @@ Phase 1 (current): Simple waveforms. Phase 2: Musical patterns. Phase 3: Speech.
 ## Priority 6 — Tooling, Scale & Automation
 
 ### Next Steps
-- **WM modular architecture** (speed priority): Split WM into domain modules loadable on demand. Primary goal: speed — queries operate on 2K-5K active nodes instead of 45K, directly reducing per-action time during eval/training. Secondary: enables parallel growth, organized knowledge. Design questions: module boundary detection (topic clustering vs manual), cross-module query (meta-index of shared tokens), module selection during inference (AN-directed or automatic). Discuss architecture in detail before implementation. Profile current hot paths first to quantify expected speedup.
+- **WM modular architecture** (paused — S44 testing showed merge overhead > query time): Embedding k-means gives balanced modules, but merge cost dominates. Masked-query approach (query full WM with node mask, no copying) is the promising direction when revisited.
+- **Unbounded WM scaling blockers** (S44 analysis): Two hard blockers for 500K+ nodes: (1) edge memory — 100M edges × 400B = 40GB, needs compact storage or edge cap per node; (2) decay iteration — `_apply_decay` iterates ALL edges every 100 seqs, needs lazy decay (decay on read using timestamp delta). Medium concerns: sequence index memory (bloom filters), hub node degree (pre-sorted neighbor caches), checkpoint size (incremental saves).
 - **WM bloom filter compression** (deferred — memory optimization): Replace `_token_pos_sequences` set[int] with bloom filters for ~10-20x memory reduction. Not a speed improvement (candidate-based intersection is slower than set intersection). Revisit when WM exceeds 100K+ nodes and memory becomes a constraint.
 - Expand MSI to include TextGen quality metrics
 - Automated regression suite: run after every commit

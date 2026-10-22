@@ -41,9 +41,15 @@ CTRL_ABSORB = "absorb"           # Take context into WM (confidence-weighted)
 CTRL_SKIP = "skip"               # Pass without acting
 CTRL_OPTION_STATE = "optionState"  # Present content options for selection
 
+# Phase 2: AN-directed retrieval — locally-scoped WM queries
+CTRL_QUERY_DIRECT = "query_direct"      # Pick token → WM returns top-K neighbors + weights
+CTRL_QUERY_COMPARE = "query_compare"    # Pick two tokens → WM returns 6-channel comparison
+CTRL_QUERY_SEQUENCE = "query_sequence"  # Pick token → WM returns positional co-occurrence hits
+
 ALL_CONTROL_TOKENS = [
     CTRL_RETRIEVE, CTRL_GENERATE, CTRL_REVIEW,
     CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP, CTRL_OPTION_STATE,
+    CTRL_QUERY_DIRECT, CTRL_QUERY_COMPARE, CTRL_QUERY_SEQUENCE,
 ]
 
 # Default step limit before forced end
@@ -97,6 +103,8 @@ class ControlEnv(Environment):
         self._retrieve_options: list[str] = []
         self._retrieve_correct_idx: int = 0
 
+        # Phase 2 query modes (now single-step channel computers, no sub-modes)
+
         # Retrieve-gates-content: WM signal on content options is only
         # available after the AN explicitly retrieves
         self._has_retrieved: bool = False
@@ -125,6 +133,12 @@ class ControlEnv(Environment):
         ["absorb", "integrate", "knowledge", "encode"],
         ["skip", "pass", "ignore", "next", "decline", "abstain"],
         ["skip", "bypass", "omit", "continue"],
+        ["query_direct", "neighbors", "lookup", "direct", "adjacent", "nearby"],
+        ["query_direct", "explore", "expand", "inspect", "probe"],
+        ["query_compare", "compare", "match", "similarity", "relate", "versus"],
+        ["query_compare", "difference", "contrast", "overlap", "shared"],
+        ["query_sequence", "sequence", "pattern", "position", "order", "cooccur"],
+        ["query_sequence", "chain", "progression", "series", "follow"],
     ]
 
     def set_tools(self, wm, textgen=None, an=None):
@@ -207,7 +221,7 @@ class ControlEnv(Environment):
         return torch.zeros(self.OBS_SIZE)
 
     def _refresh_options(self):
-        """Build option set from available control tokens (or content/retrieve query)."""
+        """Build option set from available control tokens (or content/query modes)."""
         if self._in_option_state:
             self.options = list(self._content_options)
             self.correct_idx = self._content_correct_idx
@@ -256,7 +270,8 @@ class ControlEnv(Environment):
         # ── Retrieve query mode: AN picks which token to query ──
         if self._in_retrieve_query:
             info = {"correct": correct, "retrieve_query": chosen,
-                    "step": self.step_count, "confidence": self._get_confidence()}
+                    "query": True, "step": self.step_count,
+                    "confidence": self._get_confidence()}
             reward = self._execute_targeted_retrieve(chosen, info)
             self._in_retrieve_query = False
             self._has_retrieved = True
@@ -315,6 +330,15 @@ class ControlEnv(Environment):
 
         elif chosen == CTRL_OPTION_STATE:
             reward = self._do_option_state(info)
+
+        elif chosen == CTRL_QUERY_DIRECT:
+            reward = self._do_query_direct(info)
+
+        elif chosen == CTRL_QUERY_COMPARE:
+            reward = self._do_query_compare(info)
+
+        elif chosen == CTRL_QUERY_SEQUENCE:
+            reward = self._do_query_sequence(info)
 
         else:
             # Subclass-defined control token
@@ -543,6 +567,121 @@ class ControlEnv(Environment):
         info["num_content_options"] = len(content_opts)
         return 0.2  # small positive — incentivize entering content selection
 
+    # ── Phase 2: AN-directed query implementations ──
+
+    def _do_query_direct(self, info: dict) -> float:
+        """Compute graph-based per-option channels on demand.
+
+        Fills: ch3 (edge_affinity), ch5 (neighbor_overlap),
+               ch10 (absolute_affinity), ch11 (option_familiarity).
+        """
+        if not self._wm:
+            return -0.1
+
+        content_opts, _ = self._get_content_options()
+        if not content_opts:
+            info["query_direct_empty"] = True
+            return -0.1
+
+        ctx = self.context_tokens or []
+        opt_toks = [[t] for t in content_opts]
+
+        self._wm.set_channel_override(
+            3, self._wm.compute_edge_affinity(ctx, opt_toks))
+        self._wm.set_channel_override(
+            5, self._wm.compute_neighbor_overlap(ctx, opt_toks))
+        self._wm.set_channel_override(
+            10, self._wm.compute_absolute_affinity(ctx, opt_toks))
+        self._wm.set_channel_override(
+            11, self._wm.compute_option_familiarity(opt_toks))
+
+        info["query_direct_computed"] = True
+        info["query_direct_channels"] = [3, 5, 10, 11]
+        return 0.0
+
+    def _do_query_compare(self, info: dict) -> float:
+        """Compute recency/pivot-based per-option channels on demand.
+
+        Fills: ch6 (edge_recency), ch7 (multihop_recency),
+               ch8 (pivot_affinity).
+        """
+        if not self._wm:
+            return -0.1
+
+        content_opts, _ = self._get_content_options()
+        if not content_opts:
+            info["query_compare_empty"] = True
+            return -0.1
+
+        ctx = self.context_tokens or []
+        opt_toks = [[t] for t in content_opts]
+
+        self._wm.set_channel_override(
+            6, self._wm.compute_edge_recency(ctx, opt_toks))
+        self._wm.set_channel_override(
+            7, self._wm.compute_multihop_edge_recency(ctx, opt_toks))
+        self._wm.set_channel_override(
+            8, self._wm.compute_pivot_affinity(ctx, opt_toks))
+
+        info["query_compare_computed"] = True
+        info["query_compare_channels"] = [6, 7, 8]
+        return 0.0
+
+    def _do_query_sequence(self, info: dict) -> float:
+        """Compute sequence/relevance-based per-option channels on demand.
+
+        Fills: ch0 (blended), ch1 (outside), ch2 (match_count),
+               ch4 (unpositioned), ch9 (coverage), ch12 (seq_cooccurrence).
+        """
+        if not self._wm:
+            return -0.1
+
+        content_opts, _ = self._get_content_options()
+        if not content_opts:
+            info["query_sequence_empty"] = True
+            return -0.1
+
+        ctx = self.context_tokens or []
+        opt_toks = [[t] for t in content_opts]
+        flat_opts = content_opts
+
+        # Channels 0-2: from query_token_relevance_rich
+        rich = self._wm.query_token_relevance_rich(
+            flat_opts, context_tokens=ctx)
+        blended = rich["blended"]
+        max_b = max(blended) if blended else 1.0
+        if max_b > 0:
+            blended = [b / (max_b + 1e-8) for b in blended]
+        self._wm.set_channel_override(0, blended)
+
+        outside = rich["outside"]
+        max_o = max(outside) if outside else 1.0
+        if max_o > 0:
+            outside = [o / (max_o + 1e-8) for o in outside]
+        self._wm.set_channel_override(1, outside)
+
+        self._wm.set_channel_override(2, rich["match_count"])
+
+        # Channel 4: unpositioned relevance
+        unpos = self._wm.query_token_relevance_unpositioned(
+            flat_opts, context_tokens=ctx)
+        max_u = max(unpos) if unpos else 1.0
+        if max_u > 0:
+            unpos = [u / (max_u + 1e-8) for u in unpos]
+        self._wm.set_channel_override(4, unpos)
+
+        # Channel 9: option coverage
+        self._wm.set_channel_override(
+            9, self._wm.compute_option_coverage(opt_toks))
+
+        # Channel 12: sequence co-occurrence
+        self._wm.set_channel_override(
+            12, self._wm.compute_sequence_cooccurrence(ctx, opt_toks))
+
+        info["query_sequence_computed"] = True
+        info["query_sequence_channels"] = [0, 1, 2, 4, 9, 12]
+        return 0.0
+
     # ── Subclass hooks ──
 
     def _on_reset(self):
@@ -588,9 +727,34 @@ class ControlEnv(Environment):
     def _get_correct_idx(self) -> int:
         """Return index of the correct control action.
 
-        Default policy: retrieve first, then optionState.
+        Default policy: query tokens (if channels disabled) → retrieve → optionState.
         Override in subclass for different workflows.
         """
+        # If WM has disabled channels and query tokens haven't filled them yet,
+        # prefer calling the appropriate query token first
+        if self._wm and self._wm._disabled_channels:
+            unfilled = self._wm._disabled_channels - set(self._wm._channel_overrides.keys())
+            if unfilled:
+                # Map disabled channels to query tokens that fill them
+                query_map = {
+                    # query_direct fills: ch3, ch5, ch10, ch11
+                    3: CTRL_QUERY_DIRECT, 5: CTRL_QUERY_DIRECT,
+                    10: CTRL_QUERY_DIRECT, 11: CTRL_QUERY_DIRECT,
+                    # query_sequence fills: ch0, ch1, ch2, ch4, ch9, ch12
+                    0: CTRL_QUERY_SEQUENCE, 1: CTRL_QUERY_SEQUENCE,
+                    2: CTRL_QUERY_SEQUENCE, 4: CTRL_QUERY_SEQUENCE,
+                    9: CTRL_QUERY_SEQUENCE, 12: CTRL_QUERY_SEQUENCE,
+                    # query_compare fills: ch6, ch7, ch8
+                    6: CTRL_QUERY_COMPARE, 7: CTRL_QUERY_COMPARE,
+                    8: CTRL_QUERY_COMPARE,
+                }
+                for ch_idx in sorted(unfilled):
+                    qt = query_map.get(ch_idx)
+                    if qt:
+                        for i, opt in enumerate(self.options):
+                            if opt == qt:
+                                return i
+
         # If retrieve is available and hasn't been called yet, prefer it
         if not self._has_retrieved:
             for i, opt in enumerate(self.options):

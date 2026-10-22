@@ -1,0 +1,60 @@
+=================================================================
+  BENCHMARK SWEEP — 2026-10-21 19:30:38
+  Mode: checkpoint
+  Tag: auto-200eps-32dom
+  Checkpoint: checkpoints/leading_model.pt | Eval: 50 eps
+  WM scale: moderate
+=================================================================
+
+─────────────────────────────────────────────────────────────────
+  1. MODEL STRENGTH INDEX (checkpoint)
+─────────────────────────────────────────────────────────────────
+  Using moderate WM (unified teaching data)
+  WM: 420 nodes, 8275 edges (scale: moderate)
+  Trained: 200 eps/domain, 33 domains
+
+  MSI = 2.2181  (K=1.721 E=1.080 A=1.193)
+  Time: 64.5s
+
+─────────────────────────────────────────────────────────────────
+  2. CREATIVITY (Compositional Novelty)
+─────────────────────────────────────────────────────────────────
+  Direct-only:  direct=100.0%  trans=32.8%
+  Mixed:        direct=100.0%  trans=98.4%
+  Best transitive: 98.4%
+  Time: 18.7s
+
+─────────────────────────────────────────────────────────────────
+  3. ABSORPTION CAPACITY
+─────────────────────────────────────────────────────────────────
+  Nodes: 180 -> 239 (+59)
+  Fact retention: 4/4
+  Dilution: NONE
+  Time: 0.0s
+
+=================================================================
+  SWEEP SUMMARY (checkpoint)
+=================================================================
+  Metric                                Value
+  ────────────────────────────────────────────
+  MSI                                  2.2181
+    Knowledge (K)                       1.721
+    Efficiency (E)                      1.080
+    Alignment (A)                       1.193
+    Math                               99.0%
+    FactsQA                           100.0%
+    Category                          100.0%
+    Sequence                           95.9%
+    TextPred                           48.8%
+    TopicCont                          98.8%
+    Calibration                        59.1%
+    GapDetection                       19.6%
+  Creativity (best trans)              98.4%
+  Absorption (dilution)                  NONE
+  Total time                            83.2s
+
+  ── Regression Check ──
+  All benchmarks within expected ranges
+
+=================================================================
+  Results appended to experiments/sweep_history.json

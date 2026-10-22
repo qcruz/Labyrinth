@@ -100,6 +100,11 @@ The AN's option space contains ONLY control tokens — generalized workflow prim
 **Selection:**
 - `optionState` — present environment content options, AN selects from them (replaces old flat content-option model for multiple-choice tasks)
 
+**Query (Phase 2 — AN-directed retrieval):**
+- `query_direct` — AN picks a token, WM returns top-K neighbors with edge weights into result buffer
+- `query_compare` — AN picks two tokens, WM returns comparison vector (shared sequences, neighbor overlap, edge strength, positional match, seq cooccurrence, pivot reachability)
+- `query_sequence` — AN picks a token, WM returns positional co-occurrence hits against current context
+
 **Modality (future):**
 - `textOutput`, `audioOutput`, `imageOutput` — emphasize output modality
 
