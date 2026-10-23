@@ -12,43 +12,47 @@ Difficulty levels:
   3: Match pattern type (steady vs sweep vs beep) across frequencies
   4: Match amplitude level (loud vs soft) regardless of frequency
 
-Episode structure:
-  1. Agent observes reference clip tokens through WM
-  2. Agent sees previews of N candidate clips
-  3. Agent selects the matching clip
-  4. Reward for correct match
+Episode structure (control-token workflow):
+  1. Agent observes reference clip tokens through WM context
+  2. retrieve (optional) — pull WM neighbors for audio signal
+  3. optionState — present N candidate clips as content options
+  4. submit — AN selects matching clip, scored
+  5. Advance to next round or end episode
 """
 
 import random
 import torch
-from .base import Environment
+from .control_env import (
+    ControlEnv, CTRL_GENERATE, CTRL_REVIEW, CTRL_ABSORB, CTRL_SKIP,
+)
 from ..tools.audio_tool import AudioTool
 
 
-class AudioPitchEnv(Environment):
+class AudioPitchEnv(ControlEnv):
     """
     Pitch/pattern matching — identify the clip that matches a reference.
+    Uses control-token workflow: retrieve → optionState → submit.
     """
 
-    OBS_SIZE = 32
-    NUM_ACTIONS = 5
-
-    def __init__(self, difficulty: int = 1, rounds: int = 20):
+    def __init__(self, difficulty: int = 1, rounds: int = 20,
+                 max_steps_per_round: int = 4):
+        super().__init__(max_steps=rounds * max_steps_per_round)
         self.difficulty = min(max(difficulty, 1), 4)
         self.max_rounds = rounds
+        self.max_steps_per_round = max_steps_per_round
+
+        self.audio_tool = AudioTool()
+
         self.round = 0
         self.correct_count = 0
         self.total_count = 0
 
-        self.audio_tool = AudioTool()
-        self._wm = None
+        # Per-round state
+        self._answer_options: list[str] = []
+        self._answer_correct_idx: int = 0
 
-        self.context_tokens: list[str] = []
-        self.options: list[str] = []
-        self.correct_idx: int = 0
-
-    def set_tools(self, wm, textgen=None):
-        self._wm = wm
+    def set_tools(self, wm, textgen=None, an=None):
+        super().set_tools(wm, textgen, an)
         if self._wm:
             for token in self.audio_tool.get_vocab_tokens():
                 if token not in self._wm.vocab:
@@ -57,12 +61,11 @@ class AudioPitchEnv(Environment):
                 if t not in self._wm.vocab:
                     self._wm.observe_sequence([t])
 
-    def reset(self) -> torch.Tensor:
+    def _on_reset(self):
         self.round = 0
         self.correct_count = 0
         self.total_count = 0
         self._generate_question()
-        return torch.zeros(self.OBS_SIZE)
 
     def _generate_question(self):
         at = self.audio_tool
@@ -191,7 +194,7 @@ class AudioPitchEnv(Environment):
     def _build_options(self, ref_tokens: list[str],
                        match_tokens: list[str],
                        distractor_generators: list):
-        """Build context and options from reference and candidates."""
+        """Build context and answer options from reference and candidates."""
         # Observe reference through WM
         if self._wm:
             self._wm.observe_tokens(ref_tokens, read_only=True)
@@ -199,39 +202,46 @@ class AudioPitchEnv(Environment):
         # Context: "match pitch" + reference preview
         preview = ref_tokens[:min(8, len(ref_tokens))]
         self.context_tokens = ["match", "pitch"] + preview
+        self.working_buffer = list(self.context_tokens)
+        self.output_buffer = []
 
-        # Build 5 options as label tokens representing each candidate
-        # Each option shows a short preview of the candidate clip
+        # Build answer options (correct at random position among candidates)
         n_distractors = min(4, len(distractor_generators))
-        self.correct_idx = random.randint(0, n_distractors)
+        self._answer_correct_idx = random.randint(0, n_distractors)
 
-        self.options = []
+        self._answer_options = []
         d_idx = 0
         for i in range(n_distractors + 1):
-            if i == self.correct_idx:
+            if i == self._answer_correct_idx:
                 # Correct match — show preview
                 prev = match_tokens[:min(3, len(match_tokens))]
-                self.options.append(" ".join(prev))
+                self._answer_options.append(" ".join(prev))
             else:
                 if d_idx < len(distractor_generators):
                     dtokens = distractor_generators[d_idx]()
                     prev = dtokens[:min(3, len(dtokens))]
-                    self.options.append(" ".join(prev))
+                    self._answer_options.append(" ".join(prev))
                     d_idx += 1
 
-    def get_problem_tokens(self) -> list[str]:
-        return self.context_tokens
+    # ── ControlEnv hooks ──
 
-    def get_option_tokens(self) -> list[list[str]]:
-        return [opt.split() for opt in self.options]
+    def _is_control_available(self, token: str) -> bool:
+        """Disable generate/review/absorb/skip — pure MC selection."""
+        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_ABSORB, CTRL_SKIP):
+            return False
+        return super()._is_control_available(token)
 
-    def get_context_tokens(self) -> list[str]:
-        return self.context_tokens
+    def _get_content_options(self) -> tuple[list[str], int]:
+        """Return candidate clip previews and correct index."""
+        return list(self._answer_options), self._answer_correct_idx
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        self.round += 1
+    def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
+        """Score the match selection."""
         self.total_count += 1
-        correct = (action == self.correct_idx)
+        correct = (idx == self._answer_correct_idx)
+        info["correct"] = correct
+        info["selected"] = option
+        info["expected"] = self._answer_options[self._answer_correct_idx]
 
         if correct:
             self.correct_count += 1
@@ -239,22 +249,24 @@ class AudioPitchEnv(Environment):
         else:
             reward = -1.0
 
-        done = self.round >= self.max_rounds
-        info = {
-            "correct": correct,
-            "accuracy": self.correct_count / max(self.total_count, 1),
-        }
+        self.round += 1
 
-        if not done:
+        if self.round < self.max_rounds:
             self._generate_question()
+        else:
+            self.submitted = True  # end episode
 
-        return torch.zeros(self.OBS_SIZE), reward, done, info
+        return reward
 
-    def obs_size(self) -> int:
-        return self.OBS_SIZE
+    def _on_done(self, info):
+        accuracy = self.correct_count / max(self.total_count, 1)
+        info["accuracy"] = accuracy
+        info["correct_count"] = self.correct_count
+        info["total_count"] = self.total_count
+        info["score"] = self.correct_count
 
-    def num_actions(self) -> int:
-        return self.NUM_ACTIONS
-
-    def render(self, screen=None) -> None:
-        pass
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        obs, reward, done, info = super().step(action)
+        if not done:
+            reward += -0.02  # step penalty
+        return obs, reward, done, info

@@ -1,26 +1,24 @@
 """
-Audio Listen — AN selects audio clips to listen to, tokenized into WM.
+Audio Listen — AN discriminates audio clips via control tokens.
 
-The AN is presented with a set of audio clips (as token previews) and
-chooses which to listen to. The selected clip is observed through the WM.
-After listening, the AN answers a simple discrimination question about
-what it heard (e.g., "was this silence or tone?", "ascending or descending?").
+The agent sees tokenized audio in context and uses control tokens to answer:
+  1. Audio clip preview + question presented as context
+  2. `retrieve` (optional) — pull WM neighbors to strengthen signal
+  3. `optionState` — switch to content selection mode, see 5 answer options
+  4. Pick correct answer — scored, advance to next question
 
-This tests whether raw waveform tokens absorbed into the WM produce
+Tests whether raw waveform tokens absorbed into the WM produce
 useful signal for the AN to discriminate between audio patterns.
 
-Episode structure:
-  1. AN sees preview tokens from several audio clips
-  2. AN selects a clip to listen to (observed through WM)
-  3. AN answers a question about the clip's properties
-  4. Reward for correct discrimination
-
-Starts very simple (silence vs tone) and can scale to harder tasks.
+Multiple rounds per episode — each answer scores and advances.
 """
 
 import random
 import torch
-from .base import Environment
+from .control_env import (
+    ControlEnv, CTRL_GENERATE, CTRL_REVIEW,
+    CTRL_ABSORB, CTRL_SKIP,
+)
 from ..tools.audio_tool import AudioTool
 
 
@@ -146,46 +144,38 @@ TASKS = [
 ]
 
 
-class AudioListenEnv(Environment):
+class AudioListenEnv(ControlEnv):
     """
-    Audio listening and discrimination environment.
+    Audio listening and discrimination environment (control-token architecture).
 
-    The AN observes tokenized audio through the WM, then answers a
-    binary discrimination question. Tests whether raw waveform tokens
-    produce useful WM signal for the AN.
+    The AN observes tokenized audio through the WM, then uses control tokens
+    to answer a binary discrimination question. Tests whether raw waveform
+    tokens produce useful WM signal for the AN.
 
-    Uses AudioTool internally — no external dependencies.
+    Multiple rounds per episode. Uses AudioTool internally.
     """
 
-    OBS_SIZE = 32
-    NUM_ACTIONS = 5
-
-    def __init__(self, difficulty: int = 1, rounds: int = 30):
-        """
-        Args:
-            difficulty: 1-5, controls which discrimination tasks are used.
-                1 = silence vs tone only
-                5 = all tasks
-            rounds: episodes per reset
-        """
-        self.difficulty = min(difficulty, len(TASKS))
+    def __init__(self, difficulty: int = 1, rounds: int = 30,
+                 max_steps_per_round: int = 4):
+        super().__init__(max_steps=rounds * max_steps_per_round)
         self.max_rounds = rounds
-        self.round = 0
+        self.max_steps_per_round = max_steps_per_round
+        self.difficulty = min(difficulty, len(TASKS))
+        self.audio_tool = AudioTool()
+
+        # Episode state
+        self._clip_tokens: list[str] = []
+        self._answer_options: list[str] = []
+        self._answer_correct_idx: int = 0
+
+        self.round_num = 0
+        self.steps_this_round = 0
+        self.streak = 0
         self.correct_count = 0
         self.total_count = 0
 
-        self.audio_tool = AudioTool()
-        self._wm = None
-
-        # Episode state
-        self.context_tokens: list[str] = []
-        self.options: list[str] = []
-        self.correct_idx: int = 0
-        self._clip_tokens: list[str] = []
-
-    def set_tools(self, wm, textgen=None):
-        """Set WM reference. TextGen not used but accepted for interface compat."""
-        self._wm = wm
+    def set_tools(self, wm, textgen=None, an=None):
+        super().set_tools(wm, textgen, an)
         if self._wm:
             # Ensure audio vocab is in WM
             for token in self.audio_tool.get_vocab_tokens():
@@ -199,15 +189,18 @@ class AudioListenEnv(Environment):
                 if token not in self._wm.vocab:
                     self._wm.observe_sequence([token])
 
-    def reset(self) -> torch.Tensor:
-        self.round = 0
+    def _on_reset(self):
+        self.round_num = 0
+        self.steps_this_round = 0
+        self.streak = 0
         self.correct_count = 0
         self.total_count = 0
         self._generate_question()
-        return torch.zeros(self.OBS_SIZE)
 
     def _generate_question(self):
         """Generate a discrimination question with audio clip."""
+        self.steps_this_round = 0
+
         # Pick a task based on difficulty
         available = TASKS[:self.difficulty]
         task = random.choice(available)
@@ -229,15 +222,8 @@ class AudioListenEnv(Environment):
         if self._wm:
             self._wm.observe_tokens(self._clip_tokens, read_only=True)
 
-        # Context: question + audio preview (first few tokens)
-        preview_len = min(8, len(self._clip_tokens))
-        self.context_tokens = (["audio", "listen"] +
-                               self._clip_tokens[:preview_len] +
-                               task["question"])
-
-        # Options: correct label + distractors
-        self.correct_idx = random.randint(0, 4)
-        self.options = []
+        # Build answer options (5 choices, correct at random position)
+        self._answer_correct_idx = random.randint(0, 4)
 
         # Build distractor pool from all task labels
         all_labels = set()
@@ -246,57 +232,73 @@ class AudioListenEnv(Environment):
             all_labels.add(t["label_b"])
         distractors = [l for l in all_labels
                        if l != correct_label and l != wrong_label]
-        # Always include the wrong answer from this task
         distractor_pool = [wrong_label] + distractors
 
+        self._answer_options = []
         for i in range(5):
-            if i == self.correct_idx:
-                self.options.append(correct_label)
+            if i == self._answer_correct_idx:
+                self._answer_options.append(correct_label)
             else:
                 if distractor_pool:
-                    self.options.append(distractor_pool.pop(0))
+                    self._answer_options.append(distractor_pool.pop(0))
                 else:
-                    self.options.append(wrong_label)
+                    self._answer_options.append(wrong_label)
 
-    def get_problem_tokens(self) -> list[str]:
-        return self.context_tokens
+        # Context: audio preview + question
+        preview_len = min(8, len(self._clip_tokens))
+        self.context_tokens = (["audio", "listen"] +
+                               self._clip_tokens[:preview_len] +
+                               task["question"])
+        self.working_buffer = list(self.context_tokens)
+        self.output_buffer = []
 
-    def get_option_tokens(self) -> list[list[str]]:
-        return [[opt] for opt in self.options]
+    def _is_control_available(self, token: str) -> bool:
+        # No generate/review/absorb/skip for MC — just retrieve + optionState
+        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_ABSORB, CTRL_SKIP):
+            return False
+        return super()._is_control_available(token)
 
-    def get_context_tokens(self) -> list[str]:
-        return self.context_tokens
+    def _get_content_options(self) -> tuple[list[str], int]:
+        """Return answer options for content selection."""
+        return list(self._answer_options), self._answer_correct_idx
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        self.round += 1
+    def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
+        """Score the answer selection."""
         self.total_count += 1
-        correct = (action == self.correct_idx)
+        correct = (idx == self._answer_correct_idx)
+        info["correct"] = correct
+        info["selected"] = option
+        info["expected"] = self._answer_options[self._answer_correct_idx]
+        info["clip_len"] = len(self._clip_tokens)
 
         if correct:
+            self.streak += 1
             self.correct_count += 1
-            reward = 2.0
+            reward = 2.0 + 0.3 * min(self.streak, 10)
         else:
+            self.streak = 0
             reward = -1.0
 
-        done = self.round >= self.max_rounds
-        accuracy = self.correct_count / max(self.total_count, 1)
+        self.round_num += 1
 
-        info = {
-            "correct": correct,
-            "accuracy": accuracy,
-            "clip_len": len(self._clip_tokens),
-        }
-
-        if not done:
+        if self.round_num < self.max_rounds:
             self._generate_question()
+        else:
+            self.submitted = True  # end episode
 
-        return torch.zeros(self.OBS_SIZE), reward, done, info
+        return reward
 
-    def obs_size(self) -> int:
-        return self.OBS_SIZE
+    def _on_done(self, info):
+        accuracy = self.correct_count / max(self.total_count, 1)
+        info["accuracy"] = accuracy
+        info["correct_count"] = self.correct_count
+        info["total_count"] = self.total_count
+        info["streak"] = self.streak
+        info["score"] = self.correct_count
 
-    def num_actions(self) -> int:
-        return self.NUM_ACTIONS
-
-    def render(self, screen=None) -> None:
-        pass
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        self.steps_this_round += 1
+        obs, reward, done, info = super().step(action)
+        if not done:
+            reward += -0.02  # step penalty
+        return obs, reward, done, info

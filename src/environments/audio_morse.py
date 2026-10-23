@@ -24,7 +24,9 @@ Episode structure:
 
 import random
 import torch
-from .base import Environment
+from .control_env import (
+    ControlEnv, CTRL_GENERATE, CTRL_REVIEW, CTRL_ABSORB, CTRL_SKIP,
+)
 from ..tools.audio_tool import AudioTool
 
 
@@ -52,33 +54,36 @@ ELEMENT_GAP = 0.08   # gap between dits/dahs within a letter
 LETTER_GAP = 0.24    # gap between letters in a word
 
 
-class AudioMorseEnv(Environment):
+class AudioMorseEnv(ControlEnv):
     """
-    Morse code decoding from audio tokens.
+    Morse code decoding from audio tokens via control tokens.
 
     The agent hears beep patterns and identifies the encoded symbol.
     Bridges audio pattern recognition and symbolic understanding.
+
+    Each round: morse context → retrieve (optional) → optionState →
+    pick answer → scored → next question.
     """
 
-    OBS_SIZE = 32
-    NUM_ACTIONS = 5
-
-    def __init__(self, difficulty: int = 1, rounds: int = 20):
+    def __init__(self, difficulty: int = 1, rounds: int = 20,
+                 max_steps_per_round: int = 4):
+        super().__init__(max_steps=rounds * max_steps_per_round)
         self.difficulty = min(max(difficulty, 1), 4)
         self.max_rounds = rounds
-        self.round = 0
+        self.max_steps_per_round = max_steps_per_round
+
+        self.audio_tool = AudioTool()
+
+        self.round_num = 0
+        self.steps_this_round = 0
         self.correct_count = 0
         self.total_count = 0
 
-        self.audio_tool = AudioTool()
-        self._wm = None
+        self._answer_options: list[str] = []
+        self._answer_correct_idx: int = 0
 
-        self.context_tokens: list[str] = []
-        self.options: list[str] = []
-        self.correct_idx: int = 0
-
-    def set_tools(self, wm, textgen=None):
-        self._wm = wm
+    def set_tools(self, wm, textgen=None, an=None):
+        super().set_tools(wm, textgen, an)
         if self._wm:
             for token in self.audio_tool.get_vocab_tokens():
                 if token not in self._wm.vocab:
@@ -87,12 +92,12 @@ class AudioMorseEnv(Environment):
                 if t not in self._wm.vocab:
                     self._wm.observe_sequence([t])
 
-    def reset(self) -> torch.Tensor:
-        self.round = 0
+    def _on_reset(self):
+        self.round_num = 0
+        self.steps_this_round = 0
         self.correct_count = 0
         self.total_count = 0
         self._generate_question()
-        return torch.zeros(self.OBS_SIZE)
 
     def _morse_to_audio(self, morse_str: str) -> list[float]:
         """Convert a morse string (e.g., '.-') to audio samples."""
@@ -153,32 +158,40 @@ class AudioMorseEnv(Environment):
         preview = tokens[:min(10, len(tokens))]
         self.context_tokens = ["morse", "decode"] + preview
 
-        # Build options
+        # Build answer options (5 choices, correct at random position)
         distractors = [c for c in pool if c != target]
         random.shuffle(distractors)
-        self.correct_idx = random.randint(0, 4)
+        self._answer_correct_idx = random.randint(0, 4)
 
-        self.options = []
+        self._answer_options = []
         d_iter = iter(distractors)
         for i in range(5):
-            if i == self.correct_idx:
-                self.options.append(target)
+            if i == self._answer_correct_idx:
+                self._answer_options.append(target)
             else:
-                self.options.append(next(d_iter))
+                self._answer_options.append(next(d_iter))
 
-    def get_problem_tokens(self) -> list[str]:
-        return self.context_tokens
+        self.working_buffer = list(self.context_tokens)
+        self.output_buffer = []
+        self.steps_this_round = 0
 
-    def get_option_tokens(self) -> list[list[str]]:
-        return [[opt] for opt in self.options]
+    def _is_control_available(self, token: str) -> bool:
+        # No generate/review/absorb/skip for MC — just retrieve + optionState
+        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_ABSORB, CTRL_SKIP):
+            return False
+        return super()._is_control_available(token)
 
-    def get_context_tokens(self) -> list[str]:
-        return self.context_tokens
+    def _get_content_options(self) -> tuple[list[str], int]:
+        """Return answer options for content selection."""
+        return list(self._answer_options), self._answer_correct_idx
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        self.round += 1
+    def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
+        """Score the answer selection."""
         self.total_count += 1
-        correct = (action == self.correct_idx)
+        correct = (idx == self._answer_correct_idx)
+        info["correct"] = correct
+        info["selected"] = option
+        info["expected"] = self._answer_options[self._answer_correct_idx]
 
         if correct:
             self.correct_count += 1
@@ -186,22 +199,25 @@ class AudioMorseEnv(Environment):
         else:
             reward = -1.0
 
-        done = self.round >= self.max_rounds
-        info = {
-            "correct": correct,
-            "accuracy": self.correct_count / max(self.total_count, 1),
-        }
+        self.round_num += 1
 
-        if not done:
+        if self.round_num < self.max_rounds:
             self._generate_question()
+        else:
+            self.submitted = True  # end episode
 
-        return torch.zeros(self.OBS_SIZE), reward, done, info
+        return reward
 
-    def obs_size(self) -> int:
-        return self.OBS_SIZE
+    def _on_done(self, info: dict):
+        accuracy = self.correct_count / max(self.total_count, 1)
+        info["accuracy"] = accuracy
+        info["correct_count"] = self.correct_count
+        info["total_count"] = self.total_count
+        info["score"] = self.correct_count
 
-    def num_actions(self) -> int:
-        return self.NUM_ACTIONS
-
-    def render(self, screen=None) -> None:
-        pass
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        self.steps_this_round += 1
+        obs, reward, done, info = super().step(action)
+        if not done:
+            reward += -0.02  # step penalty
+        return obs, reward, done, info

@@ -8,29 +8,30 @@ then verifies the gap was closed.
 This trains the self-directed learning loop:
   detect gap → ask → absorb → verify → repeat
 
-Episode structure:
+Episode structure (control-token architecture):
   Phase 1 — GAP DETECTION:
-    Context shows a question. Options: "answerable", "gap", + 3 topic tokens.
+    Context shows a question. Content options: "answerable", "gap", + 3 fillers.
     Agent must identify whether this is a gap (WM lacks coverage).
 
   Phase 2 — ACQUISITION (if gap detected):
     Agent sees pre-cached LLM response about the topic.
-    Options: "absorb", "skip", + 3 response tokens.
+    Content options: "absorb", "skip", + 3 response tokens.
     Absorbing writes the response into WM.
 
   Phase 3 — VERIFICATION:
-    Same question re-presented. Agent answers.
+    Same question re-presented. Agent answers from 5 options.
     Reward based on: correct gap detection + successful gap closure.
 
 Uses pre-cached responses. No live API calls during training.
+Each phase is an MC selection via optionState → submit.
+CTRL_ABSORB is available since this env specifically teaches absorption.
 """
 
-import json
-import os
 import random
-import re
 import torch
-from .base import Environment
+from .control_env import (
+    ControlEnv, CTRL_GENERATE, CTRL_REVIEW, CTRL_SKIP, CTRL_ABSORB,
+)
 
 
 # Pre-cached knowledge for gap topics (simulates LLM responses)
@@ -106,26 +107,26 @@ KNOWN_QUERIES = [
 ]
 
 
-class CooperativeAcquisitionEnv(Environment):
+class CooperativeAcquisitionEnv(ControlEnv):
     """
     Agent detects knowledge gaps, acquires knowledge, and verifies.
 
+    Three phases per task (detect → acquire → verify), each presented as
+    MC content options via the control-token workflow (optionState → submit).
+
+    CTRL_ABSORB is enabled — this env specifically teaches absorption.
     Requires WM via set_tools(). No TextGen needed.
     """
 
-    OBS_SIZE = 32
-    NUM_ACTIONS = 5
-
-    def __init__(self, max_rounds: int = 40):
+    def __init__(self, max_rounds: int = 40, max_steps_per_round: int = 4):
+        super().__init__(max_steps=max_rounds * max_steps_per_round)
         self.max_rounds = max_rounds
-        self._wm = None
+        self.max_steps_per_round = max_steps_per_round
 
         # Episode state
-        self.round = 0
+        self.round_num = 0
+        self.steps_this_round = 0
         self.phase = "detect"  # detect, acquire, verify
-        self.context_tokens: list[str] = []
-        self.options: list[str] = []
-        self.correct_idx: int = 0
 
         # Current task
         self.current_domain: str = ""
@@ -134,6 +135,10 @@ class CooperativeAcquisitionEnv(Environment):
         self.is_gap: bool = False
         self.absorbed: bool = False
 
+        # MC options for current phase
+        self._phase_options: list[str] = []
+        self._phase_correct_idx: int = 0
+
         # Scoring
         self.gaps_detected = 0
         self.gaps_closed = 0
@@ -141,29 +146,24 @@ class CooperativeAcquisitionEnv(Environment):
         self.total_tasks = 0
 
     def set_tools(self, wm, textgen=None, an=None):
-        self._wm = wm
-        self._an = an
+        super().set_tools(wm, textgen, an)
 
-    def _get_absorb_weight(self) -> float:
-        """Use AN confidence as absorption weight when available."""
-        if self._an is not None and hasattr(self._an, 'last_confidence'):
-            return max(0.1, self._an.last_confidence.item())
-        return 1.0
-
-    def reset(self) -> torch.Tensor:
-        self.round = 0
+    def _on_reset(self):
+        self.round_num = 0
+        self.steps_this_round = 0
+        self.phase = "detect"
         self.gaps_detected = 0
         self.gaps_closed = 0
         self.false_gaps = 0
         self.total_tasks = 0
         self._new_task()
-        return torch.zeros(self.OBS_SIZE)
 
     def _new_task(self):
         """Pick either a known question or a gap question."""
         self.phase = "detect"
         self.absorbed = False
         self.total_tasks += 1
+        self.steps_this_round = 0
 
         # 50/50 known vs gap
         if random.random() < 0.5:
@@ -200,17 +200,17 @@ class CooperativeAcquisitionEnv(Environment):
                         has_coverage = True
                         break
 
-        # Options: answerable, gap, + 3 content tokens from the query
-        self.options = ["answerable", "gap"]
+        # Options: answerable, gap, + 3 fillers
+        self._phase_options = ["answerable", "gap"]
         filler = ["unknown", "maybe", "skip"]
         random.shuffle(filler)
-        self.options.extend(filler)
+        self._phase_options.extend(filler)
 
         # Correct answer based on actual WM coverage
         if has_coverage:
-            self.correct_idx = 0  # answerable
+            self._phase_correct_idx = 0  # answerable
         else:
-            self.correct_idx = 1  # gap
+            self._phase_correct_idx = 1  # gap
 
     def _setup_acquire_options(self):
         """Show knowledge to acquire. Options: absorb, skip, + tokens."""
@@ -223,11 +223,11 @@ class CooperativeAcquisitionEnv(Environment):
 
         self.context_tokens = (
             ["knowledge", "about:"]
-            + self.current_query
+            + list(self.current_query)
             + ["response:"]
             + preview
         )
-        self.options = ["absorb", "skip"]
+        self._phase_options = ["absorb", "skip"]
         # Add some response tokens as options
         tokens_from_facts = []
         for f in facts:
@@ -238,10 +238,11 @@ class CooperativeAcquisitionEnv(Environment):
                     break
             if len(tokens_from_facts) >= 3:
                 break
-        self.options.extend((tokens_from_facts + ["next", "detail", "more"])[:3])
+        self._phase_options.extend(
+            (tokens_from_facts + ["next", "detail", "more"])[:3])
 
-        # Correct: absorb (gap = absorb is right, non-gap = skip is right)
-        self.correct_idx = 0  # absorb is generally correct for gaps
+        # Correct: absorb (gap = absorb is right)
+        self._phase_correct_idx = 0
 
     def _setup_verify_options(self):
         """Re-present the question for verification."""
@@ -256,52 +257,45 @@ class CooperativeAcquisitionEnv(Environment):
         distractors = ["unknown", "none", "unclear", "other"]
         random.shuffle(distractors)
 
-        self.correct_idx = random.randint(0, 4)
-        self.options = []
+        self._phase_correct_idx = random.randint(0, 4)
+        self._phase_options = []
         d_idx = 0
         for i in range(5):
-            if i == self.correct_idx:
-                self.options.append(correct)
+            if i == self._phase_correct_idx:
+                self._phase_options.append(correct)
             else:
                 if d_idx < len(distractors):
-                    self.options.append(distractors[d_idx])
+                    self._phase_options.append(distractors[d_idx])
                     d_idx += 1
                 else:
-                    self.options.append("unknown")
+                    self._phase_options.append("unknown")
 
-    def get_problem_tokens(self) -> list[str]:
-        return self.context_tokens + ["?"]
+    # ── ControlEnv hooks ──
 
-    def get_option_tokens(self) -> list[list[str]]:
-        return [[opt] for opt in self.options]
+    def _is_control_available(self, token: str) -> bool:
+        """Disable generate, review, skip. Keep absorb available."""
+        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_SKIP):
+            return False
+        return super()._is_control_available(token)
 
-    def get_context_tokens(self) -> list[str]:
-        return self.context_tokens
+    def _get_content_options(self) -> tuple[list[str], int]:
+        """Return current phase's MC options."""
+        return list(self._phase_options), self._phase_correct_idx
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        self.round += 1
-        chosen = self.options[action] if action < len(self.options) else self.options[0]
-        correct = (action == self.correct_idx)
-        info = {"correct": correct, "phase": self.phase}
+    def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
+        """Handle content selection for the current phase."""
+        info["phase"] = self.phase
+        info["domain"] = self.current_domain
 
         if self.phase == "detect":
-            reward = self._handle_detect(chosen, correct, info)
+            return self._handle_detect(option, idx, info)
         elif self.phase == "acquire":
-            reward = self._handle_acquire(chosen, correct, info)
+            return self._handle_acquire(option, idx, info)
         else:  # verify
-            reward = self._handle_verify(chosen, correct, info)
+            return self._handle_verify(option, idx, info)
 
-        done = self.round >= self.max_rounds
-        if done:
-            info["gaps_detected"] = self.gaps_detected
-            info["gaps_closed"] = self.gaps_closed
-            info["false_gaps"] = self.false_gaps
-            info["total_tasks"] = self.total_tasks
-            info["accuracy"] = self.gaps_closed / max(self.gaps_detected, 1)
-
-        return torch.zeros(self.OBS_SIZE), reward, done, info
-
-    def _handle_detect(self, chosen, correct, info):
+    def _handle_detect(self, chosen: str, idx: int, info: dict) -> float:
+        """Score gap detection and advance phase."""
         if chosen == "gap":
             self.gaps_detected += 1
             if self.is_gap:
@@ -310,9 +304,13 @@ class CooperativeAcquisitionEnv(Environment):
                 self._setup_acquire_options()
                 return 1.0
             else:
-                # False gap — penalize
+                # False gap — penalize, next task
                 self.false_gaps += 1
-                self._new_task()
+                self.round_num += 1
+                if self.round_num < self.max_rounds:
+                    self._new_task()
+                else:
+                    self.submitted = True
                 return -1.0
         elif chosen == "answerable":
             if not self.is_gap:
@@ -326,11 +324,16 @@ class CooperativeAcquisitionEnv(Environment):
                 self._setup_verify_options()
                 return -0.5
         else:
-            # Picked a filler token — small penalty
-            self._new_task()
+            # Picked a filler token — small penalty, next task
+            self.round_num += 1
+            if self.round_num < self.max_rounds:
+                self._new_task()
+            else:
+                self.submitted = True
             return -0.3
 
-    def _handle_acquire(self, chosen, correct, info):
+    def _handle_acquire(self, chosen: str, idx: int, info: dict) -> float:
+        """Score acquisition and advance to verify."""
         if chosen == "absorb":
             # Absorb the knowledge into WM
             domain = GAP_KNOWLEDGE.get(self.current_domain, {})
@@ -356,7 +359,13 @@ class CooperativeAcquisitionEnv(Environment):
             self._setup_verify_options()
             return 0.1
 
-    def _handle_verify(self, chosen, correct, info):
+    def _handle_verify(self, chosen: str, idx: int, info: dict) -> float:
+        """Score verification and advance to next task."""
+        correct = (idx == self._phase_correct_idx)
+        info["correct"] = correct
+        info["selected"] = chosen
+        info["expected"] = self.current_answer
+
         if correct:
             if self.absorbed:
                 # Gap detected, absorbed, and verified — full reward
@@ -373,14 +382,25 @@ class CooperativeAcquisitionEnv(Environment):
             else:
                 reward = -1.0
 
-        self._new_task()
+        self.round_num += 1
+        if self.round_num < self.max_rounds:
+            self._new_task()
+        else:
+            self.submitted = True
+
         return reward
 
-    def obs_size(self) -> int:
-        return self.OBS_SIZE
+    def _on_done(self, info: dict):
+        """Set episode summary stats."""
+        info["gaps_detected"] = self.gaps_detected
+        info["gaps_closed"] = self.gaps_closed
+        info["false_gaps"] = self.false_gaps
+        info["total_tasks"] = self.total_tasks
+        info["accuracy"] = self.gaps_closed / max(self.gaps_detected, 1)
 
-    def num_actions(self) -> int:
-        return self.NUM_ACTIONS
-
-    def render(self, screen=None) -> None:
-        pass
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        self.steps_this_round += 1
+        obs, reward, done, info = super().step(action)
+        if not done:
+            reward += -0.02  # step penalty
+        return obs, reward, done, info

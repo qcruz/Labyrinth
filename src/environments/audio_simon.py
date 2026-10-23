@@ -11,50 +11,51 @@ Difficulty levels:
   3: 4-token sequences, 8 options per step
   4: 5-token sequences, 10 options per step
 
-Episode structure:
-  1. Agent observes the target sequence (audio tokens via WM)
-  2. Agent selects tokens one at a time to reproduce the sequence
-  3. Episode ends when sequence is complete or agent makes an error
-  4. Reward based on how many tokens were correctly recalled
+Episode structure (control-token workflow):
+  1. Agent observes the target sequence (audio tokens via WM context)
+  2. Each recall position: optionState loads candidates, submit selects
+  3. Correct selections advance to next position; wrong ends the round
+  4. Multiple rounds per episode
 """
 
 import random
 import torch
-from .base import Environment
+from .control_env import (
+    ControlEnv, CTRL_GENERATE, CTRL_REVIEW,
+    CTRL_ABSORB, CTRL_SKIP,
+)
 from ..tools.audio_tool import AudioTool
 
 
-class AudioSimonEnv(Environment):
+class AudioSimonEnv(ControlEnv):
     """
     Simon Says with audio tokens — sequential recall from memory.
 
-    The agent hears a sequence, then must reproduce it token by token.
-    Correct selections advance; wrong selections end the episode.
+    The agent hears a sequence, then must reproduce it token by token
+    using the control-token workflow (optionState -> submit per position).
+    Correct selections advance; wrong selections end the round.
     """
 
-    OBS_SIZE = 32
-    NUM_ACTIONS = 5
-
-    def __init__(self, difficulty: int = 1, rounds: int = 20):
+    def __init__(self, difficulty: int = 1, rounds: int = 20,
+                 max_steps_per_recall: int = 3):
         self.difficulty = min(max(difficulty, 1), 4)
         self.max_rounds = rounds
+        seq_len = self.difficulty + 1  # d1=2, d2=3, d3=4, d4=5
+        super().__init__(max_steps=rounds * seq_len * max_steps_per_recall)
+
+        self.audio_tool = AudioTool()
+
+        # Episode state (set in _on_reset)
         self.round = 0
         self.correct_count = 0
         self.total_count = 0
-
-        self.audio_tool = AudioTool()
-        self._wm = None
-
-        # Episode state
         self.target_sequence: list[str] = []
         self.recall_position: int = 0
-        self.context_tokens: list[str] = []
-        self.options: list[str] = []
-        self.correct_idx: int = 0
-        self._in_recall: bool = False
+        self._answer_options: list[str] = []
+        self._answer_correct_idx: int = 0
 
-    def set_tools(self, wm, textgen=None):
-        self._wm = wm
+    def set_tools(self, wm, textgen=None, an=None):
+        super().set_tools(wm, textgen, an)
         if self._wm:
             for token in self.audio_tool.get_vocab_tokens():
                 if token not in self._wm.vocab:
@@ -63,12 +64,11 @@ class AudioSimonEnv(Environment):
                 if t not in self._wm.vocab:
                     self._wm.observe_sequence([t])
 
-    def reset(self) -> torch.Tensor:
+    def _on_reset(self):
         self.round = 0
         self.correct_count = 0
         self.total_count = 0
         self._generate_sequence()
-        return torch.zeros(self.OBS_SIZE)
 
     def _seq_len(self) -> int:
         return self.difficulty + 1  # d1=2, d2=3, d3=4, d4=5
@@ -77,7 +77,7 @@ class AudioSimonEnv(Environment):
         return min(self.difficulty * 2 + 2, 10)  # d1=4, d2=6, d3=8, d4=10
 
     def _generate_sequence(self):
-        """Generate a new target sequence and present it."""
+        """Generate a new target sequence and set up the first recall step."""
         at = self.audio_tool
         seq_len = self._seq_len()
         all_tokens = at.get_vocab_tokens()
@@ -87,101 +87,99 @@ class AudioSimonEnv(Environment):
             all_tokens, min(seq_len, len(all_tokens)))
 
         self.recall_position = 0
-        self._in_recall = False
 
-        # Present the sequence through WM
+        # Present the sequence through WM (read-only observation)
         if self._wm:
             self._wm.observe_tokens(self.target_sequence, read_only=True)
 
-        # Context: "simon listen" + the full sequence as preview
-        self.context_tokens = ["simon", "listen"] + list(self.target_sequence)
-
-        # First step: just one option to start recall
-        self.options = ["recall"]
-        self.correct_idx = 0
+        # Set up context and first recall options
+        self._setup_recall_step()
 
     def _setup_recall_step(self):
         """Set up options for the current recall position."""
-        self._in_recall = True
         target = self.target_sequence[self.recall_position]
         all_tokens = self.audio_tool.get_vocab_tokens()
         n_opts = self._num_options()
 
-        # Build options: correct + distractors
+        # Build answer options: correct + distractors
         distractors = [t for t in all_tokens if t != target]
         random.shuffle(distractors)
 
-        self.correct_idx = random.randint(0, min(n_opts, len(distractors) + 1) - 1)
-        self.options = []
+        self._answer_correct_idx = random.randint(
+            0, min(n_opts, len(distractors) + 1) - 1)
+        self._answer_options = []
         d_iter = iter(distractors)
         for i in range(min(n_opts, len(distractors) + 1)):
-            if i == self.correct_idx:
-                self.options.append(target)
+            if i == self._answer_correct_idx:
+                self._answer_options.append(target)
             else:
-                self.options.append(next(d_iter))
+                self._answer_options.append(next(d_iter))
 
-        # Context: "simon repeat" + position indicator
+        # Context: "simon repeat" + recalled tokens so far + "?"
         recalled_so_far = self.target_sequence[:self.recall_position]
         self.context_tokens = (["simon", "repeat"]
                                + recalled_so_far + ["?"])
+        self.working_buffer = list(self.context_tokens)
+        self.output_buffer = []
 
-    def get_problem_tokens(self) -> list[str]:
-        return self.context_tokens
+    def _is_control_available(self, token: str) -> bool:
+        """Disable generate, review, absorb, skip — pure MC recall."""
+        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_ABSORB, CTRL_SKIP):
+            return False
+        return super()._is_control_available(token)
 
-    def get_option_tokens(self) -> list[list[str]]:
-        return [[opt] for opt in self.options]
+    def _get_content_options(self) -> tuple[list[str], int]:
+        """Return candidate tokens and correct index for this recall step."""
+        return list(self._answer_options), self._answer_correct_idx
 
-    def get_context_tokens(self) -> list[str]:
-        return self.context_tokens
-
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        chosen = self.options[action] if action < len(self.options) else self.options[0]
-        correct = (action == self.correct_idx)
-
-        info = {"correct": correct, "round": self.round,
-                "chosen": chosen, "in_recall": self._in_recall}
-
-        if not self._in_recall:
-            # Agent chose "recall" — start the recall phase
-            self._setup_recall_step()
-            return torch.zeros(self.OBS_SIZE), 0.0, False, info
-
-        # In recall phase
+    def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
+        """Check if the selected token is correct, advance or end round."""
         self.total_count += 1
+        correct = (idx == self._answer_correct_idx)
+        info["correct"] = correct
+        info["selected"] = option
+        info["expected"] = self.target_sequence[self.recall_position]
+        info["round"] = self.round
+        info["recall_position"] = self.recall_position
+
         if correct:
             self.correct_count += 1
             self.recall_position += 1
 
             if self.recall_position >= len(self.target_sequence):
                 # Full sequence recalled — big reward
-                reward = 2.0
                 info["sequence_complete"] = True
                 self.round += 1
-                done = self.round >= self.max_rounds
-                if not done:
+                if self.round >= self.max_rounds:
+                    self.submitted = True  # end episode
+                else:
                     self._generate_sequence()
-                return torch.zeros(self.OBS_SIZE), reward, done, info
+                return 2.0
             else:
-                # Partial recall — small reward, continue
+                # Partial recall — small reward, set up next position
                 self._setup_recall_step()
-                return torch.zeros(self.OBS_SIZE), 0.5, False, info
+                return 0.5
         else:
-            # Wrong token — episode round ends
-            reward = -1.0
+            # Wrong token — round ends
             info["sequence_complete"] = False
             info["recalled"] = self.recall_position
             info["target_len"] = len(self.target_sequence)
             self.round += 1
-            done = self.round >= self.max_rounds
-            if not done:
+            if self.round >= self.max_rounds:
+                self.submitted = True  # end episode
+            else:
                 self._generate_sequence()
-            return torch.zeros(self.OBS_SIZE), reward, done, info
+            return -1.0
 
-    def obs_size(self) -> int:
-        return self.OBS_SIZE
+    def _on_done(self, info: dict):
+        accuracy = self.correct_count / max(self.total_count, 1)
+        info["accuracy"] = accuracy
+        info["correct_count"] = self.correct_count
+        info["total_count"] = self.total_count
+        info["score"] = self.correct_count
 
-    def num_actions(self) -> int:
-        return self.NUM_ACTIONS
-
-    def render(self, screen=None) -> None:
-        pass
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        obs, reward, done, info = super().step(action)
+        if not done:
+            reward += -0.02  # step penalty
+        return obs, reward, done, info

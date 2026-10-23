@@ -47,7 +47,7 @@ from src.environments.room_navigation import ROOMS
 from src.environments.facts_qa import FactsQAEnv
 from src.environments.token_math import TokenMathEnv
 from src.environments.room_navigation import RoomNavigationEnv
-from src.environments.novelty_search import NoveltySearchEnv
+# NoveltySearchEnv replaced by ExplorationEnv
 from src.environments.rock_paper_scissors import RockPaperScissorsEnv
 from src.environments.tic_tac_toe import TicTacToeEnv
 from src.environments.number_guessing import NumberGuessingEnv
@@ -226,10 +226,7 @@ def main(args):
     log("Creating training domains...")
     domains = []
 
-    # Novelty needs WM ref (not yet migrated to ControlEnv)
-    nov = NoveltySearchEnv()
-    nov.set_wm(wm)
-    domains.append(("Novelty", nov))
+    # NoveltySearch replaced by ExplorationEnv (ControlEnv-based, in TIER_1)
 
     # Game/binary envs (ControlEnv — need set_tools)
     room_nav = RoomNavigationEnv()
@@ -327,18 +324,18 @@ def main(args):
     domains.append(("Exploration", explore))
 
     log(f"  Base domains: {len(domains)}")
-    # Audio domains (need WM for token observation)
+    # Audio domains (ControlEnv — need WM + AN for submit-based content selection)
     al = AudioListenEnv(difficulty=1, rounds=20)
-    al.set_tools(wm)
+    al.set_tools(wm, an=an)
     domains.append(("AudioListen", al))
     asim = AudioSimonEnv(difficulty=1, rounds=15)
-    asim.set_tools(wm)
+    asim.set_tools(wm, an=an)
     domains.append(("AudioSimon", asim))
     ap = AudioPitchEnv(difficulty=1, rounds=20)
-    ap.set_tools(wm)
+    ap.set_tools(wm, an=an)
     domains.append(("AudioPitch", ap))
     am = AudioMorseEnv(difficulty=1, rounds=15)
-    am.set_tools(wm)
+    am.set_tools(wm, an=an)
     domains.append(("AudioMorse", am))
 
     log(f"  +Audio domains: {len(domains)}")
@@ -467,7 +464,7 @@ def main(args):
               "NumGuess", "CoinPred", "CardWar", "TextPred", "SourceEval"}
     TIER_3 = {"TextProd", "LlamaInt", "FactsGen", "TextReview", "MathGen"}
     TIER_4 = {"AudioListen", "AudioSimon", "AudioPitch", "AudioMorse",
-              "CoopAcq", "Novelty"}
+              "CoopAcq"}
     ALL_TIERS = TIER_1 | TIER_2 | TIER_3 | TIER_4
     if args.no_scaffold:
         DOMAIN_TIERS = [(0.00, ALL_TIERS)]  # all domains from start
