@@ -31,7 +31,17 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 - Control tokens always zeroed on WM channels (removed attenuation exception)
 - Entropy decay: 0.15 → 0.03 across training rounds
 
-**Next session:** Expand to all training domains with new architecture. Gradually expand step limit toward unbounded episodes. Train query usage (query→optionState→submit should improve accuracy). Full MSI/CLS after stable training.
+**Full training validation (100 eps, 33 domains, 33 min):**
+- ATTEMPT_REWARD increased from 0.2 to 1.0 — ensures positive expected value at random accuracy
+- Workflow stable across all MC domains: perfect optionState→submit pattern
+- 5 audio envs + CoopAcq migrated from Environment to ControlEnv
+- NoveltySearch replaced by ExplorationEnv in training
+- 27/27 ControlEnv domains pass smoke test
+- Eval (training WM): FactsQA 11.2%, Category 10.2%, TokenMath 9.7%, Sequence 10.3%, AudioListen 12.0%, Signal 100% — accuracy at random baseline, content selection via submit needs more training signal
+- CoopAcq stuck on absorb (0%) — 3-phase workflow needs separate handling
+- 5 generative envs (TextProd, LlamaInt, FactsGen, TextReview, MathGen) remain on old Environment base
+
+**Next session:** Improve content selection accuracy (submit-based AN logits not learning to discriminate). Migrate remaining 5 generative envs. Gradually expand step limits toward unbounded. Full MSI/CLS benchmarks.
 
 ---
 
