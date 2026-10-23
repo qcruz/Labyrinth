@@ -107,7 +107,7 @@ class SourceEvaluationEnv(ControlEnv):
         if token == "generate":
             # Not used in this env
             return False
-        return True
+        return super()._is_control_available(token)
 
     def _get_correct_idx(self) -> int:
         """Correct action: absorb reliable, skip unreliable, review mixed."""

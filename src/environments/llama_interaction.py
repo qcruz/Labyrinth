@@ -133,7 +133,7 @@ class LlamaInteractionEnv(ControlEnv):
             return self._textgen is not None and hasattr(self._textgen, 'generate')
         if token == CTRL_ABSORB:
             return not self.absorbed_this_topic
-        return True
+        return super()._is_control_available(token)
 
     def _get_correct_idx(self) -> int:
         for i, opt in enumerate(self.options):

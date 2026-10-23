@@ -4,6 +4,37 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
+## Session 45 — 2026-10-23 | P4: Control token architecture — ID channel, submit-based content selection, partial reward
+
+**Priority worked:** P4 (Model Insight — AN-directed retrieval)
+
+**Key results:**
+- **Control token ID channel implemented**: Added 14th channel to WM option tensor — fixed unique value per control token (0.1–1.0), injected after zeroing/attenuation. Solved the fundamental blocker: all control tokens previously had L2 distance = 0.0 (identical signals). Now each has a unique, always-on identifier.
+- **Submit-based content selection**: Major architectural refactor. optionState loads content into context buffer. Submit runs a second AN forward pass on content options, uses argmax of logits to select. The AN always picks from control tokens only — content selection is internal to submit.
+- **Think token removed**: Replaced with 3 separate query tokens (query_direct, query_compare, query_sequence) covering all 13 WM channels. Each enriches context buffer with ranked WM findings.
+- **ExplorationEnv added**: Foundational env rewarding action diversity (+1.0 for novel control use, -0.1 repetition). Trains novelty-seeking behavior.
+- **Partial attempt reward (+0.2)**: Standard `ATTEMPT_REWARD` in ControlEnv base class. Any content selection attempt gets +0.2 base, making optionState→submit always net positive at random accuracy. This was the key to stable workflow discovery.
+- **Query rewards zeroed**: Queries are reward-neutral — their value must come from improved accuracy, not intrinsic bonuses. +0.15 first-query bonus caused query spamming.
+- **AN discovered optionState→submit workflow**: At round 50-60, the AN stably converges to optionState:100, submit:100 pattern. Never reverts to query spamming. Facts 18.5%, Category 20% (random baseline — content selection is untrained).
+
+**Training experiments (quick tests, ~100-200 rounds):**
+- Control token ID channel confirmed: AN now picks different tokens at different rounds (query_sequence → query_direct → optionState) — distinguishability solved
+- Wrong penalty -1.0: AN avoids submit entirely (expected value negative at random accuracy)
+- Partial reward +0.2 for wrong: AN discovers and stabilizes optionState→submit in ~50 rounds
+- 4 steps/round with partial reward: Workflow stable 60-100 rounds, accuracy ~10-20%
+- Query usage before submit: Not yet emergent — AN goes straight to optionState→submit
+
+**Architecture changes:**
+- WM: 13 → 14 channels (ch14 = control token ID). `compact_num_signals()` returns 14. AN `option_proj` now `Linear(14, d_model)`.
+- ControlEnv: `_in_option_state` mode removed, `_pending_content` pattern, submit gating (only available with pending content or output buffer), `ATTEMPT_REWARD = 0.2` class constant
+- All 19 MC envs: CTRL_SUBMIT removed from disabled set in `_is_control_available`
+- Control tokens always zeroed on WM channels (removed attenuation exception)
+- Entropy decay: 0.15 → 0.03 across training rounds
+
+**Next session:** Expand to all training domains with new architecture. Gradually expand step limit toward unbounded episodes. Train query usage (query→optionState→submit should improve accuracy). Full MSI/CLS after stable training.
+
+---
+
 ## Session 44 — 2026-10-20 | Integration: Full retrain + benchmark validation + sandbox observation
 
 **Priority worked:** Integration & validation of S43 fixes

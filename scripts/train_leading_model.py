@@ -81,6 +81,7 @@ from src.tools.audio_tool import AudioTool
 from src.environments.reading_comprehension import ReadingComprehensionEnv
 from src.environments.literary_understanding import LiteraryUnderstandingEnv
 from src.environments.signal_recognition import SignalRecognitionEnv
+from src.environments.exploration import ExplorationEnv
 
 
 LEADING_WM_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)),
@@ -152,7 +153,7 @@ def collect_episodes(wm, an, env, batch_size=5):
     return all_steps
 
 
-def ppo_update(an, all_steps, optimizer, bce_weight=0.5):
+def ppo_update(an, all_steps, optimizer, bce_weight=0.5, entropy_coeff=0.05):
     """PPO + BCE update with group-by-width batching for variable options.
 
     all_steps: list of (ctx, opts, action, lp, adv, ret, correct) tuples.
@@ -193,7 +194,7 @@ def ppo_update(an, all_steps, optimizer, bce_weight=0.5):
             ppo_loss = (-torch.min(ratio * adv_batch,
                                   torch.clamp(ratio, 0.8, 1.2) * adv_batch).mean()
                         + 0.5 * F.smooth_l1_loss(v, ret_batch)
-                        - 0.05 * dist.entropy().mean())
+                        - entropy_coeff * dist.entropy().mean())
             bce_loss = F.binary_cross_entropy(conf, corr_batch)
             batch_loss = ppo_loss + bce_weight * bce_loss
 
@@ -320,6 +321,11 @@ def main(args):
     signal.set_tools(wm, an=an)
     domains.append(("Signal", signal))
 
+    # Exploration — foundational novelty-seeking behavior
+    explore = ExplorationEnv(max_steps=20)
+    explore.set_tools(wm, an=an)
+    domains.append(("Exploration", explore))
+
     log(f"  Base domains: {len(domains)}")
     # Audio domains (need WM for token observation)
     al = AudioListenEnv(difficulty=1, rounds=20)
@@ -435,11 +441,18 @@ def main(args):
         CONTROL_PHASES = [(0.00, None)]  # all controls from start
     else:
         CONTROL_PHASES = [
-            (0.00, {"optionState"}),
-            (0.25, {"optionState", "retrieve"}),
-            (0.50, {"optionState", "retrieve", "generate", "submit",
-                     "query_direct", "query_compare", "query_sequence"}),
-            (0.75, None),  # all controls
+            # Phase 0: optionState + submit + queries
+            # optionState loads content, submit selects via confidence
+            # Queries enrich context before submit for higher accuracy
+            (0.00, {"optionState", "submit", "query_direct", "query_compare", "query_sequence"}),
+            # Phase 1: + retrieve — WM neighbor enrichment
+            (0.33, {"optionState", "submit", "query_direct", "query_compare", "query_sequence",
+                    "retrieve"}),
+            # Phase 2: + generate — generative envs come alive
+            (0.55, {"optionState", "submit", "query_direct", "query_compare", "query_sequence",
+                    "retrieve", "generate"}),
+            # Phase 3: all controls
+            (0.75, None),
         ]
     current_control_phase = -1
 
@@ -448,7 +461,7 @@ def main(args):
     # Tier 2: + remaining MC/games — broader skill transfer
     # Tier 3: + generative — TextGen-dependent envs
     # Tier 4: + all remaining (audio, cooperative, novelty)
-    TIER_1 = {"FactsQA", "Category", "Sequence", "TokenMath", "Calibration", "Signal"}
+    TIER_1 = {"FactsQA", "Category", "Sequence", "TokenMath", "Calibration", "Signal", "Exploration"}
     TIER_2 = {"GapDetect", "TopicCont", "Kinship", "Logic", "AdvMath",
               "ReadComp", "LitUnd", "RoomNav", "RPS", "TicTacToe",
               "NumGuess", "CoinPred", "CardWar", "TextPred", "SourceEval"}
@@ -515,10 +528,15 @@ def main(args):
         if llama_env and hasattr(llama_env, '_enabled_controls'):
             llama_env._enabled_controls = set(controls_set) if controls_set is not None else None
 
+    # ── Channel attenuation ──
+    ATTENUATION_FLOOR = args.channel_floor
+
     log(f"\nProgressive training: {num_rounds} rounds × {batch_size} eps/domain")
-    log(f"  Control phases: optionState → +retrieve → +generate/submit → all")
+    log(f"  Control phases: optionState → +queries → +retrieve → +generate/submit → all")
     log(f"  Domain tiers: {len(TIER_1)} core → +{len(TIER_2)} expanded → "
         f"+{len(TIER_3)} generative → +{len(TIER_4)} all")
+
+    log(f"  Channel attenuation floor: {ATTENUATION_FLOOR:.0%}")
     log(f"  Total domains: {len(domains)}")
 
     for round_i in range(num_rounds):
@@ -583,6 +601,11 @@ def main(args):
                 log(f"  Llama phase {llama_phase_idx}: "
                     f"auto_submit={phase_kw['auto_submit_len']}")
 
+        # ── Channel attenuation ──
+        # Channels are zeroed from the start. The AN must learn to call
+        # query tokens (available from Phase 3) to get any channel signal.
+        wm.set_channel_attenuation(ATTENUATION_FLOOR)
+
         # ── Collect episodes from active domains ──
         all_steps = []
         _, active_names = DOMAIN_TIERS[current_domain_tier]
@@ -602,11 +625,23 @@ def main(args):
             steps = collect_episodes(wm, an, llama_env, batch_size=batch_size)
             all_steps.extend(steps)
 
-        ppo_update(an, all_steps, optimizer, bce_weight=args.bce)
+        # Entropy coefficient: high early (exploration), low late (exploitation)
+        # 0.15 at start → 0.05 by 50% training → 0.03 at end
+        if progress < 0.5:
+            ent_coeff = 0.15 - 0.2 * progress  # 0.15 → 0.05
+        else:
+            ent_coeff = 0.05 - 0.04 * (progress - 0.5)  # 0.05 → 0.03
+        ppo_update(an, all_steps, optimizer, bce_weight=args.bce,
+                   entropy_coeff=ent_coeff)
 
         if (round_i + 1) % max(1, num_rounds // 5) == 0:
             elapsed = time.time() - start
-            log(f"  Round {round_i+1}/{num_rounds} ({elapsed:.0f}s)")
+            extra = []
+            if wm._channel_attenuation < 1.0:
+                extra.append(f"ch={wm._channel_attenuation:.2f}")
+            extra.append(f"ent={ent_coeff:.3f}")
+            extra_str = f" [{', '.join(extra)}]" if extra else ""
+            log(f"  Round {round_i+1}/{num_rounds} ({elapsed:.0f}s){extra_str}")
 
     total_domains = len(domains) + (1 if fidelity_env else 0) + (1 if llama_env else 0)
     log(f"  Training complete: {total_domains} domains × {args.eps} eps")
@@ -677,5 +712,10 @@ if __name__ == "__main__":
                         help="Skip MSI+CLS benchmarks after training")
     parser.add_argument("--with-llama", action="store_true",
                         help="Include LlamaConversation domain (requires live ollama)")
+    parser.add_argument("--channel-floor", type=float, default=0.0,
+                        help="Channel attenuation floor (1.0=no attenuation, "
+                             "0.0=fully zeroed by end). Ramps from 1.0 at "
+                             "Phase 3 to this value. Default 0.0 = AN must "
+                             "use query tokens for all channel signal.")
     args = parser.parse_args()
     main(args)

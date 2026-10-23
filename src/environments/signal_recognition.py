@@ -387,6 +387,6 @@ class SignalRecognitionEnv(ControlEnv):
     def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
         self.steps_this_round += 1
         obs, reward, done, info = super().step(action)
-        if not done and not self._in_option_state:
+        if not done:
             reward += -0.02
         return obs, reward, done, info

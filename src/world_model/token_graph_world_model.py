@@ -106,6 +106,19 @@ class TokenGraphWorldModel(nn.Module):
 
         # ── Control tokens (zero-signal in compact state) ──
         self._control_tokens: set[str] = set()
+        # Fixed ID per control token — channel 14, always present
+        self._control_token_ids: dict[str, float] = {
+            "retrieve": 0.1,
+            "generate": 0.2,
+            "review": 0.3,
+            "submit": 0.4,
+            "absorb": 0.5,
+            "skip": 0.6,
+            "optionState": 0.7,
+            "query_direct": 0.8,
+            "query_compare": 0.9,
+            "query_sequence": 1.0,
+        }
 
         # ── Channel overrides (Phase 2: AN-directed retrieval) ──
         # Channels listed in _disabled_channels are zeroed in compact state
@@ -113,6 +126,7 @@ class TokenGraphWorldModel(nn.Module):
         # Query tokens compute channel values on demand and store them here.
         self._disabled_channels: set[int] = set()       # channel indices to skip
         self._channel_overrides: dict[int, list[float]] = {}  # idx → per-option values
+        self._channel_attenuation: float = 1.0  # 0.0–1.0 scale on pre-computed channels
 
         # ── Bookkeeping ──
         self._timestamp: int = 0
@@ -163,6 +177,16 @@ class TokenGraphWorldModel(nn.Module):
     def clear_channel_overrides(self) -> None:
         """Clear all query-computed channel overrides (call at episode reset)."""
         self._channel_overrides.clear()
+
+    def set_channel_attenuation(self, factor: float) -> None:
+        """Scale pre-computed channels by factor (0.0–1.0).
+
+        Query token overrides bypass attenuation — they always produce
+        full-strength signals. Use this for gradual curriculum: start at
+        1.0 (full channels), reduce over training so query tokens become
+        the dominant signal source.
+        """
+        self._channel_attenuation = max(0.0, min(1.0, factor))
 
     def observe_sequence(self, tokens: list[str],
                          weight_multiplier: float = 1.0,
@@ -1682,25 +1706,40 @@ class TokenGraphWorldModel(nn.Module):
         ]
         option_tensor = torch.stack(channels, dim=-1)
 
-        # Apply channel overrides / disabled channels (Phase 2 query tokens)
+        # Apply channel attenuation (gradual curriculum for query tokens)
+        if self._channel_attenuation < 1.0:
+            option_tensor *= self._channel_attenuation
+
+        # Apply query token overrides at full strength (bypass attenuation)
+        if self._channel_overrides:
+            for ch_idx, override in self._channel_overrides.items():
+                n = min(len(override), num_options)
+                option_tensor[:n, ch_idx] = torch.tensor(
+                    override[:n], dtype=torch.float32)
+                if n < num_options:
+                    option_tensor[n:, ch_idx] = 0.0
+
+        # Apply disabled channels (zeroed unless overridden above)
         if self._disabled_channels:
             for ch_idx in self._disabled_channels:
-                if ch_idx in self._channel_overrides:
-                    override = self._channel_overrides[ch_idx]
-                    n = min(len(override), num_options)
-                    option_tensor[:n, ch_idx] = torch.tensor(
-                        override[:n], dtype=torch.float32)
-                    if n < num_options:
-                        option_tensor[n:, ch_idx] = 0.0
-                else:
+                if ch_idx not in self._channel_overrides:
                     option_tensor[:, ch_idx] = 0.0
 
         # Zero out signal for control tokens — their WM connectivity as
-        # English words is noise, not signal for workflow decisions
+        # English words is noise, not signal for workflow decisions.
         if self._control_tokens:
             for i, opt in enumerate(flat_options):
                 if opt in self._control_tokens:
                     option_tensor[i] = 0.0
+
+        # Channel 14: Control token ID — fixed value per control token.
+        # Injected AFTER zeroing so control tokens always have a unique,
+        # distinguishable signal regardless of attenuation or WM state.
+        ctrl_id_channel = torch.zeros(num_options)
+        for i, opt in enumerate(flat_options):
+            ctrl_id_channel[i] = self._control_token_ids.get(opt, 0.0)
+        option_tensor = torch.cat(
+            [option_tensor, ctrl_id_channel.unsqueeze(-1)], dim=-1)
 
         # Context: embeddings + meta + coverage
         coverage = torch.tensor([rich["context_coverage"]], dtype=torch.float32)
@@ -1713,8 +1752,8 @@ class TokenGraphWorldModel(nn.Module):
         return self.node_dim * 2 + 4 + 1  # embeddings + meta + coverage
 
     def compact_num_signals(self) -> int:
-        """Number of per-option signal channels."""
-        return 13
+        """Number of per-option signal channels (13 WM + 1 control token ID)."""
+        return 14
 
     def compact_output_size(self, num_options: int = 5) -> int:
         """Size of the compact state tensor (flat format)."""

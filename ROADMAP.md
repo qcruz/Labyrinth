@@ -81,8 +81,10 @@ Core identity. Measured through benchmarks.
 - **Train AN on SignalRecognitionEnv**: Include in training domains. Measure empty-WM accuracy after training — target >30% (currently 19%, random=20%). Track cross-domain transfer.
 - **Novelty search training**: Train AN to seek and engage with novel content. Low confidence = novelty signal. Pairs with reading curriculum — AN should *want* new content because it's novel.
 - **Bootstrap test**: Can a signal-trained AN build a useful WM from scratch by choosing what to absorb?
-- **AN-directed retrieval (Phase 2)**: Transition from pre-computed channels to AN-directed WM queries. Add specialized query control tokens (`query_direct`, `query_compare`, `query_sequence`) that return raw WM data to a fixed-size result buffer. AN learns which queries are useful per task. Pre-computed channels remain as fast default. See phased plan below.
-- **Binary comparison — `compare` control token**: SELECTED (S43 testing). AN picks `compare`, selects token A, selects token B. WM returns 6-channel comparison vector. Tested: +13pp on reverse math (d4), near random on compound math (d2). Part of Phase 2 query token expansion.
+- **Expand to all training domains**: Integrate 14-channel WM + submit-based content selection + partial attempt reward across all 33 domains. Validate optionState→submit workflow emerges in each.
+- **Gradually unbind step limits**: Currently 3-4 steps/round forces tight workflow. Expand toward unbounded episodes so the AN learns to allocate its own step budget. Track whether query usage emerges when step budget allows query→optionState→submit.
+- **Train query→optionState→submit sequence**: With workflow stable, the AN should discover that queries before optionState improve accuracy. Monitor query usage emergence.
+- **AN-directed retrieval (Phase 2)**: Query tokens implemented (S45). Three query types (direct/compare/sequence) enrich context buffer. AN currently skips them — needs training at larger scale to discover accuracy benefit.
 - **Equivalence chaining** (builds on compare): Chain comparisons to verify multi-step equivalences (3+3=6, 3+6=9, therefore 3+3+3=9). d2 compound math at ~10% confirms this needs explicit support.
 - **Measure**: AN base competency at empty WM should rise above random (currently 19% on signal tasks).
 - TextPred improvement: now in training, richer WM text should help
@@ -109,6 +111,10 @@ Transition from pre-computed WM channels to AN-directed queries. Goal: the AN le
 **Key insight:** Pre-computed channels are globally-scoped (must work at every WM size). AN-directed queries are locally-scoped (ask about specific tokens/neighborhoods). Local queries are inherently scale-invariant — "top 5 neighbors of X" is the same answer at 1K or 1M nodes.
 
 ### Validated
+- **Control token ID channel** (S45): 14th WM channel with fixed per-token value. Solved control token indistinguishability (L2=0.0 → unique signals). AN stably discovers optionState→submit workflow.
+- **Submit-based content selection** (S45): optionState loads content to context, submit selects via AN logits. Content never competes with controls in action space.
+- **Partial attempt reward** (S45): +0.2 base for any content selection. Makes workflow always net positive at random accuracy. Standard in ControlEnv base class.
+- **ExplorationEnv** (S45): Foundational novelty-seeking env. Rewards action diversity.
 - **SignalRecognitionEnv** (S42): Built. 9 pattern types × 3 difficulty levels. Baseline: ~20% (random). Empty WM = Full WM confirms pure AN task.
 
 ---

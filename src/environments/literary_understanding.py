@@ -259,9 +259,9 @@ class LiteraryUnderstandingEnv(ControlEnv):
         self.working_buffer = list(early_passage + late_passage)
 
     def _is_control_available(self, token: str) -> bool:
-        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP):
+        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_ABSORB, CTRL_SKIP):
             return False
-        return True
+        return super()._is_control_available(token)
 
     def _get_correct_idx(self) -> int:
         for i, opt in enumerate(self.options):
@@ -349,6 +349,6 @@ class LiteraryUnderstandingEnv(ControlEnv):
     def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
         self.steps_this_round += 1
         obs, reward, done, info = super().step(action)
-        if not done and not self._in_option_state:
+        if not done:
             reward += -0.02
         return obs, reward, done, info

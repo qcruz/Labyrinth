@@ -132,10 +132,10 @@ class TokenMathEnv(ControlEnv):
         self.working_buffer = [str(op1), op_sym, str(op2)]
 
     def _is_control_available(self, token: str) -> bool:
-        from .control_env import CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP
-        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP):
+        from .control_env import CTRL_GENERATE, CTRL_REVIEW, CTRL_ABSORB, CTRL_SKIP
+        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_ABSORB, CTRL_SKIP):
             return False
-        return True
+        return super()._is_control_available(token)
 
     def _get_content_options(self) -> tuple[list[str], int]:
         return list(self._answer_options), self._answer_correct_idx
@@ -173,6 +173,6 @@ class TokenMathEnv(ControlEnv):
 
     def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
         obs, reward, done, info = super().step(action)
-        if not done and not self._in_option_state:
+        if not done:
             reward += -0.02
         return obs, reward, done, info

@@ -121,7 +121,7 @@ class TextFidelityEnv(ControlEnv):
             return len(self.output_buffer) > 0
         if token == CTRL_ABSORB:
             # Can absorb target context into WM
-            return True
+            return super()._is_control_available(token)
         if token == CTRL_GENERATE:
             # Need TextGen available
             return self._textgen is not None and hasattr(self._textgen, 'generate')

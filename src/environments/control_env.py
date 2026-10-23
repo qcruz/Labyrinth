@@ -93,10 +93,9 @@ class ControlEnv(Environment):
         self.options: list[str] = []
         self.correct_idx: int = 0
 
-        # Option state: content selection mode
-        self._in_option_state: bool = False
-        self._content_options: list[str] = []
-        self._content_correct_idx: int = 0
+        # Pending content from optionState — submit uses these
+        self._pending_content: list[str] = []
+        self._pending_correct_idx: int = -1
 
         # Retrieve query mode: targeted WM retrieval
         self._in_retrieve_query: bool = False
@@ -109,10 +108,11 @@ class ControlEnv(Environment):
         # available after the AN explicitly retrieves
         self._has_retrieved: bool = False
 
-        # Cooldowns: prevent spamming same control token
-        self._last_control: str = ""
-        self._consecutive_same: int = 0
-        self._max_consecutive: int = 3  # penalize after 3 same in a row
+        # Query tracking: queries are reward-neutral (value comes from accuracy).
+        # Additional queries earn no intrinsic — their value comes from
+        # improved accuracy on the subsequent optionState answer.
+        self._queried_this_round: bool = False
+
 
     # Identity sequences give each control token a unique WM neighborhood.
     # The AN sees different 12-channel signals per control token, enabling
@@ -183,6 +183,8 @@ class ControlEnv(Environment):
             # Context-dependent gating
             if ct == CTRL_SUBMIT and self.step_count < MIN_STEPS_TO_SUBMIT:
                 continue
+            if ct == CTRL_SUBMIT and not self._pending_content and not self.output_buffer:
+                continue  # nothing to submit
             if ct == CTRL_GENERATE and (not self._textgen or not hasattr(self._textgen, 'generate')):
                 continue
             if ct == CTRL_REVIEW and not self.output_buffer:
@@ -207,26 +209,19 @@ class ControlEnv(Environment):
         self.submitted = False
         self.working_buffer = []
         self.output_buffer = []
-        self._in_option_state = False
-        self._content_options = []
-        self._content_correct_idx = 0
+        self._pending_content = []
+        self._pending_correct_idx = -1
         self._in_retrieve_query = False
         self._retrieve_options = []
         self._retrieve_correct_idx = 0
         self._has_retrieved = False
-        self._last_control = ""
-        self._consecutive_same = 0
+        self._queried_this_round = False
         self._on_reset()
         self._refresh_options()
         return torch.zeros(self.OBS_SIZE)
 
     def _refresh_options(self):
-        """Build option set from available control tokens (or content/query modes)."""
-        if self._in_option_state:
-            self.options = list(self._content_options)
-            self.correct_idx = self._content_correct_idx
-            return
-
+        """Build option set from available control tokens (or retrieve query mode)."""
         if self._in_retrieve_query:
             self.options = list(self._retrieve_options)
             self.correct_idx = self._retrieve_correct_idx
@@ -242,30 +237,6 @@ class ControlEnv(Environment):
         self.step_count += 1
         chosen = self.options[action] if action < len(self.options) else self.options[0]
         correct = (action == self.correct_idx)
-
-        # ── Content selection mode ──
-        if self._in_option_state:
-            info = {"correct": correct, "content_selected": chosen,
-                    "step": self.step_count, "confidence": self._get_confidence()}
-            reward = self._on_content_selected(action, chosen, info)
-            self._in_option_state = False
-            self._has_retrieved = False  # reset for next round
-
-            # Check done
-            done = False
-            if self.submitted:
-                done = True
-            elif self.step_count >= self.max_steps:
-                reward += -1.0
-                info["timeout"] = True
-                done = True
-
-            if done:
-                self._on_done(info)
-            if not done:
-                self._refresh_options()
-
-            return torch.zeros(self.OBS_SIZE), reward, done, info
 
         # ── Retrieve query mode: AN picks which token to query ──
         if self._in_retrieve_query:
@@ -292,19 +263,6 @@ class ControlEnv(Environment):
         info = {"correct": correct, "control": chosen,
                 "step": self.step_count, "confidence": self._get_confidence()}
 
-        # Cooldown tracking
-        if chosen == self._last_control:
-            self._consecutive_same += 1
-        else:
-            self._consecutive_same = 0
-        self._last_control = chosen
-
-        # Cooldown penalty
-        cooldown_penalty = 0.0
-        if self._consecutive_same >= self._max_consecutive:
-            cooldown_penalty = -0.3
-            info["cooldown_penalty"] = True
-
         # ── Handle universal controls ──
         reward = 0.0
 
@@ -320,7 +278,7 @@ class ControlEnv(Environment):
 
         elif chosen == CTRL_SUBMIT:
             reward = self._do_submit(info)
-            self.submitted = True
+            # _do_submit sets self.submitted when appropriate
 
         elif chosen == CTRL_ABSORB:
             reward = self._do_absorb(info)
@@ -344,7 +302,6 @@ class ControlEnv(Environment):
             # Subclass-defined control token
             reward = self._on_control(chosen, info)
 
-        reward += cooldown_penalty
 
         # Check done conditions
         done = False
@@ -493,8 +450,47 @@ class ControlEnv(Environment):
         # Neutral reward — the value is in the information, not the action
         return 0.0
 
+    # Base reward for attempting content selection (even if wrong).
+    # Makes optionState→submit always net positive at random accuracy,
+    # so the AN discovers the workflow before optimizing accuracy.
+    ATTEMPT_REWARD = 0.2
+
     def _do_submit(self, info: dict) -> float:
-        """Submit output. Subclass should override for domain-specific grading."""
+        """Submit: if content is pending from optionState, select via AN
+        confidence and score. Otherwise, submit output buffer."""
+        if self._pending_content and self._an and self._wm:
+            # Content selection via AN forward pass
+            opt_tokens = [[t] for t in self._pending_content]
+            ctx_t, opt_t = self._wm.get_compact_state_structured(
+                opt_tokens, context_tokens=self.context_tokens)
+            with torch.no_grad():
+                logits, value = self._an((ctx_t, opt_t))
+                selected_idx = logits.argmax().item()
+
+            selected_option = self._pending_content[selected_idx]
+            correct = (selected_idx == self._pending_correct_idx)
+
+            info["correct"] = correct
+            info["content_selected"] = selected_option
+            info["content_options"] = list(self._pending_content)
+            info["confidence"] = self._get_confidence()
+
+            # Base attempt reward + subclass accuracy reward
+            reward = self.ATTEMPT_REWARD + self._on_content_selected(
+                selected_idx, selected_option, info)
+
+            # Reset for next round
+            self._pending_content = []
+            self._pending_correct_idx = -1
+            self._has_retrieved = False
+            self._queried_this_round = False
+
+            # submitted flag is set by _on_content_selected if episode ends
+            # (e.g. last round in MC env sets self.submitted = True)
+            return reward
+
+        # No pending content — standard submit
+        self.submitted = True
         info["output"] = list(self.output_buffer)
         return self._on_submit(info)
 
@@ -555,17 +551,26 @@ class ControlEnv(Environment):
         return self._on_skip(info)
 
     def _do_option_state(self, info: dict) -> float:
-        """Enter content selection mode. Next step shows content options."""
+        """Load content options into context buffer for later submit.
+
+        Does NOT switch the option space — the AN still sees control tokens.
+        Content options are stored as pending and added to context so the
+        AN can see them. Submit will use the AN's confidence to select.
+        """
         content_opts, correct_idx = self._get_content_options()
         if not content_opts:
             info["option_state_empty"] = True
             return -0.1
-        self._in_option_state = True
-        self._content_options = content_opts
-        self._content_correct_idx = correct_idx
-        info["entering_option_state"] = True
+
+        self._pending_content = content_opts
+        self._pending_correct_idx = correct_idx
+
+        # Add content options to context so the AN can see them
+        self.context_tokens = self.context_tokens + ["options:"] + content_opts
+
+        info["option_state_loaded"] = True
         info["num_content_options"] = len(content_opts)
-        return 0.2  # small positive — incentivize entering content selection
+        return 0.0
 
     # ── Phase 2: AN-directed query implementations ──
 
@@ -574,6 +579,7 @@ class ControlEnv(Environment):
 
         Fills: ch3 (edge_affinity), ch5 (neighbor_overlap),
                ch10 (absolute_affinity), ch11 (option_familiarity).
+        Also enriches context with top-scoring options.
         """
         if not self._wm:
             return -0.1
@@ -586,24 +592,35 @@ class ControlEnv(Environment):
         ctx = self.context_tokens or []
         opt_toks = [[t] for t in content_opts]
 
-        self._wm.set_channel_override(
-            3, self._wm.compute_edge_affinity(ctx, opt_toks))
-        self._wm.set_channel_override(
-            5, self._wm.compute_neighbor_overlap(ctx, opt_toks))
-        self._wm.set_channel_override(
-            10, self._wm.compute_absolute_affinity(ctx, opt_toks))
-        self._wm.set_channel_override(
-            11, self._wm.compute_option_familiarity(opt_toks))
+        ch3 = self._wm.compute_edge_affinity(ctx, opt_toks)
+        ch5 = self._wm.compute_neighbor_overlap(ctx, opt_toks)
+        ch10 = self._wm.compute_absolute_affinity(ctx, opt_toks)
+        ch11 = self._wm.compute_option_familiarity(opt_toks)
+        self._wm.set_channel_override(3, ch3)
+        self._wm.set_channel_override(5, ch5)
+        self._wm.set_channel_override(10, ch10)
+        self._wm.set_channel_override(11, ch11)
+
+        # Enrich context with top options by combined graph signal
+        scores = [(ch3[i] + ch5[i] + ch10[i], opt)
+                  for i, opt in enumerate(content_opts)]
+        scores.sort(reverse=True)
+        self.context_tokens = self.context_tokens + ["graph:"] + [
+            opt for _, opt in scores[:3]]
 
         info["query_direct_computed"] = True
         info["query_direct_channels"] = [3, 5, 10, 11]
-        return 0.0
+
+        # First query this round gets intrinsic reward
+        self._queried_this_round = True
+        return 0.0  # queries are free — value comes from accuracy improvement
 
     def _do_query_compare(self, info: dict) -> float:
         """Compute recency/pivot-based per-option channels on demand.
 
         Fills: ch6 (edge_recency), ch7 (multihop_recency),
                ch8 (pivot_affinity).
+        Also enriches context with top-scoring options.
         """
         if not self._wm:
             return -0.1
@@ -616,22 +633,32 @@ class ControlEnv(Environment):
         ctx = self.context_tokens or []
         opt_toks = [[t] for t in content_opts]
 
-        self._wm.set_channel_override(
-            6, self._wm.compute_edge_recency(ctx, opt_toks))
-        self._wm.set_channel_override(
-            7, self._wm.compute_multihop_edge_recency(ctx, opt_toks))
-        self._wm.set_channel_override(
-            8, self._wm.compute_pivot_affinity(ctx, opt_toks))
+        ch6 = self._wm.compute_edge_recency(ctx, opt_toks)
+        ch7 = self._wm.compute_multihop_edge_recency(ctx, opt_toks)
+        ch8 = self._wm.compute_pivot_affinity(ctx, opt_toks)
+        self._wm.set_channel_override(6, ch6)
+        self._wm.set_channel_override(7, ch7)
+        self._wm.set_channel_override(8, ch8)
+
+        # Enrich context with top options by combined recency/pivot signal
+        scores = [(ch6[i] + ch7[i] + ch8[i], opt)
+                  for i, opt in enumerate(content_opts)]
+        scores.sort(reverse=True)
+        self.context_tokens = self.context_tokens + ["recency:"] + [
+            opt for _, opt in scores[:3]]
 
         info["query_compare_computed"] = True
         info["query_compare_channels"] = [6, 7, 8]
-        return 0.0
+
+        self._queried_this_round = True
+        return 0.0  # queries are free — value comes from accuracy improvement
 
     def _do_query_sequence(self, info: dict) -> float:
         """Compute sequence/relevance-based per-option channels on demand.
 
         Fills: ch0 (blended), ch1 (outside), ch2 (match_count),
                ch4 (unpositioned), ch9 (coverage), ch12 (seq_cooccurrence).
+        Also enriches context with top-scoring options.
         """
         if not self._wm:
             return -0.1
@@ -675,12 +702,21 @@ class ControlEnv(Environment):
             9, self._wm.compute_option_coverage(opt_toks))
 
         # Channel 12: sequence co-occurrence
-        self._wm.set_channel_override(
-            12, self._wm.compute_sequence_cooccurrence(ctx, opt_toks))
+        ch12 = self._wm.compute_sequence_cooccurrence(ctx, opt_toks)
+        self._wm.set_channel_override(12, ch12)
+
+        # Enrich context with top options by combined sequence signal
+        scores = [(blended[i] + ch12[i], opt)
+                  for i, opt in enumerate(content_opts)]
+        scores.sort(reverse=True)
+        self.context_tokens = self.context_tokens + ["sequence:"] + [
+            opt for _, opt in scores[:3]]
 
         info["query_sequence_computed"] = True
         info["query_sequence_channels"] = [0, 1, 2, 4, 9, 12]
-        return 0.0
+
+        self._queried_this_round = True
+        return 0.0  # queries are free — value comes from accuracy improvement
 
     # ── Subclass hooks ──
 
@@ -730,10 +766,17 @@ class ControlEnv(Environment):
         Default policy: query tokens (if channels disabled) → retrieve → optionState.
         Override in subclass for different workflows.
         """
-        # If WM has disabled channels and query tokens haven't filled them yet,
-        # prefer calling the appropriate query token first
-        if self._wm and self._wm._disabled_channels:
-            unfilled = self._wm._disabled_channels - set(self._wm._channel_overrides.keys())
+        # If WM channels are attenuated or disabled and query tokens haven't
+        # filled them yet, prefer calling the appropriate query token first
+        channels_need_query = False
+        if self._wm:
+            if self._wm._disabled_channels:
+                channels_need_query = True
+            if self._wm._channel_attenuation < 1.0:
+                channels_need_query = True
+        if channels_need_query:
+            all_ch = set(range(13))
+            unfilled = all_ch - set(self._wm._channel_overrides.keys())
             if unfilled:
                 # Map disabled channels to query tokens that fill them
                 query_map = {
@@ -760,7 +803,12 @@ class ControlEnv(Environment):
             for i, opt in enumerate(self.options):
                 if opt == CTRL_RETRIEVE:
                     return i
-        # Otherwise, prefer optionState
+        # If content is pending, prefer submit (selects via confidence)
+        if self._pending_content:
+            for i, opt in enumerate(self.options):
+                if opt == CTRL_SUBMIT:
+                    return i
+        # Otherwise, prefer optionState (loads content for submit)
         for i, opt in enumerate(self.options):
             if opt == CTRL_OPTION_STATE:
                 return i

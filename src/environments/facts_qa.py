@@ -155,9 +155,9 @@ class FactsQAEnv(ControlEnv):
 
     def _is_control_available(self, token: str) -> bool:
         # No generate/review/submit/absorb/skip for MC — just retrieve + optionState
-        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP):
+        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_ABSORB, CTRL_SKIP):
             return False
-        return True
+        return super()._is_control_available(token)
 
     # Uses base class _get_correct_idx: retrieve → optionState
 
@@ -202,6 +202,6 @@ class FactsQAEnv(ControlEnv):
     def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
         self.steps_this_round += 1
         obs, reward, done, info = super().step(action)
-        if not done and not self._in_option_state:
+        if not done:
             reward += -0.02  # step penalty (not during content selection)
         return obs, reward, done, info

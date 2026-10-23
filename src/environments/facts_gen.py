@@ -142,7 +142,7 @@ class FactsGenEnv(ControlEnv):
             return len(self.output_buffer) > 0
         if token == CTRL_GENERATE:
             return self._textgen is not None and hasattr(self._textgen, 'generate')
-        return True
+        return super()._is_control_available(token)
 
     def _get_correct_idx(self) -> int:
         for i, opt in enumerate(self.options):
