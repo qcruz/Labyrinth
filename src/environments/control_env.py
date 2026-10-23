@@ -451,9 +451,12 @@ class ControlEnv(Environment):
         return 0.0
 
     # Base reward for attempting content selection (even if wrong).
-    # Makes optionState→submit always net positive at random accuracy,
-    # so the AN discovers the workflow before optimizing accuracy.
-    ATTEMPT_REWARD = 0.2
+    # Must offset the wrong-answer penalty (-1.0) so that at random
+    # accuracy (20% on 5-choice), expected submit reward is positive:
+    #   0.2 * (1.0 + 2.0) + 0.8 * (1.0 - 1.0) = +0.6
+    # This ensures the AN discovers optionState→submit before needing
+    # to optimize accuracy. Correct answers still get a large bonus.
+    ATTEMPT_REWARD = 1.0
 
     def _do_submit(self, info: dict) -> float:
         """Submit: if content is pending from optionState, select via AN
