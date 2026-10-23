@@ -830,5 +830,75 @@
         "Leading": 0.5388
       }
     }
+  },
+  {
+    "timestamp": "2026-10-23 14:45:36",
+    "checkpoint": "checkpoints/leading_model.pt",
+    "eval_eps": 50,
+    "cls_score": 6.62,
+    "mean_delta": 0.0662,
+    "mean_empty": 0.1974,
+    "mean_top": 0.2636,
+    "top_level": "Leading",
+    "cl_domains": 3,
+    "total_domains": 7,
+    "wm_sizes": {
+      "Empty": 93,
+      "Partial": 273,
+      "Full": 433,
+      "Enriched": 1325,
+      "Leading": 45825
+    },
+    "results": {
+      "FactsQA": {
+        "Empty": 0.1894,
+        "Partial": 0.3696,
+        "Full": 0.3636,
+        "Enriched": 0.3626,
+        "Leading": 0.3626
+      },
+      "TokenMath": {
+        "Empty": 0.1956,
+        "Partial": 0.176,
+        "Full": 0.203,
+        "Enriched": 0.1958,
+        "Leading": 0.2008
+      },
+      "Category": {
+        "Empty": 0.2012,
+        "Partial": 0.3836,
+        "Full": 0.4042,
+        "Enriched": 0.401,
+        "Leading": 0.3728
+      },
+      "Sequence": {
+        "Empty": 0.1964,
+        "Partial": 0.2742,
+        "Full": 0.2704,
+        "Enriched": 0.257,
+        "Leading": 0.2758
+      },
+      "Calibration": {
+        "Empty": 0.2046,
+        "Partial": 0.2906,
+        "Full": 0.2834,
+        "Enriched": 0.2022,
+        "Leading": 0.2286
+      },
+      "GapDetect": {
+        "Empty": 0.198,
+        "Partial": 0.2012,
+        "Full": 0.1992,
+        "Enriched": 0.1946,
+        "Leading": 0.1936
+      },
+      "TextPred": {
+        "Empty": 0.1964,
+        "Partial": 0.2088,
+        "Full": 0.2,
+        "Enriched": 0.2142,
+        "Leading": 0.2108
+      }
+    }
   }
 ]

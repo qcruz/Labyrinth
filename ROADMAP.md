@@ -6,15 +6,15 @@ Actionable priorities only. Completed results live in `SESSION_LOG.md`. Mileston
 
 ## Current Scores
 
-**MSI: 1.55** (S44, moderate WM) | Math 49.2% | Facts 50.0% | Category 50.0% | Sequence 50.0% | TextPred 25.1% | TopicCont 49.5% | Calibration 30.3% | GapDetect 9.9%
+**MSI: 1.12** (S46, 50 eps, leading WM) | Math 21.3% | Facts 37.2% | Category 35.4% | Sequence 26.6% | TextPred 20.5% | TopicCont 33.1% | Calibration 23.1% | GapDetect 20.6%
 
-**CLS: +52.3 pp** (S44) | 4 STRONG CL, 2 MODERATE, 1 NEGATIVE | 6/7 domains show CL benefit
+**CLS: +6.6 pp** (S46, 50 eps) | 3 WEAK CL, 4 NO EFFECT | 3/7 domains show CL benefit
 
-**CLS at leading WM (45K):** Math 100% | Facts 100% | Category 100% | Sequence 100% | TextPred 62% | Calibration 44% | GapDetect 16%
+**Previous best (pre-content-selection, S44):** MSI 1.55 (moderate WM). CLS +52.3pp at 200 eps. Core domains 100% at leading WM with direct option selection. Content selection mechanism changed in S45 — accuracy now trains through submit's internal forward pass.
 
-**Previous best MSI: 4.41** (pre-optionState migration, per-domain trained). Current MSI evaluated at moderate WM (~400 nodes) — core domains hit 100% at full/leading WM but ~50% at moderate. MSI sweep should use leading WM for accurate headline numbers.
+**Training:** 33 domains (27 ControlEnv + 5 generative + 1 old-style), progressive scaffold (4-phase controls + 4-tier domains). Minimal training WM (~242 nodes). Full leading WM (45K nodes, 2.8M edges) for benchmarks. TextGen corpus: 2.56M tokens (78K seqs, incl. 18 books).
 
-**Training:** 33 domains, progressive scaffold (4-phase controls + 4-tier domains). Minimal training WM (~242 nodes). Full leading WM (45K nodes, 2.8M edges) for benchmarks. TextGen corpus: 2.56M tokens (78K seqs, incl. 18 books).
+**Content selection training validated (S46):** Focused FactsQA test: 20% → 55-77% in 500 eps. Multi-domain 50 eps: 20% → 37% on Facts/Category. Full 200 eps run needed to compare with S44 numbers.
 
 ---
 
@@ -23,11 +23,12 @@ Actionable priorities only. Completed results live in `SESSION_LOG.md`. Mileston
 Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not just 5-way selection.
 
 ### Next Steps
-- **Investigate 50% cap at moderate WM in multi-domain training**: FactsQA/Category/Sequence showed 50% at moderate WM (420 nodes) in S44 MSI sweep, but 100% at full/leading WM in CLS. May be domain interference or insufficient WM content at moderate scale.
-- **Run MSI sweep at leading WM scale**: Current MSI uses moderate WM (~400 nodes) which underreports. Leading WM gives 100% on 4 core domains — need MSI at that scale for accurate headline number.
-- **Benchmark performance on leading WM**: TextPred/CLS very slow despite batch decay + thinning. Investigate whether thinning is actually applied during benchmark eval, profile hot paths.
-- **Increase difficulty/variety** for Calibration and TextPred (prepared but untested)
+- **Full 200 eps training run with content selection**: Validate that content selection training reaches S44-level accuracy (100% on core domains at leading WM). Currently at 37% after 50 eps — focused test showed 55-77% is achievable.
+- **TokenMath content accuracy flat at 50 eps**: Unlike Facts/Category (which learn), TokenMath stays at random baseline. Investigate whether math tokens get insufficient WM signal for content discrimination, or need more training.
 - **Migrate remaining old-style envs**: GapDetect, TopicCont still use flat `Environment` base. Consider ControlEnv migration.
+- **Migrate 5 generative envs to ControlEnv**: TextProd, LlamaInt, FactsGen, TextReview, MathGen still on old Environment base. Need ControlEnv pattern with generate→review→submit workflow.
+- **Fix CoopAcq workflow**: Stuck on absorb action (0% accuracy). 3-phase detect→acquire→verify doesn't map cleanly to optionState→submit.
+- **Increase difficulty/variety** for Calibration and TextPred (prepared but untested)
 - Edit/refine environment: AN evaluates TextGen output and re-prompts when quality is low
 - Confidence head extension: BCE training on text quality (not just option correctness)
 - **WM traversal optimization** — batch decay implemented (S39, 4.8x speedup), probabilistic thinning (S41, 7-12x). Further: lazy decay on read.
@@ -35,17 +36,20 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 - **Research & evaluate new control tokens** (CONTINUOUS): Maintain candidate list. Current candidates: `selfAssess`, `textOutput`, `audioOutput`, `imageOutput`, `rankOptions`.
 
 ### Known Gaps
-- **GapDetect regression**: -8pp at leading WM (24%→16%). Still on old flat Environment base — ControlEnv migration candidate. Investigate whether scale or training changes caused this.
+- **Content selection accuracy not converged**: Multi-domain training at 50 eps reaches ~35% (vs 20% random). Focused single-domain training reaches 55-77%. Need full 200 eps run to determine ceiling.
+- **GapDetect regression**: -8pp at leading WM (24%→16%). Still on old flat Environment base — ControlEnv migration candidate.
 - **Generation gap: 67pp**: TextGen generates statistical continuations, not answers.
-- **AN zero base competency**: 16.3% at empty WM = random. Signal recognition (P4) aims to fix.
-- **Calibration/GapDetect inconsistent**: 33-73% across variants. Migrated to ControlEnv (S41), untested.
-- GapDetect, TopicCont still use old flat `Environment` base — migration candidates.
+- **AN zero base competency**: 19.7% at empty WM = random (confirmed S46 CLS). Signal recognition (P4) aims to fix.
+- **5 generative envs on old Environment base**: TextProd, LlamaInt, FactsGen, TextReview, MathGen. Not yet using control token architecture.
+- **MSI sweep performance**: Leading WM (45K) benchmarks take ~12 min. CLS takes ~10+ min (5 WM levels × 7 domains × 50 eps).
 
 ### Validated
-- **WM scale fix — full training validated** (S44): CLS +52.3pp (was +16.3pp). 4 STRONG CL domains at 100% on leading WM. Four bugs fixed (S43): placeholder poisoning, recency-biased pivots, activation-polluted candidates, control token zeroing. Channel 13 (seq_cooc) added. TextPred 0.2%→62%.
+- **Content selection training mechanism** (S46): Injecting content selection as additional PPO training step in `collect_episodes`. AN learns to discriminate answer options through gradient signal. FactsQA: 20% → 55-77% in focused test. Multi-domain: 37% at 50 eps.
+- **ATTEMPT_REWARD = 1.0** (S45-S46): Base reward for any content selection attempt. At 20% random accuracy: expected +0.60 (positive). Previous 0.2 gave -0.20 (negative, AN avoided submit). Standard in ControlEnv.
+- **MSI now uses leading WM** (S46): Benchmark sweep evaluates at leading WM scale (45K nodes). Resolves S44's 50% cap at moderate WM discrepancy.
+- **WM scale fix — full training validated** (S44): CLS +52.3pp (was +16.3pp). Four bugs fixed (S43): placeholder poisoning, recency-biased pivots, activation-polluted candidates, control token zeroing. Channel 13 (seq_cooc) added.
 - **Full training with progressive scaffold** (S44): 33 domains, 200 eps, 4-phase controls, 4-tier domains. Training time ~10min. MSI+CLS auto-run.
-- **Progressive control scaffold** (S43): 4-phase control introduction (optionState → +retrieve → +generate/submit → all). 4-tier domain expansion. 2x faster training (9.6min vs 19.1min).
-- **Phased curriculum** (S41): Core domains first half, all domains second half. Default for training.
+- **Progressive control scaffold** (S43): 4-phase control introduction. 4-tier domain expansion. 2x faster training.
 - **Decoupled WM** (S41): Minimal training WM (~242 nodes) for speed. Full leading WM for benchmarks.
 - **Probabilistic neighbor thinning** (S41): 7-12x speedup on large WM operations.
 
@@ -78,15 +82,14 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 Core identity. Measured through benchmarks.
 
 ### Next Steps
+- **Gradually unbind step limits**: Currently 3-4 steps/round forces tight workflow. Expand toward unbounded episodes so the AN learns to allocate its own step budget. Track whether query usage emerges when step budget allows query→optionState→submit.
+- **Train query→optionState→submit sequence**: With workflow stable, the AN should discover that queries before optionState improve accuracy. Monitor query usage emergence. AN currently skips queries — goes straight to optionState→submit.
 - **Train AN on SignalRecognitionEnv**: Include in training domains. Measure empty-WM accuracy after training — target >30% (currently 19%, random=20%). Track cross-domain transfer.
 - **Novelty search training**: Train AN to seek and engage with novel content. Low confidence = novelty signal. Pairs with reading curriculum — AN should *want* new content because it's novel.
 - **Bootstrap test**: Can a signal-trained AN build a useful WM from scratch by choosing what to absorb?
-- **Expand to all training domains**: Integrate 14-channel WM + submit-based content selection + partial attempt reward across all 33 domains. Validate optionState→submit workflow emerges in each.
-- **Gradually unbind step limits**: Currently 3-4 steps/round forces tight workflow. Expand toward unbounded episodes so the AN learns to allocate its own step budget. Track whether query usage emerges when step budget allows query→optionState→submit.
-- **Train query→optionState→submit sequence**: With workflow stable, the AN should discover that queries before optionState improve accuracy. Monitor query usage emergence.
 - **AN-directed retrieval (Phase 2)**: Query tokens implemented (S45). Three query types (direct/compare/sequence) enrich context buffer. AN currently skips them — needs training at larger scale to discover accuracy benefit.
 - **Equivalence chaining** (builds on compare): Chain comparisons to verify multi-step equivalences (3+3=6, 3+6=9, therefore 3+3+3=9). d2 compound math at ~10% confirms this needs explicit support.
-- **Measure**: AN base competency at empty WM should rise above random (currently 19% on signal tasks).
+- **Measure**: AN base competency at empty WM should rise above random (currently 19.7% on all domains, confirmed S46).
 - TextPred improvement: now in training, richer WM text should help
 - **CL Robustness tracking**: measure insight at fixed AN budget across growing WM sizes
 
@@ -94,15 +97,9 @@ Core identity. Measured through benchmarks.
 
 Transition from pre-computed WM channels to AN-directed queries. Goal: the AN learns to extract what it needs from the WM directly, making the system scale-invariant (local queries don't depend on global WM size).
 
-**Phase 1 (current):** 13 pre-computed channels. AN uses `retrieve` to enrich context. WM computes all signals.
+**Phase 1 (complete):** 13 pre-computed channels + 14th control ID channel. AN uses `retrieve` to enrich context.
 
-**Phase 2 (active):** Add specialized query control tokens alongside existing channels:
-- `query_direct` — AN picks a token, WM returns top-K neighbors + edge weights into result buffer
-- `query_compare` — AN picks two tokens, WM returns comparison vector (from S43 Option A)
-- `query_sequence` — AN picks a token + context, WM returns positional co-occurrence hits
-- Result buffer: fixed-size tensor (e.g. K×4: token_embedding, edge_weight, frequency, recency) appended to context
-- Pre-computed 13 channels remain as fast default — AN can ignore queries and use channels alone
-- Training: introduce all query tokens, measure if AN learns to use them productively
+**Phase 2 (current):** Query control tokens implemented (S45). `query_direct`, `query_compare`, `query_sequence` compute on-demand WM channels and enrich context buffer. Available in Phase 0 of progressive scaffold. AN currently skips them — goes straight to optionState→submit. Need training budget + step budget expansion for AN to discover query benefit.
 
 **Phase 3 (future):** As AN masters query tokens, measure channel usage. Channels the AN ignores in favor of direct queries can be dropped. AN drives its own retrieval strategy.
 
@@ -111,9 +108,12 @@ Transition from pre-computed WM channels to AN-directed queries. Goal: the AN le
 **Key insight:** Pre-computed channels are globally-scoped (must work at every WM size). AN-directed queries are locally-scoped (ask about specific tokens/neighborhoods). Local queries are inherently scale-invariant — "top 5 neighbors of X" is the same answer at 1K or 1M nodes.
 
 ### Validated
+- **Content selection as trainable PPO step** (S46): `collect_episodes` captures submit's internal forward pass as additional training steps. AN gets gradient signal on which content to select. FactsQA: 20% → 77% peak in focused test.
+- **ControlEnv migration complete for 27 domains** (S45-S46): All 19 MC envs, 4 audio envs, CoopAcq, ExplorationEnv, plus games/binary envs. Only 5 generative envs + GapDetect/TopicCont remain on old base.
 - **Control token ID channel** (S45): 14th WM channel with fixed per-token value. Solved control token indistinguishability (L2=0.0 → unique signals). AN stably discovers optionState→submit workflow.
 - **Submit-based content selection** (S45): optionState loads content to context, submit selects via AN logits. Content never competes with controls in action space.
-- **Partial attempt reward** (S45): +0.2 base for any content selection. Makes workflow always net positive at random accuracy. Standard in ControlEnv base class.
+- **ATTEMPT_REWARD = 1.0** (S45-S46): Increased from 0.2 to 1.0. At 0.2, expected value was negative at random accuracy — AN avoided submit. At 1.0: expected +0.60, AN reliably discovers workflow.
+- **Query rewards zeroed** (S45): Queries are reward-neutral. +0.15 first-query bonus caused query spamming. Value must come from accuracy improvement only.
 - **ExplorationEnv** (S45): Foundational novelty-seeking env. Rewards action diversity.
 - **SignalRecognitionEnv** (S42): Built. 9 pattern types × 3 difficulty levels. Baseline: ~20% (random). Empty WM = Full WM confirms pure AN task.
 
@@ -192,7 +192,8 @@ Phase 1 (current): Simple waveforms. Phase 2: Musical patterns. Phase 3: Speech.
 - Reputation-based partner selection in more complex scenarios
 
 ### Validated
-- CooperativeAcquisitionEnv, SourceEvaluationEnv, confidence-weighted absorption (S38-40).
+- CooperativeAcquisitionEnv migrated to ControlEnv (S45). Stuck on absorb action — 3-phase workflow needs investigation.
+- SourceEvaluationEnv, confidence-weighted absorption (S38-40).
 
 ---
 
@@ -246,13 +247,15 @@ Creative environments serve a cross-cutting goal: **self-directed experiences th
 | Challenge | Severity | Status |
 |-----------|----------|--------|
 | WM graph traversal cost (45K nodes) | High | Probabilistic thinning (7-12x). Training decoupled. |
+| Content selection convergence at scale | High | Mechanism validated (S46). 50 eps → 37%. Need 200 eps run. |
 | Sequence index growth (unbounded) | High | Bloom filter compression planned (P6) |
 | Edge weight saturation (function words) | Medium | IDF partial fix |
 | Retrieved candidate comparison | Medium | Binary comparison architecture planned (P4) |
 | Contradictory information | Medium | Recency partially addresses |
 | Token granularity (multi-word, homonyms) | Medium | Unaddressed |
-| AN base competency (zero at empty WM) | Medium | P4 signal recognition planned |
-| Domain dilution (more domains = less impact) | Medium | Phased curriculum helps |
+| AN base competency (zero at empty WM) | Medium | 19.7% = random. P4 signal recognition planned |
+| Domain dilution (more domains = less impact) | Medium | Phased curriculum helps. Content selection may need more eps. |
+| Multi-domain training budget | Medium | 50 eps insufficient for content selection (37%). 200 eps needed (~37 min). |
 
 ---
 

@@ -96,6 +96,7 @@ class ControlEnv(Environment):
         # Pending content from optionState — submit uses these
         self._pending_content: list[str] = []
         self._pending_correct_idx: int = -1
+        self._pre_option_context: list[str] = []  # context before optionState appended options
 
         # Retrieve query mode: targeted WM retrieval
         self._in_retrieve_query: bool = False
@@ -463,9 +464,12 @@ class ControlEnv(Environment):
         confidence and score. Otherwise, submit output buffer."""
         if self._pending_content and self._an and self._wm:
             # Content selection via AN forward pass
+            # Use pre-option context — including answer options in context
+            # poisons sequence intersection and dilutes WM signal
             opt_tokens = [[t] for t in self._pending_content]
+            select_ctx = self._pre_option_context or self.context_tokens
             ctx_t, opt_t = self._wm.get_compact_state_structured(
-                opt_tokens, context_tokens=self.context_tokens)
+                opt_tokens, context_tokens=select_ctx)
             with torch.no_grad():
                 logits, value = self._an((ctx_t, opt_t))
                 selected_idx = logits.argmax().item()
@@ -478,6 +482,13 @@ class ControlEnv(Environment):
             info["content_options"] = list(self._pending_content)
             info["confidence"] = self._get_confidence()
 
+            # Expose content selection tensors for training.
+            # collect_episodes uses these to create a trainable step
+            # so the AN learns to discriminate content options.
+            info["_content_ctx"] = ctx_t.clone()
+            info["_content_opts"] = opt_t.clone()
+            info["_content_correct_idx"] = self._pending_correct_idx
+
             # Base attempt reward + subclass accuracy reward
             reward = self.ATTEMPT_REWARD + self._on_content_selected(
                 selected_idx, selected_option, info)
@@ -485,6 +496,7 @@ class ControlEnv(Environment):
             # Reset for next round
             self._pending_content = []
             self._pending_correct_idx = -1
+            self._pre_option_context = []
             self._has_retrieved = False
             self._queried_this_round = False
 
@@ -567,6 +579,7 @@ class ControlEnv(Environment):
 
         self._pending_content = content_opts
         self._pending_correct_idx = correct_idx
+        self._pre_option_context = list(self.context_tokens)  # save before appending
 
         # Add content options to context so the AN can see them
         self.context_tokens = self.context_tokens + ["options:"] + content_opts

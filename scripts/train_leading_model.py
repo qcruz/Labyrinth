@@ -82,6 +82,11 @@ from src.environments.reading_comprehension import ReadingComprehensionEnv
 from src.environments.literary_understanding import LiteraryUnderstandingEnv
 from src.environments.signal_recognition import SignalRecognitionEnv
 from src.environments.exploration import ExplorationEnv
+from src.environments.equivalence_proof import EquivalenceProofEnv
+from src.data_generators.equivalence_generator import (
+    generate_equivalence_chains, generate_proof_sequences,
+    generate_property_sequences
+)
 
 
 LEADING_WM_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)),
@@ -97,6 +102,9 @@ def build_wm(seed=42):
     random.seed(seed)
     wm = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
     data = list(starter_library("standard")) + list(facts_starter_library("standard"))
+    data += generate_equivalence_chains(500, difficulty=2, max_val=20)
+    data += generate_proof_sequences(500, max_val=20, ops=["+", "-", "*"])
+    data += generate_property_sequences(max_val=20, count=100)
     random.shuffle(data)
     wm.pre_teach(data, verbose=False)
     return wm
@@ -116,11 +124,17 @@ def collect_episodes(wm, an, env, batch_size=5):
 
     Returns list of per-step tuples: (ctx, opts, action, lp, adv, ret, correct).
     Steps may have different option counts — handled by group-by-width batching.
+
+    Content selection steps (from submit's internal forward pass) are captured
+    as additional training steps so the AN gets gradient signal on WHICH content
+    to select, not just that submitting is good.
     """
     all_steps = []
     for _ in range(batch_size):
         ctxs, opts_list, actions, lps, vals, rews, corrects = \
             [], [], [], [], [], [], []
+        # Track content selection steps injected after their parent submit
+        content_steps = []  # (insert_after_idx, ctx, opts, action, lp, val)
         env.reset(); wm.reset_memory(); done = False
         while not done:
             tokens = env.get_problem_tokens()
@@ -140,8 +154,42 @@ def collect_episodes(wm, an, env, batch_size=5):
             obs, reward, done, info = env.step(action.item())
             rews.append(reward)
             corrects.append(1.0 if info.get("correct", False) else 0.0)
+
+            # Capture content selection as a trainable step
+            if "_content_ctx" in info and "_content_opts" in info:
+                c_ctx = info["_content_ctx"]
+                c_opts = info["_content_opts"]
+                c_correct = info.get("_content_correct_idx", 0)
+                # Run a proper forward pass to get log_prob for the selected action
+                with torch.no_grad():
+                    c_logits, c_value = an((c_ctx, c_opts))
+                    c_dist = torch.distributions.Categorical(
+                        F.softmax(c_logits, dim=-1))
+                    c_action = c_logits.argmax().item()  # deterministic (matches _do_submit)
+                    c_lp = c_dist.log_prob(torch.tensor(c_action)).item()
+                step_idx = len(rews) - 1  # index of the submit step
+                content_steps.append((step_idx, c_ctx, c_opts, c_action,
+                                      c_lp, c_value.item(), c_correct))
+
         if not rews:
             continue
+
+        # Insert content selection steps — they share reward/value with their
+        # parent submit step but train the AN on content discrimination
+        for insert_idx, c_ctx, c_opts, c_action, c_lp, c_val, c_correct_idx in reversed(content_steps):
+            # Content step gets same reward as the submit that triggered it
+            c_reward = rews[insert_idx]
+            c_correct_flag = 1.0 if c_action == c_correct_idx else 0.0
+            # Insert after the submit step
+            pos = insert_idx + 1
+            ctxs.insert(pos, c_ctx)
+            opts_list.insert(pos, c_opts)
+            actions.insert(pos, c_action)
+            lps.insert(pos, c_lp)
+            vals.insert(pos, c_val)
+            rews.insert(pos, c_reward)
+            corrects.insert(pos, c_correct_flag)
+
         gae, nv = 0.0, 0.0; advs, rets = [], []
         for t in reversed(range(len(rews))):
             delta = rews[t] + 0.99 * nv - vals[t]
@@ -323,6 +371,14 @@ def main(args):
     explore.set_tools(wm, an=an)
     domains.append(("Exploration", explore))
 
+    # Equivalence proof — d1 (direct) and d2 (one-hop)
+    equiv_d1 = EquivalenceProofEnv(difficulty=1, max_rounds=30, max_steps_per_round=4)
+    equiv_d1.set_tools(wm, an=an)
+    domains.append(("EquivD1", equiv_d1))
+    equiv_d2 = EquivalenceProofEnv(difficulty=2, max_rounds=30, max_steps_per_round=6)
+    equiv_d2.set_tools(wm, an=an)
+    domains.append(("EquivD2", equiv_d2))
+
     log(f"  Base domains: {len(domains)}")
     # Audio domains (ControlEnv — need WM + AN for submit-based content selection)
     al = AudioListenEnv(difficulty=1, rounds=20)
@@ -458,10 +514,10 @@ def main(args):
     # Tier 2: + remaining MC/games — broader skill transfer
     # Tier 3: + generative — TextGen-dependent envs
     # Tier 4: + all remaining (audio, cooperative, novelty)
-    TIER_1 = {"FactsQA", "Category", "Sequence", "TokenMath", "Calibration", "Signal", "Exploration"}
+    TIER_1 = {"FactsQA", "Category", "Sequence", "TokenMath", "Calibration", "Signal", "Exploration", "EquivD1"}
     TIER_2 = {"GapDetect", "TopicCont", "Kinship", "Logic", "AdvMath",
               "ReadComp", "LitUnd", "RoomNav", "RPS", "TicTacToe",
-              "NumGuess", "CoinPred", "CardWar", "TextPred", "SourceEval"}
+              "NumGuess", "CoinPred", "CardWar", "TextPred", "SourceEval", "EquivD2"}
     TIER_3 = {"TextProd", "LlamaInt", "FactsGen", "TextReview", "MathGen"}
     TIER_4 = {"AudioListen", "AudioSimon", "AudioPitch", "AudioMorse",
               "CoopAcq"}
