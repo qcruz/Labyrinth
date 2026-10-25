@@ -18,6 +18,7 @@ the AN must complete partial equivalences:
 Actions: Control tokens only. Content selection via optionState -> submit.
 """
 
+import math
 import random
 import torch
 from .control_env import (
@@ -97,8 +98,10 @@ class EquivalenceProofEnv(ControlEnv):
     DIFF_MAX = {1: 15, 2: 20, 3: 25, 4: 30}
 
     def __init__(self, difficulty: int = 1, max_rounds: int = 100,
-                 max_steps_per_round: int = 4):
-        super().__init__(max_steps=max_rounds * max_steps_per_round)
+                 max_steps_per_round: int = 4,
+                 enabled_controls: list[str] | None = None):
+        super().__init__(max_steps=max_rounds * max_steps_per_round,
+                         enabled_controls=enabled_controls)
         self.difficulty = min(difficulty, 4)
         self.max_val = self.DIFF_MAX.get(self.difficulty, 20)
         self.ops = self.DIFF_OPS.get(self.difficulty, ["+", "-"])
@@ -108,6 +111,9 @@ class EquivalenceProofEnv(ControlEnv):
         self._answer_options: list[str] = []
         self._answer_correct_idx: int = 0
         self.correct_answer: int = 0
+        self._intermediate_value: int | None = None
+        self._intermediate_found: bool = False
+        self._is_true_false: bool = False
 
         self.round_num = 0
         self.steps_this_round = 0
@@ -125,10 +131,25 @@ class EquivalenceProofEnv(ControlEnv):
 
     def _new_question(self):
         self.steps_this_round = 0
+        self._intermediate_value = None
+        self._intermediate_found = False
+        self._decompose_count = 0
+        self._is_true_false = False
         if self.difficulty <= 1:
-            self._generate_direct()
+            # D1: 70% direct compute, 30% true/false
+            if random.random() < 0.3:
+                self._generate_true_false_direct()
+            else:
+                self._generate_direct()
         elif self.difficulty <= 2:
-            self._generate_one_hop()
+            # D2: 50% one-hop, 30% true/false cross-op, 20% true/false direct
+            r = random.random()
+            if r < 0.5:
+                self._generate_one_hop()
+            elif r < 0.8:
+                self._generate_true_false_cross_op()
+            else:
+                self._generate_true_false_direct()
         elif self.difficulty <= 3:
             self._generate_cross_op()
         else:
@@ -181,6 +202,7 @@ class EquivalenceProofEnv(ControlEnv):
                 return self._generate_one_hop()
 
         self.correct_answer = answer
+        self._intermediate_value = target
         self._build_options(answer)
 
     def _generate_cross_op(self) -> None:
@@ -222,7 +244,73 @@ class EquivalenceProofEnv(ControlEnv):
                 return self._generate_multi_hop()
 
         self.correct_answer = answer
+        self._intermediate_value = target
         self._build_options(answer)
+
+    def _generate_true_false_direct(self) -> None:
+        """Generate: a op b = c, TRUE or FALSE?"""
+        op = random.choice(self.ops)
+        a = random.randint(1, self.max_val)
+        b = random.randint(1, self.max_val)
+        if op == "-" and a < b:
+            a, b = b, a
+        result = _eval_expr(a, op, b)
+        if result is None:
+            return self._generate_true_false_direct()
+
+        is_true = random.random() < 0.5
+        if is_true:
+            shown = result
+        else:
+            offset = random.choice([-3, -2, -1, 1, 2, 3])
+            shown = result + offset
+            if shown < 0:
+                shown = result + abs(offset)
+
+        self._is_true_false = True
+        self.correct_answer = 0 if is_true else 1  # index into ["TRUE", "FALSE"]
+        self.context_tokens = [str(a), op, str(b), "=", str(shown), "?"]
+        self.working_buffer = [str(a), op, str(b), "=", str(shown)]
+        self._answer_options = ["TRUE", "FALSE"]
+        self._answer_correct_idx = 0 if is_true else 1
+
+    def _generate_true_false_cross_op(self) -> None:
+        """Generate: a op1 b = c op2 d, TRUE or FALSE?
+
+        Tests cross-operation equivalence recognition.
+        E.g., 3 * 4 = 2 * 6 TRUE, or 3 * 4 = 2 * 5 FALSE.
+        """
+        op1 = random.choice(self.ops)
+        a = random.randint(1, self.max_val)
+        b = random.randint(1, self.max_val)
+        if op1 == "-" and a < b:
+            a, b = b, a
+        target = _eval_expr(a, op1, b)
+        if target is None or target < 1:
+            return self._generate_true_false_cross_op()
+
+        op2 = random.choice(self.ops)
+        c = random.randint(1, min(self.max_val, 12))
+        d = _find_missing(target, op2, "right", c)
+        if d is None or d < 0 or d > self.max_val * 3:
+            return self._generate_true_false_cross_op()
+
+        is_true = random.random() < 0.5
+        if not is_true:
+            offset = random.choice([-2, -1, 1, 2])
+            d = d + offset
+            if d < 0:
+                d = abs(d)
+
+        self._is_true_false = True
+        self._intermediate_value = target
+        self.correct_answer = 0 if is_true else 1
+        self.context_tokens = [str(a), op1, str(b), "=",
+                               str(c), op2, str(d), "?"]
+        self.working_buffer = [str(a), op1, str(b), "=",
+                               str(c), op2, str(d)]
+        self._answer_options = ["TRUE", "FALSE"]
+        self._answer_correct_idx = 0 if is_true else 1
 
     def _build_options(self, correct: int) -> None:
         self._answer_correct_idx = random.randint(0, 4)
@@ -246,6 +334,22 @@ class EquivalenceProofEnv(ControlEnv):
             return False
         return super()._is_control_available(token)
 
+    def _execute_targeted_retrieve(self, query_token: str, info: dict) -> float:
+        """Override: shaped intermediate reward on top of base pivot retrieval."""
+        reward = super()._execute_targeted_retrieve(query_token, info)
+
+        # Shaped reward: finding the intermediate value
+        if (self._intermediate_value is not None
+                and not self._intermediate_found):
+            target_str = str(self._intermediate_value)
+            retrieved = info.get("retrieved", [])
+            if target_str in retrieved:
+                self._intermediate_found = True
+                reward += 1.0
+                info["intermediate_found"] = True
+
+        return reward
+
     def _get_content_options(self) -> tuple[list[str], int]:
         return list(self._answer_options), self._answer_correct_idx
 
@@ -256,6 +360,7 @@ class EquivalenceProofEnv(ControlEnv):
         info["selected"] = option
         info["expected"] = self._answer_options[self._answer_correct_idx]
         info["difficulty"] = self.difficulty
+        info["is_true_false"] = getattr(self, '_is_true_false', False)
 
         if correct:
             self.streak += 1
@@ -263,7 +368,17 @@ class EquivalenceProofEnv(ControlEnv):
             reward = 2.0 + 0.3 * min(self.streak, 10)
         else:
             self.streak = 0
-            reward = -1.0
+            if getattr(self, '_is_true_false', False):
+                # Binary choice — flat penalty
+                reward = -1.0
+            else:
+                # Distance-scaled penalty: close answers penalized less
+                try:
+                    distance = abs(int(option) - self.correct_answer)
+                except (ValueError, TypeError):
+                    distance = 100
+                # distance 1 → -0.2, distance 3 → -0.6, distance 5+ → -1.0
+                reward = max(-1.0, -0.2 * distance)
 
         self.round_num += 1
         if self.round_num < self.max_rounds:
@@ -286,5 +401,8 @@ class EquivalenceProofEnv(ControlEnv):
         self.steps_this_round += 1
         obs, reward, done, info = super().step(action)
         if not done:
-            reward += -0.02
+            # Diminishing step cost: early steps expensive, later steps nearly free.
+            # Prevents penalizing deep exploration on complex problems.
+            cost = -0.02 * math.exp(-self.steps_this_round / 8)
+            reward += cost
         return obs, reward, done, info

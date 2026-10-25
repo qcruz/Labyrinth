@@ -4,6 +4,85 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
+## Session 48 — 2026-10-25 | P4/P1: Context enrichment suite — weighting, query_compare, review filtering
+
+**Priority worked:** P4 (Model Insight) / P1 (Integration)
+
+**Key results:**
+- **Cosine LR decay integrated**: `CosineAnnealingLR(optimizer, T_max=num_rounds, eta_min=1e-5)` added to `train_leading_model.py`. Stabilizes D1 PPO at 96.7% (was 83.7% with constant LR).
+- **Confidence-modulated context weighting**: Position-based weights `exp(-i * steepness / n)` where `steepness = 3.0 * (1 - confidence)`. Threaded through 8 WM channel computation functions. Wired into `_do_submit`. Low confidence → steep falloff (trust original tokens), high confidence → flat (trust enriched context). Verified: no degradation on D2 test (3.12-3.25 avg rank across all conditions).
+- **D2 signal dilution diagnosed**: Decompose surfaces correct answer ~60% but adding tokens to context degrades WM signal quality. Alpha blending: pure original always wins. AN never learns to use `prec` channel even with 200 eps D2 training.
+- **query_compare rewritten**: Old implementation was wrong (just re-computed pre-existing channels). New version: combinatorial pairs/triples of context tokens scored for WM equivalence (shared sequences 40%, edge weight 30%, neighbor overlap 30%). Threshold 0.5. Confirmed equivalent pairs added as structured annotations (`equiv: A B`) to context. Operators filtered out. Tested: finds meaningful numeric relationships (e.g., `18↔12`, `7↔2` in math problems).
+- **review repurposed as context noise filter**: Was a no-op (just returned confidence). Now scores each token by connection strength to its sequential neighbors, relative to context average. Position-based protection makes early tokens harder to remove. Max 3 removals per call — AN learns cleanup frequency. Tested: removes 3 noise tokens per call, zero answers lost across 8 problems, zero original problem tokens lost.
+- **Per-option confidence BCE fix**: `conf.mean(dim=-1)` before BCE loss. Applied to `train_leading_model.py` and test scripts.
+
+**Control token suite status (all implemented, none trained):**
+- `decompose` — surfaces answers via combinatorial pivot search. Adds noise. Context weighting + review mitigate.
+- `rephrase` — pair sampling + pivot search, adds ≤5 tokens. Returns -0.1.
+- `query_compare` — tests context token pairs for WM equivalence. Adds confirmed pairs as annotations.
+- `review` — removes noise tokens from context. Position-weighted protection, 3-per-call cap, relative threshold.
+- All four gated behind Phase 3 (75% training) — need earlier exposure for D2.
+
+**Files changed:**
+- `src/world_model/token_graph_world_model.py`: `context_weights` parameter added to `get_compact_state_structured` and 8 channel functions
+- `src/environments/control_env.py`: `_compute_context_weights()`, rewritten `_do_query_compare()`, rewritten `_do_review()`, wired weighting into `_do_submit`
+- `scripts/train_leading_model.py`: Cosine LR decay, per-option confidence BCE fix
+- `scripts/test_d2_ctx_weights.py`: New diagnostic
+
+**Next session:** Build individual and combined training/testing for the suite (decompose, rephrase, review, query_compare) on D1 and D2. Start with minimal targeted training, examine results incrementally, expand as progress confirms. Need to move these tokens earlier in the progressive scaffold for D2 exposure.
+
+---
+
+## Session 47 — 2026-10-25 | P4: Per-option confidence architecture, true/false equivalence, decompose improvements
+
+**Priority worked:** P4 (Model Insight — equivalence recognition, confidence-driven option selection)
+
+**Key results:**
+- **Per-option confidence head**: Moved confidence head from context token output (position 0) to option token outputs (positions 1..N). Each option's confidence now reflects contrastive information via transformer self-attention across all options. Single multi-option forward pass produces per-option P(correct) scores.
+- **optionState→submit restructured**: optionState now runs one multi-option AN forward pass, ranks options by per-option confidence, stores ranked list. Submit picks top-N (N from env, default 1) — no additional forward pass needed. Unified path for all option types (numeric, TRUE/FALSE, text).
+- **True/false equivalence questions**: Added to EquivalenceProofEnv (D1: 30% T/F mix, D2: 50% T/F mix). Includes direct verification ("3+5=8, TRUE/FALSE?") and cross-operation ("3*4=2*6, TRUE/FALSE?"). WM teaching data added via `generate_true_false_sequences()`.
+- **Backward search in find_pivot_candidates**: Tries offsets 0-4, searches positions BEFORE combo (not just after). Hit rate: 44%→58.5% (3 passes). Answer available 70% total (12% original + 58% surfaced by decompose).
+- **Decompose budget increase**: Combo cap 30→60, pivots per combo k=3→5, new tokens per pass 5→10.
+- **Confidence-scaled rewards**: Implemented in ControlEnv submit. Correct + high conf → bonus, wrong + high conf → extra penalty, wrong + low conf → reduced penalty. Impossible selection: -0.1*(1+conf).
+
+**Diagnostic observations:**
+- Per-option confidence emerging: D1 compute gap +0.213 (correct=0.736, wrong=0.523). D1 T/F gap +0.058 (correct=0.561, wrong=0.503). Previously both were 0.000 with context-token confidence.
+- T/F accuracy at random (47-50%) — always picks TRUE. Confidence gap positive but too small to escape TRUE bias. AN learned prior, not equation-conditional discrimination.
+- D1 compute accuracy regressed to ~22% (was 89% with old logit-based submit selection). Confidence head needs more training epochs to match policy head discriminative power.
+- D2 decompose hit rate: 58.5% (3 passes). WM signal separability: best channels Cohen's d ~0.3 (decay, ndeg, prank).
+- Impossible detection working: confidence ~0.065 on impossible vs ~0.165 on correct.
+
+**Architecture changes:**
+- `transformer_action_network.py`: Confidence head evaluates `opt_output` (positions 1..N) instead of `ctx_output` (position 0). `last_confidence` now a vector [num_options].
+- `control_env.py`: `_do_option_state` unified — single multi-option forward pass with per-option confidence ranking. `_do_submit` reads stored ranked list, no forward pass. `_get_per_option_confidence()` helper added. `_pending_confidences` state variable. `_get_num_submit()` hook for future multi-select. `_collect_decompose_candidates()` and `_collect_env_candidates()` factored out.
+- `equivalence_proof.py`: `_generate_true_false_direct()`, `_generate_true_false_cross_op()` added. `_is_true_false` flag, binary option handling in `_on_content_selected`.
+- `equivalence_generator.py`: `generate_true_false_sequences()` for WM teaching data (direct, cross-op, commutative). Added to standard/comprehensive starter library tiers.
+
+**Roadmap additions:**
+- Exploration head (continuous): Inverse of confidence head. Rewards context predicted to yield new/rare tokens. AN learns exploitation vs exploration weighting.
+- Per-option confidence architecture tracked in P4.
+- True/false equivalence recognition tracked in P4.
+
+**Next session:** Run longer training (200+ eps) to test whether per-option confidence gap widens enough for T/F discrimination and compute accuracy recovery. Consider whether confidence head needs architectural capacity increase for binary discrimination tasks.
+
+---
+
+## Session 46 — 2026-10-24 | P1: Content selection training validation, MSI at leading WM
+
+**Priority worked:** P1 (Full Integration & Benchmark Retooling)
+
+**Key results:**
+- **Content selection training mechanism validated**: Injecting content selection as additional PPO training step in `collect_episodes`. AN learns to discriminate answer options through gradient signal. FactsQA focused test: 20% → 55-77% in 500 eps. Multi-domain 50 eps: 20% → 37% on Facts/Category.
+- **ATTEMPT_REWARD increased to 1.0**: Previous 0.2 gave expected value -0.20 at random accuracy (AN avoided submit). At 1.0: expected +0.60 (positive), AN reliably discovers workflow.
+- **MSI now uses leading WM**: Benchmark sweep evaluates at leading WM scale (45K nodes). Resolves S44's moderate-WM discrepancy.
+- **MSI: 1.12** (50 eps, leading WM): Math 21.3%, Facts 37.2%, Category 35.4%, Sequence 26.6%, TextPred 20.5%, TopicCont 33.1%, Calibration 23.1%, GapDetect 20.6%.
+- **CLS: +6.6 pp** (50 eps): 3 WEAK CL, 4 NO EFFECT. Content selection at 50 eps not yet converged — need 200 eps run.
+- **AN zero base competency confirmed**: 19.7% at empty WM = random across all domains.
+
+**Next session:** Full 200 eps training run to reach S44-level accuracy. Investigate TokenMath content selection (flat at random). D2 equivalence and decompose work.
+
+---
+
 ## Session 45 — 2026-10-23 | P4: Control token architecture — ID channel, submit-based content selection, partial reward
 
 **Priority worked:** P4 (Model Insight — AN-directed retrieval)

@@ -482,6 +482,83 @@ def _find_missing(target: int, op: str, position: str, known: int) -> int | None
     return None
 
 
+def generate_true_false_sequences(
+    count: int = 500,
+    max_val: int = 20,
+    ops: list[str] | None = None,
+) -> list[list[str]]:
+    """
+    Generate true/false evaluation sequences for WM pre-teaching.
+
+    Teaches the WM co-occurrence patterns between equations and their
+    truth values. The AN should learn to read these signals to discriminate
+    true from false equations.
+
+    Formats:
+        a op b = c TRUE           (correct equation)
+        a op b = c FALSE          (incorrect equation)
+        a op1 b = c op2 d TRUE    (cross-operation equivalence)
+        a op1 b = c op2 d FALSE   (cross-operation non-equivalence)
+    """
+    if ops is None:
+        ops = ["+", "-", "*"]
+
+    seqs: list[list[str]] = []
+    attempts = 0
+
+    while len(seqs) < count and attempts < count * 5:
+        attempts += 1
+
+        op1 = random.choice(ops)
+        a = random.randint(1, max_val)
+        b = random.randint(1, max_val)
+        if op1 == "-" and a < b:
+            a, b = b, a
+
+        lhs = _eval_simple(a, op1, b)
+        if lhs is None or lhs < 0:
+            continue
+
+        # 50% true, 50% false
+        if random.random() < 0.5:
+            # TRUE: a op1 b = lhs
+            seqs.append([str(a), op1, str(b), "=", str(lhs), "TRUE"])
+        else:
+            # FALSE: a op1 b = (lhs + small offset)
+            offset = random.choice([-3, -2, -1, 1, 2, 3])
+            wrong = lhs + offset
+            if wrong >= 0:
+                seqs.append([str(a), op1, str(b), "=", str(wrong), "FALSE"])
+
+        # Cross-operation: a op1 b = c op2 d
+        if len(seqs) < count:
+            op2 = random.choice(ops)
+            c = random.randint(1, min(max_val, 12))
+
+            if random.random() < 0.5:
+                # TRUE cross-operation
+                d = _find_missing(lhs, op2, "right", c)
+                if d is not None and 0 <= d <= max_val * 3:
+                    seqs.append([str(a), op1, str(b), "=",
+                                 str(c), op2, str(d), "TRUE"])
+            else:
+                # FALSE cross-operation (perturb d)
+                d = _find_missing(lhs, op2, "right", c)
+                if d is not None and 0 <= d <= max_val * 3:
+                    offset = random.choice([-2, -1, 1, 2])
+                    wrong_d = d + offset
+                    if wrong_d >= 0:
+                        seqs.append([str(a), op1, str(b), "=",
+                                     str(c), op2, str(wrong_d), "FALSE"])
+
+        # Commutative: a + b = b + a TRUE
+        if len(seqs) < count and op1 in ("+", "*"):
+            seqs.append([str(a), op1, str(b), "=",
+                         str(b), op1, str(a), "TRUE"])
+
+    return seqs
+
+
 def equivalence_starter_library(tier: str = "standard") -> list[list[str]]:
     """
     Get a pre-built equivalence teaching set.
@@ -502,6 +579,7 @@ def equivalence_starter_library(tier: str = "standard") -> list[list[str]]:
             count=800, difficulty=2, max_val=20,
             min_chain_length=2, max_chain_length=4)
         chains.extend(generate_property_sequences(max_val=20, count=50))
+        chains.extend(generate_true_false_sequences(count=300, max_val=20))
         random.shuffle(chains)
         return chains
 
@@ -512,6 +590,7 @@ def equivalence_starter_library(tier: str = "standard") -> list[list[str]]:
         chains.extend(generate_property_sequences(max_val=30, count=200))
         chains.extend(generate_constant_sequences())
         chains.extend(generate_complex_sequences(count=50, max_val=5))
+        chains.extend(generate_true_false_sequences(count=500, max_val=30))
         random.shuffle(chains)
         return chains
 

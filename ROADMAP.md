@@ -85,10 +85,15 @@ Core identity. Measured through benchmarks.
 - **Gradually unbind step limits**: Currently 3-4 steps/round forces tight workflow. Expand toward unbounded episodes so the AN learns to allocate its own step budget. Track whether query usage emerges when step budget allows query→optionState→submit.
 - **Train query→optionState→submit sequence**: With workflow stable, the AN should discover that queries before optionState improve accuracy. Monitor query usage emergence. AN currently skips queries — goes straight to optionState→submit.
 - **Train AN on SignalRecognitionEnv**: Include in training domains. Measure empty-WM accuracy after training — target >30% (currently 19%, random=20%). Track cross-domain transfer.
+- **Per-option confidence architecture (S47)**: Confidence head now evaluates from option token outputs (positions 1..N) instead of context token (position 0). Gives per-option confidence scores with contrastive signal via self-attention. optionState runs one multi-option forward pass → ranks by per-option confidence → submit picks top-N. Training: per-option BCE targets (1.0 for correct, 0.0 for others). Emerging gap: compute +0.213, T/F +0.058. Needs longer training to match policy head accuracy.
+- **True/false equivalence recognition (S47)**: EquivalenceProofEnv now generates T/F questions (direct verification + cross-operation). Tests whether AN can recognize equivalent mathematical relationships via WM context. Accuracy currently at random — confidence gap emerging but insufficient for discrimination. Key test for continual learning via WM growth.
 - **Novelty search training**: Train AN to seek and engage with novel content. Low confidence = novelty signal. Pairs with reading curriculum — AN should *want* new content because it's novel.
 - **Bootstrap test**: Can a signal-trained AN build a useful WM from scratch by choosing what to absorb?
 - **AN-directed retrieval (Phase 2)**: Query tokens implemented (S45). Three query types (direct/compare/sequence) enrich context buffer. AN currently skips them — needs training at larger scale to discover accuracy benefit.
 - **Equivalence chaining** (builds on compare): Chain comparisons to verify multi-step equivalences (3+3=6, 3+6=9, therefore 3+3+3=9). d2 compound math at ~10% confirms this needs explicit support.
+- **Train context enrichment suite on D1/D2**: Build individual and combined training for decompose, rephrase, review, query_compare. Start minimal (short runs, single tokens enabled), expand as results confirm. Need to move these tokens earlier in progressive scaffold — currently gated behind Phase 3 (75%). Target workflow: decompose → review → query_compare → optionState → submit.
+- **Decompose + query_compare + rephrase synergy**: These three control tokens should unlock major functionality when trained together. Decompose enriches context with pivot-found tokens. query_compare tests combinatorial pairs of context tokens for WM-backed equivalence and adds confirmed pairs as annotations. Rephrase re-combines context tokens for further pivot search. The AN should learn to chain these before optionState → submit. Requires D2 training with all three enabled.
+- **WM write-back of discovered equivalences** (future): When query_compare confirms equivalence between tokens, the AN could use `absorb` to write that relationship back to WM, strengthening future lookups. Deferred — tied to absorb control token training.
 - **Measure**: AN base competency at empty WM should rise above random (currently 19.7% on all domains, confirmed S46).
 - TextPred improvement: now in training, richer WM text should help
 - **CL Robustness tracking**: measure insight at fixed AN budget across growing WM sizes
@@ -114,6 +119,12 @@ Transition from pre-computed WM channels to AN-directed queries. Goal: the AN le
 - **Submit-based content selection** (S45): optionState loads content to context, submit selects via AN logits. Content never competes with controls in action space.
 - **ATTEMPT_REWARD = 1.0** (S45-S46): Increased from 0.2 to 1.0. At 0.2, expected value was negative at random accuracy — AN avoided submit. At 1.0: expected +0.60, AN reliably discovers workflow.
 - **Query rewards zeroed** (S45): Queries are reward-neutral. +0.15 first-query bonus caused query spamming. Value must come from accuracy improvement only.
+- **Context enrichment suite implemented** (S48): Four control tokens for context manipulation — all implemented, prototyped, smoke-tested. None trained yet.
+  - `decompose`: combinatorial pivot search, surfaces answers ~60%, adds noise
+  - `rephrase`: pair sampling + pivot search, adds ≤5 tokens
+  - `query_compare`: tests context token pairs for WM equivalence (shared seqs, edge weight, neighbor overlap), adds confirmed pairs as annotations
+  - `review`: removes noise tokens from context. Scores by neighbor connection strength relative to context average. Position-weighted protection (early tokens harder to remove). Max 3 removals per call. Tested: zero answers lost, zero original tokens lost across 8 D2 problems.
+- **Confidence-modulated context weighting** (S48): Position-based weights `exp(-i * steepness / n)` where `steepness = 3.0 * (1 - confidence)`. Threaded through all WM channel computations. Wired into `_do_submit`. No degradation on D2 test. Cosine LR decay integrated into `train_leading_model.py`.
 - **ExplorationEnv** (S45): Foundational novelty-seeking env. Rewards action diversity.
 - **SignalRecognitionEnv** (S42): Built. 9 pattern types × 3 difficulty levels. Baseline: ~20% (random). Empty WM = Full WM confirms pure AN task.
 
@@ -267,3 +278,5 @@ Creative environments serve a cross-cutting goal: **self-directed experiences th
 - Game score tracking across sessions
 - CL Robustness tracking: fixed AN budget + growing WM
 - Benchmark/reward audit after adding new environments
+- **AN confidence-scaled rewards (all envs)**: Use AN confidence head as reward multiplier across all training environments. High-confidence correct → bonus reward. High-confidence wrong → extra penalty. Low-confidence wrong → reduced penalty (AN knew it didn't know). This incentivizes calibration as a core training signal, not just an observation metric. Central to the insight objective.
+- **Exploration head**: Dedicated AN head operating as the inverse of the confidence head. Trained with equal-opposite BCE signal — rewards context predicted to yield new/rare tokens. Outputs per-option "novelty score" alongside confidence score. AN learns when to use each head (and with what weighting) for action selection: confidence for exploitation, exploration head for novelty-seeking. Future: blending weight becomes a learnable AN parameter.

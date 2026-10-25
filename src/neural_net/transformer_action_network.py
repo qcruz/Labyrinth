@@ -114,7 +114,9 @@ class TransformerActionNetwork(nn.Module):
             nn.Linear(self.d_model, 1),
         )
 
-        # Confidence head: P(correct) from context token
+        # Confidence head: per-option P(correct) from each option token output.
+        # Each option attends to context + all other options via transformer,
+        # so its output carries contrastive information for discrimination.
         self.confidence_head = nn.Sequential(
             nn.Linear(self.d_model, self.d_model),
             nn.ReLU(),
@@ -218,15 +220,17 @@ class TransformerActionNetwork(nn.Module):
         ctx_output = output[:, 0, :]
         value = self.value_head(ctx_output).squeeze(-1)
 
-        # Confidence: P(correct) from context token — cached for retrieval
-        confidence = self.confidence_head(ctx_output).squeeze(-1)
+        # Per-option confidence: P(correct) from each option token output.
+        # Each option token has attended to context + all other options,
+        # giving contrastive signal for discrimination.
+        opt_confidence = self.confidence_head(opt_output).squeeze(-1)
 
         if not is_batched_original:
             logits = logits.squeeze(0)
             value = value.squeeze(0)
-            confidence = confidence.squeeze(0)
+            opt_confidence = opt_confidence.squeeze(0)
 
-        self.last_confidence = confidence
+        self.last_confidence = opt_confidence
         return logits, value
 
     def forward_with_confidence(self, world_state, option_tensor=None

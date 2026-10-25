@@ -60,6 +60,7 @@
 - Note what the next session should pick up
 
 ## Collaboration Rules
+- **NO code changes without confirmed plan**: Present a bullet-point plan of proposed changes and get explicit user approval BEFORE writing or editing any code. This applies to ALL changes — bug fixes, refactors, new features, test scripts. No exceptions. Diagnosis and analysis are fine without approval; writing/editing code is not.
 - **Discuss before implementing**: When diagnosing an issue, present the analysis and proposed solution to the user BEFORE writing code. Do not assume a fix is correct — discuss it first to ensure alignment with long-term project goals.
 - **Explain the problem first**: Before proposing any fix, explain: (1) what the component/benchmark is supposed to accomplish, (2) exactly what the problem is and why it's happening, (3) the proposed solution and why it's the right approach. Get user confirmation before writing any code. This applies to every priority item, not just architectural changes.
 - **No unilateral architectural changes**: Changes to the WM, AN, or their interfaces must be discussed and confirmed before proceeding.

@@ -243,7 +243,8 @@ def ppo_update(an, all_steps, optimizer, bce_weight=0.5, entropy_coeff=0.05):
                                   torch.clamp(ratio, 0.8, 1.2) * adv_batch).mean()
                         + 0.5 * F.smooth_l1_loss(v, ret_batch)
                         - entropy_coeff * dist.entropy().mean())
-            bce_loss = F.binary_cross_entropy(conf, corr_batch)
+            mean_conf = conf.mean(dim=-1) if conf.dim() > 1 else conf
+            bce_loss = F.binary_cross_entropy(mean_conf, corr_batch)
             batch_loss = ppo_loss + bce_weight * bce_loss
 
             total_loss = total_loss + batch_loss * len(steps)
@@ -375,7 +376,7 @@ def main(args):
     equiv_d1 = EquivalenceProofEnv(difficulty=1, max_rounds=30, max_steps_per_round=4)
     equiv_d1.set_tools(wm, an=an)
     domains.append(("EquivD1", equiv_d1))
-    equiv_d2 = EquivalenceProofEnv(difficulty=2, max_rounds=30, max_steps_per_round=6)
+    equiv_d2 = EquivalenceProofEnv(difficulty=2, max_rounds=20, max_steps_per_round=6)
     equiv_d2.set_tools(wm, an=an)
     domains.append(("EquivD2", equiv_d2))
 
@@ -483,6 +484,8 @@ def main(args):
     batch_size = 5
     num_rounds = args.eps // batch_size
     optimizer = torch.optim.Adam(an.parameters(), lr=3e-4)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+        optimizer, T_max=num_rounds, eta_min=1e-5)
 
     # ── Global control token scaffold reduction ──
     # Applied to ALL ControlEnv domains. The AN learns one control at a time.
@@ -686,6 +689,7 @@ def main(args):
             ent_coeff = 0.05 - 0.04 * (progress - 0.5)  # 0.05 → 0.03
         ppo_update(an, all_steps, optimizer, bce_weight=args.bce,
                    entropy_coeff=ent_coeff)
+        scheduler.step()
 
         if (round_i + 1) % max(1, num_rounds // 5) == 0:
             elapsed = time.time() - start
@@ -693,6 +697,7 @@ def main(args):
             if wm._channel_attenuation < 1.0:
                 extra.append(f"ch={wm._channel_attenuation:.2f}")
             extra.append(f"ent={ent_coeff:.3f}")
+            extra.append(f"lr={optimizer.param_groups[0]['lr']:.6f}")
             extra_str = f" [{', '.join(extra)}]" if extra else ""
             log(f"  Round {round_i+1}/{num_rounds} ({elapsed:.0f}s){extra_str}")
 

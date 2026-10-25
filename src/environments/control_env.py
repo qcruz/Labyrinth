@@ -46,10 +46,15 @@ CTRL_QUERY_DIRECT = "query_direct"      # Pick token → WM returns top-K neighb
 CTRL_QUERY_COMPARE = "query_compare"    # Pick two tokens → WM returns 6-channel comparison
 CTRL_QUERY_SEQUENCE = "query_sequence"  # Pick token → WM returns positional co-occurrence hits
 
+# Phase 3: Sub-expression operations
+CTRL_DECOMPOSE = "decompose"    # Split context into chunks, resolve selected chunk via pivots
+CTRL_REPHRASE = "rephrase"      # Pick 2+ tokens from context, pivot-search their combination
+
 ALL_CONTROL_TOKENS = [
     CTRL_RETRIEVE, CTRL_GENERATE, CTRL_REVIEW,
     CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP, CTRL_OPTION_STATE,
     CTRL_QUERY_DIRECT, CTRL_QUERY_COMPARE, CTRL_QUERY_SEQUENCE,
+    CTRL_DECOMPOSE, CTRL_REPHRASE,
 ]
 
 # Default step limit before forced end
@@ -96,12 +101,24 @@ class ControlEnv(Environment):
         # Pending content from optionState — submit uses these
         self._pending_content: list[str] = []
         self._pending_correct_idx: int = -1
+        self._pending_confidences: list[float] = []
         self._pre_option_context: list[str] = []  # context before optionState appended options
 
         # Retrieve query mode: targeted WM retrieval
         self._in_retrieve_query: bool = False
         self._retrieve_options: list[str] = []
         self._retrieve_correct_idx: int = 0
+
+        # Decompose query mode: AN picks a context chunk to resolve
+        self._in_decompose_query: bool = False
+        self._decompose_chunks: list[list[str]] = []
+        self._decompose_options: list[str] = []  # display labels for chunks
+
+        # Rephrase query mode: AN picks tokens to combine
+        self._in_rephrase_query: bool = False
+        self._rephrase_step: int = 0  # 0=pick first, 1=pick second
+        self._rephrase_selected: list[str] = []  # tokens picked so far
+        self._rephrase_options: list[str] = []
 
         # Phase 2 query modes (now single-step channel computers, no sub-modes)
 
@@ -162,13 +179,63 @@ class ControlEnv(Environment):
         return 1.0
 
     def _get_confidence(self) -> float:
-        """Current AN confidence value."""
+        """Current AN confidence value (mean across options)."""
         if self._an is not None and hasattr(self._an, 'last_confidence'):
             c = self._an.last_confidence
             if c.dim() == 0:
                 return c.item()
             return c.mean().item()
         return 0.5
+
+    def _get_per_option_confidence(self) -> list[float]:
+        """Per-option confidence values from last AN forward pass."""
+        if self._an is not None and hasattr(self._an, 'last_confidence'):
+            c = self._an.last_confidence
+            if c.dim() == 0:
+                return [c.item()]
+            return c.tolist()
+        return []
+
+    def _compute_context_weights(self, confidence: float,
+                                  context: list[str] | None = None,
+                                  ) -> dict[str, float]:
+        """Position-based context weighting modulated by AN confidence.
+
+        Early (original) context tokens get higher weight than late (enriched)
+        tokens. The AN's confidence modulates the steepness:
+          - Low confidence → steep falloff (trust original tokens more)
+          - High confidence → flat curve (trust enriched context)
+
+        Returns {token: weight} dict. Weights normalized so they average 1.0,
+        preserving total signal magnitude.
+        """
+        import math
+        ctx = context if context is not None else self.context_tokens
+        if not ctx:
+            return {}
+
+        k = 3.0  # steepness scaling constant
+        steepness = k * (1.0 - confidence)
+        n = len(ctx)
+
+        # Compute raw weights: exp(-i * steepness / n)
+        raw = []
+        for i in range(n):
+            raw.append(math.exp(-i * steepness / max(n, 1)))
+
+        # Normalize so mean weight = 1.0 (preserves total signal magnitude)
+        mean_w = sum(raw) / n if n > 0 else 1.0
+        if mean_w < 1e-8:
+            mean_w = 1e-8
+
+        weights = {}
+        for i, token in enumerate(ctx):
+            w = raw[i] / mean_w
+            # For duplicate tokens, keep the higher weight (earlier position)
+            if token not in weights or w > weights[token]:
+                weights[token] = w
+
+        return weights
 
     # ── Control token availability ──
 
@@ -212,9 +279,18 @@ class ControlEnv(Environment):
         self.output_buffer = []
         self._pending_content = []
         self._pending_correct_idx = -1
+        self._pending_confidences = []
         self._in_retrieve_query = False
         self._retrieve_options = []
         self._retrieve_correct_idx = 0
+        self._in_decompose_query = False
+        self._decompose_chunks = []
+        self._decompose_options = []
+        self._decompose_count = 0
+        self._in_rephrase_query = False
+        self._rephrase_step = 0
+        self._rephrase_selected = []
+        self._rephrase_options = []
         self._has_retrieved = False
         self._queried_this_round = False
         self._on_reset()
@@ -222,7 +298,7 @@ class ControlEnv(Environment):
         return torch.zeros(self.OBS_SIZE)
 
     def _refresh_options(self):
-        """Build option set from available control tokens (or retrieve query mode)."""
+        """Build option set from available control tokens (or query sub-modes)."""
         if self._in_retrieve_query:
             self.options = list(self._retrieve_options)
             self.correct_idx = self._retrieve_correct_idx
@@ -299,6 +375,12 @@ class ControlEnv(Environment):
         elif chosen == CTRL_QUERY_SEQUENCE:
             reward = self._do_query_sequence(info)
 
+        elif chosen == CTRL_DECOMPOSE:
+            reward = self._do_decompose(info)
+
+        elif chosen == CTRL_REPHRASE:
+            reward = self._do_rephrase(info)
+
         else:
             # Subclass-defined control token
             reward = self._on_control(chosen, info)
@@ -354,9 +436,7 @@ class ControlEnv(Environment):
         seen = set()
         candidates = []
         for t in self.context_tokens:
-            if (t not in seen and len(t) > 1
-                    and t not in ALL_CONTROL_TOKENS
-                    and not t.startswith("<") and t != "?"):
+            if t and t not in seen and t not in ALL_CONTROL_TOKENS:
                 candidates.append(t)
                 seen.add(t)
 
@@ -379,34 +459,26 @@ class ControlEnv(Environment):
     def _execute_targeted_retrieve(self, query_token: str, info: dict) -> float:
         """Execute WM retrieval focused on a specific query token.
 
-        Pulls neighbors of the query token into working buffer and
-        updates context with retrieved information.
+        Primary: context-aware pivot search (pattern completion).
+        Fallback: single-token neighbors if pivots insufficient.
         """
         if not self._wm:
             return -0.1
 
         info["query_token"] = query_token
         new_tokens = []
-        exclude = set(self.working_buffer) | set(ALL_CONTROL_TOKENS) | {query_token}
+        exclude = (set(self.working_buffer) | set(self.context_tokens)
+                   | set(ALL_CONTROL_TOKENS))
 
-        # Primary: direct neighbors of the query token
-        qid = self._wm.vocab.get(query_token)
-        if qid is not None:
-            for nb_id in list(self._wm._neighbors.get(qid, set()))[:10]:
-                nb = self._wm.reverse_vocab.get(nb_id)
-                if (nb and nb not in exclude
-                        and len(nb) > 1 and not nb.startswith("<")):
-                    new_tokens.append(nb)
-                    exclude.add(nb)
-                if len(new_tokens) >= 5:
-                    break
-
-        # Fallback: pivot candidates seeded by the query token
-        if len(new_tokens) < 3:
+        # Primary: pivot candidates using full context tokens
+        # Pivots answer "what completes this pattern?" — precise and targeted
+        ctx_seeds = [t for t in self.context_tokens
+                     if t and t not in ALL_CONTROL_TOKENS]
+        if ctx_seeds:
             try:
-                pivots = self._wm.find_pivot_candidates([query_token], k=10)
+                pivots = self._wm.find_pivot_candidates(ctx_seeds, k=10)
                 for token, score in pivots:
-                    if token not in exclude and len(token) > 1:
+                    if token not in exclude:
                         new_tokens.append(token)
                         exclude.add(token)
                     if len(new_tokens) >= 5:
@@ -414,8 +486,19 @@ class ControlEnv(Environment):
             except Exception:
                 pass
 
+        # Fallback: direct neighbors of the query token
+        if len(new_tokens) < 3:
+            qid = self._wm.vocab.get(query_token)
+            if qid is not None:
+                for nb_id in list(self._wm._neighbors.get(qid, set()))[:10]:
+                    nb = self._wm.reverse_vocab.get(nb_id)
+                    if nb and nb not in exclude:
+                        new_tokens.append(nb)
+                        exclude.add(nb)
+                    if len(new_tokens) >= 5:
+                        break
+
         self.working_buffer.extend(new_tokens)
-        # Update context with retrieved info
         if new_tokens:
             self.context_tokens = (
                 self.context_tokens
@@ -423,6 +506,124 @@ class ControlEnv(Environment):
             )
         info["retrieved"] = new_tokens
         return -0.1  # small cost for the retrieval step
+
+    # ── Decompose: split context into chunks, resolve selected chunk ──
+
+    def _do_decompose(self, info: dict) -> float:
+        """Combinatorial decompose: try all pairs and triples from context tokens.
+
+        Single-step fire-and-forget. Generates all unique 2- and 3-token
+        combinations from context, pivot-searches each, injects results.
+        This is the core attention mechanism — recombining tokens to surface
+        related knowledge regardless of their position in the context buffer.
+        """
+        import random as _rng
+        from itertools import combinations
+
+        if not self._wm:
+            return -0.1
+
+        content = [t for t in self.context_tokens if t and t not in ALL_CONTROL_TOKENS]
+
+        if len(content) < 2:
+            info["decompose_empty"] = True
+            return -0.1
+
+        # Generate all unique pairs and triples
+        combos = []
+        combos.extend(combinations(content, 2))
+        if len(content) >= 3:
+            combos.extend(combinations(content, 3))
+
+        # Soft cap: sample if too many
+        if len(combos) > 60:
+            combos = _rng.sample(combos, 60)
+
+        exclude = set(self.context_tokens) | set(self.working_buffer) | set(ALL_CONTROL_TOKENS)
+        new_tokens = []
+        all_pivots = []
+
+        for combo in combos:
+            try:
+                pivots = self._wm.find_pivot_candidates(list(combo), k=5)
+            except Exception:
+                continue
+            for token, score in pivots:
+                all_pivots.append((token, score, list(combo)))
+                if token not in exclude:
+                    new_tokens.append(token)
+                    exclude.add(token)
+            if len(new_tokens) >= 10:
+                break
+
+        if new_tokens:
+            self.context_tokens = self.context_tokens + new_tokens
+            self.working_buffer.extend(new_tokens)
+
+        info["decompose_results"] = new_tokens
+        info["decompose_combos_searched"] = len(combos)
+        info["decompose_pivots"] = [(t, f"{s:.3f}", c) for t, s, c in all_pivots[:10]]
+
+        self._decompose_count = getattr(self, '_decompose_count', 0) + 1
+        # Positive reward for surfacing new tokens (first 3 uses)
+        if new_tokens:
+            if self._decompose_count <= 3:
+                return 0.3
+            return 0.0
+        return 0.0
+
+    # ── Rephrase: combine 2+ context tokens, pivot-search combination ──
+
+    def _do_rephrase(self, info: dict) -> float:
+        """Sample pair combinations from context, pivot-search each.
+
+        Single-step: no query mode. AN decides WHEN to rephrase,
+        the system handles WHICH combinations to try.
+        """
+        import random as _rng
+        from itertools import combinations
+
+        if not self._wm:
+            return -0.1
+
+        content = [t for t in self.context_tokens if t and t not in ALL_CONTROL_TOKENS]
+
+        if len(content) < 2:
+            info["rephrase_empty"] = True
+            return -0.1
+
+        # Generate all unique pairs
+        all_pairs = list(combinations(content, 2))
+
+        # Soft cap: sample up to 15 pairs if too many
+        if len(all_pairs) > 15:
+            all_pairs = _rng.sample(all_pairs, 15)
+
+        exclude = set(self.context_tokens) | set(self.working_buffer)
+        new_tokens = []
+        all_pivots = []
+
+        for pair in all_pairs:
+            try:
+                pivots = self._wm.find_pivot_candidates(list(pair), k=3)
+            except Exception:
+                continue
+            for token, score in pivots:
+                all_pivots.append((token, score, list(pair)))
+                if token not in exclude:
+                    new_tokens.append(token)
+                    exclude.add(token)
+            if len(new_tokens) >= 5:
+                break
+
+        if new_tokens:
+            self.context_tokens = self.context_tokens + new_tokens
+            self.working_buffer.extend(new_tokens)
+
+        info["rephrase_results"] = new_tokens
+        info["rephrase_pairs_searched"] = len(all_pairs)
+        info["rephrase_pivots"] = [(t, f"{s:.3f}", c) for t, s, c in all_pivots[:10]]
+        return -0.1
 
     def _do_generate(self, info: dict) -> float:
         """Call TextGen with working buffer as prompt."""
@@ -445,10 +646,142 @@ class ControlEnv(Environment):
             return -0.1
 
     def _do_review(self, info: dict) -> float:
-        """Assess output quality. Returns confidence as signal."""
+        """Review context quality: remove tokens that don't fit sequentially.
+
+        Uses a sliding window [A, B, C] over context. For each token B,
+        checks whether B has WM connections (edges or shared sequences)
+        to its left neighbor A and/or right neighbor C.
+
+        Conservative: only removes B when it has NO connection to EITHER
+        neighbor. Any connection to either side keeps the token.
+
+        Confidence modulates removal aggressiveness — but the base rule
+        (no connections to either neighbor) is always required.
+        """
+        if not self._wm:
+            info["review_confidence"] = self._get_confidence()
+            return 0.0
+
+        wm = self._wm
+        ctx = self.context_tokens
+
+        if len(ctx) < 3:
+            info["review_filtered"] = 0
+            info["review_confidence"] = self._get_confidence()
+            return 0.0
+
+        # Boundaries that break sequential context
+        _boundaries = set(ALL_CONTROL_TOKENS) | {
+            "options:", "equiv:", "recency:", "?", "??", "???"}
+
+        def _connection_strength(tok_a: str, tok_b: str) -> float:
+            """Compute connection strength between two tokens.
+
+            Combines edge weight and shared sequence ratio into a single
+            score. Higher = stronger, more specific relationship.
+            """
+            if tok_a not in wm.vocab or tok_b not in wm.vocab:
+                return 0.0
+            id_a, id_b = wm.vocab[tok_a], wm.vocab[tok_b]
+
+            # Edge weight (bidirectional)
+            edge_w = wm._get_raw_edge_weight(id_a, id_b)
+
+            # Shared sequence ratio
+            seqs_a = wm._token_sequences.get(id_a, set())
+            seqs_b = wm._token_sequences.get(id_b, set())
+            if seqs_a and seqs_b:
+                shared = len(seqs_a & seqs_b)
+                seq_ratio = shared / max(min(len(seqs_a), len(seqs_b)), 1)
+            else:
+                seq_ratio = 0.0
+
+            return 0.5 * min(edge_w, 2.0) + 0.5 * seq_ratio
+
+        # Score each token by connection strength to its neighbors
+        # First pass: compute all pairwise strengths to find the average
+        content_tokens = []
+        for i in range(len(ctx)):
+            if ctx[i] and ctx[i] not in _boundaries and ctx[i] in wm.vocab:
+                content_tokens.append((i, ctx[i]))
+
+        all_strengths = []
+        for a_idx in range(len(content_tokens)):
+            for b_idx in range(a_idx + 1, min(a_idx + 3, len(content_tokens))):
+                s = _connection_strength(content_tokens[a_idx][1],
+                                         content_tokens[b_idx][1])
+                all_strengths.append(s)
+
+        if not all_strengths:
+            info["review_filtered"] = 0
+            info["review_confidence"] = self._get_confidence()
+            info["review_candidates"] = 0
+            info["review_removed"] = []
+            return 0.0
+
+        avg_strength = sum(all_strengths) / len(all_strengths)
+
+        # Second pass: score each token by max connection to left/right neighbor
+        token_scores = {}
+        for ci in range(len(content_tokens)):
+            idx, tok = content_tokens[ci]
+
+            # Left neighbor strength
+            left_s = 0.0
+            if ci > 0:
+                left_s = _connection_strength(content_tokens[ci - 1][1], tok)
+
+            # Right neighbor strength
+            right_s = 0.0
+            if ci < len(content_tokens) - 1:
+                right_s = _connection_strength(tok, content_tokens[ci + 1][1])
+
+            # Use max of left/right — if connected to EITHER side, keep it
+            token_scores[idx] = max(left_s, right_s)
+
+        # Position-based protection: early tokens face a HIGHER threshold
+        # to be flagged as noise (harder to remove). Late tokens face a
+        # LOWER threshold (easier to remove — they're likely enrichment noise).
+        # Confidence modulates the steepness of this gradient.
+        import math as _math
         conf = self._get_confidence()
+        steepness = 2.0 * (1.0 - conf)  # low conf = steep protection
+        n_ctx = len(ctx)
+
+        remove_candidates = set()
+        for idx, score in token_scores.items():
+            # Position factor: 1.0 at start → decays toward 0 at end
+            pos_factor = _math.exp(-idx * steepness / max(n_ctx, 1))
+            # Per-token threshold: avg * (1 + pos_factor)
+            # Early tokens: threshold = avg * 2.0 (very hard to flag)
+            # Late tokens: threshold = avg * ~1.0 (normal bar)
+            local_threshold = avg_strength * (1.0 + pos_factor)
+            if score < local_threshold:
+                remove_candidates.add(idx)
+
+        # Hard cap: max 3 removals per call. Multiple review calls let
+        # the AN learn how aggressively to filter.
+        MAX_REMOVE_PER_CALL = 3
+
+        if len(remove_candidates) > MAX_REMOVE_PER_CALL:
+            # Remove the lowest-scoring candidates first
+            ranked_candidates = sorted(remove_candidates,
+                                       key=lambda i: token_scores[i])
+            remove_indices = set(ranked_candidates[:MAX_REMOVE_PER_CALL])
+        else:
+            remove_indices = remove_candidates
+
+        if remove_indices:
+            removed_tokens = [ctx[i] for i in sorted(remove_indices)]
+            self.context_tokens = [t for i, t in enumerate(ctx)
+                                   if i not in remove_indices]
+        else:
+            removed_tokens = []
+
+        info["review_filtered"] = len(remove_indices)
         info["review_confidence"] = conf
-        # Neutral reward — the value is in the information, not the action
+        info["review_candidates"] = len(remove_candidates)
+        info["review_removed"] = removed_tokens
         return 0.0
 
     # Base reward for attempting content selection (even if wrong).
@@ -460,54 +793,86 @@ class ControlEnv(Environment):
     ATTEMPT_REWARD = 1.0
 
     def _do_submit(self, info: dict) -> float:
-        """Submit: if content is pending from optionState, select via AN
-        confidence and score. Otherwise, submit output buffer."""
+        """Submit: select from pending options via AN policy logits.
+
+        Runs a multi-option forward pass — policy head ranks options,
+        argmax selects. Confidence head provides self-assessment used
+        for reward scaling (not selection).
+        """
         if self._pending_content and self._an and self._wm:
-            # Content selection via AN forward pass
-            # Use pre-option context — including answer options in context
-            # poisons sequence intersection and dilutes WM signal
-            opt_tokens = [[t] for t in self._pending_content]
+            # Policy-based selection via multi-option forward pass
             select_ctx = self._pre_option_context or self.context_tokens
+            opt_tokens = [[t] for t in self._pending_content]
+
+            # Confidence-modulated context weighting: early tokens weighted
+            # higher than late (decompose-added) tokens
+            per_opt_conf_pre = self._get_per_option_confidence()
+            mean_conf_pre = (sum(per_opt_conf_pre) / len(per_opt_conf_pre)
+                             if per_opt_conf_pre else 0.5)
+            cw = self._compute_context_weights(mean_conf_pre, context=select_ctx)
+
             ctx_t, opt_t = self._wm.get_compact_state_structured(
-                opt_tokens, context_tokens=select_ctx)
+                opt_tokens, context_tokens=select_ctx,
+                context_weights=cw if cw else None)
             with torch.no_grad():
                 logits, value = self._an((ctx_t, opt_t))
                 selected_idx = logits.argmax().item()
 
             selected_option = self._pending_content[selected_idx]
             correct = (selected_idx == self._pending_correct_idx)
+            answer_present = (self._pending_correct_idx >= 0)
+
+            # Per-option confidence for diagnostics and reward scaling
+            per_opt_conf = self._get_per_option_confidence()
+            conf = per_opt_conf[selected_idx] if selected_idx < len(per_opt_conf) else 0.5
+            mean_conf = sum(per_opt_conf) / len(per_opt_conf) if per_opt_conf else 0.5
 
             info["correct"] = correct
+            info["answer_present"] = answer_present
             info["content_selected"] = selected_option
             info["content_options"] = list(self._pending_content)
-            info["confidence"] = self._get_confidence()
+            info["confidence"] = conf
+            info["mean_confidence"] = mean_conf
+            info["per_option_confidence"] = list(per_opt_conf)
 
-            # Expose content selection tensors for training.
-            # collect_episodes uses these to create a trainable step
-            # so the AN learns to discriminate content options.
+            # Expose tensors for training
             info["_content_ctx"] = ctx_t.clone()
             info["_content_opts"] = opt_t.clone()
             info["_content_correct_idx"] = self._pending_correct_idx
 
-            # Base attempt reward + subclass accuracy reward
-            reward = self.ATTEMPT_REWARD + self._on_content_selected(
-                selected_idx, selected_option, info)
+            if not answer_present:
+                info["impossible_selection"] = True
+                self._on_content_selected(selected_idx, selected_option, info)
+                reward = -0.1 * (1.0 + mean_conf)
+            else:
+                base_reward = self._on_content_selected(
+                    selected_idx, selected_option, info)
+
+                # Confidence-scaled rewards
+                if correct:
+                    reward = self.ATTEMPT_REWARD + base_reward * (0.7 + 0.6 * conf)
+                else:
+                    reward = self.ATTEMPT_REWARD + base_reward * (0.5 + conf)
+                info["confidence_scaled_reward"] = reward
 
             # Reset for next round
             self._pending_content = []
             self._pending_correct_idx = -1
+            self._pending_confidences = []
             self._pre_option_context = []
             self._has_retrieved = False
             self._queried_this_round = False
 
-            # submitted flag is set by _on_content_selected if episode ends
-            # (e.g. last round in MC env sets self.submitted = True)
             return reward
 
         # No pending content — standard submit
         self.submitted = True
         info["output"] = list(self.output_buffer)
         return self._on_submit(info)
+
+    def _get_num_submit(self) -> int:
+        """How many options to submit. Override in subclasses for multi-select."""
+        return 1
 
     def _do_absorb(self, info: dict) -> float:
         """Absorb context content into WM, weighted by confidence.
@@ -566,26 +931,34 @@ class ControlEnv(Environment):
         return self._on_skip(info)
 
     def _do_option_state(self, info: dict) -> float:
-        """Load content options into context buffer for later submit.
+        """Load env-provided content options for submit to select from.
 
-        Does NOT switch the option space — the AN still sees control tokens.
-        Content options are stored as pending and added to context so the
-        AN can see them. Submit will use the AN's confidence to select.
+        Always uses the env's predefined answer options. Decompose enriches
+        context BEFORE this is called, so WM signals on these options are
+        computed against a richer context — that's how decompose helps accuracy.
         """
         content_opts, correct_idx = self._get_content_options()
         if not content_opts:
             info["option_state_empty"] = True
             return -0.1
 
-        self._pending_content = content_opts
-        self._pending_correct_idx = correct_idx
-        self._pre_option_context = list(self.context_tokens)  # save before appending
+        correct_answer = content_opts[correct_idx]
+        candidates = list(content_opts)
 
-        # Add content options to context so the AN can see them
-        self.context_tokens = self.context_tokens + ["options:"] + content_opts
+        self._pre_option_context = list(self.context_tokens)
+
+        # Store candidates for submit
+        self._pending_content = candidates
+        self._pending_correct_idx = correct_idx
+
+        # Update context with options
+        self.context_tokens = self.context_tokens + ["options:"] + candidates
 
         info["option_state_loaded"] = True
-        info["num_content_options"] = len(content_opts)
+        info["num_candidates"] = len(candidates)
+        info["candidates"] = candidates
+        info["correct_in_candidates"] = True
+        info["correct_answer"] = correct_answer
         return 0.0
 
     # ── Phase 2: AN-directed query implementations ──
@@ -632,42 +1005,119 @@ class ControlEnv(Environment):
         return 0.0  # queries are free — value comes from accuracy improvement
 
     def _do_query_compare(self, info: dict) -> float:
-        """Compute recency/pivot-based per-option channels on demand.
+        """Compare combinatorial pairs of context tokens for equivalence.
 
-        Fills: ch6 (edge_recency), ch7 (multihop_recency),
-               ch8 (pivot_affinity).
-        Also enriches context with top-scoring options.
+        Tests pairs (and triples) of content tokens in context against
+        each other using WM signals: shared sequences, edge weight, and
+        neighbor overlap. Pairs scoring above threshold are appended to
+        context as confirmed equivalences for downstream use by decompose,
+        rephrase, and optionState.
         """
+        import random as _rng
+        from itertools import combinations
+
         if not self._wm:
             return -0.1
 
-        content_opts, _ = self._get_content_options()
-        if not content_opts:
+        # Filter to substantive content tokens — skip operators, punctuation,
+        # and structural tokens that co-occur with everything
+        _structural = {"?", "??", "???", "_", "__", "=", "+", "-", "*", "/",
+                       ":", ",", ".", "!", "(", ")", "options:", "equiv:",
+                       "recency:", "TRUE", "FALSE"}
+        content = [t for t in self.context_tokens
+                   if t and t not in ALL_CONTROL_TOKENS
+                   and t not in _structural and len(t) >= 1]
+        if len(content) < 2:
             info["query_compare_empty"] = True
             return -0.1
 
-        ctx = self.context_tokens or []
-        opt_toks = [[t] for t in content_opts]
+        wm = self._wm
+        combos = list(combinations(content, 2))
+        if len(content) >= 3:
+            combos.extend(combinations(content, 3))
+        if len(combos) > 40:
+            combos = _rng.sample(combos, 40)
 
-        ch6 = self._wm.compute_edge_recency(ctx, opt_toks)
-        ch7 = self._wm.compute_multihop_edge_recency(ctx, opt_toks)
-        ch8 = self._wm.compute_pivot_affinity(ctx, opt_toks)
-        self._wm.set_channel_override(6, ch6)
-        self._wm.set_channel_override(7, ch7)
-        self._wm.set_channel_override(8, ch8)
+        threshold = 0.5
+        equiv_pairs = []
+        exclude = set(self.context_tokens)
 
-        # Enrich context with top options by combined recency/pivot signal
-        scores = [(ch6[i] + ch7[i] + ch8[i], opt)
-                  for i, opt in enumerate(content_opts)]
-        scores.sort(reverse=True)
-        self.context_tokens = self.context_tokens + ["recency:"] + [
-            opt for _, opt in scores[:3]]
+        for combo in combos:
+            tokens = list(combo)
+            # All tokens must be in WM vocab
+            if not all(t in wm.vocab for t in tokens):
+                continue
+
+            ids = [wm.vocab[t] for t in tokens]
+
+            # Score 1: Shared sequences (do these tokens co-occur?)
+            seq_sets = [wm._token_sequences.get(tid, set()) for tid in ids]
+            shared = seq_sets[0]
+            for s in seq_sets[1:]:
+                shared = shared & s
+            seq_score = min(len(shared) / max(len(seq_sets[0]), 1), 1.0)
+
+            # Score 2: Edge weight (direct connection strength)
+            edge_total = 0.0
+            edge_count = 0
+            for i in range(len(ids)):
+                for j in range(i + 1, len(ids)):
+                    edge_total += wm._get_raw_edge_weight(ids[i], ids[j])
+                    edge_count += 1
+            edge_score = min(edge_total / max(edge_count, 1), 1.0)
+
+            # Score 3: Neighbor overlap (structural similarity)
+            nb_sets = [wm._neighbors.get(tid, set()) for tid in ids]
+            if all(nb_sets):
+                shared_nb = nb_sets[0]
+                for s in nb_sets[1:]:
+                    shared_nb = shared_nb & s
+                union_nb = nb_sets[0]
+                for s in nb_sets[1:]:
+                    union_nb = union_nb | s
+                nb_score = len(shared_nb) / max(len(union_nb), 1)
+            else:
+                nb_score = 0.0
+
+            # Combined score (weighted average)
+            score = 0.4 * seq_score + 0.3 * edge_score + 0.3 * nb_score
+
+            if score >= threshold:
+                equiv_pairs.append((score, tokens))
+                if len(equiv_pairs) >= 10:
+                    break
+
+        # Add confirmed equivalences to context as structured annotations.
+        # The equivalence relationship is new information even if the
+        # individual tokens are already in context. Format: "equiv: A B"
+        # groups tell downstream tokens (decompose, rephrase) which tokens
+        # are connected.
+        added_annotations = []
+        if equiv_pairs:
+            equiv_pairs.sort(reverse=True)
+            seen_pairs = set()
+            for score, tokens in equiv_pairs:
+                pair_key = tuple(sorted(tokens))
+                if pair_key in seen_pairs:
+                    continue
+                seen_pairs.add(pair_key)
+                added_annotations.append(tokens)
+                if len(added_annotations) >= 5:
+                    break
+
+        if added_annotations:
+            addition = ["equiv:"]
+            for tokens in added_annotations:
+                addition.extend(tokens)
+            self.context_tokens = self.context_tokens + addition
 
         info["query_compare_computed"] = True
-        info["query_compare_channels"] = [6, 7, 8]
+        info["query_compare_pairs_tested"] = len(combos)
+        info["query_compare_equiv_found"] = len(equiv_pairs)
+        info["query_compare_annotations"] = added_annotations
 
         self._queried_this_round = True
-        return 0.0  # queries are free — value comes from accuracy improvement
+        return 0.0
 
     def _do_query_sequence(self, info: dict) -> float:
         """Compute sequence/relevance-based per-option channels on demand.

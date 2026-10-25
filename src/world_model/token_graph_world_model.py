@@ -660,7 +660,8 @@ class TokenGraphWorldModel(nn.Module):
         return scores
 
     def query_token_relevance_rich(self, query_tokens: list[str],
-                                    context_tokens: list[str] | None = None
+                                    context_tokens: list[str] | None = None,
+                                    context_weights: dict[str, float] | None = None,
                                     ) -> dict[str, list[float]]:
         """
         Rich relevance signal for each query token. Returns multiple
@@ -751,6 +752,8 @@ class TokenGraphWorldModel(nn.Module):
                     continue
                 overlap = len(c_seqs & q_seqs)
                 score = overlap / len(c_seqs)
+                if context_weights is not None:
+                    score *= context_weights.get(c_token, 1.0)
                 if score > best_score:
                     best_score = score
                     best_count = float(overlap)
@@ -780,6 +783,7 @@ class TokenGraphWorldModel(nn.Module):
     def query_token_relevance_unpositioned(
         self, query_tokens: list[str],
         context_tokens: list[str] | None = None,
+        context_weights: dict[str, float] | None = None,
     ) -> list[float]:
         """
         Position-invariant relevance: for each context token individually,
@@ -820,6 +824,8 @@ class TokenGraphWorldModel(nn.Module):
                     continue
                 overlap = len(c_seqs & q_seqs)
                 score = overlap / len(c_seqs)
+                if context_weights is not None:
+                    score *= context_weights.get(c_token, 1.0)
                 if score > best:
                     best = score
 
@@ -830,6 +836,7 @@ class TokenGraphWorldModel(nn.Module):
     def compute_neighbor_overlap(
         self, context_tokens: list[str],
         option_tokens: list[list[str]],
+        context_weights: dict[str, float] | None = None,
     ) -> list[float]:
         """
         For each option, compute what fraction of its WM neighbors are also
@@ -838,9 +845,12 @@ class TokenGraphWorldModel(nn.Module):
         of what position they appeared at.
         """
         # Collect all neighbors of context tokens
+        # With weights: skip low-weight tokens (< 0.3) to reduce noise
         context_neighbor_set: set[int] = set()
         for token in context_tokens:
             if token in self.vocab:
+                if context_weights is not None and context_weights.get(token, 1.0) < 0.3:
+                    continue
                 tid = self.vocab[token]
                 context_neighbor_set.update(self._neighbors.get(tid, set()))
 
@@ -869,13 +879,15 @@ class TokenGraphWorldModel(nn.Module):
         return scores
 
     def compute_edge_affinity(self, context_tokens: list[str],
-                               option_tokens: list[list[str]]) -> list[float]:
+                               option_tokens: list[list[str]],
+                               context_weights: dict[str, float] | None = None,
+                               ) -> list[float]:
         """
         Direct edge weight between context tokens and each option.
         Independent of the sequence index — pure graph co-occurrence.
         """
-        context_ids = [self.vocab[t] for t in context_tokens if t in self.vocab]
-        if not context_ids:
+        known_ctx = [(t, self.vocab[t]) for t in context_tokens if t in self.vocab]
+        if not known_ctx:
             return [0.0] * len(option_tokens)
 
         affinities = []
@@ -886,10 +898,13 @@ class TokenGraphWorldModel(nn.Module):
                 continue
             opt_id = self.vocab[token]
             total_w = 0.0
-            for ctx_id in context_ids:
+            for ctx_tok, ctx_id in known_ctx:
                 raw_w = self._get_raw_edge_weight(ctx_id, opt_id)
                 if raw_w > 0:
-                    total_w += self._idf_weight(ctx_id, opt_id, raw_w)
+                    w = self._idf_weight(ctx_id, opt_id, raw_w)
+                    if context_weights is not None:
+                        w *= context_weights.get(ctx_tok, 1.0)
+                    total_w += w
             affinities.append(total_w)
 
         # Normalize
@@ -899,7 +914,9 @@ class TokenGraphWorldModel(nn.Module):
         return affinities
 
     def compute_edge_recency(self, context_tokens: list[str],
-                             option_tokens: list[list[str]]) -> list[float]:
+                             option_tokens: list[list[str]],
+                             context_weights: dict[str, float] | None = None,
+                             ) -> list[float]:
         """
         Edge recency between context tokens and each option.
 
@@ -907,8 +924,8 @@ class TokenGraphWorldModel(nn.Module):
         High recency = this association was observed recently (episodic).
         Low recency = old association from pre-teaching (semantic).
         """
-        context_ids = [self.vocab[t] for t in context_tokens if t in self.vocab]
-        if not context_ids:
+        known_ctx = [(t, self.vocab[t]) for t in context_tokens if t in self.vocab]
+        if not known_ctx:
             return [0.0] * len(option_tokens)
 
         recencies = []
@@ -919,13 +936,14 @@ class TokenGraphWorldModel(nn.Module):
                 continue
             opt_id = self.vocab[token]
             max_r = 0.0
-            for ctx_id in context_ids:
+            for ctx_tok, ctx_id in known_ctx:
+                cw = context_weights.get(ctx_tok, 1.0) if context_weights else 1.0
                 e1 = self._edges.get((ctx_id, opt_id))
                 if e1:
-                    max_r = max(max_r, e1.get("recency", 0.0))
+                    max_r = max(max_r, e1.get("recency", 0.0) * cw)
                 e2 = self._edges.get((opt_id, ctx_id))
                 if e2:
-                    max_r = max(max_r, e2.get("recency", 0.0))
+                    max_r = max(max_r, e2.get("recency", 0.0) * cw)
             recencies.append(max_r)
 
         # Normalize
@@ -936,7 +954,9 @@ class TokenGraphWorldModel(nn.Module):
 
     def compute_multihop_edge_recency(self, context_tokens: list[str],
                                       option_tokens: list[list[str]],
-                                      top_pivots: int = 3) -> list[float]:
+                                      top_pivots: int = 3,
+                                      context_weights: dict[str, float] | None = None,
+                                      ) -> list[float]:
         """
         2-hop edge recency: context → pivot → option.
 
@@ -944,7 +964,8 @@ class TokenGraphWorldModel(nn.Module):
         tokens (pivots), then checks each pivot's recency to each option.
         Chain score = min(ctx→pivot, pivot→option) to ensure both hops are recent.
         """
-        context_ids = [self.vocab[t] for t in context_tokens if t in self.vocab]
+        known_ctx = [(t, self.vocab[t]) for t in context_tokens if t in self.vocab]
+        context_ids = [cid for _, cid in known_ctx]
         if not context_ids:
             return [0.0] * len(option_tokens)
 
@@ -969,7 +990,8 @@ class TokenGraphWorldModel(nn.Module):
         thin_scale = self._nb_thin_scale
 
         pivot_scores: dict[int, float] = {}
-        for ctx_id in context_ids:
+        for ctx_tok, ctx_id in known_ctx:
+            cw = context_weights.get(ctx_tok, 1.0) if context_weights else 1.0
             nb_set = self._neighbors.get(ctx_id, set())
             n_nb = len(nb_set)
 
@@ -994,7 +1016,7 @@ class TokenGraphWorldModel(nn.Module):
                 # Use weight × count for pivot ranking (structural strength)
                 w1 = (e1["weight"] * e1["count"]) if e1 else 0.0
                 w2 = (e2["weight"] * e2["count"]) if e2 else 0.0
-                strength = max(w1, w2)
+                strength = max(w1, w2) * cw
                 if nb_id not in pivot_scores or strength > pivot_scores[nb_id]:
                     pivot_scores[nb_id] = strength
 
@@ -1028,7 +1050,9 @@ class TokenGraphWorldModel(nn.Module):
 
     def compute_pivot_affinity(self, context_tokens: list[str],
                                option_tokens: list[list[str]],
-                               k_pivots: int = 3) -> list[float]:
+                               k_pivots: int = 3,
+                               context_weights: dict[str, float] | None = None,
+                               ) -> list[float]:
         """Multi-hop affinity via WM-discovered pivots.
 
         For each option, computes: sum over top pivots of
@@ -1038,7 +1062,8 @@ class TokenGraphWorldModel(nn.Module):
         tokens — enabling transitive reasoning (A→B→C) without requiring
         the AN to have seen the full chain during training.
         """
-        pivots = self.find_pivot_candidates(context_tokens, k=k_pivots)
+        pivots = self.find_pivot_candidates(
+            context_tokens, k=k_pivots, context_weights=context_weights)
         if not pivots:
             return [0.0] * len(option_tokens)
 
@@ -1098,7 +1123,9 @@ class TokenGraphWorldModel(nn.Module):
         return scores
 
     def compute_absolute_affinity(self, context_tokens: list[str],
-                                   option_tokens: list[list[str]]) -> list[float]:
+                                   option_tokens: list[list[str]],
+                                   context_weights: dict[str, float] | None = None,
+                                   ) -> list[float]:
         """Absolute (unnormalized) edge affinity between context and options.
 
         Unlike compute_edge_affinity which normalizes to [0,1], this returns
@@ -1107,8 +1134,8 @@ class TokenGraphWorldModel(nn.Module):
         different signal than a sparse option.
         """
         import math
-        context_ids = [self.vocab[t] for t in context_tokens if t in self.vocab]
-        if not context_ids:
+        known_ctx = [(t, self.vocab[t]) for t in context_tokens if t in self.vocab]
+        if not known_ctx:
             return [0.0] * len(option_tokens)
 
         scores = []
@@ -1119,9 +1146,11 @@ class TokenGraphWorldModel(nn.Module):
                 continue
             opt_id = self.vocab[token]
             total_w = 0.0
-            for ctx_id in context_ids:
+            for ctx_tok, ctx_id in known_ctx:
                 raw_w = self._get_raw_edge_weight(ctx_id, opt_id)
                 if raw_w > 0:
+                    if context_weights is not None:
+                        raw_w *= context_weights.get(ctx_tok, 1.0)
                     total_w += raw_w
             # Log scale to prevent extreme values
             scores.append(math.log1p(total_w))
@@ -1262,76 +1291,106 @@ class TokenGraphWorldModel(nn.Module):
         return results
 
     def find_pivot_candidates(self, context_tokens: list[str],
-                              k: int = 5) -> list[tuple[str, float]]:
+                              k: int = 5,
+                              context_weights: dict[str, float] | None = None,
+                              ) -> list[tuple[str, float]]:
         """
         Find the top-K tokens most associated with the context, using the
         WM's own graph structure. These are candidate intermediate values
         for multi-hop reasoning.
 
-        Works by finding sequences matching the context positions, then
-        counting which non-context tokens appear most often in those
-        sequences. Domain-agnostic: works for math results, related facts,
-        next words, etc.
+        Searches both forward (what follows the context) and backward
+        (what precedes it). For combo [-, 5], forward finds tokens after
+        "- 5" in sequences; backward tries the combo at offsets 1-4 and
+        finds tokens at earlier positions (e.g., [7, -, 5] → surfaces 7).
         """
-        # Skip query placeholders that won't appear in stored sequences
         skip_tokens = {"?", "???", "_", "__"}
-        seed_pairs = [(pos, self.vocab[t]) for pos, t in enumerate(context_tokens)
-                      if t in self.vocab and t not in skip_tokens]
-        if not seed_pairs:
-            return []
-        seed_ids = [sid for _, sid in seed_pairs]
-
-        # Positional intersection for context
-        context_seqs: set[int] | None = None
-        for pos, seed_id in seed_pairs:
-            pos_seqs = self._token_pos_sequences.get((seed_id, pos), set())
-            if context_seqs is None:
-                context_seqs = set(pos_seqs)
-            else:
-                context_seqs &= pos_seqs
-
-        if not context_seqs:
+        valid_tokens = [(i, t) for i, t in enumerate(context_tokens)
+                        if t in self.vocab and t not in skip_tokens]
+        if not valid_tokens:
             return []
 
-        # Count tokens at non-context positions in matching sequences
-        context_positions = len(seed_ids)
-        context_id_set = set(seed_ids)
+        # Skip very low-weight context tokens from pivot search
+        if context_weights is not None:
+            valid_tokens = [(i, t) for i, t in valid_tokens
+                            if context_weights.get(t, 1.0) >= 0.2]
+            if not valid_tokens:
+                return []
+
+        token_ids = [self.vocab[t] for _, t in valid_tokens]
+        context_id_set = set(token_ids)
         token_counts: dict[int, int] = defaultdict(int)
 
-        # Build candidate pool from strongest neighbors of context tokens
-        # (not _activated_ids which gets polluted by corpus noise at scale)
+        # Build candidate pool from strongest neighbors
         candidate_ids = set()
-        for sid in seed_ids:
-            nb_set = self._neighbors.get(sid, set())
-            if len(nb_set) <= k * 6:
+        for _, tok in valid_tokens:
+            tid = self.vocab[tok]
+            cw = context_weights.get(tok, 1.0) if context_weights else 1.0
+            nb_set = self._neighbors.get(tid, set())
+            # Low-weight tokens contribute fewer candidates
+            max_candidates = max(int(k * 6 * cw), k)
+            if len(nb_set) <= max_candidates:
                 candidate_ids.update(nb_set)
             else:
-                # Rank by edge weight to get structurally relevant neighbors
                 scored = []
                 for nb_id in nb_set:
-                    e1 = self._edges.get((sid, nb_id))
-                    e2 = self._edges.get((nb_id, sid))
+                    e1 = self._edges.get((tid, nb_id))
+                    e2 = self._edges.get((nb_id, tid))
                     w = max((e1["weight"] if e1 else 0.0),
                             (e2["weight"] if e2 else 0.0))
                     scored.append((nb_id, w))
                 scored.sort(key=lambda x: -x[1])
-                for nb_id, _ in scored[:k * 6]:
+                for nb_id, _ in scored[:max_candidates]:
                     candidate_ids.add(nb_id)
 
-        for token_id in candidate_ids:
-            if token_id in context_id_set:
+        n_ctx = len(valid_tokens)
+
+        # Try the combo at multiple offsets (0-4) to search both
+        # forward and backward positions
+        for offset in range(5):
+            # Place context tokens at positions offset, offset+1, ...
+            seed_pairs = [(offset + i, self.vocab[t]) for i, (_, t) in enumerate(valid_tokens)]
+
+            # Positional intersection
+            match_seqs: set[int] | None = None
+            for pos, seed_id in seed_pairs:
+                pos_seqs = self._token_pos_sequences.get((seed_id, pos), set())
+                if match_seqs is None:
+                    match_seqs = set(pos_seqs)
+                else:
+                    match_seqs &= pos_seqs
+                if not match_seqs:
+                    break
+
+            if not match_seqs:
                 continue
-            for pos in range(context_positions, context_positions + 5):
-                pos_key = (token_id, pos)
-                if pos_key in self._token_pos_sequences:
-                    overlap = len(self._token_pos_sequences[pos_key] & context_seqs)
-                    if overlap > 0:
-                        token_counts[token_id] += overlap
+
+            # Search backward: positions before the combo
+            for search_pos in range(0, offset):
+                for token_id in candidate_ids:
+                    if token_id in context_id_set:
+                        continue
+                    pos_key = (token_id, search_pos)
+                    if pos_key in self._token_pos_sequences:
+                        overlap = len(self._token_pos_sequences[pos_key] & match_seqs)
+                        if overlap > 0:
+                            token_counts[token_id] += overlap
+
+            # Search forward: positions after the combo
+            combo_end = offset + n_ctx
+            for search_pos in range(combo_end, combo_end + 5):
+                for token_id in candidate_ids:
+                    if token_id in context_id_set:
+                        continue
+                    pos_key = (token_id, search_pos)
+                    if pos_key in self._token_pos_sequences:
+                        overlap = len(self._token_pos_sequences[pos_key] & match_seqs)
+                        if overlap > 0:
+                            token_counts[token_id] += overlap
 
         if not token_counts:
             return []
 
-        # Normalize and sort
         max_count = max(token_counts.values())
         scored = [
             (self.reverse_vocab.get(tid, ""), count / max_count)
@@ -1621,10 +1680,18 @@ class TokenGraphWorldModel(nn.Module):
         return torch.cat(parts)
 
     def get_compact_state_structured(self, option_tokens: list[list[str]] | None = None,
-                                      context_tokens: list[str] | None = None
+                                      context_tokens: list[str] | None = None,
+                                      context_weights: dict[str, float] | None = None,
                                       ) -> tuple[torch.Tensor, torch.Tensor | None]:
         """
         Structured compact state — variable-width option support.
+
+        Args:
+            context_weights: optional {token: weight} map. When provided,
+                each channel computation weights context token contributions
+                by these values. Used for confidence-modulated context
+                weighting — early (original) tokens get higher weight than
+                late (enriched) tokens, modulated by AN confidence.
 
         Returns:
             context_tensor: shape (context_dim,) — embeddings + meta + coverage
@@ -1640,8 +1707,11 @@ class TokenGraphWorldModel(nn.Module):
         flat_options = [t[0] for t in option_tokens if t]
         num_options = len(flat_options)
 
+        cw = context_weights  # shorthand
+
         rich = self.query_token_relevance_rich(
-            flat_options, context_tokens=context_tokens)
+            flat_options, context_tokens=context_tokens,
+            context_weights=cw)
 
         # Build per-option signal matrix: (N, 9)
         blended = torch.tensor(rich["blended"], dtype=torch.float32)
@@ -1655,41 +1725,42 @@ class TokenGraphWorldModel(nn.Module):
         match_count = torch.tensor(rich["match_count"], dtype=torch.float32)
 
         affinity = self.compute_edge_affinity(
-            context_tokens or [], option_tokens)
+            context_tokens or [], option_tokens, context_weights=cw)
         affinity_t = torch.tensor(affinity, dtype=torch.float32)
 
         unpos = self.query_token_relevance_unpositioned(
-            flat_options, context_tokens=context_tokens)
+            flat_options, context_tokens=context_tokens,
+            context_weights=cw)
         unpos_t = torch.tensor(unpos, dtype=torch.float32)
         if unpos_t.max() > 0:
             unpos_t = unpos_t / (unpos_t.max() + 1e-8)
 
         nb_overlap = self.compute_neighbor_overlap(
-            context_tokens or [], option_tokens)
+            context_tokens or [], option_tokens, context_weights=cw)
         nb_overlap_t = torch.tensor(nb_overlap, dtype=torch.float32)
 
         edge_rec = self.compute_edge_recency(
-            context_tokens or [], option_tokens)
+            context_tokens or [], option_tokens, context_weights=cw)
         edge_rec_t = torch.tensor(edge_rec, dtype=torch.float32)
 
         multihop_rec = self.compute_multihop_edge_recency(
-            context_tokens or [], option_tokens)
+            context_tokens or [], option_tokens, context_weights=cw)
         multihop_rec_t = torch.tensor(multihop_rec, dtype=torch.float32)
 
         pivot_aff = self.compute_pivot_affinity(
-            context_tokens or [], option_tokens)
+            context_tokens or [], option_tokens, context_weights=cw)
         pivot_aff_t = torch.tensor(pivot_aff, dtype=torch.float32)
 
-        # Per-option coverage
+        # Per-option coverage (no context dependency)
         opt_cov = self.compute_option_coverage(option_tokens)
         opt_cov_t = torch.tensor(opt_cov, dtype=torch.float32)
 
         # Absolute affinity
         abs_aff = self.compute_absolute_affinity(
-            context_tokens or [], option_tokens)
+            context_tokens or [], option_tokens, context_weights=cw)
         abs_aff_t = torch.tensor(abs_aff, dtype=torch.float32)
 
-        # Option familiarity
+        # Option familiarity (no context dependency)
         familiarity = self.compute_option_familiarity(option_tokens)
         familiarity_t = torch.tensor(familiarity, dtype=torch.float32)
 
