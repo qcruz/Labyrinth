@@ -4,6 +4,35 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
+## Session 49 — 2026-10-27 | P4: Context enrichment training + novelty head + research integration
+
+**Priority worked:** P4 (Model Insight)
+
+**Key results:**
+- **Context enrichment D2 training tested**: Extended progressive training (50 eps/phase) with decompose+review+optionState+submit. Review was never selected (0% usage) — three bugs found and fixed.
+- **Review triple-bug fix**: (1) Missing control token IDs for decompose (0.15) and rephrase (0.25) in `_control_token_ids` — both got 0.0 on channel 14, same as content. (2) `output_buffer` gate in `control_env.py` blocked review when buffer empty (always in EquivalenceProofEnv). Changed to allow when context has 3+ tokens. (3) Explicit `CTRL_REVIEW` block in `equivalence_proof.py` `_is_control_available`. After fix: review 23-36% usage, +6-7pp D2 improvement over baseline on medium WM.
+- **Review reward variants tested**: Three variants (A=context size penalty, B=wrong penalty 2.5x, C=direct review reward +0.1/removed). Shared warmup + 10-ep fine-tune bursts. All similar — review benefit comes from noise removal, not reward shaping.
+- **Novelty head implemented**: Per-option prediction head (Linear→ReLU→Linear→Sigmoid) added to AN transformer. Outputs `last_novelty` alongside `last_confidence`. Three training signals tested: (1) action attribution (token rarity) — learned but wrong direction, (2) context ICD (inverse co-occurrence) — all 0.000 from saturated scoring, fixed but no per-option differentiation, (3) per-option post-action ICD — still no differentiation (ICD is context-level, same for all options).
+- **Research notes saved**: Architecture review (7-step cycle, head×action score matrix, three state types, failure modes, interface formalization) saved to `docs/research/architecture_review_notes.md`. User design notes (novelty signal design, memory testing, control token ideas) saved to `docs/research/user_design_notes_2026-10-27.md`.
+- **Skip-testing diagnostic planned**: Script written at `scripts/test_skip_diagnostic.py` (5 conditions: Full, Skip-decompose, Skip-review, Skip-both, No-enrichment). Not yet run.
+- **Integration plan agreed**: (1) Novelty head signal redesign using inverse recency + inverse occurrence + sparse WM neighborhood — ready now. (2) Head independence principle from research notes — add to design principles. (3) Three state types formalization — quick documentation. (4) Rephrase/format via TextGen — needs design. (5) Memory testing — needs new env design. (6-8) Parked items for later roadmap work.
+
+**Files changed:**
+- `src/world_model/token_graph_world_model.py`: Added decompose (0.15) and rephrase (0.25) to `_control_token_ids`
+- `src/environments/control_env.py`: Fixed review gating — allow when context ≥3 tokens even without output_buffer
+- `src/environments/equivalence_proof.py`: Removed CTRL_REVIEW from blocked set in `_is_control_available`
+- `src/neural_net/transformer_action_network.py`: Added novelty head (per-option), wired into forward pass, cached as `last_novelty`
+- `docs/research/architecture_review_notes.md`: New — architecture review notes (7-step cycle, score matrix, state types, failure modes)
+- `docs/research/user_design_notes_2026-10-27.md`: New — novelty signal design, memory testing, control token ideas
+- `scripts/test_novelty_head.py`: New — novelty v1 test (action attribution)
+- `scripts/test_novelty_icd.py`: New — ICD novelty test (has partial unapproved edit — compute_icd partially replaced)
+- `scripts/test_skip_diagnostic.py`: New — skip-testing diagnostic (planned, not run)
+- `scripts/test_enrichment_extended.py`, `scripts/test_review_variants.py`, `scripts/test_review_quick.py`: New test scripts
+
+**Next session:** Start with novelty head signal redesign (inverse recency + inverse occurrence + sparse WM neighborhood). Then add head independence principle to CLAUDE.md design principles.
+
+---
+
 ## Session 48 — 2026-10-25 | P4/P1: Context enrichment suite — weighting, query_compare, review filtering
 
 **Priority worked:** P4 (Model Insight) / P1 (Integration)

@@ -255,7 +255,7 @@ class ControlEnv(Environment):
                 continue  # nothing to submit
             if ct == CTRL_GENERATE and (not self._textgen or not hasattr(self._textgen, 'generate')):
                 continue
-            if ct == CTRL_REVIEW and not self.output_buffer:
+            if ct == CTRL_REVIEW and not self.output_buffer and len(self.context_tokens) < 3:
                 continue
 
             # Subclass can override gating

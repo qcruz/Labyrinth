@@ -118,6 +118,8 @@ class TokenGraphWorldModel(nn.Module):
             "query_direct": 0.8,
             "query_compare": 0.9,
             "query_sequence": 1.0,
+            "decompose": 0.15,
+            "rephrase": 0.25,
         }
 
         # ── Channel overrides (Phase 2: AN-directed retrieval) ──

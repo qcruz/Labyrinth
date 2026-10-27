@@ -124,6 +124,16 @@ class TransformerActionNetwork(nn.Module):
             nn.Sigmoid(),
         )
 
+        # Novelty head: per-option P(new_tokens) from each option token output.
+        # Predicts how likely selecting this option is to surface rare/new tokens
+        # in the world model. Trained on actual discovery outcomes.
+        self.novelty_head = nn.Sequential(
+            nn.Linear(self.d_model, self.d_model),
+            nn.ReLU(),
+            nn.Linear(self.d_model, 1),
+            nn.Sigmoid(),
+        )
+
     def _parse_flat_state(self, state: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Parse flat state into context token and option tokens (legacy format)."""
         parts = torch.split(state, self.component_splits, dim=-1)
@@ -225,12 +235,17 @@ class TransformerActionNetwork(nn.Module):
         # giving contrastive signal for discrimination.
         opt_confidence = self.confidence_head(opt_output).squeeze(-1)
 
+        # Per-option novelty: P(new_tokens) from each option token output.
+        opt_novelty = self.novelty_head(opt_output).squeeze(-1)
+
         if not is_batched_original:
             logits = logits.squeeze(0)
             value = value.squeeze(0)
             opt_confidence = opt_confidence.squeeze(0)
+            opt_novelty = opt_novelty.squeeze(0)
 
         self.last_confidence = opt_confidence
+        self.last_novelty = opt_novelty
         return logits, value
 
     def forward_with_confidence(self, world_state, option_tensor=None
