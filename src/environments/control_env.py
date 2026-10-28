@@ -386,6 +386,13 @@ class ControlEnv(Environment):
             reward = self._on_control(chosen, info)
 
 
+        # Enrichment cost: non-workflow controls cost -0.1 per call.
+        # Prevents looping on any zero-reward control to avoid submit risk.
+        # optionState and submit are free (productive workflow).
+        _FREE_CONTROLS = {CTRL_OPTION_STATE, CTRL_SUBMIT, CTRL_SKIP}
+        if chosen not in _FREE_CONTROLS:
+            reward -= 0.1
+
         # Check done conditions
         done = False
         if self.submitted:
