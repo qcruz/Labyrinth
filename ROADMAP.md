@@ -283,5 +283,8 @@ Creative environments serve a cross-cutting goal: **self-directed experiences th
 - Game score tracking across sessions
 - CL Robustness tracking: fixed AN budget + growing WM
 - Benchmark/reward audit after adding new environments
+- **Update README.md** after each Integration & Update session (currently outdated — old scores, old architecture)
+- **Update docs/ENVIRONMENTS.md** when environments are added, removed, or migrated
+- **Update docs/ARCHITECTURE_SPEC.md** after architectural changes (novelty head not yet documented)
 - **AN confidence-scaled rewards (all envs)**: Use AN confidence head as reward multiplier across all training environments. High-confidence correct → bonus reward. High-confidence wrong → extra penalty. Low-confidence wrong → reduced penalty (AN knew it didn't know). This incentivizes calibration as a core training signal, not just an observation metric. Central to the insight objective.
 - **Novelty head (implemented S49)**: Per-option prediction head in AN transformer. Architecture done (`last_novelty` cached alongside `last_confidence`). Training signal needs redesign — three approaches failed (action attribution, context ICD, per-option ICD). Next: inverse recency + inverse occurrence + sparse WM neighborhood. Future: AN learns when to weight confidence (exploitation) vs novelty (exploration) for action selection.

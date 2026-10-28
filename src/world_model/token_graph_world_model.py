@@ -1798,6 +1798,17 @@ class TokenGraphWorldModel(nn.Module):
                 if ch_idx not in self._channel_overrides:
                     option_tensor[:, ch_idx] = 0.0
 
+        # Cache per-option novelty targets BEFORE control token zeroing.
+        # novelty = 1 - mean(familiarity channels). Control tokens get their
+        # real WM channel values here, not the zeroed version the AN sees.
+        _nov_channels = [5, 6, 7, 11, 12]
+        _valid = [c for c in _nov_channels if c < option_tensor.shape[-1]]
+        if _valid:
+            _fam = option_tensor[:, _valid].mean(dim=-1)
+            self._last_novelty_targets = (1.0 - _fam.clamp(0.0, 1.0)).detach()
+        else:
+            self._last_novelty_targets = None
+
         # Zero out signal for control tokens — their WM connectivity as
         # English words is noise, not signal for workflow decisions.
         if self._control_tokens:

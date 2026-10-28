@@ -119,10 +119,20 @@ def build_an(wm):
         component_splits=wm.compact_component_splits())
 
 
+def _get_novelty_target(wm):
+    """Get cached per-option novelty targets from WM.
+
+    Computed inside get_compact_state_structured BEFORE control token
+    zeroing, so control tokens get their real WM familiarity values.
+    """
+    return getattr(wm, '_last_novelty_targets', None)
+
+
 def collect_episodes(wm, an, env, batch_size=5):
     """Collect a batch of episodes using structured (ctx, opts) format.
 
-    Returns list of per-step tuples: (ctx, opts, action, lp, adv, ret, correct).
+    Returns list of per-step tuples:
+        (ctx, opts, action, lp, adv, ret, correct, novelty_target_or_None).
     Steps may have different option counts — handled by group-by-width batching.
 
     Content selection steps (from submit's internal forward pass) are captured
@@ -131,8 +141,8 @@ def collect_episodes(wm, an, env, batch_size=5):
     """
     all_steps = []
     for _ in range(batch_size):
-        ctxs, opts_list, actions, lps, vals, rews, corrects = \
-            [], [], [], [], [], [], []
+        ctxs, opts_list, actions, lps, vals, rews, corrects, nov_targets = \
+            [], [], [], [], [], [], [], []
         # Track content selection steps injected after their parent submit
         content_steps = []  # (insert_after_idx, ctx, opts, action, lp, val)
         env.reset(); wm.reset_memory(); done = False
@@ -147,10 +157,11 @@ def collect_episodes(wm, an, env, batch_size=5):
                 dist = torch.distributions.Categorical(F.softmax(logits, dim=-1))
                 action = dist.sample()
             ctxs.append(ctx_t.clone())
-            opts_list.append(opt_t.clone())
+            opts_list.append(opt_t.clone() if opt_t is not None else opt_t)
             actions.append(action.item())
             lps.append(dist.log_prob(action).item())
             vals.append(value.item())
+            nov_targets.append(_get_novelty_target(wm))
             obs, reward, done, info = env.step(action.item())
             rews.append(reward)
             corrects.append(1.0 if info.get("correct", False) else 0.0)
@@ -189,6 +200,7 @@ def collect_episodes(wm, an, env, batch_size=5):
             vals.insert(pos, c_val)
             rews.insert(pos, c_reward)
             corrects.insert(pos, c_correct_flag)
+            nov_targets.insert(pos, None)  # no novelty target for content steps
 
         gae, nv = 0.0, 0.0; advs, rets = [], []
         for t in reversed(range(len(rews))):
@@ -197,14 +209,16 @@ def collect_episodes(wm, an, env, batch_size=5):
             advs.insert(0, gae); rets.insert(0, gae + vals[t]); nv = vals[t]
         for t in range(len(rews)):
             all_steps.append((ctxs[t], opts_list[t], actions[t],
-                              lps[t], advs[t], rets[t], corrects[t]))
+                              lps[t], advs[t], rets[t], corrects[t],
+                              nov_targets[t]))
     return all_steps
 
 
-def ppo_update(an, all_steps, optimizer, bce_weight=0.5, entropy_coeff=0.05):
-    """PPO + BCE update with group-by-width batching for variable options.
+def ppo_update(an, all_steps, optimizer, bce_weight=0.5, entropy_coeff=0.05,
+               novelty_coeff=0.3):
+    """PPO + BCE + novelty MSE update with group-by-width batching.
 
-    all_steps: list of (ctx, opts, action, lp, adv, ret, correct) tuples.
+    all_steps: list of (ctx, opts, action, lp, adv, ret, correct, nov_target) tuples.
     Steps are grouped by option count so each group can be batched efficiently.
     """
     if not all_steps:
@@ -235,6 +249,7 @@ def ppo_update(an, all_steps, optimizer, bce_weight=0.5, entropy_coeff=0.05):
 
             logits, v = an((ctx_batch, opt_batch))
             conf = an.last_confidence
+            novelty_pred = an.last_novelty
             dist = torch.distributions.Categorical(F.softmax(logits, dim=-1))
             nlp = dist.log_prob(act_batch)
             ratio = torch.exp(nlp - olp_batch)
@@ -246,6 +261,21 @@ def ppo_update(an, all_steps, optimizer, bce_weight=0.5, entropy_coeff=0.05):
             mean_conf = conf.mean(dim=-1) if conf.dim() > 1 else conf
             bce_loss = F.binary_cross_entropy(mean_conf, corr_batch)
             batch_loss = ppo_loss + bce_weight * bce_loss
+
+            # Novelty head MSE: train on channel-derived targets
+            if novelty_pred.dim() > 1 and novelty_pred.shape[1] == width:
+                nov_preds = []
+                nov_targs = []
+                for bi, s in enumerate(steps):
+                    nt = s[7]  # novelty_target or None
+                    if nt is not None and nt.shape[0] == width:
+                        nov_preds.append(novelty_pred[bi])
+                        nov_targs.append(nt)
+                if nov_preds:
+                    pred_t = torch.stack(nov_preds)
+                    targ_t = torch.stack(nov_targs)
+                    nov_loss = F.mse_loss(pred_t, targ_t)
+                    batch_loss = batch_loss + novelty_coeff * nov_loss
 
             total_loss = total_loss + batch_loss * len(steps)
             total_steps += len(steps)
