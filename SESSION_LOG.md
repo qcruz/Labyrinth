@@ -4,6 +4,69 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
+## Session 50 — 2026-10-28 | P4/P1: Focused training — progressive control introduction + workflow discovery
+
+**Priority worked:** P4 (Model Insight) / P1 (Integration)
+
+**Problem:** AN stuck at retrieve=100% after 200 eps full training. Positional bias — retrieve (position 0) always wins by argmax. Never discovers optionState→submit workflow. Core blocker for all other improvements.
+
+**Solution:** Focused training script (`scripts/train_focused.py`) with progressive control introduction + difficulty ramp:
+- Phase 1: optionState + submit only, D1 — force workflow discovery
+- Phase 2: + retrieve, D1+D2 — retrieve has headroom to help on D2
+- Phase 3: + decompose + review, D1+D2+D3 — enrichment for harder problems
+- Phase 4: + query_direct/compare/sequence, D1+D2+D3 — full control set
+
+**Results (4 phases × 25 eps × 5 core domains):**
+
+| Domain | P1 (os+sub) | P2 (+ret, D1+D2) | P3 (+dec/rev, D1-D3) | P4 (+queries) |
+|--------|:-----------:|:-----------------:|:--------------------:|:-------------:|
+| FactsQA D1 | 100% | 100% | 93% | 96% |
+| Category D1 | 100% | 100% | 100% | 96% |
+| Sequence D1 | 100% | 100% | 98% | 48% |
+| Equiv D1 | 90% | 84% | **0%** | **0%** |
+| TokenMath D1 | 96% | 94% | 92% | 59% |
+| FactsQA D2 | — | 100% | 95% | 98% |
+| Category D2 | — | 100% | 87% | 96% |
+| Sequence D2 | — | 36% | 38% | 24% |
+| Equiv D2 | — | 40% | **0%** | **0%** |
+| TokenMath D2 | — | 79% | 71% | 42% |
+| FactsQA D3 | — | — | 91% | 95% |
+| Category D3 | — | — | 86% | 92% |
+| Sequence D3 | — | — | 23% | 22% |
+| Equiv D3 | — | — | 17% | 17% |
+| TokenMath D3 | — | — | 49% | 38% |
+
+**Key findings:**
+1. **Phase 1 success**: optionState→submit learned in ~5 eps, 96-100% D1 accuracy. Perfect 50/50 control usage.
+2. **Core workflow preserved**: 12/15 domain-difficulty combos maintain optionState=50% submit=50% through all phases.
+3. **Review trap discovered**: Equiv collapsed to review=100% in Phase 3. Review gives 0 reward with no penalty — AN uses it to avoid risk. Never reaches submit. Same trap pattern as the original retrieve=100% problem.
+4. **Each new control causes regression**: FactsQA/Category always recover. Sequence/TokenMath degrade as control space grows. 25 eps insufficient for Phase 3+ recovery.
+5. **D2/D3 gaps are real**: SequenceD2 never exceeds 38%, EquivD2 stuck. These are genuinely harder problems — headroom for enrichment tokens to prove value.
+6. **Phase 4 overwhelmed**: 8 controls + 15 domains. Training accuracy flatlined at 30-40% for eps 14-25. Needs more epochs or slower introduction.
+7. **Novelty MSE**: Low across all phases (0.0005→0.027). Head learning but predictions still clustered.
+
+**Training dynamics observed:**
+- Phase 1: 17s/epoch, smooth convergence
+- Phase 2: 46s/epoch (10 domains), catastrophic dip at ep 18 (FactsQA 3%) but recovered
+- Phase 3: 80s/epoch (15 domains), repeated collapse/recovery cycles (eps 11-12, 21)
+- Phase 4: 80s/epoch, collapsed by ep 14 and never recovered
+
+**Novelty head targets**: Computed from WM channels BEFORE control token zeroing (implemented S49). Control tokens now get real familiarity values. MSE loss integrated into PPO update.
+
+**Files changed:**
+- `scripts/train_focused.py`: New — focused training with progressive controls + difficulty ramp, verbose per-epoch output
+- `scripts/observe_novelty.py`: Updated — loads checkpoint, evaluates per-domain novelty head quality
+- `ROADMAP.md`: Added long-term eval tracking item to Continuous Items
+
+**Identified issues (next steps):**
+- **Review trap**: review needs negative reward for looping without submit, or step penalty must make no-submit costly enough
+- **Insufficient epochs**: Phase 2+ need 50+ eps when adding controls at higher difficulty
+- **Too many controls at once**: Phase 3 added decompose+review simultaneously — should be one at a time per S34 scaffold reduction principle
+
+**Next session:** Fix review trap (negative reward for review-without-submit or increased step penalty), then re-run focused training with fix applied.
+
+---
+
 ## Session 49 — 2026-10-27 | P4: Context enrichment training + novelty head + research integration
 
 **Priority worked:** P4 (Model Insight)

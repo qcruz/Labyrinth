@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+"""Focused training: 5 core domains, progressive control introduction.
+
+Goal: get optionState→submit workflow stable first, then layer in
+retrieve, queries, enrichment tokens. Observe novelty head, confidence,
+and control usage at each phase.
+"""
+
+import sys, os, random, time
+from collections import Counter, defaultdict
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import torch
+import torch.nn.functional as F
+
+from src.world_model.token_graph_world_model import TokenGraphWorldModel
+from src.neural_net.transformer_action_network import TransformerActionNetwork
+from src.environments.equivalence_proof import EquivalenceProofEnv
+from src.environments.facts_qa import FactsQAEnv
+from src.environments.category_membership import CategoryMembershipEnv
+from src.environments.sequence_completion import SequenceCompletionEnv
+from src.environments.token_math import TokenMathEnv
+from src.data_generators import starter_library
+from src.data_generators.facts_generator import facts_starter_library
+from src.data_generators.equivalence_generator import (
+    generate_equivalence_chains, generate_proof_sequences,
+    generate_property_sequences,
+)
+
+
+def build_wm():
+    wm = TokenGraphWorldModel(node_dim=32, max_window_nodes=64)
+    data = list(starter_library("standard")) + list(facts_starter_library("standard"))
+    data += generate_equivalence_chains(500, difficulty=2, max_val=20)
+    data += generate_proof_sequences(500, max_val=20, ops=["+", "-", "*"])
+    data += generate_property_sequences(max_val=20, count=100)
+    random.shuffle(data)
+    wm.pre_teach(data, verbose=False)
+    return wm
+
+
+def build_an(wm):
+    return TransformerActionNetwork(
+        input_size=wm.compact_output_size(5), num_actions=5,
+        hidden_size=64, num_layers=2, num_heads=4,
+        context_size=wm.compact_context_size(),
+        num_signals=wm.compact_num_signals(),
+        component_splits=wm.compact_component_splits())
+
+
+def make_domains(wm, an, enabled_controls, difficulties=(1,)):
+    """5 core domains with specified controls and difficulty mix."""
+    domains = []
+    for diff in difficulties:
+        suffix = f"D{diff}"
+        for name, cls in [
+            ("FactsQA", FactsQAEnv),
+            ("Category", CategoryMembershipEnv),
+            ("Sequence", SequenceCompletionEnv),
+            ("Equiv", EquivalenceProofEnv),
+            ("TokenMath", TokenMathEnv),
+        ]:
+            env = cls(difficulty=diff)
+            env.set_tools(wm, an=an)
+            env._enabled_controls = set(enabled_controls)
+            domains.append((f"{name}{suffix}", env))
+    return domains
+
+
+def _get_novelty_target(wm):
+    return getattr(wm, '_last_novelty_targets', None)
+
+
+def collect_episodes(wm, an, env, batch_size=5):
+    """Collect episodes with novelty targets."""
+    all_steps = []
+    total_correct = 0
+    total_attempts = 0
+    control_counts = Counter()
+
+    for _ in range(batch_size):
+        ctxs, opts_list, actions, lps, vals, rews, corrects, nov_targets = \
+            [], [], [], [], [], [], [], []
+        content_steps = []
+        env.reset(); wm.reset_memory(); done = False
+        while not done:
+            tokens = env.get_problem_tokens()
+            if tokens:
+                wm.observe_tokens(tokens, read_only=True)
+            ctx_t, opt_t = wm.get_compact_state_structured(
+                env.get_option_tokens(), context_tokens=env.get_context_tokens())
+            with torch.no_grad():
+                logits, value = an((ctx_t, opt_t))
+                dist = torch.distributions.Categorical(F.softmax(logits, dim=-1))
+                action = dist.sample()
+            ctxs.append(ctx_t.clone())
+            opts_list.append(opt_t.clone() if opt_t is not None else opt_t)
+            actions.append(action.item())
+            lps.append(dist.log_prob(action).item())
+            vals.append(value.item())
+            nov_targets.append(_get_novelty_target(wm))
+            obs, reward, done, info = env.step(action.item())
+            rews.append(reward)
+            corrects.append(1.0 if info.get("correct", False) else 0.0)
+
+            if "control" in info:
+                control_counts[info["control"]] += 1
+            if info.get("content_selected") is not None:
+                total_attempts += 1
+                if info.get("correct"):
+                    total_correct += 1
+
+            if "_content_ctx" in info and "_content_opts" in info:
+                c_ctx, c_opts = info["_content_ctx"], info["_content_opts"]
+                c_correct = info.get("_content_correct_idx", 0)
+                with torch.no_grad():
+                    c_logits, c_value = an((c_ctx, c_opts))
+                    c_action = c_logits.argmax().item()
+                    c_dist = torch.distributions.Categorical(F.softmax(c_logits, dim=-1))
+                    c_lp = c_dist.log_prob(torch.tensor(c_action)).item()
+                content_steps.append((len(rews)-1, c_ctx, c_opts, c_action,
+                                      c_lp, c_value.item(), c_correct))
+
+        if not rews:
+            continue
+
+        for ins_idx, c_ctx, c_opts, c_act, c_lp, c_val, c_ci in reversed(content_steps):
+            pos = ins_idx + 1
+            ctxs.insert(pos, c_ctx); opts_list.insert(pos, c_opts)
+            actions.insert(pos, c_act); lps.insert(pos, c_lp)
+            vals.insert(pos, c_val); rews.insert(pos, rews[ins_idx])
+            corrects.insert(pos, 1.0 if c_act == c_ci else 0.0)
+            nov_targets.insert(pos, None)
+
+        gae, nv = 0.0, 0.0; advs, rets = [], []
+        for t in reversed(range(len(rews))):
+            delta = rews[t] + 0.99 * nv - vals[t]
+            gae = delta + 0.99 * 0.95 * gae
+            advs.insert(0, gae); rets.insert(0, gae + vals[t]); nv = vals[t]
+        for t in range(len(rews)):
+            all_steps.append((ctxs[t], opts_list[t], actions[t],
+                              lps[t], advs[t], rets[t], corrects[t],
+                              nov_targets[t]))
+
+    acc = total_correct / max(total_attempts, 1)
+    return all_steps, acc, control_counts
+
+
+def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3):
+    if not all_steps:
+        return
+    by_width = {}
+    for step in all_steps:
+        n = step[1].shape[0]
+        by_width.setdefault(n, []).append(step)
+
+    all_advs = torch.tensor([s[4] for s in all_steps])
+    adv_mean, adv_std = all_advs.mean(), all_advs.std() + 1e-8
+
+    for _ in range(4):
+        total_loss = torch.tensor(0.0); total_steps = 0
+        for width, steps in by_width.items():
+            ctx_b = torch.stack([s[0] for s in steps])
+            opt_b = torch.stack([s[1] for s in steps])
+            act_b = torch.tensor([s[2] for s in steps], dtype=torch.long)
+            olp_b = torch.tensor([s[3] for s in steps])
+            adv_b = (torch.tensor([s[4] for s in steps]) - adv_mean) / adv_std
+            ret_b = torch.tensor([s[5] for s in steps])
+            corr_b = torch.tensor([s[6] for s in steps])
+
+            logits, v = an((ctx_b, opt_b))
+            conf = an.last_confidence
+            novelty_pred = an.last_novelty
+            dist = torch.distributions.Categorical(F.softmax(logits, dim=-1))
+            nlp = dist.log_prob(act_b)
+            ratio = torch.exp(nlp - olp_b)
+
+            ppo_loss = (-torch.min(ratio * adv_b,
+                        torch.clamp(ratio, 0.8, 1.2) * adv_b).mean()
+                        + 0.5 * F.smooth_l1_loss(v, ret_b)
+                        - entropy_coeff * dist.entropy().mean())
+            mean_conf = conf.mean(dim=-1) if conf.dim() > 1 else conf
+            bce = F.binary_cross_entropy(mean_conf, corr_b)
+            batch_loss = ppo_loss + 0.5 * bce
+
+            if novelty_pred.dim() > 1 and novelty_pred.shape[1] == width:
+                nov_preds, nov_targs = [], []
+                for bi, s in enumerate(steps):
+                    nt = s[7]
+                    if nt is not None and nt.shape[0] == width:
+                        nov_preds.append(novelty_pred[bi])
+                        nov_targs.append(nt)
+                if nov_preds:
+                    pred_t = torch.stack(nov_preds)
+                    targ_t = torch.stack(nov_targs)
+                    batch_loss = batch_loss + novelty_coeff * F.mse_loss(pred_t, targ_t)
+
+            total_loss = total_loss + batch_loss * len(steps)
+            total_steps += len(steps)
+
+        if total_steps > 0:
+            avg_loss = total_loss / total_steps
+            optimizer.zero_grad(); avg_loss.backward()
+            torch.nn.utils.clip_grad_norm_(an.parameters(), 0.5)
+            optimizer.step()
+
+
+def fmt_controls(counts):
+    total = sum(counts.values())
+    if total == 0:
+        return "(none)"
+    return "  ".join(f"{c}={counts[c]/total*100:.0f}%"
+                     for c in sorted(counts.keys()))
+
+
+def evaluate(wm, an, domains, num_eps=3, verbose=True):
+    """Greedy evaluation."""
+    results = {}
+    for name, env in domains:
+        if verbose:
+            print(f"    eval {name}...", end=" ", flush=True)
+        total_correct = 0
+        total_attempts = 0
+        control_counts = Counter()
+        nov_mse = 0.0
+        nov_n = 0
+
+        for _ in range(num_eps):
+            env.reset(); wm.reset_memory(); done = False
+            while not done:
+                tokens = env.get_problem_tokens()
+                if tokens:
+                    wm.observe_tokens(tokens, read_only=True)
+                ctx_t, opt_t = wm.get_compact_state_structured(
+                    env.get_option_tokens(), context_tokens=env.get_context_tokens())
+                target = _get_novelty_target(wm)
+                with torch.no_grad():
+                    logits, _ = an((ctx_t, opt_t))
+                    pred = an.last_novelty
+                if target is not None and pred is not None and target.shape == pred.shape:
+                    nov_mse += F.mse_loss(pred, target).item()
+                    nov_n += 1
+                action = logits.argmax().item()
+                obs, reward, done, info = env.step(action)
+                if "control" in info:
+                    control_counts[info["control"]] += 1
+                if info.get("content_selected") is not None:
+                    total_attempts += 1
+                    if info.get("correct"):
+                        total_correct += 1
+
+        acc = total_correct / max(total_attempts, 1)
+        mse = nov_mse / max(nov_n, 1)
+        results[name] = (acc, control_counts, mse)
+        if verbose:
+            print(f"{acc:.0%}", flush=True)
+    return results
+
+
+def print_eval(results, label=""):
+    if label:
+        print(f"\n  --- {label} ---")
+    print(f"  {'Domain':<16} {'Acc':>6} {'NovMSE':>8}  Controls")
+    print(f"  {'-'*65}")
+    for name, (acc, counts, mse) in results.items():
+        print(f"  {name:<16} {acc:>5.1%} {mse:>8.4f}  {fmt_controls(counts)}")
+
+
+def main():
+    random.seed(42); torch.manual_seed(42)
+    print("Building WM...")
+    wm = build_wm()
+    an = build_an(wm)
+    diag = wm.get_diagnostics()
+    print(f"  {diag['total_nodes']} nodes, {diag['total_edges']} edges")
+
+    optimizer = torch.optim.Adam(an.parameters(), lr=5e-4)
+
+    # Phase 1: optionState + submit ONLY, D1 only (force workflow discovery)
+    print(f"\n{'='*60}")
+    print("PHASE 1: optionState + submit only, D1 (25 eps)")
+    print(f"{'='*60}")
+    controls_p1 = ["optionState", "submit"]
+    domains = make_domains(wm, an, controls_p1, difficulties=(1,))
+    t0 = time.time()
+
+    for ep in range(25):
+        ep_accs = []
+        for name, env in domains:
+            steps, acc, counts = collect_episodes(wm, an, env, batch_size=5)
+            ppo_update(an, steps, optimizer, entropy_coeff=0.15)
+            ep_accs.append(f"{name}={acc:.0%}")
+        print(f"  ep {ep+1:3d}: {' '.join(ep_accs)}  [{time.time()-t0:.0f}s]", flush=True)
+
+    print(f"  Phase 1 time: {time.time()-t0:.0f}s")
+    results = evaluate(wm, an, domains, num_eps=3)
+    print_eval(results, "Phase 1 eval")
+
+    # Phase 2: + retrieve, D1+D2 (retrieve should help on D2)
+    print(f"\n{'='*60}")
+    print("PHASE 2: + retrieve, D1+D2 (25 eps)")
+    print(f"{'='*60}")
+    controls_p2 = ["optionState", "submit", "retrieve"]
+    domains = make_domains(wm, an, controls_p2, difficulties=(1, 2))
+    t0 = time.time()
+
+    for ep in range(25):
+        ep_accs = []
+        for name, env in domains:
+            steps, acc, counts = collect_episodes(wm, an, env, batch_size=5)
+            ppo_update(an, steps, optimizer, entropy_coeff=0.10)
+            ep_accs.append(f"{name}={acc:.0%}")
+        print(f"  ep {ep+1:3d}: {' '.join(ep_accs)}  [{time.time()-t0:.0f}s]", flush=True)
+
+    print(f"  Phase 2 time: {time.time()-t0:.0f}s")
+    results = evaluate(wm, an, domains, num_eps=3)
+    print_eval(results, "Phase 2 eval")
+
+    # Phase 3: + decompose, review, D1+D2+D3 (enrichment for hard problems)
+    print(f"\n{'='*60}")
+    print("PHASE 3: + decompose, review, D1+D2+D3 (25 eps)")
+    print(f"{'='*60}")
+    controls_p3 = ["optionState", "submit", "retrieve", "decompose", "review"]
+    domains = make_domains(wm, an, controls_p3, difficulties=(1, 2, 3))
+    t0 = time.time()
+
+    for ep in range(25):
+        ep_accs = []
+        for name, env in domains:
+            steps, acc, counts = collect_episodes(wm, an, env, batch_size=5)
+            ppo_update(an, steps, optimizer, entropy_coeff=0.08)
+            ep_accs.append(f"{name}={acc:.0%}")
+        print(f"  ep {ep+1:3d}: {' '.join(ep_accs)}  [{time.time()-t0:.0f}s]", flush=True)
+
+    print(f"  Phase 3 time: {time.time()-t0:.0f}s")
+    results = evaluate(wm, an, domains, num_eps=3)
+    print_eval(results, "Phase 3 eval")
+
+    # Phase 4: + queries, D1+D2+D3 (full control set)
+    print(f"\n{'='*60}")
+    print("PHASE 4: + queries, D1+D2+D3 (25 eps)")
+    print(f"{'='*60}")
+    controls_p4 = ["optionState", "submit", "retrieve", "decompose", "review",
+                    "query_direct", "query_compare", "query_sequence"]
+    domains = make_domains(wm, an, controls_p4, difficulties=(1, 2, 3))
+    t0 = time.time()
+
+    for ep in range(25):
+        ep_accs = []
+        for name, env in domains:
+            steps, acc, counts = collect_episodes(wm, an, env, batch_size=5)
+            ppo_update(an, steps, optimizer, entropy_coeff=0.06)
+            ep_accs.append(f"{name}={acc:.0%}")
+        print(f"  ep {ep+1:3d}: {' '.join(ep_accs)}  [{time.time()-t0:.0f}s]", flush=True)
+
+    print(f"  Phase 4 time: {time.time()-t0:.0f}s")
+    results = evaluate(wm, an, domains, num_eps=3)
+    print_eval(results, "Phase 4 eval (final)")
+
+    print("\nDone.")
+
+
+if __name__ == "__main__":
+    main()

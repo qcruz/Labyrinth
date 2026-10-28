@@ -112,6 +112,10 @@ def main():
         ("TopicCont", TopicContinuationEnv, {"difficulty": 1}),
         ("Exploration", ExplorationEnv, {}),
     ]:
+        # Note: envs use their default control sets (from ControlEnv).
+        # The AN trained with progressive scaffold — early rounds only had
+        # optionState+submit. With all controls available, it may prefer
+        # retrieve (highest logit) and never reach submit.
         env = cls(**kwargs)
         env.set_tools(wm, an=an)
         domains.append((name, env))
