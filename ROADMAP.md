@@ -6,15 +6,22 @@ Actionable priorities only. Completed results live in `SESSION_LOG.md`. Mileston
 
 ## Current Scores
 
-**MSI: 1.12** (S46, 50 eps, leading WM) | Math 21.3% | Facts 37.2% | Category 35.4% | Sequence 26.6% | TextPred 20.5% | TopicCont 33.1% | Calibration 23.1% | GapDetect 20.6%
+**Focused training (S50, 5 core domains, progressive controls):**
 
-**CLS: +6.6 pp** (S46, 50 eps) | 3 WEAK CL, 4 NO EFFECT | 3/7 domains show CL benefit
+| Phase | Controls | FactsQA D1 | Category D1 | Sequence D1 | Equiv D1 | TokenMath D1 |
+|-------|----------|-----------|------------|------------|---------|-------------|
+| 1 | os+sub | 100% | 100% | 100% | 90% | 96% |
+| 2 | +ret (D1+D2) | 100% | 100% | 100% | 84% | 94% |
+| 3 | +dec/rev (D1-D3) | 93% | 100% | 98% | 0%* | 92% |
+| 4 | +queries (D1-D3) | 96% | 96% | 48% | 0%* | 59% |
 
-**Previous best (pre-content-selection, S44):** MSI 1.55 (moderate WM). CLS +52.3pp at 200 eps. Core domains 100% at leading WM with direct option selection. Content selection mechanism changed in S45 — accuracy now trains through submit's internal forward pass.
+*Equiv collapsed to review/decompose looping — enrichment cost (-0.1) fixes training but greedy eval still traps. Needs more training epochs.
 
-**Training:** 33 domains (27 ControlEnv + 5 generative + 1 old-style), progressive scaffold (4-phase controls + 4-tier domains). Minimal training WM (~242 nodes). Full leading WM (45K nodes, 2.8M edges) for benchmarks. TextGen corpus: 2.56M tokens (78K seqs, incl. 18 books).
+**MSI/CLS not current** — last run was S46 (MSI 1.12, CLS +6.6pp) using old training approach. Need fresh MSI/CLS run after focused training integration.
 
-**Content selection training validated (S46):** Focused FactsQA test: 20% → 55-77% in 500 eps. Multi-domain 50 eps: 20% → 37% on Facts/Category. Full 200 eps run needed to compare with S44 numbers.
+**Previous best (pre-content-selection, S44):** MSI 1.55 (moderate WM). CLS +52.3pp at 200 eps. Core domains 100% at leading WM with direct option selection.
+
+**Training:** 33 domains (27 ControlEnv + 5 generative + 1 old-style), progressive scaffold (4-phase controls + 4-tier domains). Minimal training WM (~300 nodes). Full leading WM (45K nodes, 2.8M edges) for benchmarks. TextGen corpus: 2.56M tokens (78K seqs, incl. 18 books).
 
 ---
 
@@ -36,6 +43,7 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 - **Research & evaluate new control tokens** (CONTINUOUS): Maintain candidate list. Current candidates: `selfAssess`, `textOutput`, `audioOutput`, `imageOutput`, `rankOptions`.
 
 ### Known Gaps
+- **Equiv control-looping trap (S50)**: Equiv collapses to review=100% or decompose=99% when enrichment controls are available. AN avoids submit risk by looping on zero/low-reward controls. Enrichment cost (-0.1) fixes training but greedy eval still traps. Domain-general fix needed.
 - **Content selection accuracy not converged**: Multi-domain training at 50 eps reaches ~35% (vs 20% random). Focused single-domain training reaches 55-77%. Need full 200 eps run to determine ceiling.
 - **GapDetect regression**: -8pp at leading WM (24%→16%). Still on old flat Environment base — ControlEnv migration candidate.
 - **Generation gap: 67pp**: TextGen generates statistical continuations, not answers.
@@ -82,8 +90,7 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 Core identity. Measured through benchmarks.
 
 ### Next Steps
-- **Novelty head signal redesign**: Current training signals (action attribution, context ICD, per-option ICD) failed to produce per-option differentiation. New approach: inverse recency + inverse occurrence + sparse local WM neighborhood. Each option token gets a score based on WM graph properties BEFORE action execution. Implemented in AN (S49), needs new training signal.
-- **Head independence principle**: From architecture review — heads must train against distinct targets, never reproduce AN's final decisions. Add to CLAUDE.md design principles.
+- **Novelty head signal redesign**: Novelty targets now computed from WM channels 5,6,7,11,12 (neighbor_overlap, edge_recency, multihop_recency, familiarity, seq_cooccurrence) BEFORE control token zeroing. `novelty = 1 - mean(channels)`. MSE loss integrated into PPO update (coeff 0.3). MSE low (0.0005-0.027) but predictions still clustered — head learns mean but not per-option discrimination. Needs more training with functional AN at higher difficulties.
 - **Gradually unbind step limits**: Currently 3-4 steps/round forces tight workflow. Expand toward unbounded episodes so the AN learns to allocate its own step budget. Track whether query usage emerges when step budget allows query→optionState→submit.
 - **Train query→optionState→submit sequence**: With workflow stable, the AN should discover that queries before optionState improve accuracy. Monitor query usage emergence. AN currently skips queries — goes straight to optionState→submit.
 - **Train AN on SignalRecognitionEnv**: Include in training domains. Measure empty-WM accuracy after training — target >30% (currently 19%, random=20%). Track cross-domain transfer.
@@ -96,6 +103,8 @@ Core identity. Measured through benchmarks.
 - **Bootstrap test**: Can a signal-trained AN build a useful WM from scratch by choosing what to absorb?
 - **AN-directed retrieval (Phase 2)**: Query tokens implemented (S45). Three query types (direct/compare/sequence) enrich context buffer. AN currently skips them — needs training at larger scale to discover accuracy benefit.
 - **Equivalence chaining** (builds on compare): Chain comparisons to verify multi-step equivalences (3+3=6, 3+6=9, therefore 3+3+3=9). d2 compound math at ~10% confirms this needs explicit support.
+- **Fix Equiv control-looping trap**: Equiv collapses to review=100% (or decompose=99%) in eval. Enrichment cost (-0.1) fixes training stability but greedy eval still picks the highest-logit non-workflow control. Options: (1) more training epochs, (2) higher enrichment cost for Equiv specifically (violates generalization), (3) increase no-submit penalty beyond -1.0, (4) cooldown enforcement on consecutive same-control calls.
+- **Focused training → full training integration**: S50 progressive control scaffold works. Integrate mixed-difficulty approach into `train_leading_model.py`. Phase 1 (D1, os+sub) → Phase 2 (D1+D2, +ret) → Phase 3 (D1-D3, +enrichment) → Phase 4 (all). Currently only in `train_focused.py`.
 - **Train context enrichment suite on D1/D2**: Decompose+review tested (S49) — review +6-7pp D2 after triple-bug fix. Rephrase and query_compare not yet trained. Need to move tokens earlier in progressive scaffold — currently gated behind Phase 3 (75%). Target workflow: decompose → review → query_compare → optionState → submit.
 - **Decompose + query_compare + rephrase synergy**: These three control tokens should unlock major functionality when trained together. Decompose enriches context with pivot-found tokens. query_compare tests combinatorial pairs of context tokens for WM-backed equivalence and adds confirmed pairs as annotations. Rephrase re-combines context tokens for further pivot search. The AN should learn to chain these before optionState → submit. Requires D2 training with all three enabled.
 - **WM write-back of discovered equivalences** (future): When query_compare confirms equivalence between tokens, the AN could use `absorb` to write that relationship back to WM, strengthening future lookups. Deferred — tied to absorb control token training.
@@ -130,6 +139,10 @@ Transition from pre-computed WM channels to AN-directed queries. Goal: the AN le
   - `query_compare`: tests context token pairs for WM equivalence (shared seqs, edge weight, neighbor overlap), adds confirmed pairs as annotations
   - `review`: removes noise tokens from context. Scores by neighbor connection strength relative to context average. Position-weighted protection (early tokens harder to remove). Max 3 removals per call. Tested: zero answers lost, zero original tokens lost across 8 D2 problems.
 - **Confidence-modulated context weighting** (S48): Position-based weights `exp(-i * steepness / n)` where `steepness = 3.0 * (1 - confidence)`. Threaded through all WM channel computations. Wired into `_do_submit`. No degradation on D2 test. Cosine LR decay integrated into `train_leading_model.py`.
+- **Progressive control scaffold with difficulty ramp** (S50): Phase 1 (os+sub, D1) reaches 96-100% in 5 eps. Core workflow (optionState=50% submit=50%) preserved through all 4 phases for 12/15 domain-difficulty combos. Mixed difficulty reveals real D2/D3 headroom for enrichment tokens.
+- **Enrichment cost** (S50): -0.1 per non-workflow control call. Prevents review/decompose looping trap. Training stability improved (no collapse cycles). Equiv still traps in greedy eval — needs more work.
+- **Head independence principle** (S49): Added to CLAUDE.md design principles. Each head trains against distinct targets.
+- **Novelty head integrated into training** (S49-S50): MSE loss against WM-derived targets. Coeff 0.3. Targets cached before control token zeroing. Low MSE but predictions clustered.
 - **ExplorationEnv** (S45): Foundational novelty-seeking env. Rewards action diversity.
 - **SignalRecognitionEnv** (S42): Built. 9 pattern types × 3 difficulty levels. Baseline: ~20% (random). Empty WM = Full WM confirms pure AN task.
 
@@ -287,5 +300,5 @@ Creative environments serve a cross-cutting goal: **self-directed experiences th
 - **Update docs/ENVIRONMENTS.md** when environments are added, removed, or migrated
 - **Update docs/ARCHITECTURE_SPEC.md** after architectural changes (novelty head not yet documented)
 - **AN confidence-scaled rewards (all envs)**: Use AN confidence head as reward multiplier across all training environments. High-confidence correct → bonus reward. High-confidence wrong → extra penalty. Low-confidence wrong → reduced penalty (AN knew it didn't know). This incentivizes calibration as a core training signal, not just an observation metric. Central to the insight objective.
-- **Novelty head (implemented S49)**: Per-option prediction head in AN transformer. Architecture done (`last_novelty` cached alongside `last_confidence`). Training signal needs redesign — three approaches failed (action attribution, context ICD, per-option ICD). Next: inverse recency + inverse occurrence + sparse WM neighborhood. Future: AN learns when to weight confidence (exploitation) vs novelty (exploration) for action selection.
+- **Novelty head (S49-S50)**: Per-option prediction head. Architecture done, training signal integrated (MSE vs WM channels 5,6,7,11,12 before control zeroing, coeff 0.3). MSE low (0.0005-0.027) but predictions clustered — learns mean, not per-option discrimination. Needs more training at higher difficulties where option familiarity actually varies.
 - **Long-term eval tracking**: Discuss and design a system for tracking training/eval metrics across sessions — persistent logging, comparison dashboards, trend visualization. Current approach (print-and-read) doesn't scale. Need to track per-domain accuracy, control usage, novelty MSE, and CLS/MSI over time.

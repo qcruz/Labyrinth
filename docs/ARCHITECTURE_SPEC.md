@@ -3,7 +3,7 @@
 Full specification of the World Model (Summer), Action Network (Talk), and TextGen tool.
 Updated after each Integration & Update session.
 
-Last updated: 2026-10-21 (Session 45)
+Last updated: 2026-10-28 (Session 50)
 
 ---
 
@@ -16,38 +16,48 @@ Last updated: 2026-10-21 (Session 45)
 - **Edges:** Co-occurrence weights + positional distance (`self._edges`, `self._neighbors`)
 - **Index:** Sequence inverted index for triangulation (`self._token_pos_sequences`)
 - **IDF normalization:** `_idf_weight()` reduces stop-word dominance
+- **Neighbor index:** `_neighbors` rebuilt from edges on load (fixed S39 — was never serialized)
+- **Batch decay:** `_apply_decay()` runs every 100 sequences, not every sequence (S39, 4.8x speedup)
+- **Probabilistic thinning:** Nodes with >100 neighbors use exponential decay for evaluation (S41, 7-12x speedup)
 
-### Output Interface — 13-Channel Compact State
+### Output Interface — 14-Channel Compact State
 
 | # | Channel | Method | Description |
 |---|---------|--------|-------------|
-| 1 | Blended relevance | `query_token_relevance_rich()` | 0.8x outside + 0.2x any |
-| 2 | Outside-only relevance | `query_token_relevance_rich()` | Precision at result positions |
-| 3 | Match confidence | `query_token_relevance_rich()` | Normalized raw match counts |
-| 4 | Edge affinity | `compute_edge_affinity()` | Direct co-occurrence strength (normalized) |
-| 5 | Unpositioned relevance | `query_token_relevance_unpositioned()` | Position-invariant matching |
-| 6 | Neighbor overlap | `compute_neighbor_overlap()` | Structural graph similarity |
-| 7 | Edge recency | `compute_edge_recency()` | Episodic memory signal |
-| 8 | Multihop recency | `compute_multihop_edge_recency()` | 2-hop chain recency |
-| 9 | Pivot affinity | `compute_pivot_affinity()` | Multi-hop reachability via pivots |
-| 10 | Option coverage | `compute_option_coverage()` | Fraction of WM sequences per option |
-| 11 | Absolute affinity | `compute_absolute_affinity()` | Log-scaled raw edge weight |
-| 12 | Option familiarity | `compute_option_familiarity()` | Neighbor density per option |
-| 13 | Sequence co-occurrence | `compute_sequence_cooccurrence()` | Conjunction query on sequence index |
+| 0 | Blended relevance | `query_token_relevance_rich()` | 0.8x outside + 0.2x any |
+| 1 | Outside-only relevance | `query_token_relevance_rich()` | Precision at result positions |
+| 2 | Match confidence | `query_token_relevance_rich()` | Normalized raw match counts |
+| 3 | Edge affinity | `compute_edge_affinity()` | Direct co-occurrence strength (normalized) |
+| 4 | Unpositioned relevance | `query_token_relevance_unpositioned()` | Position-invariant matching |
+| 5 | Neighbor overlap | `compute_neighbor_overlap()` | Structural graph similarity |
+| 6 | Edge recency | `compute_edge_recency()` | Episodic memory signal |
+| 7 | Multihop recency | `compute_multihop_edge_recency()` | 2-hop chain recency |
+| 8 | Pivot affinity | `compute_pivot_affinity()` | Multi-hop reachability via pivots |
+| 9 | Option coverage | `compute_option_coverage()` | Fraction of WM sequences per option |
+| 10 | Absolute affinity | `compute_absolute_affinity()` | Log-scaled raw edge weight |
+| 11 | Option familiarity | `compute_option_familiarity()` | Neighbor density per option |
+| 12 | Sequence co-occurrence | `compute_sequence_cooccurrence()` | Conjunction query on sequence index |
+| 13 | Control token ID | (injected post-zeroing) | Fixed unique value per control token (0.1-1.0) |
+
+**Control token handling:** Channels 0-12 are zeroed for control tokens (so English word WM signal doesn't interfere). Channel 13 is injected AFTER zeroing with a fixed unique value per control token. This ensures control tokens are distinguishable by their ID channel alone.
+
+**Novelty target computation:** Per-option novelty targets are cached in `wm._last_novelty_targets` BEFORE control token zeroing. Uses channels 5, 6, 7, 11, 12 (neighbor_overlap, edge_recency, multihop_recency, familiarity, seq_cooccurrence). `novelty = 1 - mean(channels)`. Control tokens get real WM familiarity values in their novelty targets.
+
+**Confidence-modulated context weighting (S48):** Position-based weights `exp(-i * steepness / n)` where `steepness = 3.0 * (1 - confidence)`. Threaded through all WM channel computations via `context_weights` parameter.
 
 ### Context Vector
 69d total: 32d plain mean + 32d weighted mean + 4d graph meta + 1d context coverage
 
 ### Output Formats
-- **Flat:** `get_compact_state_tensor()` -> single tensor (129d for 5 options)
-- **Structured:** `get_compact_state_structured()` -> `(context[69], options[N, 13])` for variable N
+- **Flat:** `get_compact_state_tensor()` -> single tensor (backward compat, stale — uses 12ch)
+- **Structured:** `get_compact_state_structured()` -> `(context[69], options[N, 14])` for variable N
 
 ### Additional Capabilities
 - `find_pivot_candidates()` — domain-general multi-hop pivot discovery
 - `score_sequence_coherence()` — bigram/order/coverage scoring for sequence evaluation
 - `observe_sequence()` — grow graph from token sequences (universal absorption interface)
 - `observe_tokens()` — read-only observation (activates nodes without growing graph)
-- `state_dict()` / `load_state_dict()` — checkpoint save/load
+- `state_dict()` / `load_state_dict()` — checkpoint save/load (rebuilds `_neighbors` on load)
 - `get_diagnostics()` — node/edge counts, graph stats
 
 ---
@@ -59,7 +69,7 @@ Last updated: 2026-10-21 (Session 45)
 ### Input
 Sequence of `[context_token, option_0, ..., option_N]`:
 - Context projected from 69d -> 64d via `context_proj`
-- Options projected from 12d -> 64d via `option_proj`
+- Options projected from 14d -> 64d via `option_proj`
 - Learned type embeddings (context vs option) via `type_embedding`
 - Sinusoidal positional encoding for options (variable-width, not learned)
 
@@ -69,11 +79,13 @@ Sequence of `[context_token, option_0, ..., option_N]`:
 |------|--------|---------|----------|
 | Policy | 1 logit per option | Action selection | PPO (clipped ratio) |
 | Value | scalar from context token | Expected return (critic) | PPO (smooth L1) |
-| Confidence | sigmoid scalar from context token | P(correct) estimate | BCE vs ground truth |
-| Extra action | logits from context token | Focus/defer actions | PPO |
+| Confidence | per-option sigmoid from option tokens | P(correct) estimate | BCE vs ground truth |
+| Novelty | per-option sigmoid from option tokens | Context-option familiarity | MSE vs WM-derived targets |
+
+**Head independence principle (S49):** Each head trains against its own distinct target signal. Heads must never reproduce the AN's final action decisions. Confidence trains on correctness, novelty trains on WM familiarity, policy trains on reward.
 
 ### Forward Signatures
-- `forward(state)` -> `(logits, value)` — backward compatible, confidence cached in `self.last_confidence`
+- `forward(state)` -> `(logits, value)` — backward compatible. Confidence cached in `self.last_confidence`, novelty cached in `self.last_novelty`
 - `forward_with_confidence(state)` -> `(logits, value, confidence)` — explicit 3-tuple
 - `select_action(state, epsilon)` -> `int` — epsilon-greedy action selection
 
@@ -131,37 +143,65 @@ AN interacts with environments through control tokens only. Content never compet
 
 ### Control Token Vocabulary
 
-| Token | Phase | Purpose |
-|-------|-------|---------|
-| `optionState` | 1 | Present content options, AN selects answer |
-| `retrieve` | 2 | Targeted WM retrieval — AN picks query token, WM returns neighbors |
-| `generate` | 3 | Call TextGen with working buffer as prompt |
-| `submit` | 3 | Commit output to environment for grading |
-| `query_direct` | 3 | AN picks token → WM returns top-K neighbors + edge weights |
-| `query_compare` | 3 | AN picks two tokens → WM returns 6-channel comparison vector |
-| `query_sequence` | 3 | AN picks token → WM returns positional co-occurrence continuations |
-| `review` | 4 | Assess output quality via confidence head |
-| `absorb` | 4 | Take context into WM, confidence-weighted |
-| `skip` | 4 | Pass on current content |
+| Token | ID (ch13) | Purpose |
+|-------|-----------|---------|
+| `optionState` | 0.3 | Present content options, AN selects answer |
+| `submit` | 0.4 | Commit output to environment for grading |
+| `retrieve` | 0.1 | Targeted WM retrieval — AN picks query token, WM returns neighbors |
+| `generate` | 0.5 | Call TextGen with working buffer as prompt |
+| `review` | 0.6 | Remove noise tokens from context (neighbor-based filtering) |
+| `absorb` | 0.7 | Take context into WM, confidence-weighted |
+| `skip` | 0.8 | Pass on current content |
+| `decompose` | 0.15 | Split context into chunks, resolve via pivot search |
+| `rephrase` | 0.25 | Pair sampling + pivot search, adds ≤5 tokens |
+| `query_direct` | 0.35 | AN picks token → WM returns top-K neighbors + edge weights |
+| `query_compare` | 0.45 | AN picks two tokens → WM returns equivalence comparison |
+| `query_sequence` | 0.55 | AN picks token → WM returns positional co-occurrence continuations |
+
+### Reward Structure
+
+| Control | Base Reward | Notes |
+|---------|------------|-------|
+| `optionState` | 0.0 | Free — productive workflow |
+| `submit` | ATTEMPT_REWARD (1.0) + accuracy reward | Core reward source |
+| `skip` | 0.0 | Free |
+| `retrieve` | 0.0 - 0.1 cost | Enrichment cost prevents looping |
+| `generate` | 0.0 - 0.1 cost | Enrichment cost |
+| `review` | 0.0 - 0.1 cost | Enrichment cost |
+| `decompose` | 0.0 - 0.1 cost | Enrichment cost |
+| `rephrase` | -0.1 base - 0.1 cost | Enrichment cost |
+| `query_*` | 0.0 - 0.1 cost | Enrichment cost |
+| `absorb` | 0.0 - 0.1 cost | Enrichment cost |
+| Timeout (no submit) | -1.0 | Episode ends at max_steps without submit |
+
+**Enrichment cost (S50):** All non-workflow controls (everything except optionState, submit, skip) cost -0.1 per call. Prevents AN from looping on zero-reward controls to avoid submit risk. Without this cost, AN discovers that looping on review or decompose is "safer" than submitting a potentially wrong answer.
+
+### Content Selection
+- `optionState` loads environment content options into context
+- `submit` triggers AN forward pass on content options, selects by logits
+- Content never appears in the control action space
+- `ATTEMPT_REWARD = 1.0` makes optionState→submit always net positive at random accuracy
+
+### Progressive Control Scaffold (Training)
+
+4-phase introduction during training:
+1. `optionState` + `submit` only (0-25%) — force workflow discovery
+2. `+ retrieve` (25-50%)
+3. `+ generate, query_direct, query_compare, query_sequence` (50-75%)
+4. All controls including `decompose`, `review`, `absorb`, `skip` (75-100%)
+
+4-tier domain expansion runs in parallel.
+
+**S50 finding:** Progressive scaffold works — Phase 1 reaches 96-100% D1 in 5 eps. Each new control causes temporary regression but recovery occurs for most domains. Adding multiple controls simultaneously (Phase 3+) causes instability. Recommendation: introduce ONE control per phase.
 
 ### Phase 2 AN-Directed Retrieval
 
 Query tokens enable the AN to drive its own WM retrieval strategy:
 - **`query_direct`**: Two-step. Returns top-5 neighbors with weights. Results appended to context as `neighbors: [...]`.
-- **`query_compare`**: Three-step (pick A, pick B, compare). Returns 6-channel vector: shared_seq_frac, neighbor_overlap, edge_strength, positional_match, seq_cooccurrence, pivot_reachability. Results appended as `compare(A,B): [channel:value, ...]`.
+- **`query_compare`**: Three-step (pick A, pick B, compare). Returns equivalence score from shared sequences (40%), edge weight (30%), neighbor overlap (30%). Results appended as `equiv: A B` when threshold exceeded.
 - **`query_sequence`**: Two-step. Returns tokens that follow the query token in stored sequences. Results appended as `sequence: [...]`.
 
 Key insight: pre-computed channels (13ch) are globally-scoped and break at scale. AN-directed queries are locally-scoped and scale-invariant.
-
-### Progressive Control Scaffold (Training)
-
-4-phase introduction during training:
-1. `optionState` only (0-25%)
-2. `+ retrieve` (25-50%)
-3. `+ generate, submit, query_direct, query_compare, query_sequence` (50-75%)
-4. All controls (75-100%)
-
-4-tier domain expansion runs in parallel.
 
 ---
 
@@ -183,9 +223,11 @@ Contents:
 
 Script: `scripts/train_leading_model.py`
 
-- **PPO hyperparameters:** lr=3e-4, gamma=0.99, lambda=0.95, clip=0.2, entropy_coef=0.05, epochs=4, batch=5
-- **Confidence BCE:** weight=0.5, trained jointly with PPO loss
-- **WM:** Minimal training WM (~242 nodes) for speed. Full leading WM (45K nodes, 2.8M edges) for benchmarks.
+- **PPO hyperparameters:** lr=3e-4 (cosine decay to 1e-5), gamma=0.99, lambda=0.95, clip=0.2, entropy_coef=0.05, epochs=4, batch=5
+- **Confidence BCE:** weight=0.5, trained jointly with PPO loss (per-option targets)
+- **Novelty MSE:** weight=0.3, trained jointly. Targets from WM channels before control zeroing.
+- **WM:** Minimal training WM (~300 nodes) for speed. Full leading WM (45K nodes, 2.8M edges) for benchmarks.
 - **Progressive scaffold:** 4-phase controls, 4-tier domains. See Control Token Architecture above.
 - **Domains:** 33 training domains across MC, games, generative, audio, cooperative.
+- **Enrichment cost:** -0.1 per non-workflow control call.
 - **Observation:** `scripts/observe_sandbox.py` loads checkpoint, runs sandbox with zero reward

@@ -129,4 +129,6 @@ These exist in `src/environments/` but are not currently in the training loop. S
 - **ControlEnv** environments use the control token architecture: AN picks workflow primitives (retrieve, optionState, submit, etc.), content is in the context buffer
 - **Environment** (old base) environments use direct action selection: AN picks from content options directly
 - Migration from Environment → ControlEnv is ongoing (P1 roadmap item)
-- All ControlEnv environments share: step limits, cooldown, confidence-weighted absorption, progressive scaffold compatibility
+- All ControlEnv environments share: step limits (30 default), cooldown, confidence-weighted absorption, progressive scaffold compatibility
+- **Enrichment cost (S50):** All non-workflow controls (retrieve, decompose, review, queries, generate, absorb) cost -0.1 per call. optionState, submit, skip are free. Prevents control-looping to avoid submit risk.
+- **ATTEMPT_REWARD = 1.0:** Base reward for any content selection via submit. Makes optionState→submit net positive even at random accuracy.

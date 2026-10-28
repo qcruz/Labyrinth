@@ -55,9 +55,39 @@
 
 ## Session Log Rules
 - Log lives in `SESSION_LOG.md` (reverse chronological — newest first)
-- Each entry: date, priority tier worked on, 2-4 bullet points of what was accomplished
-- Include key metrics/results if experiments were run
-- Note what the next session should pick up
+- Each entry uses this format:
+
+```
+## Session N — YYYY-MM-DD | Priority: description
+
+**Tasks accomplished:**
+- Bullet points of completed work
+- Code changes, bug fixes, new files
+
+**Ideas & concepts tested:**
+- Approaches tried, hypotheses validated/invalidated
+- Design decisions made and rationale
+
+**Training / Testing / Benchmark Results:**
+(Include tables for any training runs, evaluations, or benchmarks)
+
+| Domain | Metric | Result |
+|--------|--------|--------|
+| ...    | ...    | ...    |
+
+**Control usage / environment interaction:**
+(When applicable — control token distribution, workflow patterns observed)
+
+| Domain | Controls |
+|--------|----------|
+| ...    | ...      |
+
+**Next session:** What to pick up next.
+```
+
+- Every training run, benchmark, or evaluation MUST include a results table — no prose-only descriptions of numbers
+- Control token usage distribution should be reported for any training that involves control tokens
+- Keep prose concise — tables carry the data, bullets carry the narrative
 
 ## Collaboration Rules
 - **NO code changes without confirmed plan**: Present a bullet-point plan of proposed changes and get explicit user approval BEFORE writing or editing any code. This applies to ALL changes — bug fixes, refactors, new features, test scripts. No exceptions. Diagnosis and analysis are fine without approval; writing/editing code is not.
