@@ -89,6 +89,67 @@
 - Control token usage distribution should be reported for any training that involves control tokens
 - Keep prose concise — tables carry the data, bullets carry the narrative
 
+## Run Types — Definitions & Naming
+
+All experiments fall into one of these categories. Use the naming conventions consistently in session logs, scripts, and discussion.
+
+### Training Run
+**Purpose:** Teach the AN new behaviors through PPO gradient updates.
+**Naming:** `train_<scope>` (e.g., `train_focused`, `train_leading_model`, `train_equiv_only`)
+**Characteristics:**
+- Stochastic policy (sampled actions, exploration)
+- PPO updates after each epoch
+- Accuracy reported is *training accuracy* (stochastic, not final capability)
+- Always specify: domains, episodes, controls enabled, difficulty levels
+
+**Variants:**
+- **Focused training** (`train_focused`): Subset of domains, testing a specific hypothesis. Quick iteration.
+- **Full training** (`train_leading_model`): All 33 domains, progressive scaffold, saves checkpoint. The canonical training run.
+- **Ablation training**: Same as focused but with one variable changed (e.g., "train without enrichment cost").
+
+### Test Run
+**Purpose:** Evaluate a specific hypothesis or fix on a small domain set. Quick turnaround.
+**Naming:** `test_<hypothesis>` (e.g., `test_review_trap`, `test_enrichment_cost`, `test_novelty_channels`)
+**Characteristics:**
+- Small domain set (3-10 domains)
+- Short duration (10-25 eps)
+- May use greedy eval, stochastic eval, or both
+- Results inform design decisions, not final performance claims
+
+### Benchmark Run
+**Purpose:** Measure overall system capability across ALL available environments. The official performance record.
+**Naming:** `benchmark_<type>` or use existing scripts (`benchmark_sweep`, `measure_cls`)
+**Characteristics:**
+- **Full benchmark**: All 33+ training domains + evaluation-only domains. Greedy eval. This is the MSI/CLS number.
+- **Spot benchmark**: Random subset of domains (e.g., 10 randomly selected). Quick health check between full benchmarks.
+- **Domain benchmark**: Single domain across all difficulties (D1/D2/D3). Deep dive into one area.
+- Uses saved checkpoint (no training during benchmark)
+- Always report: domains evaluated, episodes per domain, eval policy (greedy/stochastic), WM used
+
+### Diagnostic Run
+**Purpose:** Observe internal model state — head outputs, control token selection, WM channel values, tool use patterns. Not about accuracy, about *understanding why*.
+**Naming:** `diag_<focus>` (e.g., `diag_novelty_head`, `diag_control_usage`, `diag_wm_channels`)
+**Characteristics:**
+- Step-by-step traces of individual episodes
+- Per-option head values (confidence, novelty, policy logits) at each decision point
+- Control token selection sequences and their outcomes
+- WM channel values for context and options
+- Examples of good decisions AND bad decisions with full state dumps
+- Small sample (3-5 episodes per domain) but maximum detail
+
+**Key diagnostics to report:**
+- **Head performance**: For each head (policy, value, confidence, novelty) — what it predicted vs what happened. Are heads giving useful signal?
+- **Control token patterns**: Which controls are selected, in what order, how often. Does the pattern match the intended workflow?
+- **Tool use**: When TextGen is called, what prompt was given, what was generated, was it useful?
+- **WM channel quality**: For correct vs incorrect answers — which channels discriminated? Which were noise?
+- **Decision examples**: Show 2-3 good decisions (correct answer, efficient workflow) and 2-3 bad decisions (wrong answer, trapped loop, wasted steps) with full state.
+
+### Environment Scope
+- **Core domains** (5): FactsQA, Category, Sequence, Equiv, TokenMath — used for focused training/testing
+- **Training domains** (33): All domains in `train_leading_model.py` — the full curriculum
+- **All domains** (66): Everything in `docs/ENVIRONMENTS.md` — for comprehensive benchmarks
+- **Evaluation-only** (4): Sandbox, StreamingQA, bAbI, EpisodicRecall — never trained, only evaluated
+
 ## Collaboration Rules
 - **NO code changes without confirmed plan**: Present a bullet-point plan of proposed changes and get explicit user approval BEFORE writing or editing any code. This applies to ALL changes — bug fixes, refactors, new features, test scripts. No exceptions. Diagnosis and analysis are fine without approval; writing/editing code is not.
 - **Discuss before implementing**: When diagnosing an issue, present the analysis and proposed solution to the user BEFORE writing code. Do not assume a fix is correct — discuss it first to ensure alignment with long-term project goals.

@@ -4,66 +4,76 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
-## Session 50 — 2026-10-28 | P4/P1: Focused training — progressive control introduction + workflow discovery
+## Session 50 — 2026-10-28 | P4/P1: Progressive control training, enrichment cost, project status update
 
-**Priority worked:** P4 (Model Insight) / P1 (Integration)
+**Tasks accomplished:**
+- Created `scripts/train_focused.py` — progressive control introduction with difficulty ramp on 5 core domains
+- Solved workflow discovery: Phase 1 (optionState+submit only) reaches 96-100% D1 in 5 eps
+- Discovered review/decompose looping trap — AN avoids submit risk by looping on zero-reward controls
+- Implemented universal enrichment cost (-0.1 per non-workflow control call) in `control_env.py`
+- Tested enrichment cost at -0.05, -0.15, -0.3 (review-specific) and -0.1 (universal) — training stability improved, greedy eval still traps on Equiv
+- Full project status update: README.md rewritten, ARCHITECTURE_SPEC.md updated to S50, ROADMAP.md scores updated, session log format formalized in CLAUDE.md
+- Created `scripts/test_review_trap.py` and `scripts/observe_novelty.py`
 
-**Problem:** AN stuck at retrieve=100% after 200 eps full training. Positional bias — retrieve (position 0) always wins by argmax. Never discovers optionState→submit workflow. Core blocker for all other improvements.
+**Ideas & concepts tested:**
+- Progressive control introduction: add controls one phase at a time so AN discovers workflow before complexity
+- Mixed difficulty ramp: D1 for workflow discovery, D1+D2 for retrieve headroom, D1+D2+D3 for enrichment value
+- Enrichment cost: non-workflow controls must have a cost to prevent rational risk avoidance via looping
+- Risk avoidance is rational: when wrong answer costs -1.0, looping on review (0 reward) is safer than submitting at <100% accuracy
 
-**Solution:** Focused training script (`scripts/train_focused.py`) with progressive control introduction + difficulty ramp:
-- Phase 1: optionState + submit only, D1 — force workflow discovery
-- Phase 2: + retrieve, D1+D2 — retrieve has headroom to help on D2
-- Phase 3: + decompose + review, D1+D2+D3 — enrichment for harder problems
-- Phase 4: + query_direct/compare/sequence, D1+D2+D3 — full control set
+**Training results — Progressive control (4 phases × 25 eps × 5 core domains):**
 
-**Results (4 phases × 25 eps × 5 core domains):**
+| Domain | P1 (os+sub, D1) | P2 (+ret, D1) | P2 D2 | P3 (+dec/rev, D1) | P3 D2 | P3 D3 | P4 (+queries, D1) | P4 D2 | P4 D3 |
+|--------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| FactsQA | 100% | 100% | 100% | 93% | 95% | 91% | 96% | 98% | 95% |
+| Category | 100% | 100% | 100% | 100% | 87% | 86% | 96% | 96% | 92% |
+| Sequence | 100% | 100% | 36% | 98% | 38% | 23% | 48% | 24% | 22% |
+| Equiv | 90% | 84% | 40% | **0%*** | **0%*** | 17% | **0%*** | **0%*** | 17% |
+| TokenMath | 96% | 94% | 79% | 92% | 71% | 49% | 59% | 42% | 38% |
 
-| Domain | P1 (os+sub) | P2 (+ret, D1+D2) | P3 (+dec/rev, D1-D3) | P4 (+queries) |
-|--------|:-----------:|:-----------------:|:--------------------:|:-------------:|
-| FactsQA D1 | 100% | 100% | 93% | 96% |
-| Category D1 | 100% | 100% | 100% | 96% |
-| Sequence D1 | 100% | 100% | 98% | 48% |
-| Equiv D1 | 90% | 84% | **0%** | **0%** |
-| TokenMath D1 | 96% | 94% | 92% | 59% |
-| FactsQA D2 | — | 100% | 95% | 98% |
-| Category D2 | — | 100% | 87% | 96% |
-| Sequence D2 | — | 36% | 38% | 24% |
-| Equiv D2 | — | 40% | **0%** | **0%** |
-| TokenMath D2 | — | 79% | 71% | 42% |
-| FactsQA D3 | — | — | 91% | 95% |
-| Category D3 | — | — | 86% | 92% |
-| Sequence D3 | — | — | 23% | 22% |
-| Equiv D3 | — | — | 17% | 17% |
-| TokenMath D3 | — | — | 49% | 38% |
+*Equiv: control-looping trap (review=100% or decompose=99% in greedy eval)
 
-**Key findings:**
-1. **Phase 1 success**: optionState→submit learned in ~5 eps, 96-100% D1 accuracy. Perfect 50/50 control usage.
-2. **Core workflow preserved**: 12/15 domain-difficulty combos maintain optionState=50% submit=50% through all phases.
-3. **Review trap discovered**: Equiv collapsed to review=100% in Phase 3. Review gives 0 reward with no penalty — AN uses it to avoid risk. Never reaches submit. Same trap pattern as the original retrieve=100% problem.
-4. **Each new control causes regression**: FactsQA/Category always recover. Sequence/TokenMath degrade as control space grows. 25 eps insufficient for Phase 3+ recovery.
-5. **D2/D3 gaps are real**: SequenceD2 never exceeds 38%, EquivD2 stuck. These are genuinely harder problems — headroom for enrichment tokens to prove value.
-6. **Phase 4 overwhelmed**: 8 controls + 15 domains. Training accuracy flatlined at 30-40% for eps 14-25. Needs more epochs or slower introduction.
-7. **Novelty MSE**: Low across all phases (0.0005→0.027). Head learning but predictions still clustered.
+**Control usage (Phase 3 eval):**
 
-**Training dynamics observed:**
-- Phase 1: 17s/epoch, smooth convergence
-- Phase 2: 46s/epoch (10 domains), catastrophic dip at ep 18 (FactsQA 3%) but recovered
-- Phase 3: 80s/epoch (15 domains), repeated collapse/recovery cycles (eps 11-12, 21)
-- Phase 4: 80s/epoch, collapsed by ep 14 and never recovered
+| Domain | Controls |
+|--------|----------|
+| FactsQA D1 | optionState=50% submit=50% |
+| Category D1 | optionState=50% submit=50% |
+| Sequence D1 | optionState=50% submit=50% |
+| Equiv D1 | review=100% (TRAPPED) |
+| TokenMath D1 | optionState=50% submit=50% |
 
-**Novelty head targets**: Computed from WM channels BEFORE control token zeroing (implemented S49). Control tokens now get real familiarity values. MSE loss integrated into PPO update.
+**Enrichment cost test results (-0.1 universal, Phase 3, 15 eps):**
+
+| Domain | Accuracy | Controls |
+|--------|----------|----------|
+| FactsQA D1 | 100% | optionState=50% submit=50% |
+| Category D1 | 100% | optionState=50% submit=50% |
+| Sequence D1 | 94-100% | optionState=50% submit=50% |
+| Equiv D1 | 17-20% | review=99% (still trapped in eval) |
+| TokenMath D1 | 96-100% | optionState=50% submit=50% |
+
+**Training dynamics:**
+
+| Phase | Domains | Time/epoch | Stability |
+|-------|---------|-----------|-----------|
+| 1 (os+sub, D1) | 5 | 17s | Smooth convergence |
+| 2 (+ret, D1+D2) | 10 | 46s | Catastrophic dip ep 18, recovered |
+| 3 (+dec/rev, D1-D3) | 15 | 80s | Repeated collapse/recovery cycles |
+| 4 (+queries, D1-D3) | 15 | 80s | Collapsed ep 14, never recovered |
 
 **Files changed:**
-- `scripts/train_focused.py`: New — focused training with progressive controls + difficulty ramp, verbose per-epoch output
-- `scripts/observe_novelty.py`: Updated — loads checkpoint, evaluates per-domain novelty head quality
-- `ROADMAP.md`: Added long-term eval tracking item to Continuous Items
+- `scripts/train_focused.py`: New — progressive control training with difficulty ramp
+- `scripts/test_review_trap.py`: New — quick test for control-looping trap
+- `scripts/observe_novelty.py`: Updated — per-domain novelty head evaluation
+- `src/environments/control_env.py`: Added universal enrichment cost (-0.1 per non-workflow control)
+- `CLAUDE.md`: Formalized session log format with mandatory results tables
+- `README.md`: Full rewrite for current architecture (14ch, control tokens, 3 components)
+- `docs/ARCHITECTURE_SPEC.md`: Updated to S50 (14ch, novelty head, enrichment cost, reward structure)
+- `docs/ENVIRONMENTS.md`: Added enrichment cost and ATTEMPT_REWARD notes
+- `ROADMAP.md`: Updated scores, added Equiv trap to known gaps, validated items
 
-**Identified issues (next steps):**
-- **Review trap**: review needs negative reward for looping without submit, or step penalty must make no-submit costly enough
-- **Insufficient epochs**: Phase 2+ need 50+ eps when adding controls at higher difficulty
-- **Too many controls at once**: Phase 3 added decompose+review simultaneously — should be one at a time per S34 scaffold reduction principle
-
-**Next session:** Fix review trap (negative reward for review-without-submit or increased step penalty), then re-run focused training with fix applied.
+**Next session:** Test Equiv trap fixes (A: higher timeout penalty, B: consecutive cooldown, C: more epochs). Expand test domains beyond 5 core. Run memory benchmark. Diagnostic deep-dive on head/control/tool performance.
 
 ---
 
