@@ -874,11 +874,11 @@ class ControlEnv(Environment):
     ATTEMPT_REWARD = 1.0
 
     def _do_submit(self, info: dict) -> float:
-        """Submit: WM-weighted answer selection using AN-learned channel weights.
+        """Submit: WM-scored answer selection using AN scoring head.
 
-        Computes WM signals for each answer option, then weights them using
-        the AN's channel_weight_head (trained via supervised loss in the
-        training loop). Falls back to equal-sum if AN unavailable.
+        Computes WM signals for each answer option, normalizes channels,
+        then scores them using the AN's scoring_head MLP (trained via CE
+        loss with separate optimizer). Falls back to equal-sum if unavailable.
         """
         if self._pending_answers and self._wm:
             ans = self._pending_answers
@@ -912,15 +912,10 @@ class ControlEnv(Environment):
                     with torch.no_grad():
                         wm_signal = self._submit_scorer(norm_channels, opt_t, ctx_t)
                 elif (self._an is not None
-                        and hasattr(self._an, 'channel_weight_head')):
-                    # Compute weights from option channel variance directly
-                    if opt_t.shape[0] > 1:
-                        ch_var = opt_t[:, :13].var(dim=0, correction=0).unsqueeze(0)
-                    else:
-                        ch_var = torch.zeros(1, 13)
+                        and hasattr(self._an, 'scoring_head')):
+                    # Scoring MLP: per-option nonlinear channel→score function
                     with torch.no_grad():
-                        weights = self._an.channel_weight_head(ch_var).squeeze(0)
-                    wm_signal = (norm_channels * weights).sum(dim=-1)
+                        wm_signal = self._an.scoring_head(norm_channels).squeeze(-1)
                 else:
                     wm_signal = norm_channels.sum(dim=-1)
                 selected_idx = wm_signal.argmax().item()

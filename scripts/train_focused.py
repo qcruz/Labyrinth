@@ -197,9 +197,9 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3,
             torch.nn.utils.clip_grad_norm_(an.parameters(), 0.5)
             optimizer.step()
 
-    # Channel weight head training: supervised cross-entropy on submit data.
-    # For each submit, the AN sees answer options' WM channels and must learn
-    # weights that make the correct answer score highest.
+    # Scoring head training: supervised cross-entropy on submit data.
+    # Per-option MLP scores normalized WM channels. Correct answer should
+    # score highest. Separate optimizer, decoupled from PPO.
     if submit_samples:
         by_width_s = {}
         for ctx_t, opt_t, cidx in submit_samples:
@@ -208,35 +208,31 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3,
             n = opt_t.shape[0]
             by_width_s.setdefault(n, []).append((ctx_t, opt_t, cidx))
 
-        cw_loss = torch.tensor(0.0)
-        cw_n = 0
+        sh_loss = torch.tensor(0.0)
+        sh_n = 0
         for width, samples in by_width_s.items():
-            ctx_b = torch.stack([s[0] for s in samples])
             opt_b = torch.stack([s[1] for s in samples])
             tgt_b = torch.tensor([s[2] for s in samples], dtype=torch.long)
 
-            # Channel weights from option variance (no forward pass needed)
+            # Normalize WM channels per-problem
             wm_channels = opt_b[:, :, :13]  # (batch, N, 13)
-            ch_var = wm_channels.var(dim=1, correction=0)  # (batch, 13)
-            weights = an.channel_weight_head(ch_var)  # (batch, 13)
             ch_min = wm_channels.min(dim=1, keepdim=True).values
             ch_range = wm_channels.max(dim=1, keepdim=True).values - ch_min + 1e-8
             norm_channels = (wm_channels - ch_min) / ch_range
 
-            # Weighted normalized scores — weights are (batch, 13), need
-            # unsqueeze to broadcast over N options
-            scores = (norm_channels * weights.unsqueeze(1)).sum(dim=-1)  # (batch, N)
+            # Scoring MLP: per-option score from normalized channels
+            scores = an.scoring_head(norm_channels).squeeze(-1)  # (batch, N)
 
             # Cross-entropy: correct answer should score highest
-            cw_loss = cw_loss + F.cross_entropy(scores, tgt_b) * len(samples)
-            cw_n += len(samples)
+            sh_loss = sh_loss + F.cross_entropy(scores, tgt_b) * len(samples)
+            sh_n += len(samples)
 
-        if cw_n > 0:
-            avg_cw_loss = cw_loss / cw_n
+        if sh_n > 0:
+            avg_sh_loss = sh_loss / sh_n
             opt = cw_optimizer if cw_optimizer is not None else optimizer
             opt.zero_grad()
-            avg_cw_loss.backward()
-            torch.nn.utils.clip_grad_norm_(an.channel_weight_head.parameters(), 0.5)
+            avg_sh_loss.backward()
+            torch.nn.utils.clip_grad_norm_(an.scoring_head.parameters(), 0.5)
             opt.step()
 
 

@@ -24,21 +24,29 @@ from src.environments.equivalence_proof import EquivalenceProofEnv
 from src.environments.gap_detection import GapDetectionEnv
 from src.environments.kinship_reasoning import KinshipReasoningEnv
 
-CKPT_PATH = "checkpoints/incremental_v9.pt"
+CKPT_PATH = "checkpoints/incremental_v10.pt"
 EPOCHS_PER_RUN = 10
 
 # ── Configure these between runs ──
 ENABLED_CONTROLS = {"optionState", "submit", "decompose", "review", "evaluate"}
-# Mixed domains: stuck (TokenMath, Sequence, Equiv) + working (FactsQA, Category, Kinship)
+# Full 7 domains at D1
 DOMAINS = [
-    ("TokenMath_lv1", TokenMathEnv, 1),
+    ("FactsQA_lv1", FactsQAEnv, 1),
+    ("Category_lv1", CategoryMembershipEnv, 1),
     ("Sequence_lv1", SequenceCompletionEnv, 1),
+    ("TokenMath_lv1", TokenMathEnv, 1),
     ("Equiv_lv1", EquivalenceProofEnv, 1),
+    ("Kinship_lv1", KinshipReasoningEnv, 1),
+    ("GapDetect_lv1", GapDetectionEnv, 1),
 ]
 DOMAIN_GROUPS = {
-    "TokenMath": ["TokenMath_lv1"],
+    "FactsQA": ["FactsQA_lv1"],
+    "Category": ["Category_lv1"],
     "Sequence": ["Sequence_lv1"],
+    "TokenMath": ["TokenMath_lv1"],
     "Equiv": ["Equiv_lv1"],
+    "Kinship": ["Kinship_lv1"],
+    "GapDetect": ["GapDetect_lv1"],
 }
 
 
@@ -88,12 +96,12 @@ def main():
     random.seed(42); torch.manual_seed(42)
     wm = build_wm_enriched()
     an = build_an(wm)
-    # Main optimizer for PPO (excludes channel weight head)
-    cw_params = set(id(p) for p in an.channel_weight_head.parameters())
-    main_params = [p for p in an.parameters() if id(p) not in cw_params]
+    # Main optimizer for PPO (excludes scoring head)
+    sh_params = set(id(p) for p in an.scoring_head.parameters())
+    main_params = [p for p in an.parameters() if id(p) not in sh_params]
     optimizer = torch.optim.Adam(main_params, lr=5e-4)
-    # Separate optimizer for channel weight head at higher lr
-    cw_optimizer = torch.optim.Adam(an.channel_weight_head.parameters(), lr=0.01)
+    # Separate optimizer for scoring head at higher lr
+    cw_optimizer = torch.optim.Adam(an.scoring_head.parameters(), lr=0.01)
     start_epoch = 0
 
     if os.path.exists(CKPT_PATH):
