@@ -24,26 +24,21 @@ from src.environments.equivalence_proof import EquivalenceProofEnv
 from src.environments.gap_detection import GapDetectionEnv
 from src.environments.kinship_reasoning import KinshipReasoningEnv
 
-CKPT_PATH = "checkpoints/incremental_unified.pt"
+CKPT_PATH = "checkpoints/incremental_stuck.pt"
 EPOCHS_PER_RUN = 10
 
 # ── Configure these between runs ──
 ENABLED_CONTROLS = {"optionState", "submit", "decompose", "review", "evaluate"}
-# All domains at D1 — fresh start with unified context
+# Stuck domains only at D1 — fresh AN, enriched WM
 DOMAINS = [
     ("TokenMath_lv1", TokenMathEnv, 1),
-    ("FactsQA_lv1", FactsQAEnv, 1),
-    ("Category_lv1", CategoryMembershipEnv, 1),
     ("Sequence_lv1", SequenceCompletionEnv, 1),
     ("GapDetect_lv1", GapDetectionEnv, 1),
     ("Kinship_lv1", KinshipReasoningEnv, 1),
     ("Equiv_lv1", EquivalenceProofEnv, 1),
 ]
-# Group keys for reporting (D1 only — single entry per domain)
 DOMAIN_GROUPS = {
     "TokenMath": ["TokenMath_lv1"],
-    "FactsQA": ["FactsQA_lv1"],
-    "Category": ["Category_lv1"],
     "Sequence": ["Sequence_lv1"],
     "GapDetect": ["GapDetect_lv1"],
     "Kinship": ["Kinship_lv1"],
@@ -51,9 +46,28 @@ DOMAIN_GROUPS = {
 }
 
 
+def build_wm_enriched():
+    """Build WM with extra data for stuck domains."""
+    wm = build_wm()
+    # Add kinship teaching sequences (names + relations)
+    kinship_env = KinshipReasoningEnv(difficulty=1)
+    kinship_seqs = kinship_env.get_teaching_sequences()
+    # Add TRUE/FALSE tokens with math context for Equiv true/false questions
+    tf_seqs = []
+    for _ in range(50):
+        tf_seqs.append(["TRUE", "correct", "equal"])
+        tf_seqs.append(["FALSE", "incorrect", "not_equal"])
+        tf_seqs.append(["TRUE", "=", "valid"])
+        tf_seqs.append(["FALSE", "=", "invalid"])
+    wm.pre_teach(kinship_seqs + tf_seqs, verbose=False)
+    diag = wm.get_diagnostics()
+    print(f"  Enriched WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
+    return wm
+
+
 def main():
     random.seed(42); torch.manual_seed(42)
-    wm = build_wm()
+    wm = build_wm_enriched()
     an = build_an(wm)
     optimizer = torch.optim.Adam(an.parameters(), lr=5e-4)
     start_epoch = 0

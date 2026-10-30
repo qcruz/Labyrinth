@@ -48,30 +48,109 @@ No external RL libraries. Built from scratch in PyTorch.
 
 ### Control Token Architecture
 
-The AN never selects content directly. Instead, it picks **control tokens** — generalized workflow primitives:
+The AN never selects content directly. Instead, it picks **control tokens** — generalized workflow primitives. Content exists in the context buffer and is acted upon by controls. This separation ensures the AN learns transferable workflow skills rather than being biased by WM signal on content tokens.
 
 ```
-receive input → [retrieve]* → [optionState] → [submit]
-                                                  ↓
-                                          content selection
-                                          via AN forward pass
+receive input → [retrieve]* → [optionState] → [evaluate]* → [submit]
+                     ↑                              |
+                     └── [decompose] / [review] ────┘
 ```
 
-| Control | Purpose |
-|---------|---------|
-| `optionState` | Load content options into context |
-| `submit` | Select answer from content via AN logits |
-| `retrieve` | Pull WM neighbors into working buffer |
-| `generate` | Call TextGen with buffer as prompt |
-| `review` | Remove noise tokens from context |
-| `decompose` | Split context, resolve via pivot search |
-| `query_direct` | WM top-K neighbors for a token |
-| `query_compare` | WM equivalence test between two tokens |
-| `query_sequence` | WM positional co-occurrence continuations |
-| `absorb` | Write context to WM (confidence-weighted) |
-| `skip` | Pass without acting |
+#### Control Token Specification
 
-The AN learns WHEN and HOW to use each control. Simple tasks: `optionState → submit`. Complex tasks: `retrieve → decompose → review → optionState → submit`. Workflow emerges from training, not scripting.
+**`optionState`** — Load answer options into context
+- Calls `_get_content_options()` on the environment to get candidate answers and the correct index
+- Appends raw answer tokens directly to `context_tokens`
+- Saves pre-option context separately (for submit to use as question context)
+- Stores answer metadata in `_pending_answers` (candidates, correct_idx, correct_answer)
+- Returns 0.0 reward (neutral — loading options is free)
+- Must be called before `submit` can grade an answer; submit without prior optionState returns -1.0
+- Can be called multiple times (reloads fresh options each time)
+
+**`submit`** — Select and grade an answer via WM signal
+- Requires `_pending_answers` to be set (by prior optionState call)
+- Computes WM signal for each candidate answer token against the question context:
+  - Calls `get_compact_state_structured(opt_tokens, context_tokens=question_ctx)`
+  - Multi-word candidates are split into token lists for WM lookup
+  - Selects the candidate with highest sum of 13 WM channels: `opt_t[:, :13].sum(dim=-1).argmax()`
+- Grades selection against correct index, returns environment-specific reward
+- Adds `ATTEMPT_REWARD` (1.0) to every submission to ensure optionState→submit is net positive even at random accuracy
+- Resets all pending state after grading (pending_answers, enrichment count, etc.)
+- Without prior optionState: returns -1.0 penalty (empty submit)
+
+**`retrieve`** — Pull WM neighbors into working buffer
+- Takes the last token in `working_buffer` as query
+- Calls `wm.get_compact_state_structured()` with query token against context
+- Retrieves top activated tokens from WM and adds them to `working_buffer`
+- Returns small positive reward if new information retrieved, 0.0 if redundant
+- Useful for enriching context before submit — helps WM discriminate better
+
+**`evaluate`** — AN-driven answer elimination (inverse of review)
+- Requires `_pending_answers` with >1 candidate remaining
+- Runs AN forward pass on candidate tokens as options against question context
+- Removes the lowest-scored candidate (by AN logits): `logits.argmin()`
+- Updates `_pending_answers` candidates list and recalculates correct_idx
+- Removes the eliminated token from `context_tokens`
+- Returns 0.0 reward (neutral — value comes from improving submit accuracy)
+- Narrows the answer field so submit picks from higher-quality candidates
+- Available only when candidates exist and count > 1
+
+**`decompose`** — Split context and resolve via WM pivot search
+- Takes current context tokens and finds a WM pivot point (a token with high connectivity to both halves of the context)
+- Adds the pivot token and its neighborhood to context, enriching the signal
+- Returns 0.0 reward (escalating cost: -0.05 × n for nth call per round)
+- Useful for complex problems where direct WM signal is ambiguous
+
+**`review`** — Remove weakest context token (noise filter)
+- Examines context tokens and removes the one with lowest WM activation signal
+- Uses relative threshold and position-weighted protection (earlier context tokens are protected more)
+- Caps at 3 removals per call to prevent over-pruning
+- Returns 0.0 reward (value comes from cleaner context improving submit accuracy)
+- Inverse of decompose: decompose adds signal, review removes noise
+
+**`generate`** — Call TextGen with buffer as prompt
+- Passes `working_buffer` contents as prompt to the internal TextGen model
+- TextGen generates continuation tokens and places them in `output_buffer`
+- Returns 0.0 reward (value comes from using generated content)
+- Used in generative tasks (text production, fact generation, etc.)
+
+**`absorb`** — Write context to WM (confidence-weighted)
+- Takes current context content and observes it into the WM via `observe_sequence()`
+- Weight multiplied by AN's confidence head value: high confidence = strong WM edges, low = weak
+- Floor of 0.1 prevents zero-weight absorption
+- Returns reward scaled by novelty of absorbed content (novel tokens give higher reward)
+- Used to learn from environmental content during interaction
+
+**`query_direct`** — WM top-K neighbors for a token
+- AN picks a token from context, WM returns its top-K neighbors with edge weights
+- Results injected into context as enrichment
+- Returns 0.0 reward; +0.0 (value from improved discrimination only)
+
+**`query_compare`** — WM equivalence test between two tokens
+- AN picks two tokens, WM returns comparison vector (shared sequences, neighbor overlap, edge strength, positional match, seq cooccurrence, pivot reachability)
+- Results added to context for the AN to interpret
+- Returns 0.0 reward
+
+**`query_sequence`** — WM positional co-occurrence continuations
+- AN picks a token, WM returns positional co-occurrence hits against current context
+- Useful for sequence completion tasks (finding what follows a pattern)
+- Returns 0.0 reward
+
+**`skip`** — Pass without acting
+- Does nothing, returns environment-specific skip reward (typically 0.0 or small negative)
+- Used when the AN determines no action is beneficial
+
+#### Universal Loop
+
+The AN learns WHEN and HOW MANY times to call each control. Simple tasks: `optionState → submit`. Complex tasks: `retrieve → decompose → review → optionState → evaluate → submit`. The workflow emerges from training, not scripting.
+
+#### Design Rules
+
+- **Control tokens are never domain-specific.** Every control must be useful across multiple environments.
+- **Content never competes with controls.** The AN's option space contains ONLY control tokens.
+- **Escalating enrichment cost.** Non-free controls (decompose, review, evaluate) cost -0.05 × n where n increments per call per round, resets after submit.
+- **Step limit per episode.** Prevents infinite cycling. Negative reward for no submit before limit.
+- **Confidence flows through absorb.** AN confidence head value becomes WM edge weight multiplier.
 
 ### Key Properties
 

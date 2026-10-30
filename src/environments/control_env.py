@@ -807,7 +807,7 @@ class ControlEnv(Environment):
 
         # Run AN forward pass: answer tokens as options, question context
         question_ctx = self._pre_option_context
-        opt_tokens = [[t] for t in candidates]
+        opt_tokens = [t.split() if ' ' in t else [t] for t in candidates]
         ctx_t, opt_t = self._wm.get_compact_state_structured(
             opt_tokens, context_tokens=question_ctx)
 
@@ -876,7 +876,8 @@ class ControlEnv(Environment):
             question_ctx = self._pre_option_context
 
             # Compute WM signal for each answer token against question context
-            opt_tokens = [[t] for t in candidates]
+            # Split multi-word candidates into token lists for WM lookup
+            opt_tokens = [t.split() if ' ' in t else [t] for t in candidates]
             ctx_t, opt_t = self._wm.get_compact_state_structured(
                 opt_tokens, context_tokens=question_ctx)
 
