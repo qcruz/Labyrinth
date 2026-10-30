@@ -134,6 +134,17 @@ class TransformerActionNetwork(nn.Module):
             nn.Sigmoid(),
         )
 
+        # Channel weight head: learns which WM channels discriminate from
+        # raw option tensor statistics. Input: per-channel variance across
+        # options (13 values) — high variance = discriminating channel.
+        # Decoupled from transformer/PPO representations entirely.
+        self.channel_weight_head = nn.Sequential(
+            nn.Linear(13, 32),
+            nn.ReLU(),
+            nn.Linear(32, 13),
+            nn.Sigmoid(),
+        )
+
     def _parse_flat_state(self, state: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Parse flat state into context token and option tokens (legacy format)."""
         parts = torch.split(state, self.component_splits, dim=-1)
@@ -238,14 +249,24 @@ class TransformerActionNetwork(nn.Module):
         # Per-option novelty: P(new_tokens) from each option token output.
         opt_novelty = self.novelty_head(opt_output).squeeze(-1)
 
+        # Channel weights from raw option statistics (decoupled from PPO).
+        # Per-channel variance across options — high variance = useful channel.
+        if num_options > 1:
+            ch_var = options[:, :, :13].var(dim=1, correction=0)  # (batch, 13)
+        else:
+            ch_var = torch.zeros(batch_size, 13, device=device)
+        channel_weights = self.channel_weight_head(ch_var.detach())
+
         if not is_batched_original:
             logits = logits.squeeze(0)
             value = value.squeeze(0)
             opt_confidence = opt_confidence.squeeze(0)
             opt_novelty = opt_novelty.squeeze(0)
+            channel_weights = channel_weights.squeeze(0)
 
         self.last_confidence = opt_confidence
         self.last_novelty = opt_novelty
+        self.last_channel_weights = channel_weights
         return logits, value
 
     def forward_with_confidence(self, world_state, option_tensor=None

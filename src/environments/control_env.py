@@ -91,6 +91,8 @@ class ControlEnv(Environment):
         self._timeout_penalty = -1.0  # configurable for experiments
         self._max_consecutive_same = 0  # 0 = no limit; >0 = max repeats of same non-workflow control
         self._enrichment_count = 0  # escalating cost counter, resets per round
+        self._controls_before_submit = 0  # how many controls used this round before submit
+        self._per_control_cost = {}  # per-token escalating cost with cooldown
         self._wm = None
         self._textgen = None
         self._an = None
@@ -111,6 +113,7 @@ class ControlEnv(Environment):
         self._pre_option_context: list[str] = []  # context before optionState appended options
         self._pending_selection: dict | None = None  # legacy compat
         self._pending_answers: dict | None = None   # answer tokens injected by optionState
+        self._last_submit_data: dict | None = None  # cached for channel weight training
 
         # Retrieve query mode: targeted WM retrieval
         self._in_retrieve_query: bool = False
@@ -307,6 +310,8 @@ class ControlEnv(Environment):
         self._last_control = None
         self._consecutive_count = 0
         self._enrichment_count = 0
+        self._controls_before_submit = 0
+        self._per_control_cost = {}
         self._on_reset()
         self._refresh_options()
         return torch.zeros(self.OBS_SIZE)
@@ -377,6 +382,10 @@ class ControlEnv(Environment):
         # ── Handle universal controls ──
         reward = 0.0
 
+        # Track controls used before submit (for bare-submit penalty)
+        if chosen != CTRL_SUBMIT:
+            self._controls_before_submit += 1
+
         if chosen == CTRL_RETRIEVE:
             self._has_retrieved = True
             reward = self._do_retrieve(info)
@@ -423,14 +432,19 @@ class ControlEnv(Environment):
             reward = self._on_control(chosen, info)
 
 
-        # Escalating enrichment cost: non-workflow controls cost more
-        # the more they're used per round. Legitimate enrichment (2-3 calls)
-        # is cheap; sustained looping becomes catastrophically expensive.
-        # Resets after each submit (each question gets a fresh budget).
-        _FREE_CONTROLS = {CTRL_OPTION_STATE, CTRL_SUBMIT, CTRL_SKIP}
+        # Per-control escalating cost with cooldown:
+        # Repeating the same control increases its cost. Using a different
+        # control decays all other costs. submit resets everything.
+        _FREE_CONTROLS = {CTRL_SUBMIT, CTRL_SKIP}
         if chosen not in _FREE_CONTROLS:
-            self._enrichment_count += 1
-            reward -= 0.05 * self._enrichment_count
+            # Increase cost for the chosen control
+            self._per_control_cost[chosen] = self._per_control_cost.get(chosen, 0) + 1
+            cost = 0.05 * self._per_control_cost[chosen]
+            reward -= cost
+            # Decay all OTHER controls' costs by 1 (min 0)
+            for ctrl in list(self._per_control_cost):
+                if ctrl != chosen and self._per_control_cost[ctrl] > 0:
+                    self._per_control_cost[ctrl] -= 1
 
         # Check done conditions
         done = False
@@ -860,11 +874,11 @@ class ControlEnv(Environment):
     ATTEMPT_REWARD = 1.0
 
     def _do_submit(self, info: dict) -> float:
-        """Submit: read highest-activated answer token from context.
+        """Submit: WM-weighted answer selection using AN-learned channel weights.
 
-        Uses WM signal to determine which injected answer token is most
-        relevant to the question context. No AN forward pass — the WM
-        does the content reasoning, the AN controls the workflow.
+        Computes WM signals for each answer option, then weights them using
+        the AN's channel_weight_head (trained via supervised loss in the
+        training loop). Falls back to equal-sum if AN unavailable.
         """
         if self._pending_answers and self._wm:
             ans = self._pending_answers
@@ -881,13 +895,41 @@ class ControlEnv(Environment):
             ctx_t, opt_t = self._wm.get_compact_state_structured(
                 opt_tokens, context_tokens=question_ctx)
 
-            # Select highest-activated answer (sum of first 13 WM channels)
+            # Select using AN-learned channel weights applied to WM signals.
+            # Normalize each channel across options to [0,1] first so all
+            # channels contribute on equal scale — the weight head learns
+            # WHICH channels matter, not how to compensate for scale.
             if opt_t is not None and opt_t.numel() > 0:
-                # Sum WM channels (exclude channel 14 = control token ID)
-                wm_signal = opt_t[:, :13].sum(dim=-1)
+                wm_channels = opt_t[:, :13]
+                # Per-channel min-max normalization across options
+                ch_min = wm_channels.min(dim=0, keepdim=True).values
+                ch_range = wm_channels.max(dim=0, keepdim=True).values - ch_min + 1e-8
+                norm_channels = (wm_channels - ch_min) / ch_range
+
+                if (self._an is not None
+                        and hasattr(self._an, 'channel_weight_head')):
+                    # Compute weights from option channel variance directly
+                    if opt_t.shape[0] > 1:
+                        ch_var = opt_t[:, :13].var(dim=0, correction=0).unsqueeze(0)
+                    else:
+                        ch_var = torch.zeros(1, 13)
+                    with torch.no_grad():
+                        weights = self._an.channel_weight_head(ch_var).squeeze(0)
+                    wm_signal = (norm_channels * weights).sum(dim=-1)
+                else:
+                    wm_signal = norm_channels.sum(dim=-1)
                 selected_idx = wm_signal.argmax().item()
             else:
                 selected_idx = 0
+                wm_signal = None
+
+            # Store submit context for channel weight training
+            if opt_t is not None:
+                self._last_submit_data = {
+                    "ctx_t": ctx_t.detach(),
+                    "opt_t": opt_t.detach(),
+                    "correct_idx": correct_idx,
+                }
 
             selected_option = candidates[selected_idx]
             correct = (selected_idx == correct_idx)
@@ -895,7 +937,10 @@ class ControlEnv(Environment):
             info["correct"] = correct
             info["content_selected"] = selected_option
             info["content_options"] = candidates
-            info["wm_signal"] = wm_signal.tolist() if opt_t is not None else []
+            info["wm_signal"] = wm_signal.tolist() if wm_signal is not None else []
+            if hasattr(self, '_last_submit_data') and self._last_submit_data:
+                info["submit_data"] = self._last_submit_data
+                self._last_submit_data = None
 
             base_reward = self._on_content_selected(
                 selected_idx, selected_option, info)
@@ -905,6 +950,17 @@ class ControlEnv(Environment):
                 reward = self.ATTEMPT_REWARD + base_reward * (0.7 + 0.6 * conf)
             else:
                 reward = self.ATTEMPT_REWARD + base_reward * (0.5 + conf)
+
+            # Control-count scaling: more controls used amplifies outcome.
+            # Right answer after enrichment = bigger reward (effort paid off).
+            # Wrong answer after enrichment = bigger penalty (wasted effort).
+            n_controls = self._controls_before_submit
+            if n_controls > 0:
+                scale = 1.0 + 0.1 * n_controls
+                # Scale the outcome portion (not ATTEMPT_REWARD)
+                outcome = reward - self.ATTEMPT_REWARD
+                reward = self.ATTEMPT_REWARD + outcome * scale
+            info["controls_before_submit"] = n_controls
 
             # Reset for next round
             self._pending_answers = None
@@ -916,6 +972,8 @@ class ControlEnv(Environment):
             self._has_retrieved = False
             self._queried_this_round = False
             self._enrichment_count = 0
+            self._controls_before_submit = 0
+            self._per_control_cost = {}
 
             return reward
 
@@ -924,7 +982,10 @@ class ControlEnv(Environment):
             info["correct"] = False
             info["content_selected"] = None
             info["empty_submit"] = True
-            return -1.0
+            # Bare submit (first action) gets harsher penalty
+            penalty = -2.0 if self._controls_before_submit == 0 else -1.0
+            info["bare_submit"] = (self._controls_before_submit == 0)
+            return penalty
 
         # Fallback: standard submit for non-content envs
         self.submitted = True
@@ -1008,6 +1069,10 @@ class ControlEnv(Environment):
         correct_answer = content_opts[correct_idx]
         candidates = list(content_opts)
 
+        # If already loaded, restore to pre-option context to avoid stacking
+        if self._pending_answers and self._pre_option_context:
+            self.context_tokens = list(self._pre_option_context)
+
         # Save pre-option context for submit to separate question from answers
         self._pre_option_context = list(self.context_tokens)
 
@@ -1025,7 +1090,7 @@ class ControlEnv(Environment):
         info["num_candidates"] = len(candidates)
         info["candidates"] = candidates
         info["correct_answer"] = correct_answer
-        return 0.0
+        return 0.2
 
     # ── Phase 2: AN-directed query implementations ──
 

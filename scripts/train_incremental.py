@@ -24,24 +24,20 @@ from src.environments.equivalence_proof import EquivalenceProofEnv
 from src.environments.gap_detection import GapDetectionEnv
 from src.environments.kinship_reasoning import KinshipReasoningEnv
 
-CKPT_PATH = "checkpoints/incremental_stuck.pt"
+CKPT_PATH = "checkpoints/incremental_v9.pt"
 EPOCHS_PER_RUN = 10
 
 # ── Configure these between runs ──
 ENABLED_CONTROLS = {"optionState", "submit", "decompose", "review", "evaluate"}
-# Stuck domains only at D1 — fresh AN, enriched WM
+# Mixed domains: stuck (TokenMath, Sequence, Equiv) + working (FactsQA, Category, Kinship)
 DOMAINS = [
     ("TokenMath_lv1", TokenMathEnv, 1),
     ("Sequence_lv1", SequenceCompletionEnv, 1),
-    ("GapDetect_lv1", GapDetectionEnv, 1),
-    ("Kinship_lv1", KinshipReasoningEnv, 1),
     ("Equiv_lv1", EquivalenceProofEnv, 1),
 ]
 DOMAIN_GROUPS = {
     "TokenMath": ["TokenMath_lv1"],
     "Sequence": ["Sequence_lv1"],
-    "GapDetect": ["GapDetect_lv1"],
-    "Kinship": ["Kinship_lv1"],
     "Equiv": ["Equiv_lv1"],
 }
 
@@ -52,14 +48,37 @@ def build_wm_enriched():
     # Add kinship teaching sequences (names + relations)
     kinship_env = KinshipReasoningEnv(difficulty=1)
     kinship_seqs = kinship_env.get_teaching_sequences()
-    # Add TRUE/FALSE tokens with math context for Equiv true/false questions
-    tf_seqs = []
-    for _ in range(50):
-        tf_seqs.append(["TRUE", "correct", "equal"])
-        tf_seqs.append(["FALSE", "incorrect", "not_equal"])
-        tf_seqs.append(["TRUE", "=", "valid"])
-        tf_seqs.append(["FALSE", "=", "invalid"])
-    wm.pre_teach(kinship_seqs + tf_seqs, verbose=False)
+
+    # Primitive equivalence bridges: math-language connections
+    equiv_seqs = []
+    # Number words to digits
+    number_words = [
+        ("zero", "0"), ("one", "1"), ("two", "2"), ("three", "3"),
+        ("four", "4"), ("five", "5"), ("six", "6"), ("seven", "7"),
+        ("eight", "8"), ("nine", "9"), ("ten", "10"), ("eleven", "11"),
+        ("twelve", "12"), ("thirteen", "13"), ("fourteen", "14"),
+        ("fifteen", "15"), ("sixteen", "16"), ("seventeen", "17"),
+        ("eighteen", "18"), ("nineteen", "19"), ("twenty", "20"),
+    ]
+    for word, digit in number_words:
+        equiv_seqs.append([word, "is", digit])
+        equiv_seqs.append([digit, "is", word])
+        equiv_seqs.append([word, "=", digit])
+    # Operator bridges
+    equiv_seqs.append(["plus", "is", "+"])
+    equiv_seqs.append(["+", "is", "plus"])
+    equiv_seqs.append(["minus", "is", "-"])
+    equiv_seqs.append(["-", "is", "minus"])
+    equiv_seqs.append(["times", "is", "*"])
+    equiv_seqs.append(["*", "is", "times"])
+    equiv_seqs.append(["equals", "is", "="])
+    equiv_seqs.append(["=", "is", "equals"])
+    # Equivalence concept sequences
+    for _ in range(20):
+        equiv_seqs.append(["equals", "=", "same"])
+        equiv_seqs.append(["equal", "equivalent", "="])
+        equiv_seqs.append(["not_equal", "different", "!="])
+    wm.pre_teach(kinship_seqs + equiv_seqs, verbose=False)
     diag = wm.get_diagnostics()
     print(f"  Enriched WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
     return wm
@@ -69,13 +88,20 @@ def main():
     random.seed(42); torch.manual_seed(42)
     wm = build_wm_enriched()
     an = build_an(wm)
-    optimizer = torch.optim.Adam(an.parameters(), lr=5e-4)
+    # Main optimizer for PPO (excludes channel weight head)
+    cw_params = set(id(p) for p in an.channel_weight_head.parameters())
+    main_params = [p for p in an.parameters() if id(p) not in cw_params]
+    optimizer = torch.optim.Adam(main_params, lr=5e-4)
+    # Separate optimizer for channel weight head at higher lr
+    cw_optimizer = torch.optim.Adam(an.channel_weight_head.parameters(), lr=0.01)
     start_epoch = 0
 
     if os.path.exists(CKPT_PATH):
         ckpt = torch.load(CKPT_PATH, weights_only=False)
         an.load_state_dict(ckpt["an_state"])
         optimizer.load_state_dict(ckpt["opt_state"])
+        if "cw_opt_state" in ckpt:
+            cw_optimizer.load_state_dict(ckpt["cw_opt_state"])
         start_epoch = ckpt["epoch"]
         print(f"Resumed from epoch {start_epoch}")
     else:
@@ -105,8 +131,9 @@ def main():
         ep_raw = {}  # name -> acc
         ep_controls = Counter()
         for name, env in domains:
-            steps, acc, counts, combos = collect_episodes(wm, an, env, batch_size=5)
-            ppo_update(an, steps, optimizer, entropy_coeff=0.15)
+            steps, acc, counts, combos, sub_samples = collect_episodes(wm, an, env, batch_size=5)
+            ppo_update(an, steps, optimizer, entropy_coeff=0.15,
+                       submit_samples=sub_samples, cw_optimizer=cw_optimizer)
             ep_raw[name] = acc
             ep_controls.update(counts)
             session_combos.update(combos)
@@ -139,6 +166,7 @@ def main():
     torch.save({
         "an_state": an.state_dict(),
         "opt_state": optimizer.state_dict(),
+        "cw_opt_state": cw_optimizer.state_dict(),
         "epoch": end_epoch,
     }, CKPT_PATH)
     print(f"\nSaved checkpoint at epoch {end_epoch}")

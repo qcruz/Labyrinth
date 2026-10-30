@@ -136,11 +136,8 @@ class EquivalenceProofEnv(ControlEnv):
         self._decompose_count = 0
         self._is_true_false = False
         if self.difficulty <= 1:
-            # D1: 70% direct compute, 30% true/false
-            if random.random() < 0.3:
-                self._generate_true_false_direct()
-            else:
-                self._generate_direct()
+            # D1: 100% direct compute (no true/false — WM can't discriminate)
+            self._generate_direct()
         elif self.difficulty <= 2:
             # D2: 50% one-hop, 30% true/false cross-op, 20% true/false direct
             r = random.random()

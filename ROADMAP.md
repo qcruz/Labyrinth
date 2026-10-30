@@ -51,6 +51,7 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 - **AN zero base competency**: 19.7% at empty WM = random (confirmed S46 CLS). Signal recognition (P4) aims to fix.
 - **5 generative envs on old Environment base**: TextProd, LlamaInt, FactsGen, TextReview, MathGen. Not yet using control token architecture.
 - **MSI sweep performance**: Leading WM (45K) benchmarks take ~12 min. CLS takes ~10+ min (5 WM levels × 7 domains × 50 eps).
+- **Per-option self-exclusion vs positional matching (S51)**: Per-option exclusion shortens positional context when option tokens overlap with context tokens (common in Sequence domain). Current fix: use full context for positional channels, filtered context for graph channels. Longer-term: consider position-quality weighting (score × match_length/max_length) so longer positional matches always dominate shorter ones. Also review whether seq_cooc channel should use directed positional matching instead of undirected co-occurrence.
 
 ### Validated
 - **Content selection training mechanism** (S46): Injecting content selection as additional PPO training step in `collect_episodes`. AN learns to discriminate answer options through gradient signal. FactsQA: 20% → 55-77% in focused test. Multi-domain: 37% at 50 eps.

@@ -72,8 +72,9 @@ def _get_novelty_target(wm):
 
 
 def collect_episodes(wm, an, env, batch_size=5):
-    """Collect episodes with novelty targets."""
+    """Collect episodes with novelty targets and submit training data."""
     all_steps = []
+    submit_samples = []  # (ctx_t, opt_t, correct_idx) for channel weight training
     total_correct = 0
     total_attempts = 0
     control_counts = Counter()
@@ -115,6 +116,10 @@ def collect_episodes(wm, an, env, batch_size=5):
                 total_attempts += 1
                 if info.get("correct"):
                     total_correct += 1
+            # Collect submit training data for channel weight head
+            if "submit_data" in info:
+                sd = info["submit_data"]
+                submit_samples.append((sd["ctx_t"], sd["opt_t"], sd["correct_idx"]))
 
         if not rews:
             continue
@@ -130,10 +135,11 @@ def collect_episodes(wm, an, env, batch_size=5):
                               nov_targets[t]))
 
     acc = total_correct / max(total_attempts, 1)
-    return all_steps, acc, control_counts, combo_counts
+    return all_steps, acc, control_counts, combo_counts, submit_samples
 
 
-def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3):
+def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3,
+               submit_samples=None, cw_optimizer=None):
     if not all_steps:
         return
     by_width = {}
@@ -190,6 +196,48 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3):
             optimizer.zero_grad(); avg_loss.backward()
             torch.nn.utils.clip_grad_norm_(an.parameters(), 0.5)
             optimizer.step()
+
+    # Channel weight head training: supervised cross-entropy on submit data.
+    # For each submit, the AN sees answer options' WM channels and must learn
+    # weights that make the correct answer score highest.
+    if submit_samples:
+        by_width_s = {}
+        for ctx_t, opt_t, cidx in submit_samples:
+            if cidx < 0 or cidx >= opt_t.shape[0]:
+                continue  # skip invalid (e.g., empty submit)
+            n = opt_t.shape[0]
+            by_width_s.setdefault(n, []).append((ctx_t, opt_t, cidx))
+
+        cw_loss = torch.tensor(0.0)
+        cw_n = 0
+        for width, samples in by_width_s.items():
+            ctx_b = torch.stack([s[0] for s in samples])
+            opt_b = torch.stack([s[1] for s in samples])
+            tgt_b = torch.tensor([s[2] for s in samples], dtype=torch.long)
+
+            # Channel weights from option variance (no forward pass needed)
+            wm_channels = opt_b[:, :, :13]  # (batch, N, 13)
+            ch_var = wm_channels.var(dim=1, correction=0)  # (batch, 13)
+            weights = an.channel_weight_head(ch_var)  # (batch, 13)
+            ch_min = wm_channels.min(dim=1, keepdim=True).values
+            ch_range = wm_channels.max(dim=1, keepdim=True).values - ch_min + 1e-8
+            norm_channels = (wm_channels - ch_min) / ch_range
+
+            # Weighted normalized scores — weights are (batch, 13), need
+            # unsqueeze to broadcast over N options
+            scores = (norm_channels * weights.unsqueeze(1)).sum(dim=-1)  # (batch, N)
+
+            # Cross-entropy: correct answer should score highest
+            cw_loss = cw_loss + F.cross_entropy(scores, tgt_b) * len(samples)
+            cw_n += len(samples)
+
+        if cw_n > 0:
+            avg_cw_loss = cw_loss / cw_n
+            opt = cw_optimizer if cw_optimizer is not None else optimizer
+            opt.zero_grad()
+            avg_cw_loss.backward()
+            torch.nn.utils.clip_grad_norm_(an.channel_weight_head.parameters(), 0.5)
+            opt.step()
 
 
 def fmt_controls(counts):
@@ -274,8 +322,8 @@ def main():
     for ep in range(25):
         ep_accs = []
         for name, env in domains:
-            steps, acc, counts = collect_episodes(wm, an, env, batch_size=5)
-            ppo_update(an, steps, optimizer, entropy_coeff=0.15)
+            steps, acc, counts, _, subs = collect_episodes(wm, an, env, batch_size=5)
+            ppo_update(an, steps, optimizer, entropy_coeff=0.15, submit_samples=subs)
             ep_accs.append(f"{name}={acc:.0%}")
         print(f"  ep {ep+1:3d}: {' '.join(ep_accs)}  [{time.time()-t0:.0f}s]", flush=True)
 
@@ -294,8 +342,8 @@ def main():
     for ep in range(25):
         ep_accs = []
         for name, env in domains:
-            steps, acc, counts = collect_episodes(wm, an, env, batch_size=5)
-            ppo_update(an, steps, optimizer, entropy_coeff=0.10)
+            steps, acc, counts, _, subs = collect_episodes(wm, an, env, batch_size=5)
+            ppo_update(an, steps, optimizer, entropy_coeff=0.10, submit_samples=subs)
             ep_accs.append(f"{name}={acc:.0%}")
         print(f"  ep {ep+1:3d}: {' '.join(ep_accs)}  [{time.time()-t0:.0f}s]", flush=True)
 
@@ -314,8 +362,8 @@ def main():
     for ep in range(25):
         ep_accs = []
         for name, env in domains:
-            steps, acc, counts = collect_episodes(wm, an, env, batch_size=5)
-            ppo_update(an, steps, optimizer, entropy_coeff=0.08)
+            steps, acc, counts, _, subs = collect_episodes(wm, an, env, batch_size=5)
+            ppo_update(an, steps, optimizer, entropy_coeff=0.08, submit_samples=subs)
             ep_accs.append(f"{name}={acc:.0%}")
         print(f"  ep {ep+1:3d}: {' '.join(ep_accs)}  [{time.time()-t0:.0f}s]", flush=True)
 
@@ -335,8 +383,8 @@ def main():
     for ep in range(25):
         ep_accs = []
         for name, env in domains:
-            steps, acc, counts = collect_episodes(wm, an, env, batch_size=5)
-            ppo_update(an, steps, optimizer, entropy_coeff=0.06)
+            steps, acc, counts, _, subs = collect_episodes(wm, an, env, batch_size=5)
+            ppo_update(an, steps, optimizer, entropy_coeff=0.06, submit_samples=subs)
             ep_accs.append(f"{name}={acc:.0%}")
         print(f"  ep {ep+1:3d}: {' '.join(ep_accs)}  [{time.time()-t0:.0f}s]", flush=True)
 

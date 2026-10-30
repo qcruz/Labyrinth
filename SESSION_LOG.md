@@ -4,6 +4,77 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
+## Session 51 (part 4) — 2026-10-30 | Per-option exclusion fix, positional channel fix, channel weight head experiments
+
+**Tasks accomplished:**
+- Verified per-option self-exclusion implementation in WM `get_compact_state_structured`
+- Discovered per-option exclusion breaks positional matching for Sequence domain — excluding a context token shortens the positional match, inflating "outside" scores for context tokens appearing as options
+- **Fixed: split positional vs graph channels** — positional channels (blended, outside, match_count) use full unfiltered context; graph channels (affinity, overlap, etc.) use filtered context with per-option exclusion. Preserves positional accuracy while preventing graph self-boosting.
+- Added roadmap item for longer-term positional match quality improvements
+- Ran 6-domain training (v2 checkpoint, ep 1-20): FactsQA 86%, Category 84%, Kinship 79% learning well; TokenMath 22%, Equiv 21%, Sequence 14% stuck at random
+- Focused training on 3 stuck domains (ep 21-30): all flat at random despite high WM ceilings (TokenMath 96%, Equiv 98%, Sequence 56%)
+- **Per-channel diagnostic**: identified that channels 0,1 (blended/outside) pick correct answer 96-100% alone, but naive 13-channel sum drowns discrimination in 8-10 noise channels
+- **Channel weight head experiments** (v3-v9):
+  - v3: MLP head on transformer context, shared optimizer — no movement (weights stay ~0.5)
+  - v4: Dedicated AN forward pass on answer options in submit — same issue, gradient too indirect
+  - v5: Per-channel min-max normalization before weighting — better score separation but still flat
+  - v6: Context-dependent MLP head (original design restored) — same as v3
+  - v7: Detached context to decouple from PPO — still flat, gradients flow but too slow at lr=5e-4
+  - v8: Separate optimizer at lr=0.01 for head — weights move but learn WRONG channels (zeroed blended, kept noise)
+  - v9: Variance-based input (per-channel variance across options) — flat, variance patterns don't distinguish good channels
+
+**Ideas & concepts tested:**
+- Shared optimizer at PPO lr (5e-4) is too slow for channel weight convergence — needs ~20x higher lr
+- But higher lr with transformer context representation learns wrong channels — PPO shapes the context for control selection, not answer discrimination
+- Detaching context output prevents backprop interference but still feeds PPO-shaped features
+- Channel variance across options is not a sufficient signal — same channels have similar variance whether they discriminate or not
+- The fundamental challenge: gradient signal for "which channels discriminate" is indirect and context-dependent. Simple heads learn correlations that don't generalize.
+
+**Training / Testing / Benchmark Results:**
+
+WM ceilings (per-option exclusion with positional fix):
+
+| Domain | WM Ceiling | Random |
+|--------|-----------|--------|
+| TokenMath D1 | 96% | 20% |
+| Equiv D1 | 98% | 20% |
+| Sequence D1 | 56% | 20% |
+| FactsQA D1 | 100% | 20% |
+
+Per-channel diagnostic (TokenMath/Equiv):
+
+| Channel | TM picks correct | Equiv picks correct | Helps? |
+|---------|-----------------|-------------------|--------|
+| blended | 96% | 100% | HELPS |
+| outside | 98% | 100% | HELPS |
+| seq_cooc | 70% | 75% | HELPS |
+| match_ct | 7% | 19% | HURTS |
+| affinity | 2% | 9% | HURTS |
+| nb_overlap | 2% | 9% | HURTS |
+| edge_rec | 2% | 9% | HURTS |
+| multihop_rec | 2% | 9% | HURTS |
+| familiarity | 2% | 9% | HURTS |
+
+6-domain training (incremental_v2, ep 1-20):
+
+| Domain | Ep 1-10 Avg | Ep 11-20 Avg | Last Ep |
+|--------|-------------|-------------|---------|
+| FactsQA | 68.9% | 85.8% | 91% |
+| Category | 56.2% | 84.4% | 88% |
+| Kinship | 47.8% | 78.8% | 77% |
+| TokenMath | 18.8% | 21.7% | 24% |
+| Equiv | 19.5% | 20.9% | 23% |
+| Sequence | 27.8% | 13.6% | 15% |
+
+**Control usage:**
+- optionState→submit dominant combo by ep 20 (4297 occurrences)
+- Bare submits dropped from 4569 (ep 1-10) to 1724 (ep 11-20)
+- AN learns workflow but not answer discrimination
+
+**Next session:** Resolve learned channel weighting — core architecture feature needed for continual learning. See detailed plan below.
+
+---
+
 ## Session 51 (part 3) — 2026-10-30 | Unified context architecture + evaluate control token
 
 **Tasks accomplished:**

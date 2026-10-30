@@ -1711,73 +1711,83 @@ class TokenGraphWorldModel(nn.Module):
 
         cw = context_weights  # shorthand
 
-        rich = self.query_token_relevance_rich(
-            flat_options, context_tokens=context_tokens,
-            context_weights=cw)
+        # Per-option self-exclusion: for each option, remove only THAT
+        # option's tokens from context for GRAPH-BASED channels. This
+        # prevents self-boosting from shared edges while preserving
+        # question tokens that happen to match a different option.
+        #
+        # POSITIONAL channels (blended, outside, match_count) use the
+        # FULL unfiltered context. Positional matching doesn't have a
+        # self-boosting problem — a token at its own position in context
+        # is correctly scored as "inside." Per-option exclusion would
+        # shorten the positional match and inflate scores for context
+        # tokens that appear as options (e.g., Sequence domain).
+        full_ctx = context_tokens or []
 
-        # Build per-option signal matrix: (N, 9)
-        blended = torch.tensor(rich["blended"], dtype=torch.float32)
-        if blended.max() > 0:
-            blended = blended / (blended.max() + 1e-8)
+        per_option_channels = []
+        for oi in range(num_options):
+            opt_toks_i = option_tokens[oi]  # tokens for this option
+            excl_set = set(opt_toks_i)
 
-        outside = torch.tensor(rich["outside"], dtype=torch.float32)
-        if outside.max() > 0:
-            outside = outside / (outside.max() + 1e-8)
+            # Filtered context for graph channels only
+            if context_tokens and excl_set:
+                ctx_i = [t for t in context_tokens if t not in excl_set]
+                if not ctx_i:
+                    ctx_i = context_tokens  # fallback if all removed
+            else:
+                ctx_i = context_tokens or []
 
-        match_count = torch.tensor(rich["match_count"], dtype=torch.float32)
+            cw_i = cw
+            if cw_i and excl_set:
+                cw_i = {k: v for k, v in cw_i.items() if k not in excl_set}
 
-        affinity = self.compute_edge_affinity(
-            context_tokens or [], option_tokens, context_weights=cw)
-        affinity_t = torch.tensor(affinity, dtype=torch.float32)
+            # Single-option lists for channel methods
+            single_opt = [option_tokens[oi]]
+            single_flat = [flat_options[oi]]
 
-        unpos = self.query_token_relevance_unpositioned(
-            flat_options, context_tokens=context_tokens,
-            context_weights=cw)
-        unpos_t = torch.tensor(unpos, dtype=torch.float32)
-        if unpos_t.max() > 0:
-            unpos_t = unpos_t / (unpos_t.max() + 1e-8)
+            # Positional channels: FULL context (no exclusion)
+            rich = self.query_token_relevance_rich(
+                single_flat, context_tokens=full_ctx, context_weights=cw)
+            blended = rich["blended"][0]
+            outside = rich["outside"][0]
+            match_ct = rich["match_count"][0]
 
-        nb_overlap = self.compute_neighbor_overlap(
-            context_tokens or [], option_tokens, context_weights=cw)
-        nb_overlap_t = torch.tensor(nb_overlap, dtype=torch.float32)
+            # Graph-based channels: FILTERED context (per-option exclusion)
+            affinity = self.compute_edge_affinity(
+                ctx_i, single_opt, context_weights=cw_i)[0]
+            unpos = self.query_token_relevance_unpositioned(
+                single_flat, context_tokens=ctx_i, context_weights=cw_i)[0]
+            nb_overlap = self.compute_neighbor_overlap(
+                ctx_i, single_opt, context_weights=cw_i)[0]
+            edge_rec = self.compute_edge_recency(
+                ctx_i, single_opt, context_weights=cw_i)[0]
+            multihop_rec = self.compute_multihop_edge_recency(
+                ctx_i, single_opt, context_weights=cw_i)[0]
+            pivot_aff = self.compute_pivot_affinity(
+                ctx_i, single_opt, context_weights=cw_i)[0]
+            opt_cov = self.compute_option_coverage(single_opt)[0]
+            abs_aff = self.compute_absolute_affinity(
+                ctx_i, single_opt, context_weights=cw_i)[0]
+            familiarity = self.compute_option_familiarity(single_opt)[0]
+            seq_cooc = self.compute_sequence_cooccurrence(
+                ctx_i, single_opt)[0]
 
-        edge_rec = self.compute_edge_recency(
-            context_tokens or [], option_tokens, context_weights=cw)
-        edge_rec_t = torch.tensor(edge_rec, dtype=torch.float32)
+            per_option_channels.append([
+                blended, outside, match_ct, affinity,
+                unpos, nb_overlap, edge_rec, multihop_rec, pivot_aff,
+                opt_cov, abs_aff, familiarity, seq_cooc
+            ])
 
-        multihop_rec = self.compute_multihop_edge_recency(
-            context_tokens or [], option_tokens, context_weights=cw)
-        multihop_rec_t = torch.tensor(multihop_rec, dtype=torch.float32)
+        option_tensor = torch.tensor(per_option_channels, dtype=torch.float32)
 
-        pivot_aff = self.compute_pivot_affinity(
-            context_tokens or [], option_tokens, context_weights=cw)
-        pivot_aff_t = torch.tensor(pivot_aff, dtype=torch.float32)
+        # Normalize channels that need it (across all options)
+        for ch_idx in [0, 1, 4]:  # blended, outside, unpos
+            col = option_tensor[:, ch_idx]
+            if col.max() > 0:
+                option_tensor[:, ch_idx] = col / (col.max() + 1e-8)
 
-        # Per-option coverage (no context dependency)
-        opt_cov = self.compute_option_coverage(option_tokens)
-        opt_cov_t = torch.tensor(opt_cov, dtype=torch.float32)
-
-        # Absolute affinity
-        abs_aff = self.compute_absolute_affinity(
-            context_tokens or [], option_tokens, context_weights=cw)
-        abs_aff_t = torch.tensor(abs_aff, dtype=torch.float32)
-
-        # Option familiarity (no context dependency)
-        familiarity = self.compute_option_familiarity(option_tokens)
-        familiarity_t = torch.tensor(familiarity, dtype=torch.float32)
-
-        # Sequence co-occurrence (compositional signal)
-        seq_cooc = self.compute_sequence_cooccurrence(
-            context_tokens or [], option_tokens)
-        seq_cooc_t = torch.tensor(seq_cooc, dtype=torch.float32)
-
-        # Stack signals: (N, 13)
-        channels = [
-            blended, outside, match_count, affinity_t,
-            unpos_t, nb_overlap_t, edge_rec_t, multihop_rec_t, pivot_aff_t,
-            opt_cov_t, abs_aff_t, familiarity_t, seq_cooc_t
-        ]
-        option_tensor = torch.stack(channels, dim=-1)
+        # Store context coverage from last option's rich query
+        _last_ctx_coverage = rich["context_coverage"]
 
         # Apply channel attenuation (gradual curriculum for query tokens)
         if self._channel_attenuation < 1.0:
