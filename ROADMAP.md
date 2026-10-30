@@ -30,6 +30,7 @@ Actionable priorities only. Completed results live in `SESSION_LOG.md`. Mileston
 Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not just 5-way selection.
 
 ### Next Steps
+- **Full code review**: Systematic review of all environments and core components to catch issues like the CTRL_REVIEW block that prevented review from ever being selected in training. Check for stale gating logic, unused imports, inconsistent control token handling, and any other patterns that silently break intended behavior.
 - **Full 200 eps training run with content selection**: Validate that content selection training reaches S44-level accuracy (100% on core domains at leading WM). Currently at 37% after 50 eps — focused test showed 55-77% is achievable.
 - **TokenMath content accuracy flat at 50 eps**: Unlike Facts/Category (which learn), TokenMath stays at random baseline. Investigate whether math tokens get insufficient WM signal for content discrimination, or need more training.
 - **Migrate remaining old-style envs**: GapDetect, TopicCont still use flat `Environment` base. Consider ControlEnv migration.

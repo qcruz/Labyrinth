@@ -21,13 +21,15 @@ from src.environments.facts_qa import FactsQAEnv
 from src.environments.category_membership import CategoryMembershipEnv
 from src.environments.sequence_completion import SequenceCompletionEnv
 from src.environments.equivalence_proof import EquivalenceProofEnv
+from src.environments.gap_detection import GapDetectionEnv
+from src.environments.kinship_reasoning import KinshipReasoningEnv
 
 CKPT_PATH = "checkpoints/incremental_train.pt"
 EPOCHS_PER_RUN = 10
 
 # ── Configure these between runs ──
 ENABLED_CONTROLS = {"optionState", "submit", "decompose", "review"}
-# D2 mix = 50% lv1 + 50% lv2 questions per domain
+# Full mix — original D2 + new D1
 DOMAINS = [
     ("TokenMath_lv1", TokenMathEnv, 1),
     ("TokenMath_lv2", TokenMathEnv, 2),
@@ -37,13 +39,19 @@ DOMAINS = [
     ("Category_lv2", CategoryMembershipEnv, 2),
     ("Sequence_lv1", SequenceCompletionEnv, 1),
     ("Sequence_lv2", SequenceCompletionEnv, 2),
+    ("GapDetect_lv1", GapDetectionEnv, 1),
+    ("Kinship_lv1", KinshipReasoningEnv, 1),
+    ("Equiv_lv1", EquivalenceProofEnv, 1),
 ]
-# Group keys for D2 combined reporting
+# Group keys for combined reporting
 DOMAIN_GROUPS = {
     "TokenMath": ["TokenMath_lv1", "TokenMath_lv2"],
     "FactsQA": ["FactsQA_lv1", "FactsQA_lv2"],
     "Category": ["Category_lv1", "Category_lv2"],
     "Sequence": ["Sequence_lv1", "Sequence_lv2"],
+    "GapDetect": ["GapDetect_lv1"],
+    "Kinship": ["Kinship_lv1"],
+    "Equiv": ["Equiv_lv1"],
 }
 
 
@@ -87,7 +95,7 @@ def main():
         ep_controls = Counter()
         for name, env in domains:
             steps, acc, counts = collect_episodes(wm, an, env, batch_size=5)
-            ppo_update(an, steps, optimizer, entropy_coeff=0.25)
+            ppo_update(an, steps, optimizer, entropy_coeff=0.15)
             ep_raw[name] = acc
             ep_controls.update(counts)
 

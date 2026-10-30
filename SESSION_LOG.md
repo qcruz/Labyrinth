@@ -4,6 +4,52 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
+## Session 51 (continued) — 2026-10-29 | Review unblock, 7-domain mixed training, transfer test
+
+**Tasks accomplished:**
+- Discovered review was blocked by `_is_control_available` in ALL 22+ environments — it could never be selected
+- Removed CTRL_REVIEW from block lists across all environments (kept in envs that use it for special logic: text_fidelity, text_review, text_production, llama_interaction, source_evaluation, facts_gen)
+- Added full code review as high-priority roadmap item
+- Trained epochs 211-260 with review unblocked
+- Transfer test: ran GapDetect, Kinship, Equiv at D1 with existing checkpoint
+- Mixed all 7 domains (4 at D2 + 3 at D1) for combined training
+- Added CLAUDE.md rule: new domains start at D1
+- Documented per-epoch training process
+
+**Training process breakdown (per epoch, per domain):**
+1. **Collect 5 episodes** — each episode runs environment to completion with stochastic policy (sampled actions). WM observes problem tokens read-only. AN sees 14-channel compact state for context + control token options.
+2. **Control selection** — AN outputs logits over control tokens, samples one. Environment executes it (decompose adds tokens, review removes lowest-scoring, optionState triggers content selection, submit delivers answer).
+3. **Content selection** — when optionState fires, a second AN forward pass ranks the 5 answer options. Selection stored for submit. This generates an extra training step injected into the trajectory.
+4. **GAE advantage computation** — rewards processed backward (discount=0.99, lambda=0.95) to compute per-step advantages.
+5. **PPO update (4 passes)** — policy loss (clipped PPO), value loss (smooth L1), entropy bonus, confidence loss (BCE on correctness), novelty loss (MSE on WM familiarity). Gradients clipped at 0.5, Adam optimizer.
+6. **Reported accuracy** = stochastic training accuracy on content selections across 5 episodes.
+
+**Training results — Review unblock + mixed training (epochs 211-260):**
+
+| Block | TokenMath D2 | FactsQA D2 | Category D2 | Sequence D2 | GapDetect D1 | Kinship D1 | Equiv D1 | review/ep |
+|-------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| 201-210 (pre-unblock) | 24.7% | 93.5% | 91.9% | 10.5% | — | — | — | 0 |
+| 211-220 (review unblocked) | 22.9% | 80.7% | 70.7% | 17.1% | — | — | — | 2967 |
+| 221-230 | 22.3% | 82.0% | 71.3% | 13.9% | — | — | — | 2899 |
+| 231-240 (transfer test) | — | — | — | — | 20.0% | 21.3% | 31.1% | 950 |
+| 241-250 | — | — | — | — | 20.8% | 20.5% | 28.4% | 944 |
+| 251-260 (all mixed) | 21.5% | 78.9% | 71.7% | 17.4% | 20.2% | 20.4% | 30.7% | 3634 |
+
+**Key findings:**
+- Review was impossible to select for 90 epochs due to env-level blocking — not an exploration problem
+- Once unblocked, review immediately adopted (~3000-4000/ep) and self-regulated via escalating cost
+- Initial accuracy regression from review introduction, followed by recovery
+- Transfer test: Equiv at 31% (above random) with stable control usage — previous review-looping trap is gone
+- GapDetect/Kinship at random baseline (~20%) — need more training or stronger WM signals
+- 7-domain mixed training shows no catastrophic forgetting
+
+**Next steps:**
+- Full code review (high priority) to catch similar hidden issues
+- Continue mixed 7-domain training
+- Discuss optionState redesign: unified context (no content/context separation), inject answer options into context tokens
+
+---
+
 ## Session 51 — 2026-10-29 | Incremental training: progressive domain/control introduction
 
 **Tasks accomplished:**

@@ -311,7 +311,7 @@ class EpisodicRecallEnv(ControlEnv):
 
     def _is_control_available(self, token: str) -> bool:
         """Available controls: retrieve, query_sequence, optionState, submit."""
-        if token in (CTRL_GENERATE, CTRL_REVIEW, CTRL_ABSORB, CTRL_SKIP):
+        if token in (CTRL_GENERATE, CTRL_ABSORB, CTRL_SKIP):
             return False
         return super()._is_control_available(token)
 
