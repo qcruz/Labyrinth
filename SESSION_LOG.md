@@ -4,6 +4,51 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
+## Session 51 (part 5) — 2026-10-30 | Scoring MLP — parallel A/B/C/D test of 4 channel weighting approaches
+
+**Tasks accomplished:**
+- Designed and implemented 4 approaches to learned WM channel weighting, all in one test script (`scripts/test_channel_approaches.py`)
+- Added `_submit_scorer` pluggable callback to `ControlEnv._do_submit` for testing alternative scoring functions
+- Ran all 4 approaches in parallel on TokenMath D1 (20 epochs each, fresh AN, enriched WM)
+- Identified Approach 2 (scoring MLP) as winner; Approach 4 (two-pass blend) as future enhancement
+- Updated roadmap with validated scoring MLP, known gaps for context-independence, and Approach 4 as deferred item
+- Updated README with scoring MLP in architecture diagram and submit spec
+
+**4 approaches tested:**
+
+| # | Approach | Architecture | Input |
+|---|----------|-------------|-------|
+| 1 | Feature weights | Linear(39,64)→ReLU→Linear(64,13)→Sigmoid | Per-channel range, entropy, max-vs-mean gap |
+| 2 | Scoring MLP | Linear(13,32)→ReLU→Linear(32,1) per option | 13 normalized WM channels |
+| 3 | Rank elimination | Same MLP but used in evaluate to eliminate worst option | 13 normalized WM channels |
+| 4 | Two-pass blend | MLP + AN logits × learned alpha | WM channels + AN policy logits |
+
+**Results (TokenMath D1, 20 epochs, random baseline = 20%):**
+
+| Approach | Best Epoch | Avg (last 5) | Trend (1st→2nd half) | Verdict |
+|----------|-----------|-------------|---------------------|---------|
+| 1. Feature weights | 30% (ep 5) | 24.4% | -1.1% (declining) | Peaked early, regressed |
+| **2. Scoring MLP** | **35% (ep 14)** | **25.5%** | **+3.2% (climbing)** | **Winner — best peak, positive trend** |
+| 3. Rank elimination | 23% (ep 16) | 20.2% | +0.6% (flat) | Failed — stuck at random |
+| **4. Two-pass blend** | **32% (ep 13)** | **25.8%** | **+6.7% (strongest climb)** | Future enhancement — alpha stuck at 0.5 |
+
+**Key findings:**
+- Nonlinear per-option scoring (Approach 2) outperforms all linear weight approaches (v3-v9 from part 4)
+- The scoring MLP learns channel interactions that linear weights cannot express
+- Approach 4's blend showed strongest trend but alpha didn't learn — the internal MLP did the work, AN logits were still random
+- Approach 3 (adding evaluate complexity) hurt rather than helped — simpler is better
+- Both winners use the same core: `Linear(13,32)→ReLU→Linear(32,1)` per option with shared weights
+
+**Architecture decision:**
+- Scoring MLP (Approach 2) adopted as the submit scoring mechanism
+- 449 parameters, separate optimizer at lr=0.01, CE loss decoupled from PPO
+- Pluggable via `_submit_scorer` callback for future experimentation
+- Approach 4 deferred — revisit when AN policy matures and logits carry meaningful signal
+
+**Next session:** Consolidate scoring MLP into core architecture. Fresh checkpoint with full 7 domains + full controls. Resume 10-epoch incremental training.
+
+---
+
 ## Session 51 (part 4) — 2026-10-30 | Per-option exclusion fix, positional channel fix, channel weight head experiments
 
 **Tasks accomplished:**

@@ -906,7 +906,12 @@ class ControlEnv(Environment):
                 ch_range = wm_channels.max(dim=0, keepdim=True).values - ch_min + 1e-8
                 norm_channels = (wm_channels - ch_min) / ch_range
 
-                if (self._an is not None
+                # Pluggable scorer: if set, use it instead of default logic.
+                # Signature: scorer(norm_channels, opt_t, ctx_t) -> scores
+                if hasattr(self, '_submit_scorer') and self._submit_scorer is not None:
+                    with torch.no_grad():
+                        wm_signal = self._submit_scorer(norm_channels, opt_t, ctx_t)
+                elif (self._an is not None
                         and hasattr(self._an, 'channel_weight_head')):
                     # Compute weights from option channel variance directly
                     if opt_t.shape[0] > 1:

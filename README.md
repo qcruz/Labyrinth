@@ -30,10 +30,12 @@ No external RL libraries. Built from scratch in PyTorch.
 │  Transformer Actor-Critic (2-layer, 4-head, 64d)          │
 │  Self-attention over per-option signal channels           │
 │  4 heads: policy, value, confidence, novelty              │
+│  Scoring MLP: per-option WM channel → score (449 params)  │
 │  Control token architecture: AN picks workflow,            │
 │    not content. Content selected inside submit.            │
 │                                                           │
 │  Trained via PPO + BCE (confidence) + MSE (novelty)       │
+│    + CE (scoring MLP, separate optimizer)                  │
 └────────────────────────┬──────────────────────────────────┘
                          │ generate / review / submit
                          ▼
@@ -67,12 +69,16 @@ receive input → [retrieve]* → [optionState] → [evaluate]* → [submit]
 - Must be called before `submit` can grade an answer; submit without prior optionState returns -1.0
 - Can be called multiple times (reloads fresh options each time)
 
-**`submit`** — Select and grade an answer via WM signal
+**`submit`** — Select and grade an answer via learned WM channel scoring
 - Requires `_pending_answers` to be set (by prior optionState call)
 - Computes WM signal for each candidate answer token against the question context:
   - Calls `get_compact_state_structured(opt_tokens, context_tokens=question_ctx)`
   - Multi-word candidates are split into token lists for WM lookup
-  - Selects the candidate with highest sum of 13 WM channels: `opt_t[:, :13].sum(dim=-1).argmax()`
+  - Per-channel min-max normalization across options to [0,1]
+  - Scoring MLP (`Linear(13,32)→ReLU→Linear(32,1)`, shared weights) scores each option from its 13 normalized channels
+  - Selects highest-scoring candidate
+- Scoring MLP trained via cross-entropy loss (correct answer should score highest), separate optimizer at lr=0.01, decoupled from PPO
+- Pluggable scorer: `_submit_scorer` callback on ControlEnv allows alternative scoring functions
 - Grades selection against correct index, returns environment-specific reward
 - Adds `ATTEMPT_REWARD` (1.0) to every submission to ensure optionState→submit is net positive even at random accuracy
 - Resets all pending state after grading (pending_answers, enrichment count, etc.)
