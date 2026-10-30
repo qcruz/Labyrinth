@@ -4,6 +4,54 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
+## Session 51 (part 3) — 2026-10-30 | Unified context architecture + evaluate control token
+
+**Tasks accomplished:**
+- Redesigned optionState/submit architecture: answer options injected directly into context as raw tokens, no separate AN forward pass for content selection
+- Submit now reads highest-activated answer token via WM signal (sum of 13 channels)
+- Removed content selection training step from `collect_episodes` — AN is purely a workflow controller
+- Implemented `evaluate` control token: runs AN forward pass on answer tokens, removes lowest-scored (one per call). Inverse of review.
+- Added control combo tracking to `collect_episodes` — tracks full control sequences per submit cycle
+- Fresh checkpoint (`incremental_unified.pt`) trained from scratch with new architecture
+
+**Architecture change — unified context:**
+- **Before:** optionState ran a separate AN forward pass on content options. Two-pass architecture (AN for workflow + AN for content).
+- **After:** optionState injects raw answer tokens into context. Submit reads WM activation to pick the answer. Single-pass — AN controls workflow only, WM does content reasoning.
+- **evaluate:** AN forward pass available as optional control token. Removes weakest answer token from context (one per call). AN learns WHEN its evaluation is worth the step cost.
+
+**Training results — Unified context, 7 domains D1 (epochs 1-40):**
+
+| Block | TokenMath | FactsQA | Category | Sequence | GapDetect | Kinship | Equiv |
+|-------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| 1-10 | 18.9% | 40.9% | 44.1% | 22.7% | 20.4% | 21.7% | 30.2% |
+| 11-20 | 19.7% | 42.4% | 43.2% | 23.4% | 21.2% | 19.3% | 29.6% |
+| 21-30 | 19.9% | 45.5% | 43.9% | 23.3% | 19.2% | 19.4% | 29.3% |
+| 31-40 (+evaluate) | 21.5% | **57.6%** | **64.1%** | 20.0% | 20.5% | 20.7% | 29.7% |
+
+**Control usage (ep 31-40 avg/ep):**
+
+| Control | Count/ep |
+|---------|----------|
+| optionState | 4891 |
+| submit | 3478 |
+| decompose | 1841 |
+| review | 1740 |
+| evaluate | 542 |
+
+**Key findings:**
+- WM signal alone gives FactsQA 41% and Category 44% from epoch 1 (double random) — no AN content training needed
+- evaluate token caused major accuracy jump: FactsQA 45.5%→57.6%, Category 43.9%→64.1%
+- Evaluate being used ~542/ep — AN is learning when it's valuable
+- GapDetect, Kinship, Sequence, TokenMath still near random — may need WM enrichment or more epochs
+- Equiv stable at ~30% (above random) across all blocks
+
+**Next steps:**
+- Run 20 more epochs to check if stuck domains improve
+- Track control combo sequences to understand workflow patterns
+- If no improvement on stuck domains, investigate WM data coverage
+
+---
+
 ## Session 51 (continued) — 2026-10-29 | Review unblock, 7-domain mixed training, transfer test
 
 **Tasks accomplished:**

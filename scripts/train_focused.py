@@ -77,11 +77,12 @@ def collect_episodes(wm, an, env, batch_size=5):
     total_correct = 0
     total_attempts = 0
     control_counts = Counter()
+    combo_counts = Counter()
 
     for _ in range(batch_size):
         ctxs, opts_list, actions, lps, vals, rews, corrects, nov_targets = \
             [], [], [], [], [], [], [], []
-        content_steps = []
+        current_combo = []  # track control sequence per submit cycle
         env.reset(); wm.reset_memory(); done = False
         while not done:
             tokens = env.get_problem_tokens()
@@ -104,33 +105,19 @@ def collect_episodes(wm, an, env, batch_size=5):
             corrects.append(1.0 if info.get("correct", False) else 0.0)
 
             if "control" in info:
-                control_counts[info["control"]] += 1
+                ctrl = info["control"]
+                control_counts[ctrl] += 1
+                current_combo.append(ctrl)
+                if ctrl == "submit":
+                    combo_counts["→".join(current_combo)] += 1
+                    current_combo = []
             if info.get("content_selected") is not None:
                 total_attempts += 1
                 if info.get("correct"):
                     total_correct += 1
 
-            if "_content_ctx" in info and "_content_opts" in info:
-                c_ctx, c_opts = info["_content_ctx"], info["_content_opts"]
-                c_correct = info.get("_content_correct_idx", 0)
-                with torch.no_grad():
-                    c_logits, c_value = an((c_ctx, c_opts))
-                    c_action = c_logits.argmax().item()
-                    c_dist = torch.distributions.Categorical(F.softmax(c_logits, dim=-1))
-                    c_lp = c_dist.log_prob(torch.tensor(c_action)).item()
-                content_steps.append((len(rews)-1, c_ctx, c_opts, c_action,
-                                      c_lp, c_value.item(), c_correct))
-
         if not rews:
             continue
-
-        for ins_idx, c_ctx, c_opts, c_act, c_lp, c_val, c_ci in reversed(content_steps):
-            pos = ins_idx + 1
-            ctxs.insert(pos, c_ctx); opts_list.insert(pos, c_opts)
-            actions.insert(pos, c_act); lps.insert(pos, c_lp)
-            vals.insert(pos, c_val); rews.insert(pos, rews[ins_idx])
-            corrects.insert(pos, 1.0 if c_act == c_ci else 0.0)
-            nov_targets.insert(pos, None)
 
         gae, nv = 0.0, 0.0; advs, rets = [], []
         for t in reversed(range(len(rews))):
@@ -143,7 +130,7 @@ def collect_episodes(wm, an, env, batch_size=5):
                               nov_targets[t]))
 
     acc = total_correct / max(total_attempts, 1)
-    return all_steps, acc, control_counts
+    return all_steps, acc, control_counts, combo_counts
 
 
 def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3):

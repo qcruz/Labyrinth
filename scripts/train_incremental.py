@@ -24,31 +24,27 @@ from src.environments.equivalence_proof import EquivalenceProofEnv
 from src.environments.gap_detection import GapDetectionEnv
 from src.environments.kinship_reasoning import KinshipReasoningEnv
 
-CKPT_PATH = "checkpoints/incremental_train.pt"
+CKPT_PATH = "checkpoints/incremental_unified.pt"
 EPOCHS_PER_RUN = 10
 
 # ── Configure these between runs ──
-ENABLED_CONTROLS = {"optionState", "submit", "decompose", "review"}
-# Full mix — original D2 + new D1
+ENABLED_CONTROLS = {"optionState", "submit", "decompose", "review", "evaluate"}
+# All domains at D1 — fresh start with unified context
 DOMAINS = [
     ("TokenMath_lv1", TokenMathEnv, 1),
-    ("TokenMath_lv2", TokenMathEnv, 2),
     ("FactsQA_lv1", FactsQAEnv, 1),
-    ("FactsQA_lv2", FactsQAEnv, 2),
     ("Category_lv1", CategoryMembershipEnv, 1),
-    ("Category_lv2", CategoryMembershipEnv, 2),
     ("Sequence_lv1", SequenceCompletionEnv, 1),
-    ("Sequence_lv2", SequenceCompletionEnv, 2),
     ("GapDetect_lv1", GapDetectionEnv, 1),
     ("Kinship_lv1", KinshipReasoningEnv, 1),
     ("Equiv_lv1", EquivalenceProofEnv, 1),
 ]
-# Group keys for combined reporting
+# Group keys for reporting (D1 only — single entry per domain)
 DOMAIN_GROUPS = {
-    "TokenMath": ["TokenMath_lv1", "TokenMath_lv2"],
-    "FactsQA": ["FactsQA_lv1", "FactsQA_lv2"],
-    "Category": ["Category_lv1", "Category_lv2"],
-    "Sequence": ["Sequence_lv1", "Sequence_lv2"],
+    "TokenMath": ["TokenMath_lv1"],
+    "FactsQA": ["FactsQA_lv1"],
+    "Category": ["Category_lv1"],
+    "Sequence": ["Sequence_lv1"],
     "GapDetect": ["GapDetect_lv1"],
     "Kinship": ["Kinship_lv1"],
     "Equiv": ["Equiv_lv1"],
@@ -89,23 +85,25 @@ def main():
     t0 = time.time()
     session_accs = {g: [] for g in DOMAIN_GROUPS}
     session_controls = Counter()
+    session_combos = Counter()
 
     for ep in range(start_epoch, end_epoch):
         ep_raw = {}  # name -> acc
         ep_controls = Counter()
         for name, env in domains:
-            steps, acc, counts = collect_episodes(wm, an, env, batch_size=5)
+            steps, acc, counts, combos = collect_episodes(wm, an, env, batch_size=5)
             ppo_update(an, steps, optimizer, entropy_coeff=0.15)
             ep_raw[name] = acc
             ep_controls.update(counts)
+            session_combos.update(combos)
 
-        # Combine into D2 groups
+        # Combine into groups
         ep_combined = []
         for group, members in DOMAIN_GROUPS.items():
             vals = [ep_raw[m] for m in members if m in ep_raw]
             avg = sum(vals) / len(vals) if vals else 0
             session_accs[group].append(avg)
-            ep_combined.append(f"{group}_D2={avg:.0%}")
+            ep_combined.append(f"{group}={avg:.0%}")
 
         session_controls.update(ep_controls)
         ctrl_str = " ".join(f"{k}={v}" for k, v in sorted(ep_controls.items()))
@@ -114,9 +112,14 @@ def main():
     # Session averages
     print(f"\n  Session avg (ep {start_epoch+1}-{end_epoch}):")
     for group, vals in session_accs.items():
-        print(f"    {group}_D2: {sum(vals)/len(vals):.1%}")
+        print(f"    {group}: {sum(vals)/len(vals):.1%}")
     ctrl_avg = " ".join(f"{k}={v//EPOCHS_PER_RUN}" for k, v in sorted(session_controls.items()))
     print(f"    controls/ep: {ctrl_avg}")
+
+    # Combo chart — top 15 most common control sequences
+    print(f"\n  Control combos (top 15):")
+    for combo, count in session_combos.most_common(15):
+        print(f"    {count:5d}  {combo}")
 
     os.makedirs("checkpoints", exist_ok=True)
     torch.save({

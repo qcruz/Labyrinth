@@ -50,11 +50,14 @@ CTRL_QUERY_SEQUENCE = "query_sequence"  # Pick token → WM returns positional c
 CTRL_DECOMPOSE = "decompose"    # Split context into chunks, resolve selected chunk via pivots
 CTRL_REPHRASE = "rephrase"      # Pick 2+ tokens from context, pivot-search their combination
 
+# Phase 4: AN-driven evaluation
+CTRL_EVALUATE = "evaluate"      # AN forward pass on answer tokens, remove lowest-scored
+
 ALL_CONTROL_TOKENS = [
     CTRL_RETRIEVE, CTRL_GENERATE, CTRL_REVIEW,
     CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP, CTRL_OPTION_STATE,
     CTRL_QUERY_DIRECT, CTRL_QUERY_COMPARE, CTRL_QUERY_SEQUENCE,
-    CTRL_DECOMPOSE, CTRL_REPHRASE,
+    CTRL_DECOMPOSE, CTRL_REPHRASE, CTRL_EVALUATE,
 ]
 
 # Default step limit before forced end
@@ -106,7 +109,8 @@ class ControlEnv(Environment):
         self._pending_correct_idx: int = -1
         self._pending_confidences: list[float] = []
         self._pre_option_context: list[str] = []  # context before optionState appended options
-        self._pending_selection: dict | None = None  # ranked result from optionState
+        self._pending_selection: dict | None = None  # legacy compat
+        self._pending_answers: dict | None = None   # answer tokens injected by optionState
 
         # Retrieve query mode: targeted WM retrieval
         self._in_retrieve_query: bool = False
@@ -259,6 +263,9 @@ class ControlEnv(Environment):
                 continue
             if ct == CTRL_REVIEW and not self.output_buffer and len(self.context_tokens) < 1:
                 continue
+            if ct == CTRL_EVALUATE and (not self._pending_answers
+                    or len(self._pending_answers.get("candidates", [])) <= 1):
+                continue
 
             # Subclass can override gating
             if not self._is_control_available(ct):
@@ -283,6 +290,7 @@ class ControlEnv(Environment):
         self._pending_correct_idx = -1
         self._pending_confidences = []
         self._pending_selection = None
+        self._pending_answers = None
         self._in_retrieve_query = False
         self._retrieve_options = []
         self._retrieve_correct_idx = 0
@@ -406,6 +414,9 @@ class ControlEnv(Environment):
 
         elif chosen == CTRL_REPHRASE:
             reward = self._do_rephrase(info)
+
+        elif chosen == CTRL_EVALUATE:
+            reward = self._do_evaluate(info)
 
         else:
             # Subclass-defined control token
@@ -777,6 +788,69 @@ class ControlEnv(Environment):
         info["review_removed"] = removed_tokens
         return 0.0
 
+    def _do_evaluate(self, info: dict) -> float:
+        """Evaluate: AN forward pass on answer tokens, remove lowest-scored.
+
+        Inverse of review — review removes weakest context token by WM signal,
+        evaluate removes weakest answer token by AN learned interpretation.
+        Narrows the answer field so submit picks from higher-quality candidates.
+        Removes one answer token per call.
+        """
+        if not self._pending_answers or not self._an or not self._wm:
+            info["evaluate_empty"] = True
+            return -0.1
+
+        candidates = self._pending_answers["candidates"]
+        if len(candidates) <= 1:
+            info["evaluate_too_few"] = True
+            return -0.1
+
+        # Run AN forward pass: answer tokens as options, question context
+        question_ctx = self._pre_option_context
+        opt_tokens = [[t] for t in candidates]
+        ctx_t, opt_t = self._wm.get_compact_state_structured(
+            opt_tokens, context_tokens=question_ctx)
+
+        with torch.no_grad():
+            logits, value = self._an((ctx_t, opt_t))
+
+        # Remove the lowest-scored answer token
+        worst_idx = logits.argmin().item()
+        removed_token = candidates[worst_idx]
+
+        # Update candidates list
+        old_correct_idx = self._pending_answers["correct_idx"]
+        new_candidates = [c for i, c in enumerate(candidates) if i != worst_idx]
+
+        # Recalculate correct_idx after removal
+        if worst_idx == old_correct_idx:
+            # Removed the correct answer — correct_idx becomes invalid
+            new_correct_idx = -1
+        elif worst_idx < old_correct_idx:
+            new_correct_idx = old_correct_idx - 1
+        else:
+            new_correct_idx = old_correct_idx
+
+        self._pending_answers["candidates"] = new_candidates
+        self._pending_answers["correct_idx"] = new_correct_idx
+
+        # Remove from context_tokens
+        # Find and remove first occurrence of the removed token in context
+        # (only from the answer portion, not question tokens)
+        new_ctx = []
+        removed = False
+        for t in self.context_tokens:
+            if t == removed_token and not removed:
+                removed = True
+                continue
+            new_ctx.append(t)
+        self.context_tokens = new_ctx
+
+        info["evaluate_removed"] = removed_token
+        info["evaluate_remaining"] = len(new_candidates)
+        info["evaluate_logits"] = logits.tolist()
+        return 0.0
+
     # Base reward for attempting content selection (even if wrong).
     # Must offset the wrong-answer penalty (-1.0) so that at random
     # accuracy (20% on 5-choice), expected submit reward is positive:
@@ -786,44 +860,53 @@ class ControlEnv(Environment):
     ATTEMPT_REWARD = 1.0
 
     def _do_submit(self, info: dict) -> float:
-        """Submit: send the selection prepared by optionState.
+        """Submit: read highest-activated answer token from context.
 
-        Submit is the output interface. optionState formats and ranks;
-        submit sends the result. No forward pass here — just delivery.
+        Uses WM signal to determine which injected answer token is most
+        relevant to the question context. No AN forward pass — the WM
+        does the content reasoning, the AN controls the workflow.
         """
-        if self._pending_selection:
-            sel = self._pending_selection
-            selected_idx = sel["selected_idx"]
-            selected_option = sel["selected_option"]
-            correct = sel["correct"]
-            answer_present = sel["answer_present"]
-            conf = sel["conf"]
-            mean_conf = sel["mean_conf"]
+        if self._pending_answers and self._wm:
+            ans = self._pending_answers
+            candidates = ans["candidates"]
+            correct_idx = ans["correct_idx"]
+            correct_answer = ans["correct_answer"]
+
+            # Build question context (everything except the answer tokens)
+            question_ctx = self._pre_option_context
+
+            # Compute WM signal for each answer token against question context
+            opt_tokens = [[t] for t in candidates]
+            ctx_t, opt_t = self._wm.get_compact_state_structured(
+                opt_tokens, context_tokens=question_ctx)
+
+            # Select highest-activated answer (sum of first 13 WM channels)
+            if opt_t is not None and opt_t.numel() > 0:
+                # Sum WM channels (exclude channel 14 = control token ID)
+                wm_signal = opt_t[:, :13].sum(dim=-1)
+                selected_idx = wm_signal.argmax().item()
+            else:
+                selected_idx = 0
+
+            selected_option = candidates[selected_idx]
+            correct = (selected_idx == correct_idx)
 
             info["correct"] = correct
-            info["answer_present"] = answer_present
             info["content_selected"] = selected_option
-            info["content_options"] = sel["candidates"]
-            info["confidence"] = conf
-            info["mean_confidence"] = mean_conf
-            info["per_option_confidence"] = sel["per_opt_conf"]
+            info["content_options"] = candidates
+            info["wm_signal"] = wm_signal.tolist() if opt_t is not None else []
 
-            if not answer_present:
-                info["impossible_selection"] = True
-                self._on_content_selected(selected_idx, selected_option, info)
-                reward = -0.1 * (1.0 + mean_conf)
+            base_reward = self._on_content_selected(
+                selected_idx, selected_option, info)
+
+            conf = self._get_confidence()
+            if correct:
+                reward = self.ATTEMPT_REWARD + base_reward * (0.7 + 0.6 * conf)
             else:
-                base_reward = self._on_content_selected(
-                    selected_idx, selected_option, info)
-
-                # Confidence-scaled rewards
-                if correct:
-                    reward = self.ATTEMPT_REWARD + base_reward * (0.7 + 0.6 * conf)
-                else:
-                    reward = self.ATTEMPT_REWARD + base_reward * (0.5 + conf)
-                info["confidence_scaled_reward"] = reward
+                reward = self.ATTEMPT_REWARD + base_reward * (0.5 + conf)
 
             # Reset for next round
+            self._pending_answers = None
             self._pending_selection = None
             self._pending_content = []
             self._pending_correct_idx = -1
@@ -835,7 +918,7 @@ class ControlEnv(Environment):
 
             return reward
 
-        # No pending selection — wrong answer (submitted without formatting)
+        # No pending answers — submitted without optionState
         if hasattr(self, '_on_content_selected'):
             info["correct"] = False
             info["content_selected"] = None
@@ -908,15 +991,13 @@ class ControlEnv(Environment):
         return self._on_skip(info)
 
     def _do_option_state(self, info: dict) -> float:
-        """Format and rank content options via AN policy, store result for submit.
+        """Inject answer options into context. No AN forward pass.
 
-        optionState is the output formatter: it loads env-provided options,
-        runs the AN forward pass to rank them, and stores the selected answer.
-        Submit then just sends whatever optionState prepared.
-
-        Decompose enriches context BEFORE this is called, so WM signals on
-        options are computed against a richer context — that's how decompose
-        helps accuracy.
+        optionState loads env-provided answer options and appends them
+        directly to context_tokens. The AN then uses workflow controls
+        (decompose, review, retrieve) to refine the context before
+        submitting. Submit reads the highest-activated answer token
+        from the WM signal to determine the selection.
         """
         content_opts, correct_idx = self._get_content_options()
         if not content_opts:
@@ -926,74 +1007,22 @@ class ControlEnv(Environment):
         correct_answer = content_opts[correct_idx]
         candidates = list(content_opts)
 
+        # Save pre-option context for submit to separate question from answers
         self._pre_option_context = list(self.context_tokens)
 
-        # Update context with options
-        self.context_tokens = self.context_tokens + ["options:"] + candidates
+        # Inject raw answer tokens into context
+        self.context_tokens = self.context_tokens + candidates
 
-        # Run AN forward pass to rank and select
-        if self._an and self._wm:
-            select_ctx = self._pre_option_context
-            opt_tokens = [[t] for t in candidates]
-
-            per_opt_conf_pre = self._get_per_option_confidence()
-            mean_conf_pre = (sum(per_opt_conf_pre) / len(per_opt_conf_pre)
-                             if per_opt_conf_pre else 0.5)
-            cw = self._compute_context_weights(mean_conf_pre, context=select_ctx)
-
-            ctx_t, opt_t = self._wm.get_compact_state_structured(
-                opt_tokens, context_tokens=select_ctx,
-                context_weights=cw if cw else None)
-            with torch.no_grad():
-                logits, value = self._an((ctx_t, opt_t))
-                selected_idx = logits.argmax().item()
-
-            selected_option = candidates[selected_idx]
-            correct = (selected_idx == correct_idx)
-            answer_present = (correct_idx >= 0)
-
-            per_opt_conf = self._get_per_option_confidence()
-            conf = per_opt_conf[selected_idx] if selected_idx < len(per_opt_conf) else 0.5
-            mean_conf = sum(per_opt_conf) / len(per_opt_conf) if per_opt_conf else 0.5
-
-            # Store selection for submit
-            self._pending_selection = {
-                "selected_idx": selected_idx,
-                "selected_option": selected_option,
-                "correct": correct,
-                "answer_present": answer_present,
-                "correct_idx": correct_idx,
-                "candidates": candidates,
-                "conf": conf,
-                "mean_conf": mean_conf,
-                "per_opt_conf": list(per_opt_conf),
-            }
-
-            # Expose tensors for training
-            info["_content_ctx"] = ctx_t.clone()
-            info["_content_opts"] = opt_t.clone()
-            info["_content_correct_idx"] = correct_idx
-
-        else:
-            # No AN — random selection fallback
-            import random as _rng
-            selected_idx = _rng.randint(0, len(candidates) - 1)
-            self._pending_selection = {
-                "selected_idx": selected_idx,
-                "selected_option": candidates[selected_idx],
-                "correct": selected_idx == correct_idx,
-                "answer_present": correct_idx >= 0,
-                "correct_idx": correct_idx,
-                "candidates": candidates,
-                "conf": 0.5,
-                "mean_conf": 0.5,
-                "per_opt_conf": [],
-            }
+        # Store answer metadata for submit
+        self._pending_answers = {
+            "candidates": candidates,
+            "correct_idx": correct_idx,
+            "correct_answer": correct_answer,
+        }
 
         info["option_state_loaded"] = True
         info["num_candidates"] = len(candidates)
         info["candidates"] = candidates
-        info["correct_in_candidates"] = True
         info["correct_answer"] = correct_answer
         return 0.0
 
