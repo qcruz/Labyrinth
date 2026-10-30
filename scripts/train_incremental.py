@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Incremental training — 10 epochs per run, saves/resumes.
+
+Supports multiple domains and control sets. Load checkpoint,
+change domains/controls, continue training.
+
+Usage: python3 -u scripts/train_incremental.py
+       (run repeatedly to add 10 more epochs each time)
+"""
+
+import sys, os, time, random, torch
+import torch.nn.functional as F
+from collections import Counter
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from scripts.train_focused import (
+    build_wm, build_an, collect_episodes, ppo_update, evaluate, print_eval,
+)
+from src.environments.token_math import TokenMathEnv
+from src.environments.facts_qa import FactsQAEnv
+from src.environments.category_membership import CategoryMembershipEnv
+from src.environments.sequence_completion import SequenceCompletionEnv
+from src.environments.equivalence_proof import EquivalenceProofEnv
+
+CKPT_PATH = "checkpoints/incremental_train.pt"
+EPOCHS_PER_RUN = 10
+
+# ── Configure these between runs ──
+ENABLED_CONTROLS = {"optionState", "submit", "decompose", "review"}
+# D2 mix = 50% lv1 + 50% lv2 questions per domain
+DOMAINS = [
+    ("TokenMath_lv1", TokenMathEnv, 1),
+    ("TokenMath_lv2", TokenMathEnv, 2),
+    ("FactsQA_lv1", FactsQAEnv, 1),
+    ("FactsQA_lv2", FactsQAEnv, 2),
+    ("Category_lv1", CategoryMembershipEnv, 1),
+    ("Category_lv2", CategoryMembershipEnv, 2),
+    ("Sequence_lv1", SequenceCompletionEnv, 1),
+    ("Sequence_lv2", SequenceCompletionEnv, 2),
+]
+# Group keys for D2 combined reporting
+DOMAIN_GROUPS = {
+    "TokenMath": ["TokenMath_lv1", "TokenMath_lv2"],
+    "FactsQA": ["FactsQA_lv1", "FactsQA_lv2"],
+    "Category": ["Category_lv1", "Category_lv2"],
+    "Sequence": ["Sequence_lv1", "Sequence_lv2"],
+}
+
+
+def main():
+    random.seed(42); torch.manual_seed(42)
+    wm = build_wm()
+    an = build_an(wm)
+    optimizer = torch.optim.Adam(an.parameters(), lr=5e-4)
+    start_epoch = 0
+
+    if os.path.exists(CKPT_PATH):
+        ckpt = torch.load(CKPT_PATH, weights_only=False)
+        an.load_state_dict(ckpt["an_state"])
+        optimizer.load_state_dict(ckpt["opt_state"])
+        start_epoch = ckpt["epoch"]
+        print(f"Resumed from epoch {start_epoch}")
+    else:
+        print("Starting fresh")
+
+    # Build domains
+    domains = []
+    for name, cls, diff in DOMAINS:
+        try:
+            env = cls(difficulty=diff)
+        except TypeError:
+            env = cls()
+        env.set_tools(wm, an=an)
+        env._enabled_controls = set(ENABLED_CONTROLS)
+        domains.append((name, env))
+
+    print(f"Domains: {[n for n,_ in domains]}")
+    print(f"Controls: {ENABLED_CONTROLS}")
+
+    end_epoch = start_epoch + EPOCHS_PER_RUN
+    t0 = time.time()
+    session_accs = {g: [] for g in DOMAIN_GROUPS}
+    session_controls = Counter()
+
+    for ep in range(start_epoch, end_epoch):
+        ep_raw = {}  # name -> acc
+        ep_controls = Counter()
+        for name, env in domains:
+            steps, acc, counts = collect_episodes(wm, an, env, batch_size=5)
+            ppo_update(an, steps, optimizer, entropy_coeff=0.25)
+            ep_raw[name] = acc
+            ep_controls.update(counts)
+
+        # Combine into D2 groups
+        ep_combined = []
+        for group, members in DOMAIN_GROUPS.items():
+            vals = [ep_raw[m] for m in members if m in ep_raw]
+            avg = sum(vals) / len(vals) if vals else 0
+            session_accs[group].append(avg)
+            ep_combined.append(f"{group}_D2={avg:.0%}")
+
+        session_controls.update(ep_controls)
+        ctrl_str = " ".join(f"{k}={v}" for k, v in sorted(ep_controls.items()))
+        print(f"  ep {ep+1:3d}: {' '.join(ep_combined)}  | {ctrl_str} [{time.time()-t0:.0f}s]", flush=True)
+
+    # Session averages
+    print(f"\n  Session avg (ep {start_epoch+1}-{end_epoch}):")
+    for group, vals in session_accs.items():
+        print(f"    {group}_D2: {sum(vals)/len(vals):.1%}")
+    ctrl_avg = " ".join(f"{k}={v//EPOCHS_PER_RUN}" for k, v in sorted(session_controls.items()))
+    print(f"    controls/ep: {ctrl_avg}")
+
+    os.makedirs("checkpoints", exist_ok=True)
+    torch.save({
+        "an_state": an.state_dict(),
+        "opt_state": optimizer.state_dict(),
+        "epoch": end_epoch,
+    }, CKPT_PATH)
+    print(f"\nSaved checkpoint at epoch {end_epoch}")
+
+    if "--eval" in sys.argv:
+        results = evaluate(wm, an, domains, num_eps=3)
+        print_eval(results, f"Eval (epoch {end_epoch})")
+
+
+if __name__ == "__main__":
+    main()

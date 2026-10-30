@@ -4,6 +4,56 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
+## Session 51 — 2026-10-29 | Incremental training: progressive domain/control introduction
+
+**Tasks accomplished:**
+- Continued incremental training from epoch 110 to 210 (10 blocks of 10 epochs)
+- Added domains progressively: TokenMath D2 + FactsQA D2 (ep 110) → +Category D2 (ep 141) → +Sequence D2 (ep 161)
+- Added review control token at epoch 121 (alongside decompose, optionState, submit)
+- Attempted entropy bump (0.15 → 0.25) at ep 201 to encourage review exploration
+- Updated `train_incremental.py` with D2 combined reporting and session averages
+- Added CLAUDE.md rules: single-domain iteration, domain difficulty ranking, difficulty mix definitions, new-domains-start-at-D1, always confirm before running, always save checkpoints, incremental training workflow
+- Identified best environments for review training: Equiv > KinshipReasoning > GapDetection
+
+**Ideas & concepts tested:**
+- Progressive domain addition: add one domain at a time, observe transfer and regression
+- Transfer learning confirmed: Category hit 63% on first epoch (workflow transfer from FactsQA/TokenMath training)
+- FactsQA near ceiling despite domain additions — no catastrophic forgetting
+- Review token never selected (0 usage across 90 epochs) — trained controls dominate logits, even 0.25 entropy insufficient
+- Entropy alone cannot force exploration of a control with vanishingly small initial logit probability
+- New domains should start at D1 (Sequence was introduced at D2, showed poor results ~8%)
+
+**Training results — Incremental training (epochs 111-210):**
+
+| Block | TokenMath D2 | FactsQA D2 | Category D2 | Sequence D2 | Controls |
+|-------|:---:|:---:|:---:|:---:|----------|
+| 111-120 (os+sub+dec) | 22.8% | 79.8% | — | — | dec=1614 os=3751 sub=2482 |
+| 121-130 (+review) | 22.8% | 65.3% | — | — | dec=1614 os=3751 sub=2482 rev=0 |
+| 131-140 | 23.7% | 79.8% | — | — | dec=1261 os=3585 sub=2927 rev=0 |
+| 141-150 (+Category) | 22.8% | 84.1% | 79.1% | — | dec=2673 os=4749 sub=4487 rev=0 |
+| 151-160 | 24.6% | 95.6% | 85.0% | — | dec=2197 os=4784 sub=4820 rev=0 |
+| 161-170 (+Sequence) | 23.4% | 88.1% | 84.8% | 8.6% | dec=4691 os=5786 sub=5521 rev=0 |
+| 171-180 | 24.0% | 89.0% | 82.1% | 6.8% | dec=4369 os=6340 sub=5290 rev=0 |
+| 181-190 | 23.7% | 93.0% | 82.7% | 8.1% | dec=2523 os=7671 sub=5762 rev=0 |
+| 191-200 | 24.1% | 88.1% | 80.3% | 8.3% | dec=2840 os=7524 sub=5525 rev=0 |
+| 201-210 (ent=0.25) | 24.7% | 93.5% | 91.9% | 10.5% | dec=3395 os=6827 sub=5508 rev=0 |
+
+**Key observations:**
+- FactsQA: stable 88-96%, near ceiling
+- Category: strong transfer, peaked 91.9% at ep 201-210
+- TokenMath: plateaued ~23-25%, needs different approach or more WM signal
+- Sequence: stuck at 6-10%, introduced at D2 (should have been D1)
+- Review: zero usage across all 90 epochs — requires scaffolding or forced exploration
+- Decompose usage trending down, optionState trending up — AN learning more direct workflow
+
+**Next steps:**
+- Test GapDetection D1 with review to find environment where review provides clear value signal
+- Consider scaffolding review (temporary forced exploration) or dropping decompose temporarily
+- Sequence needs D1-only training to build base competency
+- Investigate TokenMath plateau — may need WM enrichment or architectural change
+
+---
+
 ## Session 50 — 2026-10-28 | P4/P1: Progressive control training, enrichment cost, project status update
 
 **Tasks accomplished:**

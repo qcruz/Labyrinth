@@ -52,6 +52,29 @@
 - **Batch long runs**: Accumulate multiple experiments that need 1000+ eps, then run them in a dedicated block — either background overnight or in a session reserved for it.
 - **Write-back experiments are slow**: `WriteBackWrapper` grows the WM during training, which compounds the WM scaling bottleneck. Factor 2-10x overhead vs baseline training.
 - Keep a test plan in mind: what tests, what order, estimated time for each.
+- **Single-domain iteration**: When debugging or iterating on a fix, test on ONE domain only (e.g., TokenMath or Equiv) until the fix is verified. Do not run multi-domain tests during iteration — they multiply runtime without adding signal. Only expand to multi-domain after the single-domain fix is confirmed.
+- **Domain difficulty ranking** (by observed training difficulty, easiest first):
+  1. FactsQA — strong WM signals, transfers immediately after workflow training
+  2. Category — strong WM signals
+  3. Sequence — moderate WM signals
+  4. TokenMath — weak WM signals for math, requires more training
+  5. Equiv — weakest, prone to control traps
+  Update this ranking as new performance data comes in.
+- **Difficulty level mix**: Difficulty levels are cumulative mixes, not single levels:
+  - **D1**: 100% level-1 questions
+  - **D2**: 50% level-1 + 50% level-2 questions
+  - **D3**: 33% level-1 + 33% level-2 + 33% level-3 questions
+  This means a "D2" accuracy score reflects performance on a realistic mix, not just the hardest questions. Implement by including one env instance per level in the domain list (e.g., D2 = one D1 env + one D2 env, each gets equal training time).
+- **New domains start at D1**: When introducing a new domain to incremental training, always start at D1. Only escalate to D2 after reviewing results and getting user confirmation. Existing domains can stay at their current difficulty level.
+- **Always confirm before running**: Never launch a test, training run, or benchmark without explicit user confirmation. Present the plan (what, how long, which domains) and wait for approval.
+- **Always save checkpoints**: Every training or test run must save AN + optimizer state to a checkpoint file so it can be resumed later. Use `checkpoints/<descriptive_name>.pt` with epoch count included.
+- **Incremental training workflow**: Training runs in resumable 10-epoch blocks. Each block saves AN + optimizer + epoch count to checkpoint. Benefits:
+  - User controls pacing — run blocks on their schedule
+  - Add controls incrementally — load checkpoint, expand `_enabled_controls`, continue
+  - Switch/add domains — load checkpoint, swap env, continue. AN transfers learned workflow
+  - Observe trends — compare accuracy across epoch ranges to spot leveling off, regression, or breakthroughs
+  - Decide when to escalate — user reviews progress and decides when to add harder difficulties, new domains, or new controls
+  - Script: `scripts/test_tokenmath_incremental.py` as template. Adapt for other domains/phases.
 
 ## Session Log Rules
 - Log lives in `SESSION_LOG.md` (reverse chronological — newest first)

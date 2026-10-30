@@ -85,6 +85,9 @@ class ControlEnv(Environment):
         """
         self.max_steps = max_steps
         self._enabled_controls = set(enabled_controls) if enabled_controls is not None else None
+        self._timeout_penalty = -1.0  # configurable for experiments
+        self._max_consecutive_same = 0  # 0 = no limit; >0 = max repeats of same non-workflow control
+        self._enrichment_count = 0  # escalating cost counter, resets per round
         self._wm = None
         self._textgen = None
         self._an = None
@@ -103,6 +106,7 @@ class ControlEnv(Environment):
         self._pending_correct_idx: int = -1
         self._pending_confidences: list[float] = []
         self._pre_option_context: list[str] = []  # context before optionState appended options
+        self._pending_selection: dict | None = None  # ranked result from optionState
 
         # Retrieve query mode: targeted WM retrieval
         self._in_retrieve_query: bool = False
@@ -251,11 +255,9 @@ class ControlEnv(Environment):
             # Context-dependent gating
             if ct == CTRL_SUBMIT and self.step_count < MIN_STEPS_TO_SUBMIT:
                 continue
-            if ct == CTRL_SUBMIT and not self._pending_content and not self.output_buffer:
-                continue  # nothing to submit
             if ct == CTRL_GENERATE and (not self._textgen or not hasattr(self._textgen, 'generate')):
                 continue
-            if ct == CTRL_REVIEW and not self.output_buffer and len(self.context_tokens) < 3:
+            if ct == CTRL_REVIEW and not self.output_buffer and len(self.context_tokens) < 1:
                 continue
 
             # Subclass can override gating
@@ -280,6 +282,7 @@ class ControlEnv(Environment):
         self._pending_content = []
         self._pending_correct_idx = -1
         self._pending_confidences = []
+        self._pending_selection = None
         self._in_retrieve_query = False
         self._retrieve_options = []
         self._retrieve_correct_idx = 0
@@ -293,6 +296,9 @@ class ControlEnv(Environment):
         self._rephrase_options = []
         self._has_retrieved = False
         self._queried_this_round = False
+        self._last_control = None
+        self._consecutive_count = 0
+        self._enrichment_count = 0
         self._on_reset()
         self._refresh_options()
         return torch.zeros(self.OBS_SIZE)
@@ -326,7 +332,7 @@ class ControlEnv(Environment):
 
             done = False
             if self.step_count >= self.max_steps:
-                reward += -1.0
+                reward += self._timeout_penalty
                 info["timeout"] = True
                 done = True
             if done:
@@ -337,8 +343,28 @@ class ControlEnv(Environment):
             return torch.zeros(self.OBS_SIZE), reward, done, info
 
         # ── Control token mode ──
+        # Add chosen control to context so AN sees its own action history
+        self.context_tokens.append(chosen)
+
         info = {"correct": correct, "control": chosen,
                 "step": self.step_count, "confidence": self._get_confidence()}
+
+        # Track consecutive same-control usage
+        _FREE_CONTROLS_CONSEC = {CTRL_OPTION_STATE, CTRL_SUBMIT, CTRL_SKIP}
+        if chosen == self._last_control and chosen not in _FREE_CONTROLS_CONSEC:
+            self._consecutive_count += 1
+        else:
+            self._consecutive_count = 1
+        self._last_control = chosen
+
+        # Consecutive cooldown: force submit if same non-workflow control repeated too many times
+        if (self._max_consecutive_same > 0
+                and self._consecutive_count > self._max_consecutive_same
+                and chosen not in _FREE_CONTROLS_CONSEC):
+            info["cooldown_forced"] = True
+            # Redirect to optionState to break the loop
+            chosen = CTRL_OPTION_STATE
+            info["control"] = chosen
 
         # ── Handle universal controls ──
         reward = 0.0
@@ -386,12 +412,14 @@ class ControlEnv(Environment):
             reward = self._on_control(chosen, info)
 
 
-        # Enrichment cost: non-workflow controls cost -0.1 per call.
-        # Prevents looping on any zero-reward control to avoid submit risk.
-        # optionState and submit are free (productive workflow).
+        # Escalating enrichment cost: non-workflow controls cost more
+        # the more they're used per round. Legitimate enrichment (2-3 calls)
+        # is cheap; sustained looping becomes catastrophically expensive.
+        # Resets after each submit (each question gets a fresh budget).
         _FREE_CONTROLS = {CTRL_OPTION_STATE, CTRL_SUBMIT, CTRL_SKIP}
         if chosen not in _FREE_CONTROLS:
-            reward -= 0.1
+            self._enrichment_count += 1
+            reward -= 0.05 * self._enrichment_count
 
         # Check done conditions
         done = False
@@ -399,7 +427,7 @@ class ControlEnv(Environment):
             done = True
         elif self.step_count >= self.max_steps:
             # No-response penalty: didn't submit before time ran out
-            reward += -1.0
+            reward += self._timeout_penalty
             info["timeout"] = True
             done = True
 
@@ -653,17 +681,13 @@ class ControlEnv(Environment):
             return -0.1
 
     def _do_review(self, info: dict) -> float:
-        """Review context quality: remove tokens that don't fit sequentially.
+        """Review context quality: always remove at least the weakest token.
 
-        Uses a sliding window [A, B, C] over context. For each token B,
-        checks whether B has WM connections (edges or shared sequences)
-        to its left neighbor A and/or right neighbor C.
-
-        Conservative: only removes B when it has NO connection to EITHER
-        neighbor. Any connection to either side keeps the token.
-
-        Confidence modulates removal aggressiveness — but the base rule
-        (no connections to either neighbor) is always required.
+        Scores each content token by connection strength to its neighbors.
+        Removes tokens below the threshold, and always removes at least
+        the lowest-scoring token regardless. This makes review genuinely
+        destructive when overused — repeated review strips context to
+        nothing, preventing accurate submission.
         """
         if not self._wm:
             info["review_confidence"] = self._get_confidence()
@@ -672,29 +696,15 @@ class ControlEnv(Environment):
         wm = self._wm
         ctx = self.context_tokens
 
-        if len(ctx) < 3:
-            info["review_filtered"] = 0
-            info["review_confidence"] = self._get_confidence()
-            return 0.0
-
         # Boundaries that break sequential context
         _boundaries = set(ALL_CONTROL_TOKENS) | {
             "options:", "equiv:", "recency:", "?", "??", "???"}
 
         def _connection_strength(tok_a: str, tok_b: str) -> float:
-            """Compute connection strength between two tokens.
-
-            Combines edge weight and shared sequence ratio into a single
-            score. Higher = stronger, more specific relationship.
-            """
             if tok_a not in wm.vocab or tok_b not in wm.vocab:
                 return 0.0
             id_a, id_b = wm.vocab[tok_a], wm.vocab[tok_b]
-
-            # Edge weight (bidirectional)
             edge_w = wm._get_raw_edge_weight(id_a, id_b)
-
-            # Shared sequence ratio
             seqs_a = wm._token_sequences.get(id_a, set())
             seqs_b = wm._token_sequences.get(id_b, set())
             if seqs_a and seqs_b:
@@ -702,88 +712,64 @@ class ControlEnv(Environment):
                 seq_ratio = shared / max(min(len(seqs_a), len(seqs_b)), 1)
             else:
                 seq_ratio = 0.0
-
             return 0.5 * min(edge_w, 2.0) + 0.5 * seq_ratio
 
-        # Score each token by connection strength to its neighbors
-        # First pass: compute all pairwise strengths to find the average
+        # Find content tokens (non-boundary, in WM vocab)
         content_tokens = []
         for i in range(len(ctx)):
             if ctx[i] and ctx[i] not in _boundaries and ctx[i] in wm.vocab:
                 content_tokens.append((i, ctx[i]))
 
-        all_strengths = []
-        for a_idx in range(len(content_tokens)):
-            for b_idx in range(a_idx + 1, min(a_idx + 3, len(content_tokens))):
-                s = _connection_strength(content_tokens[a_idx][1],
-                                         content_tokens[b_idx][1])
-                all_strengths.append(s)
-
-        if not all_strengths:
+        if not content_tokens:
             info["review_filtered"] = 0
             info["review_confidence"] = self._get_confidence()
-            info["review_candidates"] = 0
             info["review_removed"] = []
             return 0.0
 
-        avg_strength = sum(all_strengths) / len(all_strengths)
-
-        # Second pass: score each token by max connection to left/right neighbor
+        # Score each token by max connection to left/right neighbor
         token_scores = {}
         for ci in range(len(content_tokens)):
             idx, tok = content_tokens[ci]
-
-            # Left neighbor strength
             left_s = 0.0
             if ci > 0:
                 left_s = _connection_strength(content_tokens[ci - 1][1], tok)
-
-            # Right neighbor strength
             right_s = 0.0
             if ci < len(content_tokens) - 1:
                 right_s = _connection_strength(tok, content_tokens[ci + 1][1])
-
-            # Use max of left/right — if connected to EITHER side, keep it
             token_scores[idx] = max(left_s, right_s)
 
-        # Position-based protection: early tokens face a HIGHER threshold
-        # to be flagged as noise (harder to remove). Late tokens face a
-        # LOWER threshold (easier to remove — they're likely enrichment noise).
-        # Confidence modulates the steepness of this gradient.
+        # Threshold-based removal (same as before)
+        all_strengths = list(token_scores.values())
+        avg_strength = sum(all_strengths) / len(all_strengths) if all_strengths else 0.0
+
         import math as _math
         conf = self._get_confidence()
-        steepness = 2.0 * (1.0 - conf)  # low conf = steep protection
+        steepness = 2.0 * (1.0 - conf)
         n_ctx = len(ctx)
 
         remove_candidates = set()
         for idx, score in token_scores.items():
-            # Position factor: 1.0 at start → decays toward 0 at end
             pos_factor = _math.exp(-idx * steepness / max(n_ctx, 1))
-            # Per-token threshold: avg * (1 + pos_factor)
-            # Early tokens: threshold = avg * 2.0 (very hard to flag)
-            # Late tokens: threshold = avg * ~1.0 (normal bar)
             local_threshold = avg_strength * (1.0 + pos_factor)
             if score < local_threshold:
                 remove_candidates.add(idx)
 
-        # Hard cap: max 3 removals per call. Multiple review calls let
-        # the AN learn how aggressively to filter.
-        MAX_REMOVE_PER_CALL = 3
+        # Always remove at least 1: if threshold found none, take the lowest
+        if not remove_candidates:
+            worst_idx = min(token_scores, key=token_scores.get)
+            remove_candidates.add(worst_idx)
 
+        # Hard cap: max 3 removals per call
+        MAX_REMOVE_PER_CALL = 3
         if len(remove_candidates) > MAX_REMOVE_PER_CALL:
-            # Remove the lowest-scoring candidates first
-            ranked_candidates = sorted(remove_candidates,
-                                       key=lambda i: token_scores[i])
-            remove_indices = set(ranked_candidates[:MAX_REMOVE_PER_CALL])
+            ranked = sorted(remove_candidates, key=lambda i: token_scores[i])
+            remove_indices = set(ranked[:MAX_REMOVE_PER_CALL])
         else:
             remove_indices = remove_candidates
 
-        if remove_indices:
-            removed_tokens = [ctx[i] for i in sorted(remove_indices)]
-            self.context_tokens = [t for i, t in enumerate(ctx)
-                                   if i not in remove_indices]
-        else:
-            removed_tokens = []
+        removed_tokens = [ctx[i] for i in sorted(remove_indices)]
+        self.context_tokens = [t for i, t in enumerate(ctx)
+                               if i not in remove_indices]
 
         info["review_filtered"] = len(remove_indices)
         info["review_confidence"] = conf
@@ -800,52 +786,27 @@ class ControlEnv(Environment):
     ATTEMPT_REWARD = 1.0
 
     def _do_submit(self, info: dict) -> float:
-        """Submit: select from pending options via AN policy logits.
+        """Submit: send the selection prepared by optionState.
 
-        Runs a multi-option forward pass — policy head ranks options,
-        argmax selects. Confidence head provides self-assessment used
-        for reward scaling (not selection).
+        Submit is the output interface. optionState formats and ranks;
+        submit sends the result. No forward pass here — just delivery.
         """
-        if self._pending_content and self._an and self._wm:
-            # Policy-based selection via multi-option forward pass
-            select_ctx = self._pre_option_context or self.context_tokens
-            opt_tokens = [[t] for t in self._pending_content]
-
-            # Confidence-modulated context weighting: early tokens weighted
-            # higher than late (decompose-added) tokens
-            per_opt_conf_pre = self._get_per_option_confidence()
-            mean_conf_pre = (sum(per_opt_conf_pre) / len(per_opt_conf_pre)
-                             if per_opt_conf_pre else 0.5)
-            cw = self._compute_context_weights(mean_conf_pre, context=select_ctx)
-
-            ctx_t, opt_t = self._wm.get_compact_state_structured(
-                opt_tokens, context_tokens=select_ctx,
-                context_weights=cw if cw else None)
-            with torch.no_grad():
-                logits, value = self._an((ctx_t, opt_t))
-                selected_idx = logits.argmax().item()
-
-            selected_option = self._pending_content[selected_idx]
-            correct = (selected_idx == self._pending_correct_idx)
-            answer_present = (self._pending_correct_idx >= 0)
-
-            # Per-option confidence for diagnostics and reward scaling
-            per_opt_conf = self._get_per_option_confidence()
-            conf = per_opt_conf[selected_idx] if selected_idx < len(per_opt_conf) else 0.5
-            mean_conf = sum(per_opt_conf) / len(per_opt_conf) if per_opt_conf else 0.5
+        if self._pending_selection:
+            sel = self._pending_selection
+            selected_idx = sel["selected_idx"]
+            selected_option = sel["selected_option"]
+            correct = sel["correct"]
+            answer_present = sel["answer_present"]
+            conf = sel["conf"]
+            mean_conf = sel["mean_conf"]
 
             info["correct"] = correct
             info["answer_present"] = answer_present
             info["content_selected"] = selected_option
-            info["content_options"] = list(self._pending_content)
+            info["content_options"] = sel["candidates"]
             info["confidence"] = conf
             info["mean_confidence"] = mean_conf
-            info["per_option_confidence"] = list(per_opt_conf)
-
-            # Expose tensors for training
-            info["_content_ctx"] = ctx_t.clone()
-            info["_content_opts"] = opt_t.clone()
-            info["_content_correct_idx"] = self._pending_correct_idx
+            info["per_option_confidence"] = sel["per_opt_conf"]
 
             if not answer_present:
                 info["impossible_selection"] = True
@@ -863,16 +824,25 @@ class ControlEnv(Environment):
                 info["confidence_scaled_reward"] = reward
 
             # Reset for next round
+            self._pending_selection = None
             self._pending_content = []
             self._pending_correct_idx = -1
             self._pending_confidences = []
             self._pre_option_context = []
             self._has_retrieved = False
             self._queried_this_round = False
+            self._enrichment_count = 0
 
             return reward
 
-        # No pending content — standard submit
+        # No pending selection — wrong answer (submitted without formatting)
+        if hasattr(self, '_on_content_selected'):
+            info["correct"] = False
+            info["content_selected"] = None
+            info["empty_submit"] = True
+            return -1.0
+
+        # Fallback: standard submit for non-content envs
         self.submitted = True
         info["output"] = list(self.output_buffer)
         return self._on_submit(info)
@@ -938,11 +908,15 @@ class ControlEnv(Environment):
         return self._on_skip(info)
 
     def _do_option_state(self, info: dict) -> float:
-        """Load env-provided content options for submit to select from.
+        """Format and rank content options via AN policy, store result for submit.
 
-        Always uses the env's predefined answer options. Decompose enriches
-        context BEFORE this is called, so WM signals on these options are
-        computed against a richer context — that's how decompose helps accuracy.
+        optionState is the output formatter: it loads env-provided options,
+        runs the AN forward pass to rank them, and stores the selected answer.
+        Submit then just sends whatever optionState prepared.
+
+        Decompose enriches context BEFORE this is called, so WM signals on
+        options are computed against a richer context — that's how decompose
+        helps accuracy.
         """
         content_opts, correct_idx = self._get_content_options()
         if not content_opts:
@@ -954,12 +928,67 @@ class ControlEnv(Environment):
 
         self._pre_option_context = list(self.context_tokens)
 
-        # Store candidates for submit
-        self._pending_content = candidates
-        self._pending_correct_idx = correct_idx
-
         # Update context with options
         self.context_tokens = self.context_tokens + ["options:"] + candidates
+
+        # Run AN forward pass to rank and select
+        if self._an and self._wm:
+            select_ctx = self._pre_option_context
+            opt_tokens = [[t] for t in candidates]
+
+            per_opt_conf_pre = self._get_per_option_confidence()
+            mean_conf_pre = (sum(per_opt_conf_pre) / len(per_opt_conf_pre)
+                             if per_opt_conf_pre else 0.5)
+            cw = self._compute_context_weights(mean_conf_pre, context=select_ctx)
+
+            ctx_t, opt_t = self._wm.get_compact_state_structured(
+                opt_tokens, context_tokens=select_ctx,
+                context_weights=cw if cw else None)
+            with torch.no_grad():
+                logits, value = self._an((ctx_t, opt_t))
+                selected_idx = logits.argmax().item()
+
+            selected_option = candidates[selected_idx]
+            correct = (selected_idx == correct_idx)
+            answer_present = (correct_idx >= 0)
+
+            per_opt_conf = self._get_per_option_confidence()
+            conf = per_opt_conf[selected_idx] if selected_idx < len(per_opt_conf) else 0.5
+            mean_conf = sum(per_opt_conf) / len(per_opt_conf) if per_opt_conf else 0.5
+
+            # Store selection for submit
+            self._pending_selection = {
+                "selected_idx": selected_idx,
+                "selected_option": selected_option,
+                "correct": correct,
+                "answer_present": answer_present,
+                "correct_idx": correct_idx,
+                "candidates": candidates,
+                "conf": conf,
+                "mean_conf": mean_conf,
+                "per_opt_conf": list(per_opt_conf),
+            }
+
+            # Expose tensors for training
+            info["_content_ctx"] = ctx_t.clone()
+            info["_content_opts"] = opt_t.clone()
+            info["_content_correct_idx"] = correct_idx
+
+        else:
+            # No AN — random selection fallback
+            import random as _rng
+            selected_idx = _rng.randint(0, len(candidates) - 1)
+            self._pending_selection = {
+                "selected_idx": selected_idx,
+                "selected_option": candidates[selected_idx],
+                "correct": selected_idx == correct_idx,
+                "answer_present": correct_idx >= 0,
+                "correct_idx": correct_idx,
+                "candidates": candidates,
+                "conf": 0.5,
+                "mean_conf": 0.5,
+                "per_opt_conf": [],
+            }
 
         info["option_state_loaded"] = True
         info["num_candidates"] = len(candidates)
