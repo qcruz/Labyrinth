@@ -20,7 +20,7 @@ Last updated: 2026-10-28 (Session 50)
 - **Batch decay:** `_apply_decay()` runs every 100 sequences, not every sequence (S39, 4.8x speedup)
 - **Probabilistic thinning:** Nodes with >100 neighbors use exponential decay for evaluation (S41, 7-12x speedup)
 
-### Output Interface — 14-Channel Compact State
+### Output Interface — 15-Channel Compact State
 
 | # | Channel | Method | Description |
 |---|---------|--------|-------------|
@@ -37,20 +37,21 @@ Last updated: 2026-10-28 (Session 50)
 | 10 | Absolute affinity | `compute_absolute_affinity()` | Log-scaled raw edge weight |
 | 11 | Option familiarity | `compute_option_familiarity()` | Neighbor density per option |
 | 12 | Sequence co-occurrence | `compute_sequence_cooccurrence()` | Conjunction query on sequence index |
-| 13 | Control token ID | (injected post-zeroing) | Fixed unique value per control token (0.1-1.0) |
+| 13 | Sliding window | `compute_sliding_window_signal()` | Position-aware sequential chain matching (S52) |
+| 14 | Control token ID | (injected post-zeroing) | Fixed unique value per control token (0.1-1.0) |
 
-**Control token handling:** Channels 0-12 are zeroed for control tokens (so English word WM signal doesn't interfere). Channel 13 is injected AFTER zeroing with a fixed unique value per control token. This ensures control tokens are distinguishable by their ID channel alone.
+**Control token handling:** Channels 0-13 are zeroed for control tokens (so English word WM signal doesn't interfere). Channel 14 is injected AFTER zeroing with a fixed unique value per control token. This ensures control tokens are distinguishable by their ID channel alone.
 
 **Novelty target computation:** Per-option novelty targets are cached in `wm._last_novelty_targets` BEFORE control token zeroing. Uses channels 5, 6, 7, 11, 12 (neighbor_overlap, edge_recency, multihop_recency, familiarity, seq_cooccurrence). `novelty = 1 - mean(channels)`. Control tokens get real WM familiarity values in their novelty targets.
 
 **Confidence-modulated context weighting (S48):** Position-based weights `exp(-i * steepness / n)` where `steepness = 3.0 * (1 - confidence)`. Threaded through all WM channel computations via `context_weights` parameter.
 
 ### Context Vector
-69d total: 32d plain mean + 32d weighted mean + 4d graph meta + 1d context coverage
+70d total: 32d plain mean + 32d weighted mean + 4d graph meta + 1d context coverage + 1d env_flag (answers_ready)
 
 ### Output Formats
 - **Flat:** `get_compact_state_tensor()` -> single tensor (backward compat, stale — uses 12ch)
-- **Structured:** `get_compact_state_structured()` -> `(context[69], options[N, 14])` for variable N
+- **Structured:** `get_compact_state_structured()` -> `(context[70], options[N, 15])` for variable N
 
 ### Additional Capabilities
 - `find_pivot_candidates()` — domain-general multi-hop pivot discovery
@@ -69,7 +70,7 @@ Last updated: 2026-10-28 (Session 50)
 ### Input
 Sequence of `[context_token, option_0, ..., option_N]`:
 - Context projected from 69d -> 64d via `context_proj`
-- Options projected from 14d -> 64d via `option_proj`
+- Options projected from 15d -> 64d via `option_proj`
 - Learned type embeddings (context vs option) via `type_embedding`
 - Sinusoidal positional encoding for options (variable-width, not learned)
 
@@ -201,7 +202,7 @@ Query tokens enable the AN to drive its own WM retrieval strategy:
 - **`query_compare`**: Three-step (pick A, pick B, compare). Returns equivalence score from shared sequences (40%), edge weight (30%), neighbor overlap (30%). Results appended as `equiv: A B` when threshold exceeded.
 - **`query_sequence`**: Two-step. Returns tokens that follow the query token in stored sequences. Results appended as `sequence: [...]`.
 
-Key insight: pre-computed channels (13ch) are globally-scoped and break at scale. AN-directed queries are locally-scoped and scale-invariant.
+Key insight: pre-computed channels (14ch) are globally-scoped and break at scale. AN-directed queries are locally-scoped and scale-invariant.
 
 ---
 

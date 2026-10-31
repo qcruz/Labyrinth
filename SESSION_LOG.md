@@ -4,6 +4,61 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
+## Session 52 — 2026-10-31 | Sliding window channel + MemoryTestEnv + v13 training
+
+**Tasks accomplished:**
+- Built `compute_sliding_window_signal` — position-aware sequential matching in WM. Each option scored by chain depth up to its position (not full chain length). For chain `[1,+,8,=,9]`: option `8` scores 3, option `9` scores 5.
+- Integrated as WM channel 13 (sliding_window). Option tensor now (N, 15): 14 WM channels + 1 control token ID.
+- Updated scoring MLP input: 13 → 14 channels (481 params). Updated all channel slices in control_env.py and train_focused.py.
+- Built `MemoryTestEnv` (src/environments/memory_test.py) — working memory and temporal reasoning:
+  - D1: Random word sequence + ordinal/temporal recall (first, second, last, before, after)
+  - D2: General knowledge ordering (days, months, seasons, numbers, alphabet) — no priming
+  - D3: Historical temporal ordering (STUB, falls back to D2)
+- Added answers_ready flag (env_flag in context tensor, dim 70) so AN detects when optionState has loaded answers
+- Ran 40 epochs of v13 incremental training (8 domains, fresh checkpoint due to dimension change)
+
+**Training Results (v13, 8 domains, epochs 1-40):**
+
+| Domain | Ep 1 | Ep 10 | Ep 20 | Ep 30 | Ep 40 | Avg (31-40) |
+|--------|------|-------|-------|-------|-------|-------------|
+| FactsQA | 13% | 60% | 82% | 64% | 82% | 72.2% |
+| Category | 29% | 42% | 58% | 44% | 55% | 52.1% |
+| Sequence | 24% | 26% | 27% | 24% | 20% | 22.7% |
+| TokenMath | 24% | 29% | 42% | 37% | 37% | 38.1% |
+| Equiv | 19% | 34% | 46% | 39% | 33% | 40.5% |
+| Kinship | 40% | 48% | 51% | 56% | 51% | 49.6% |
+| GapDetect | 11% | 82% | 94% | 89% | 89% | 91.2% |
+| Memory | 22% | 20% | 19% | 24% | 19% | 20.1% |
+
+**Key findings:**
+- Sliding window channel broke TokenMath out of random: was stuck at ~20% for 50 epochs in v12, now 38-44% in v13
+- Equiv similarly improved: 20% → 40-48%
+- Memory stuck at random (20%) through 40 epochs — needs investigation
+- GapDetect near ceiling (91%+), FactsQA strong (72%+), Kinship stable (50%+)
+- Sequence still at random — may need different WM signal approach
+
+**Control usage (ep 31-40):**
+
+| Combo | Count |
+|-------|-------|
+| optionState→submit | 5724 |
+| submit (bare) | 3647 |
+| optionState→optionState→submit | 1491 |
+| decompose→optionState→submit | 1095 |
+| evaluate→optionState→submit | 1044 |
+| optionState→review→submit | 1034 |
+
+**Architecture changes:**
+- Channel layout: 0-12 unchanged, 13: sliding_window, 14: control_token_id
+- compact_num_signals: 14 → 15
+- Scoring MLP: Linear(14,32)→ReLU→Linear(32,1), 481 params
+- Context tensor: 70d (69 + env_flag)
+- New checkpoint: incremental_v13.pt (incompatible with v12)
+
+**Next session:** Diagnose Memory domain — why stuck at random. Then continue training.
+
+---
+
 ## Session 51 (part 5) — 2026-10-30 | Scoring MLP — parallel A/B/C/D test of 4 channel weighting approaches
 
 **Tasks accomplished:**

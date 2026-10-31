@@ -2,7 +2,7 @@
 
 Complete list of training and evaluation environments. Updated S49 (2026-10-27).
 
-**Totals:** 66 environments (38 ControlEnv, 28 old Environment base). 33 in active training.
+**Totals:** 67 environments (39 ControlEnv, 28 old Environment base). 34 in active training.
 
 ---
 
@@ -22,6 +22,7 @@ Trained via `scripts/train_leading_model.py`. Progressive scaffold: Tier 1 (core
 | Signal | `SignalRecognitionEnv` | `signal_recognition.py` | Pure AN pattern detection, no WM. 9 pattern types × 3 difficulties. |
 | Exploration | `ExplorationEnv` | `exploration.py` | Reward control token diversity. Foundational novelty-seeking. |
 | EquivD1 | `EquivalenceProofEnv` | `equivalence_proof.py` | Direct equivalence chains (e.g., 10 = 7+3). D1. |
+| MemoryTest | `MemoryTestEnv` | `memory_test.py` | Working memory + temporal reasoning. D1: sequence recall, D2: general knowledge ordering, D3: historical (stub). |
 
 ### Tier 2 — Expanded (from 25%)
 

@@ -1230,6 +1230,123 @@ class TokenGraphWorldModel(nn.Module):
 
         return [0.0] * len(option_tokens)
 
+    def compute_sliding_window_signal(self, context_tokens: list[str],
+                                       option_tokens: list[list[str]]) -> list[float]:
+        """Score options by sliding window subsequence match in WM.
+
+        Builds contiguous subsequences from ALL context tokens (including
+        enrichment from controls and candidates from optionState), finds
+        matching WM sequences, then scores each option by the longest
+        chain it participates in — either as a chain member or as an
+        extension at either end.
+
+        Algorithm:
+        1. Build ordered list of context tokens in vocab
+        2. For each starting index i, for each WM anchor position p:
+           Extend match forward through subsequent context tokens.
+           Record which token IDs participated in each chain.
+        3. For each option: if it's a chain member, score = chain length
+           up to and including that option's position. If it extends the
+           chain, score = full chain length + 1.
+
+        Naturally robust to noise — tokens not in vocab are skipped,
+        and non-matching tokens break chains. Enrichment tokens from
+        retrieve/decompose strengthen signal when they match WM patterns.
+        """
+        _skip = {"?", "??", "???", "_", "__", "___"}
+
+        # Build ordered list of (token, token_id) for context tokens in vocab
+        ctx_ordered = []
+        for t in context_tokens:
+            if t in self.vocab and t not in _skip:
+                ctx_ordered.append((t, self.vocab[t]))
+
+        if not ctx_ordered:
+            return [0.0] * len(option_tokens)
+
+        # Precompute option IDs
+        opt_ids = []
+        for opt_toks in option_tokens:
+            if opt_toks and opt_toks[0] in self.vocab:
+                opt_ids.append(self.vocab[opt_toks[0]])
+            else:
+                opt_ids.append(None)
+        opt_id_set = {oid for oid in opt_ids if oid is not None}
+
+        # Find max position in sequence index
+        max_pos = 0
+        for (_, pos) in self._token_pos_sequences:
+            if pos > max_pos:
+                max_pos = pos
+
+        scores = [0.0] * len(option_tokens)
+
+        # Build chains and score options in one pass
+        for ci in range(len(ctx_ordered)):
+            _, cid = ctx_ordered[ci]
+
+            for anchor_pos in range(max_pos + 1):
+                anchor_seqs = self._token_pos_sequences.get(
+                    (cid, anchor_pos), set())
+                if not anchor_seqs:
+                    continue
+
+                # Track chain members with their position in the chain
+                # token_id -> position (1-indexed: first member = 1)
+                chain_positions = {cid: 1}
+                matched_seqs = set(anchor_seqs)
+                match_len = 1
+                wm_pos = anchor_pos + 1
+
+                # Extend forward through subsequent context tokens
+                for cj in range(ci + 1, len(ctx_ordered)):
+                    _, next_cid = ctx_ordered[cj]
+                    next_seqs = self._token_pos_sequences.get(
+                        (next_cid, wm_pos), set())
+                    extended = matched_seqs & next_seqs
+                    if extended:
+                        matched_seqs = extended
+                        match_len += 1
+                        wm_pos += 1
+                        # Record position — keep highest if token appears twice
+                        if next_cid not in chain_positions or match_len > chain_positions[next_cid]:
+                            chain_positions[next_cid] = match_len
+                    # If no match, skip this token and try next
+
+                # Score options that are chain members — by their position
+                for oi, oid in enumerate(opt_ids):
+                    if oid is not None and oid in chain_positions:
+                        pos_score = float(chain_positions[oid])
+                        if pos_score > scores[oi]:
+                            scores[oi] = pos_score
+
+                # Score options that extend the chain (after or before)
+                for oi, oid in enumerate(opt_ids):
+                    if oid is None or oid in chain_positions:
+                        continue
+                    # After chain — option would be at match_len + 1
+                    opt_seqs = self._token_pos_sequences.get(
+                        (oid, wm_pos), set())
+                    if matched_seqs & opt_seqs:
+                        length = match_len + 1
+                        if length > scores[oi]:
+                            scores[oi] = float(length)
+                    # Before chain — option would be at position 1,
+                    # shifting all others up (effective length = match_len + 1)
+                    if anchor_pos > 0:
+                        pre_seqs = self._token_pos_sequences.get(
+                            (oid, anchor_pos - 1), set())
+                        if matched_seqs & pre_seqs:
+                            length = match_len + 1
+                            if length > scores[oi]:
+                                scores[oi] = float(length)
+
+        # Normalize by max
+        max_score = max(scores) if scores else 0.0
+        if max_score > 0:
+            scores = [s / max_score for s in scores]
+        return scores
+
     def score_sequence_coherence(self, tokens: list[str]) -> dict:
         """Score how well a token sequence's internal ordering matches WM patterns.
 
@@ -1703,7 +1820,8 @@ class TokenGraphWorldModel(nn.Module):
 
         if option_tokens is None:
             context = torch.cat([plain_mean, weighted_mean, meta,
-                                 torch.zeros(1)])
+                                 torch.zeros(1),   # coverage
+                                 torch.zeros(1)])  # env_flag (answers_ready)
             return context, None
 
         flat_options = [t[0] for t in option_tokens if t]
@@ -1775,8 +1893,17 @@ class TokenGraphWorldModel(nn.Module):
             per_option_channels.append([
                 blended, outside, match_ct, affinity,
                 unpos, nb_overlap, edge_rec, multihop_rec, pivot_aff,
-                opt_cov, abs_aff, familiarity, seq_cooc
+                opt_cov, abs_aff, familiarity, seq_cooc,
+                0.0,  # placeholder for sliding window (filled below)
             ])
+
+        # Sliding window signal: computed once for ALL options using FULL context.
+        # Position-aware sequential matching — each option scored by how deep it
+        # sits in the longest contiguous WM sequence chain found in context.
+        if full_ctx and option_tokens:
+            sw_scores = self.compute_sliding_window_signal(full_ctx, option_tokens)
+            for oi in range(num_options):
+                per_option_channels[oi][13] = sw_scores[oi]
 
         option_tensor = torch.tensor(per_option_channels, dtype=torch.float32)
 
@@ -1826,8 +1953,8 @@ class TokenGraphWorldModel(nn.Module):
                 if opt in self._control_tokens:
                     option_tensor[i] = 0.0
 
-        # Channel 14: Control token ID — fixed value per control token.
-        # Injected AFTER zeroing so control tokens always have a unique,
+        # Channel 14 (index 14): Control token ID — fixed value per control
+        # token. Injected AFTER zeroing so control tokens always have a unique,
         # distinguishable signal regardless of attenuation or WM state.
         ctrl_id_channel = torch.zeros(num_options)
         for i, opt in enumerate(flat_options):
@@ -1835,19 +1962,22 @@ class TokenGraphWorldModel(nn.Module):
         option_tensor = torch.cat(
             [option_tensor, ctrl_id_channel.unsqueeze(-1)], dim=-1)
 
-        # Context: embeddings + meta + coverage
+        # Context: embeddings + meta + coverage + env_flag
         coverage = torch.tensor([rich["context_coverage"]], dtype=torch.float32)
-        context = torch.cat([plain_mean, weighted_mean, meta, coverage])
+        env_flag = torch.zeros(1)  # set by caller (e.g., answers_ready)
+        context = torch.cat([plain_mean, weighted_mean, meta, coverage, env_flag])
 
         return context, option_tensor
 
     def compact_context_size(self) -> int:
-        """Size of the context portion of the compact state."""
-        return self.node_dim * 2 + 4 + 1  # embeddings + meta + coverage
+        """Size of the context portion of the compact state.
+        Last dim is reserved for environment state flags (e.g., answers_ready).
+        """
+        return self.node_dim * 2 + 4 + 1 + 1  # embeddings + meta + coverage + env_flag
 
     def compact_num_signals(self) -> int:
-        """Number of per-option signal channels (13 WM + 1 control token ID)."""
-        return 14
+        """Number of per-option signal channels (14 WM + 1 control token ID)."""
+        return 15
 
     def compact_output_size(self, num_options: int = 5) -> int:
         """Size of the compact state tensor (flat format)."""

@@ -110,7 +110,7 @@ class ControlEnv(Environment):
         self._pending_content: list[str] = []
         self._pending_correct_idx: int = -1
         self._pending_confidences: list[float] = []
-        self._pre_option_context: list[str] = []  # context before optionState appended options
+        self._pre_option_context: list[str] = []  # DEPRECATED — kept for compat, will remove
         self._pending_selection: dict | None = None  # legacy compat
         self._pending_answers: dict | None = None   # answer tokens injected by optionState
         self._last_submit_data: dict | None = None  # cached for channel weight training
@@ -259,15 +259,8 @@ class ControlEnv(Environment):
             if self._enabled_controls is not None and ct not in self._enabled_controls:
                 continue
 
-            # Context-dependent gating
-            if ct == CTRL_SUBMIT and self.step_count < MIN_STEPS_TO_SUBMIT:
-                continue
+            # Context-dependent gating — only gate on hard requirements
             if ct == CTRL_GENERATE and (not self._textgen or not hasattr(self._textgen, 'generate')):
-                continue
-            if ct == CTRL_REVIEW and not self.output_buffer and len(self.context_tokens) < 1:
-                continue
-            if ct == CTRL_EVALUATE and (not self._pending_answers
-                    or len(self._pending_answers.get("candidates", [])) <= 1):
                 continue
 
             # Subclass can override gating
@@ -819,11 +812,10 @@ class ControlEnv(Environment):
             info["evaluate_too_few"] = True
             return -0.1
 
-        # Run AN forward pass: answer tokens as options, question context
-        question_ctx = self._pre_option_context
+        # Run AN forward pass: answer tokens as options, full live context
         opt_tokens = [t.split() if ' ' in t else [t] for t in candidates]
         ctx_t, opt_t = self._wm.get_compact_state_structured(
-            opt_tokens, context_tokens=question_ctx)
+            opt_tokens, context_tokens=self.context_tokens)
 
         with torch.no_grad():
             logits, value = self._an((ctx_t, opt_t))
@@ -886,21 +878,23 @@ class ControlEnv(Environment):
             correct_idx = ans["correct_idx"]
             correct_answer = ans["correct_answer"]
 
-            # Build question context (everything except the answer tokens)
-            question_ctx = self._pre_option_context
-
-            # Compute WM signal for each answer token against question context
-            # Split multi-word candidates into token lists for WM lookup
+            # Score each candidate against context WITHOUT the candidates
+            # themselves. optionState appends candidates to context_tokens,
+            # but including them pollutes WM channels — each candidate
+            # co-occurs with other candidates in math sequences, destroying
+            # the discriminative signal (especially seq_cooc).
             opt_tokens = [t.split() if ' ' in t else [t] for t in candidates]
+            cand_set = set(candidates)
+            scoring_ctx = [t for t in self.context_tokens if t not in cand_set]
             ctx_t, opt_t = self._wm.get_compact_state_structured(
-                opt_tokens, context_tokens=question_ctx)
+                opt_tokens, context_tokens=scoring_ctx)
 
             # Select using AN-learned channel weights applied to WM signals.
             # Normalize each channel across options to [0,1] first so all
             # channels contribute on equal scale — the weight head learns
             # WHICH channels matter, not how to compensate for scale.
             if opt_t is not None and opt_t.numel() > 0:
-                wm_channels = opt_t[:, :13]
+                wm_channels = opt_t[:, :14]
                 # Per-channel min-max normalization across options
                 ch_min = wm_channels.min(dim=0, keepdim=True).values
                 ch_range = wm_channels.max(dim=0, keepdim=True).values - ch_min + 1e-8
@@ -968,7 +962,6 @@ class ControlEnv(Environment):
             self._pending_content = []
             self._pending_correct_idx = -1
             self._pending_confidences = []
-            self._pre_option_context = []
             self._has_retrieved = False
             self._queried_this_round = False
             self._enrichment_count = 0
@@ -1069,12 +1062,17 @@ class ControlEnv(Environment):
         correct_answer = content_opts[correct_idx]
         candidates = list(content_opts)
 
-        # If already loaded, restore to pre-option context to avoid stacking
-        if self._pending_answers and self._pre_option_context:
-            self.context_tokens = list(self._pre_option_context)
-
-        # Save pre-option context for submit to separate question from answers
-        self._pre_option_context = list(self.context_tokens)
+        # If already loaded, remove previous candidates to avoid stacking
+        if self._pending_answers:
+            old_candidates = self._pending_answers.get("candidates", [])
+            if old_candidates:
+                old_set = set(old_candidates)
+                # Remove old candidates from end of context (they were appended)
+                trimmed = list(self.context_tokens)
+                for c in reversed(old_candidates):
+                    if trimmed and trimmed[-1] == c:
+                        trimmed.pop()
+                self.context_tokens = trimmed
 
         # Inject raw answer tokens into context
         self.context_tokens = self.context_tokens + candidates

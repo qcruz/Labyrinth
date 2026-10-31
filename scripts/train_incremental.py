@@ -23,8 +23,9 @@ from src.environments.sequence_completion import SequenceCompletionEnv
 from src.environments.equivalence_proof import EquivalenceProofEnv
 from src.environments.gap_detection import GapDetectionEnv
 from src.environments.kinship_reasoning import KinshipReasoningEnv
+from src.environments.memory_test import MemoryTestEnv
 
-CKPT_PATH = "checkpoints/incremental_v10.pt"
+CKPT_PATH = "checkpoints/incremental_v13.pt"
 EPOCHS_PER_RUN = 10
 
 # ── Configure these between runs ──
@@ -38,6 +39,7 @@ DOMAINS = [
     ("Equiv_lv1", EquivalenceProofEnv, 1),
     ("Kinship_lv1", KinshipReasoningEnv, 1),
     ("GapDetect_lv1", GapDetectionEnv, 1),
+    ("Memory_lv1", MemoryTestEnv, 1),
 ]
 DOMAIN_GROUPS = {
     "FactsQA": ["FactsQA_lv1"],
@@ -47,6 +49,7 @@ DOMAIN_GROUPS = {
     "Equiv": ["Equiv_lv1"],
     "Kinship": ["Kinship_lv1"],
     "GapDetect": ["GapDetect_lv1"],
+    "Memory": ["Memory_lv1"],
 }
 
 

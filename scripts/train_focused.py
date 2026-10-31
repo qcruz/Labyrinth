@@ -91,6 +91,9 @@ def collect_episodes(wm, an, env, batch_size=5):
                 wm.observe_tokens(tokens, read_only=True)
             ctx_t, opt_t = wm.get_compact_state_structured(
                 env.get_option_tokens(), context_tokens=env.get_context_tokens())
+            # Set answers_ready flag (last dim) so AN knows submit has content
+            if hasattr(env, '_pending_answers') and env._pending_answers:
+                ctx_t[-1] = 1.0
             with torch.no_grad():
                 logits, value = an((ctx_t, opt_t))
                 dist = torch.distributions.Categorical(F.softmax(logits, dim=-1))
@@ -215,7 +218,7 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3,
             tgt_b = torch.tensor([s[2] for s in samples], dtype=torch.long)
 
             # Normalize WM channels per-problem
-            wm_channels = opt_b[:, :, :13]  # (batch, N, 13)
+            wm_channels = opt_b[:, :, :14]  # (batch, N, 14)
             ch_min = wm_channels.min(dim=1, keepdim=True).values
             ch_range = wm_channels.max(dim=1, keepdim=True).values - ch_min + 1e-8
             norm_channels = (wm_channels - ch_min) / ch_range

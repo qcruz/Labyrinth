@@ -18,19 +18,19 @@ No external RL libraries. Built from scratch in PyTorch.
 │  Index: sequence inverted index for triangulation         │
 │                                                           │
 │  observe_sequence() → grow graph                          │
-│  get_compact_state_structured() → (ctx[69], opts[N,14])   │
+│  get_compact_state_structured() → (ctx[70], opts[N,15])   │
 └────────────────────────┬──────────────────────────────────┘
-                         │ 14-channel compact state
+                         │ 15-channel compact state
                          │ (relevance, affinity, overlap, recency,
                          │  coverage, familiarity, seq_cooc,
-                         │  control_token_id)
+                         │  sliding_window, control_token_id)
                          ▼
 ┌──────────────────────────────────────────────────────────┐
 │                   TALK (Action Network)                    │
 │  Transformer Actor-Critic (2-layer, 4-head, 64d)          │
 │  Self-attention over per-option signal channels           │
 │  4 heads: policy, value, confidence, novelty              │
-│  Scoring MLP: per-option WM channel → score (449 params)  │
+│  Scoring MLP: per-option WM channel → score (481 params)  │
 │  Control token architecture: AN picks workflow,            │
 │    not content. Content selected inside submit.            │
 │                                                           │
@@ -75,7 +75,7 @@ receive input → [retrieve]* → [optionState] → [evaluate]* → [submit]
   - Calls `get_compact_state_structured(opt_tokens, context_tokens=question_ctx)`
   - Multi-word candidates are split into token lists for WM lookup
   - Per-channel min-max normalization across options to [0,1]
-  - Scoring MLP (`Linear(13,32)→ReLU→Linear(32,1)`, shared weights) scores each option from its 13 normalized channels
+  - Scoring MLP (`Linear(14,32)→ReLU→Linear(32,1)`, shared weights) scores each option from its 14 normalized WM channels
   - Selects highest-scoring candidate
 - Scoring MLP trained via cross-entropy loss (correct answer should score highest), separate optimizer at lr=0.01, decoupled from PPO
 - Pluggable scorer: `_submit_scorer` callback on ControlEnv allows alternative scoring functions
@@ -173,38 +173,32 @@ The AN learns WHEN and HOW MANY times to call each control. Simple tasks: `optio
 
 ## Current Performance
 
+### Incremental Training v13 (S52, 8 domains, 40 epochs)
+
+Full control token architecture with sliding window channel. Enriched WM (~393 nodes).
+
+| Domain | Avg (31-40) | Peak | Notes |
+|--------|-------------|------|-------|
+| FactsQA D1 | 72.2% | 89% | Strong WM signal |
+| Category D1 | 52.1% | 67% | Steady climb |
+| GapDetect D1 | 91.2% | 98% | Near ceiling |
+| Kinship D1 | 49.6% | 63% | Stable |
+| TokenMath D1 | 38.1% | 46% | Sliding window broke out of random (was 20% in v12) |
+| Equiv D1 | 40.5% | 54% | Sliding window broke out of random (was 20% in v12) |
+| Sequence D1 | 22.7% | 31% | Stuck near random |
+| Memory D1 | 20.1% | 24% | Stuck at random — under investigation |
+
+Controls: optionState, submit, decompose, review, evaluate. Dominant workflow: `optionState→submit` (54%).
+
 ### Focused Training — Progressive Control Introduction (S50)
 
-5 core domains, progressive control + difficulty ramp. Demonstrates workflow discovery and control token learning.
+5 core domains, progressive control + difficulty ramp (before content selection via scoring MLP).
 
-**Phase 1: optionState + submit only (D1)**
-
-| Domain | Accuracy | Controls |
-|--------|----------|----------|
-| FactsQA | 100% | optionState=50% submit=50% |
-| Category | 100% | optionState=50% submit=50% |
-| Sequence | 100% | optionState=50% submit=50% |
-| Equivalence | 90% | optionState=50% submit=50% |
-| TokenMath | 96% | optionState=50% submit=50% |
-
-**Phase 2: + retrieve (D1+D2)**
-
-| Domain | D1 | D2 |
-|--------|-----|-----|
-| FactsQA | 100% | 100% |
-| Category | 100% | 100% |
-| Sequence | 100% | 36% |
-| Equivalence | 84% | 40% |
-| TokenMath | 94% | 79% |
-
-**Phase 3: + decompose + review (D1+D2+D3)**
-
-| Domain | D1 | D2 | D3 |
-|--------|-----|-----|-----|
-| FactsQA | 93% | 95% | 91% |
-| Category | 100% | 87% | 86% |
-| Sequence | 98% | 38% | 23% |
-| TokenMath | 92% | 71% | 49% |
+| Phase | Controls | FactsQA | Category | Sequence | Equiv | TokenMath |
+|-------|----------|---------|----------|----------|-------|-----------|
+| 1 | os+sub (D1) | 100% | 100% | 100% | 90% | 96% |
+| 2 | +ret (D1+D2) | 100% | 100% | 100%/36% | 84%/40% | 94%/79% |
+| 3 | +dec/rev (D1-D3) | 93%/95%/91% | 100%/87%/86% | 98%/38%/23% | 0%* | 92%/71%/49% |
 
 ### Historical Benchmarks (Pre-S45, Direct Option Selection)
 
@@ -235,9 +229,9 @@ These results used direct content selection (AN picks from content options), not
 
 ---
 
-## Environments (66 total)
+## Environments (67 total)
 
-38 ControlEnv (control token architecture), 28 old Environment base. 33 in active training across 4 tiers.
+39 ControlEnv (control token architecture), 28 old Environment base. 8 in active incremental training (v13), 33 in full training script across 4 tiers.
 
 See `docs/ENVIRONMENTS.md` for the complete catalog.
 

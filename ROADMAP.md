@@ -6,22 +6,24 @@ Actionable priorities only. Completed results live in `SESSION_LOG.md`. Mileston
 
 ## Current Scores
 
-**Focused training (S50, 5 core domains, progressive controls):**
+**Incremental training v13 (S52, 8 domains, 40 epochs, enriched WM ~393 nodes):**
 
-| Phase | Controls | FactsQA D1 | Category D1 | Sequence D1 | Equiv D1 | TokenMath D1 |
-|-------|----------|-----------|------------|------------|---------|-------------|
-| 1 | os+sub | 100% | 100% | 100% | 90% | 96% |
-| 2 | +ret (D1+D2) | 100% | 100% | 100% | 84% | 94% |
-| 3 | +dec/rev (D1-D3) | 93% | 100% | 98% | 0%* | 92% |
-| 4 | +queries (D1-D3) | 96% | 96% | 48% | 0%* | 59% |
+| Domain | Avg (31-40) | Peak | Notes |
+|--------|-------------|------|-------|
+| FactsQA D1 | 72.2% | 89% | Strong WM signal |
+| Category D1 | 52.1% | 67% | Steady climb |
+| Sequence D1 | 22.7% | 31% | Stuck near random |
+| TokenMath D1 | 38.1% | 46% | Broke out of random (was 20% in v12) |
+| Equiv D1 | 40.5% | 54% | Broke out of random (was 20% in v12) |
+| Kinship D1 | 49.6% | 63% | Stable |
+| GapDetect D1 | 91.2% | 98% | Near ceiling |
+| Memory D1 | 20.1% | 24% | Stuck at random — needs investigation |
 
-*Equiv collapsed to review/decompose looping — enrichment cost (-0.1) fixes training but greedy eval still traps. Needs more training epochs.
+Controls: optionState, submit, decompose, review, evaluate. Checkpoint: `checkpoints/incremental_v13.pt` (epoch 40).
 
-**MSI/CLS not current** — last run was S46 (MSI 1.12, CLS +6.6pp) using old training approach. Need fresh MSI/CLS run after focused training integration.
+**MSI/CLS not current** — last run was S46 (MSI 1.12, CLS +6.6pp) using old training approach. Need fresh MSI/CLS run after v13 integration.
 
-**Previous best (pre-content-selection, S44):** MSI 1.55 (moderate WM). CLS +52.3pp at 200 eps. Core domains 100% at leading WM with direct option selection.
-
-**Training:** 33 domains (27 ControlEnv + 5 generative + 1 old-style), progressive scaffold (4-phase controls + 4-tier domains). Minimal training WM (~300 nodes). Full leading WM (45K nodes, 2.8M edges) for benchmarks. TextGen corpus: 2.56M tokens (78K seqs, incl. 18 books).
+**Training:** 8 domains at D1, incremental 10-epoch blocks. Enriched WM (~393 nodes) with kinship + equivalence teaching data. Full leading WM (45K nodes, 2.8M edges) for benchmarks. TextGen corpus: 2.56M tokens (78K seqs, incl. 18 books).
 
 ---
 
@@ -32,7 +34,8 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 ### Next Steps
 - **Full code review**: Systematic review of all environments and core components to catch issues like the CTRL_REVIEW block that prevented review from ever being selected in training. Check for stale gating logic, unused imports, inconsistent control token handling, and any other patterns that silently break intended behavior.
 - **Full 200 eps training run with content selection**: Validate that content selection training reaches S44-level accuracy (100% on core domains at leading WM). Currently at 37% after 50 eps — focused test showed 55-77% is achievable.
-- **TokenMath content accuracy flat at 50 eps**: Unlike Facts/Category (which learn), TokenMath stays at random baseline. Investigate whether math tokens get insufficient WM signal for content discrimination, or need more training.
+- **Memory domain stuck at random (S52)**: 20% through 40 epochs. D1 (sequence recall) should be learnable — investigate WM signal quality for temporal/ordinal queries. May need WM teaching data for temporal vocabulary (first, last, before, after) or different channel weighting.
+- **Sequence domain stuck at random (S52)**: 22% through 40 epochs. Similar to Memory — positional signals may not differentiate options.
 - **Migrate remaining old-style envs**: GapDetect, TopicCont still use flat `Environment` base. Consider ControlEnv migration.
 - **Migrate 5 generative envs to ControlEnv**: TextProd, LlamaInt, FactsGen, TextReview, MathGen still on old Environment base. Need ControlEnv pattern with generate→review→submit workflow.
 - **Fix CoopAcq workflow**: Stuck on absorb action (0% accuracy). 3-phase detect→acquire→verify doesn't map cleanly to optionState→submit.
@@ -56,7 +59,9 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 - **Two-pass WM+AN blend (Approach 4, S51)**: Showed strongest upward trend (+6.7%) in 20-epoch test but alpha parameter didn't learn (stuck at 0.5). The internal WM scorer did the work while AN logits were still random. Revisit when AN policy is more mature — blending WM scores with AN logits could exceed either alone. Architecture: `score = sigmoid(alpha) * wm_score + (1-alpha) * an_score` with learned alpha.
 
 ### Validated
-- **Scoring MLP for WM channel weighting** (S51): `Linear(13,32)→ReLU→Linear(32,1)` per option, shared weights, 449 params. Replaces equal-channel-sum in submit. Trained via CE loss with separate optimizer (lr=0.01). Best of 4 approaches tested: 35% peak on TokenMath D1 (vs 20% random). Nonlinear function learns channel interactions that linear weights couldn't express. Domain-general (same channels everywhere), scale-invariant (normalized input). Pluggable via `_submit_scorer` callback in ControlEnv.
+- **Sliding window sequence channel** (S52): `compute_sliding_window_signal` — position-aware sequential matching. Each option scored by chain depth up to its position in longest matching WM sequence. Channel 13 in option tensor. Broke TokenMath (20%→40%) and Equiv (20%→43%) out of random baseline. Works on full context including candidates.
+- **MemoryTestEnv** (S52): Working memory + temporal reasoning. D1: sequence recall (ordinal/temporal queries). D2: general knowledge ordering (days, months, seasons, numbers, alphabet). D3: historical ordering (stub). Uses ControlEnv base.
+- **Scoring MLP for WM channel weighting** (S51-S52): `Linear(14,32)→ReLU→Linear(32,1)` per option, shared weights, 481 params. Replaces equal-channel-sum in submit. Trained via CE loss with separate optimizer (lr=0.01). Now takes 14 WM channels (added sliding window). Domain-general, scale-invariant. Pluggable via `_submit_scorer` callback in ControlEnv.
 - **Content selection training mechanism** (S46): Injecting content selection as additional PPO training step in `collect_episodes`. AN learns to discriminate answer options through gradient signal. FactsQA: 20% → 55-77% in focused test. Multi-domain: 37% at 50 eps.
 - **ATTEMPT_REWARD = 1.0** (S45-S46): Base reward for any content selection attempt. At 20% random accuracy: expected +0.60 (positive). Previous 0.2 gave -0.20 (negative, AN avoided submit). Standard in ControlEnv.
 - **MSI now uses leading WM** (S46): Benchmark sweep evaluates at leading WM scale (45K nodes). Resolves S44's 50% cap at moderate WM discrepancy.
