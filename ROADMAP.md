@@ -215,6 +215,27 @@ Phase 1 (current): Simple waveforms. Phase 2: Musical patterns. Phase 3: Speech.
 - Shared world building: multiple agents contributing to shared WM
 - Multi-agent targets (Mistral, Gemma, Phi via ollama)
 
+### Model-to-Model Integration & Knowledge Exchange
+
+Train separate model instances on different environments, then cross-integrate learned behaviors. Goal: maximize beneficial knowledge absorption while preserving model identity.
+
+**Layer 1 — WM Merge (planned):** Union of token graphs. Edge weight strategies: max, average, recency-weighted. Validate no regression on either model's trained domains. Partially exists via `build_leading_wm.py`.
+
+**Layer 2 — MLP Merge (planned):** Weight averaging/interpolation of scoring MLP (481 params). Test protocol: train Model A on FactsQA+Category, Model B on TokenMath+Equiv, merge MLPs, evaluate both domain sets. Fisher-weighted merging as advanced option (weight params by importance to each model's performance).
+
+**Layer 3 — Head Integration (undetermined):** Heads encode the model's behavioral identity — merging may erase individuality. Open research question, not a planned development item. If explored, candidate approaches: (a) merge foundation (WM+MLP) then retrain heads on mixed domains, (b) confidence-gated distillation (each model's confidence head arbitrates who teaches which states), (c) representation alignment (Procrustes) before weight merge. May ultimately be left unmerged to preserve model identity.
+
+**Layer 4 — Conversational Knowledge Extraction (planned):** Summertalk models exchange knowledge through natural interaction. AN learns control token combos that extract meta-knowledge from another model's responses: topic steering patterns, word choice emphasis, grammatical preferences. Extracted signals → weighted WM absorption. Positive weighting for accurate/useful patterns, negative weighting for inaccurate or harmful patterns. These extraction skills are learned behavior, not engineered.
+
+**Layer 5 — Generalized AI Interaction (planned):** Same conversational extraction patterns applied to non-Summertalk models (Llama, open-source models via ollama). Between Summertalk instances: full WM+MLP exchange is natural (identical architecture). With external models: conversational extraction is the only path. Skills learned in Layer 4 generalize to all AI interaction — no different from asking a question to learn information, only the phrasing and framing may carry additional signal about how the target model weights certain knowledge.
+
+**Design principles:**
+- Full state exchange (WM+MLP) only between same-architecture Summertalk instances
+- Conversational extraction works with any model
+- AN confidence head gates absorption quality (high confidence = strong edges, low = weak)
+- Harmful or inaccurate patterns receive negative weighting in WM
+- Model identity preserved — heads and behavioral patterns remain individual
+
 ### Validated
 - **Scaffold reduction for Llama conversation** (S40): 4-phase curriculum. `--with-llama` flag.
 

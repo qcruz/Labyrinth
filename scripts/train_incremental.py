@@ -25,13 +25,13 @@ from src.environments.gap_detection import GapDetectionEnv
 from src.environments.kinship_reasoning import KinshipReasoningEnv
 from src.environments.memory_test import MemoryTestEnv
 
-CKPT_PATH = "checkpoints/incremental_v13.pt"
+CKPT_PATH = "checkpoints/incremental_v15.pt"
 EPOCHS_PER_RUN = 10
 
 # ── Configure these between runs ──
-ENABLED_CONTROLS = {"optionState", "submit", "decompose", "review", "evaluate"}
-# Full 7 domains at D1
-DOMAINS = [
+ENABLED_CONTROLS = {"optionState", "submit", "decompose", "review", "evaluate", "absorb"}
+# All available domains at D1 — each epoch picks 4 (random + always Memory)
+ALL_DOMAINS = [
     ("FactsQA_lv1", FactsQAEnv, 1),
     ("Category_lv1", CategoryMembershipEnv, 1),
     ("Sequence_lv1", SequenceCompletionEnv, 1),
@@ -41,6 +41,8 @@ DOMAINS = [
     ("GapDetect_lv1", GapDetectionEnv, 1),
     ("Memory_lv1", MemoryTestEnv, 1),
 ]
+DOMAINS_PER_EPOCH = 4
+ALWAYS_INCLUDE = {"Memory_lv1"}  # always in every epoch
 DOMAIN_GROUPS = {
     "FactsQA": ["FactsQA_lv1"],
     "Category": ["Category_lv1"],
@@ -118,19 +120,20 @@ def main():
     else:
         print("Starting fresh")
 
-    # Build domains
-    domains = []
-    for name, cls, diff in DOMAINS:
+    # Build all domains
+    all_domains = []
+    for name, cls, diff in ALL_DOMAINS:
         try:
             env = cls(difficulty=diff)
         except TypeError:
             env = cls()
         env.set_tools(wm, an=an)
         env._enabled_controls = set(ENABLED_CONTROLS)
-        domains.append((name, env))
+        all_domains.append((name, env))
 
-    print(f"Domains: {[n for n,_ in domains]}")
+    print(f"All domains: {[n for n,_ in all_domains]}")
     print(f"Controls: {ENABLED_CONTROLS}")
+    print(f"Domains per epoch: {DOMAINS_PER_EPOCH} (always: {ALWAYS_INCLUDE})")
 
     end_epoch = start_epoch + EPOCHS_PER_RUN
     t0 = time.time()
@@ -139,6 +142,14 @@ def main():
     session_combos = Counter()
 
     for ep in range(start_epoch, end_epoch):
+        # Pick domains: always-include + random sample of the rest
+        always = [(n, e) for n, e in all_domains if n in ALWAYS_INCLUDE]
+        rest = [(n, e) for n, e in all_domains if n not in ALWAYS_INCLUDE]
+        random.shuffle(rest)
+        n_pick = max(0, DOMAINS_PER_EPOCH - len(always))
+        domains = always + rest[:n_pick]
+        random.shuffle(domains)
+
         ep_raw = {}  # name -> acc
         ep_controls = Counter()
         for name, env in domains:
@@ -149,13 +160,14 @@ def main():
             ep_controls.update(counts)
             session_combos.update(combos)
 
-        # Combine into groups
+        # Combine into groups (only show domains that ran this epoch)
         ep_combined = []
         for group, members in DOMAIN_GROUPS.items():
             vals = [ep_raw[m] for m in members if m in ep_raw]
-            avg = sum(vals) / len(vals) if vals else 0
-            session_accs[group].append(avg)
-            ep_combined.append(f"{group}={avg:.0%}")
+            if vals:
+                avg = sum(vals) / len(vals)
+                session_accs[group].append(avg)
+                ep_combined.append(f"{group}={avg:.0%}")
 
         session_controls.update(ep_controls)
         ctrl_str = " ".join(f"{k}={v}" for k, v in sorted(ep_controls.items()))

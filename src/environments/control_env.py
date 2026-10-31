@@ -303,6 +303,7 @@ class ControlEnv(Environment):
         self._last_control = None
         self._consecutive_count = 0
         self._enrichment_count = 0
+        self._absorb_count = 0  # total absorbs this episode
         self._controls_before_submit = 0
         self._per_control_cost = {}
         self._on_reset()
@@ -424,6 +425,10 @@ class ControlEnv(Environment):
             # Subclass-defined control token
             reward = self._on_control(chosen, info)
 
+
+        # Strong penalty for consecutive absorb — absorb once, then act on it
+        if chosen == CTRL_ABSORB and self._consecutive_count > 1:
+            reward -= 0.5
 
         # Per-control escalating cost with cooldown:
         # Repeating the same control increases its cost. Using a different
@@ -989,19 +994,30 @@ class ControlEnv(Environment):
         """How many options to submit. Override in subclasses for multi-select."""
         return 1
 
+    _MAX_ABSORB_PER_EPISODE = 6
+
     def _do_absorb(self, info: dict) -> float:
         """Absorb context content into WM, weighted by confidence.
 
-        Reward scales with novelty: absorbing unfamiliar tokens (low/zero
-        WM connectivity) gives higher reward than absorbing well-known tokens.
-        This teaches the AN to seek novel content.
+        Escalating cost per absorb call. Capped at _MAX_ABSORB_PER_EPISODE —
+        after that, absorb is a no-op (selected but does nothing).
         """
-        if not self._wm:
+        self._absorb_count += 1
+
+        # Past cap: no-op, no cost (AN learns it's wasted)
+        if self._absorb_count > self._MAX_ABSORB_PER_EPISODE:
+            info["absorb_capped"] = True
             return 0.0
+
+        # Escalating cost: -0.05 * call number (1st=-0.05, 2nd=-0.10, ...)
+        escalating_cost = -0.05 * self._absorb_count
+
+        if not self._wm:
+            return escalating_cost
 
         content = self._get_absorbable_content()
         if not content:
-            return 0.0
+            return escalating_cost
 
         # Measure novelty BEFORE absorption
         novelty = self._measure_novelty(content)
@@ -1011,7 +1027,7 @@ class ControlEnv(Environment):
         self._wm.observe_sequence(content, weight_multiplier=w)
         info["absorbed"] = content
         info["absorb_weight"] = w
-        return self._on_absorb(content, w, info)
+        return self._on_absorb(content, w, info) + escalating_cost
 
     def _measure_novelty(self, tokens: list[str]) -> float:
         """Measure how novel a token sequence is to the WM.
@@ -1328,14 +1344,13 @@ class ControlEnv(Environment):
         return 0.0
 
     def _on_absorb(self, content: list[str], weight: float, info: dict) -> float:
-        """Called after absorption. Reward scales with novelty.
+        """Called after absorption. Reward-neutral (0.0).
 
-        Novel content (not in WM) = up to +2.0.
-        Familiar content (well-connected in WM) = +0.1.
-        This teaches the AN to prefer absorbing new information.
+        Absorb's value comes from improving WM signal for future decisions,
+        not from immediate reward. The -0.1 enrichment cost still applies
+        to prevent spam.
         """
-        novelty = info.get("novelty", 0.5)
-        return 0.1 + novelty * 1.9  # range: 0.1 (familiar) to 2.0 (fully novel)
+        return 0.0
 
     def _on_skip(self, info: dict) -> float:
         """Called on skip. Return reward."""
