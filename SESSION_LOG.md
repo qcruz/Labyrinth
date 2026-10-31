@@ -4,6 +4,55 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
+## Session 52 (part 2) — 2026-10-31 | Live WM observation + performance diagnosis
+
+**Tasks accomplished:**
+- Diagnosed Memory D1 stuck at random: WM has zero signal for episode-internal sequences (word pool tokens never observed together). All channels return 0.0 or noise.
+- Implemented live WM observation: `observe_sequence(context_tokens)` at each step in ControlEnv. Base weight 0.1, boosted by AN confidence. Gives the WM live edges from the episode's token stream.
+- Verified Memory D1 signal: sliding window correctly ranks answers 1st in 5/5 test trials (was 0.0 before).
+- Discovered severe performance regression: one epoch went from ~80s to ~506s (6.3x slower) due to WM edge growth during training.
+
+**Performance diagnosis:**
+
+| Metric | Before live obs | After live obs |
+|--------|----------------|----------------|
+| Epoch time (8 domains) | ~80s | ~506s |
+| WM edges (start→end of epoch) | 6.7K→6.7K | 6.7K→23.6K |
+| get_compact_state_structured avg | ~5ms | 15.8ms |
+| observe_sequence avg | 0ms | 2.7ms |
+
+**Bottleneck breakdown (TokenMath, 5 episodes):**
+
+| Component | Time | % | Calls |
+|-----------|------|---|-------|
+| get_compact_state_structured | 37.5s | 70% | 2380 (15.8ms avg) |
+| observe_sequence | 5.5s | 10% | 2000 (2.7ms avg) |
+| Other (AN forward, PPO) | 10.2s | 20% | — |
+
+**Per-channel costs inside get_compact_state_structured (at ~6.6K edges):**
+
+| Channel | Time (5 opts) | % of total |
+|---------|--------------|------------|
+| multihop_recency | 1.41ms | 27% |
+| pivot_affinity | 1.34ms | 26% |
+| seq_cooccurrence | 0.89ms | 17% |
+| rich (positional) | 0.35ms | 7% |
+| unpositioned | 0.34ms | 7% |
+| All others | 0.11ms | 2% |
+| **TOTAL** | **5.22ms** | |
+
+Top 3 channels (multihop, pivot, seq_cooc) account for 70% of query time. All involve neighbor traversal that scales with edge density. As WM grows from 6K to 20K+ edges, these become 3-4x slower.
+
+**Optimization candidates (to test):**
+1. Cache/skip channels that haven't changed — reuse values when context is same
+2. ~~Reduce computation frequency~~ (skipped — not testing)
+3. More aggressive probabilistic neighbor thinning in expensive methods
+4. Lazy edge evaluation — sample instead of iterating all edges
+
+**Next:** Test approaches 1, 3, 4 separately for accuracy impact using v13 checkpoint.
+
+---
+
 ## Session 52 — 2026-10-31 | Sliding window channel + MemoryTestEnv + v13 training
 
 **Tasks accomplished:**

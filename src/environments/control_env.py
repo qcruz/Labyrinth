@@ -349,6 +349,16 @@ class ControlEnv(Environment):
             return torch.zeros(self.OBS_SIZE), reward, done, info
 
         # ── Control token mode ──
+        # Observe current context into WM so it builds live edges from
+        # the episode's token stream. Base weight 0.1 (weak), boosted
+        # by AN confidence when high. This lets the sliding window and
+        # other channels find sequences that only exist in this episode.
+        if self._wm is not None and self.context_tokens:
+            conf = self._get_confidence()
+            obs_weight = 0.1 + 0.4 * max(0.0, conf - 0.5)
+            self._wm.observe_sequence(self.context_tokens,
+                                      weight_multiplier=obs_weight)
+
         # Add chosen control to context so AN sees its own action history
         self.context_tokens.append(chosen)
 
