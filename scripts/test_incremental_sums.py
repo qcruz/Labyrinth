@@ -69,10 +69,10 @@ def verify_incremental_sums(wm):
             w = 0.0
             e1 = wm._edges.get((node_id, nb_id))
             if e1:
-                w += e1["weight"]
+                w += e1[0]  # weight
             e2 = wm._edges.get((nb_id, node_id))
             if e2:
-                w += e2["weight"]
+                w += e2[0]  # weight
             if w > 0:
                 gt_sum += wm._node_embedding[nb_id] * w
                 gt_weight += w

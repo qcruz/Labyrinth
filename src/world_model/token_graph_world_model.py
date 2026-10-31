@@ -36,6 +36,12 @@ import torch.nn as nn
 import torch.nn.functional as F
 from collections import defaultdict
 
+# Edge field indices — edges stored as lists [weight, avg_distance, count, recency]
+_E_W = 0  # weight
+_E_D = 1  # avg_distance
+_E_C = 2  # count
+_E_R = 3  # recency
+
 
 class TokenGraphWorldModel(nn.Module):
     """
@@ -88,8 +94,10 @@ class TokenGraphWorldModel(nn.Module):
         self._nb_total_weight: list[float] = []
 
         # ── Edge data (sparse) ──
-        # (node_i, node_j) → {weight, avg_distance, count, recency}
-        self._edges: dict[tuple[int, int], dict] = {}
+        # (node_i, node_j) → [weight, avg_distance, count, recency]
+        # Stored as lists (not dicts) for faster field access.
+        # Use _E_W/_E_D/_E_C/_E_R constants for indexing.
+        self._edges: dict[tuple[int, int], list] = {}
         # Adjacency list for fast neighbor lookup: node_id → set of neighbor node_ids
         self._neighbors: dict[int, set[int]] = defaultdict(set)
 
@@ -138,6 +146,7 @@ class TokenGraphWorldModel(nn.Module):
         # ── Bookkeeping ──
         self._timestamp: int = 0
         self._total_tokens_observed: int = 0
+        self._max_seq_pos: int = 0  # cached max position in _token_pos_sequences
 
     def _get_or_create(self, token: str) -> int:
         """Get existing node ID or create a new one for this token."""
@@ -231,6 +240,8 @@ class TokenGraphWorldModel(nn.Module):
             self._total_tokens_observed += 1
             self._token_sequences[node_id].add(seq_id)
             self._token_pos_sequences[(node_id, i)].add(seq_id)
+            if i > getattr(self, '_max_seq_pos', 0):
+                self._max_seq_pos = i
             token_ids.append(node_id)
 
             # Connect to nearby tokens in the sequence
@@ -247,23 +258,18 @@ class TokenGraphWorldModel(nn.Module):
                 edge_key = (node_id, other_id)
                 if edge_key in self._edges:
                     edge = self._edges[edge_key]
-                    old_count = edge["count"]
-                    edge["avg_distance"] = (edge["avg_distance"] * old_count + distance) / (old_count + 1)
-                    edge["weight"] += weight
-                    edge["count"] += 1
-                    edge["recency"] = 1.0
+                    old_count = edge[_E_C]
+                    edge[_E_D] = (edge[_E_D] * old_count + distance) / (old_count + 1)
+                    edge[_E_W] += weight
+                    edge[_E_C] += 1
+                    edge[_E_R] = 1.0
                     # Incremental embedding sum update: weight increased by `weight`
                     self._nb_embedding_sum[node_id] += self._node_embedding[other_id] * weight
                     self._nb_total_weight[node_id] += weight
                     self._nb_embedding_sum[other_id] += self._node_embedding[node_id] * weight
                     self._nb_total_weight[other_id] += weight
                 else:
-                    self._edges[edge_key] = {
-                        "weight": weight,
-                        "avg_distance": float(distance),
-                        "count": 1,
-                        "recency": 1.0,
-                    }
+                    self._edges[edge_key] = [weight, float(distance), 1, 1.0]
                     self._neighbors[node_id].add(other_id)
                     self._neighbors[other_id].add(node_id)
                     # Incremental embedding sum: new edge adds to both endpoints
@@ -295,7 +301,7 @@ class TokenGraphWorldModel(nn.Module):
         self._nb_total_weight = [0.0] * n_nodes
 
         for (src, dst), edge in self._edges.items():
-            w = edge["weight"]
+            w = edge[0]  # _E_W
             if w > 0 and src < n_nodes and dst < n_nodes:
                 self._nb_embedding_sum[src] += self._node_embedding[dst] * w
                 self._nb_total_weight[src] += w
@@ -325,10 +331,10 @@ class TokenGraphWorldModel(nn.Module):
                     w = 0.0
                     e1 = self._edges.get((node_id, nb_id))
                     if e1:
-                        w += e1["weight"]
+                        w += e1[0]
                     e2 = self._edges.get((nb_id, node_id))
                     if e2:
-                        w += e2["weight"]
+                        w += e2[0]
                     if w > 0:
                         neighbor_sum += self._node_embedding[nb_id] * w
                         total_weight += w
@@ -377,10 +383,10 @@ class TokenGraphWorldModel(nn.Module):
                 w = 0.0
                 e1 = self._edges.get((other_id, node_id))
                 if e1:
-                    w += e1["weight"]
+                    w += e1[0]
                 e2 = self._edges.get((node_id, other_id))
                 if e2:
-                    w += e2["weight"]
+                    w += e2[0]
                 if w > 0:
                     self._nb_embedding_sum[other_id] += embedding_delta * w
 
@@ -405,9 +411,9 @@ class TokenGraphWorldModel(nn.Module):
 
         keys_to_prune = []
         for key, edge in self._edges.items():
-            edge["weight"] *= edge_factor
-            edge["recency"] = edge.get("recency", 0.0) * recency_factor
-            if edge["weight"] < 1e-6 and edge["count"] < 3:
+            edge[0] *= edge_factor
+            edge[3] = edge[3] * recency_factor
+            if edge[0] < 1e-6 and edge[2] < 3:
                 keys_to_prune.append(key)
 
         for key in keys_to_prune:
@@ -471,10 +477,10 @@ class TokenGraphWorldModel(nn.Module):
                 w = 0.0
                 e1 = self._edges.get((pivot_id, nb_id))
                 if e1:
-                    w += e1["weight"]
+                    w += e1[0]
                 e2 = self._edges.get((nb_id, pivot_id))
                 if e2:
-                    w += e2["weight"]
+                    w += e2[0]
                 if w >= min_edge_weight:
                     strong_neighbors.append((nb_id, w))
 
@@ -493,17 +499,17 @@ class TokenGraphWorldModel(nn.Module):
                     existing_rev = self._edges.get((c_id, a_id))
                     existing_w = 0.0
                     if existing:
-                        existing_w += existing["weight"]
+                        existing_w += existing[0]
                     if existing_rev:
-                        existing_w += existing_rev["weight"]
+                        existing_w += existing_rev[0]
 
                     # Transitive weight: min of the two path weights × discount
                     trans_weight = min(a_w, c_w) * discount
                     # Transitive distance: sum of component average distances
                     e_ap = self._edges.get((a_id, pivot_id)) or self._edges.get((pivot_id, a_id))
                     e_pc = self._edges.get((pivot_id, c_id)) or self._edges.get((c_id, pivot_id))
-                    trans_dist = (e_ap["avg_distance"] if e_ap else 3.0) + \
-                                 (e_pc["avg_distance"] if e_pc else 3.0)
+                    trans_dist = (e_ap[1] if e_ap else 3.0) + \
+                                 (e_pc[1] if e_pc else 3.0)
 
                     if existing_w >= trans_weight:
                         continue  # existing edge is already stronger
@@ -512,10 +518,10 @@ class TokenGraphWorldModel(nn.Module):
                     if edge_key in self._edges:
                         # Strengthen existing edge
                         edge = self._edges[edge_key]
-                        old_count = edge["count"]
-                        edge["weight"] += trans_weight * 0.5  # partial boost
-                        edge["avg_distance"] = (edge["avg_distance"] * old_count + trans_dist) / (old_count + 1)
-                        edge["count"] += 1
+                        old_count = edge[2]
+                        edge[0] += trans_weight * 0.5  # partial boost
+                        edge[1] = (edge[1] * old_count + trans_dist) / (old_count + 1)
+                        edge[2] += 1
                         # Update incremental sums
                         boost = trans_weight * 0.5
                         self._nb_embedding_sum[a_id] += self._node_embedding[c_id] * boost
@@ -525,12 +531,7 @@ class TokenGraphWorldModel(nn.Module):
                         strengthened += 1
                     else:
                         # Create new transitive edge
-                        self._edges[edge_key] = {
-                            "weight": trans_weight,
-                            "avg_distance": trans_dist,
-                            "count": 1,
-                            "recency": 0.5,  # lower recency — not from direct observation
-                        }
+                        self._edges[edge_key] = [trans_weight, trans_dist, 1, 0.5]
                         self._neighbors[a_id].add(c_id)
                         self._neighbors[c_id].add(a_id)
                         # Update incremental sums
@@ -609,10 +610,10 @@ class TokenGraphWorldModel(nn.Module):
         w = 0.0
         e1 = self._edges.get((node_a, node_b))
         if e1:
-            w += e1["weight"]
+            w += e1[0]
         e2 = self._edges.get((node_b, node_a))
         if e2:
-            w += e2["weight"]
+            w += e2[0]
         return w
 
     # Sparse neighbor sampling parameters
@@ -719,7 +720,7 @@ class TokenGraphWorldModel(nn.Module):
                 edge_key = (nid_i, nid_j)
                 if edge_key in self._edges:
                     # Normalize edge weight
-                    raw = self._edges[edge_key]["weight"]
+                    raw = self._edges[edge_key][0]
                     edge_data[i * K + j] = min(raw / 5.0, 1.0)
 
         return torch.cat([node_data, edge_data])
@@ -1121,10 +1122,10 @@ class TokenGraphWorldModel(nn.Module):
                 cw = context_weights.get(ctx_tok, 1.0) if context_weights else 1.0
                 e1 = self._edges.get((ctx_id, opt_id))
                 if e1:
-                    max_r = max(max_r, e1.get("recency", 0.0) * cw)
+                    max_r = max(max_r, e1[3] * cw)
                 e2 = self._edges.get((opt_id, ctx_id))
                 if e2:
-                    max_r = max(max_r, e2.get("recency", 0.0) * cw)
+                    max_r = max(max_r, e2[3] * cw)
             recencies.append(max_r)
 
         # Normalize
@@ -1195,8 +1196,8 @@ class TokenGraphWorldModel(nn.Module):
                 e1 = self._edges.get((ctx_id, nb_id))
                 e2 = self._edges.get((nb_id, ctx_id))
                 # Use weight × count for pivot ranking (structural strength)
-                w1 = (e1["weight"] * e1["count"]) if e1 else 0.0
-                w2 = (e2["weight"] * e2["count"]) if e2 else 0.0
+                w1 = (e1[0] * e1[2]) if e1 else 0.0
+                w2 = (e2[0] * e2[2]) if e2 else 0.0
                 strength = max(w1, w2) * cw
                 if nb_id not in pivot_scores or strength > pivot_scores[nb_id]:
                     pivot_scores[nb_id] = strength
@@ -1217,8 +1218,8 @@ class TokenGraphWorldModel(nn.Module):
             for pivot_id, pivot_rec in sorted_pivots:
                 e1 = self._edges.get((pivot_id, opt_id))
                 e2 = self._edges.get((opt_id, pivot_id))
-                hop2_rec = max(e1.get("recency", 0.0) if e1 else 0.0,
-                               e2.get("recency", 0.0) if e2 else 0.0)
+                hop2_rec = max(e1[3] if e1 else 0.0,
+                               e2[3] if e2 else 0.0)
                 chain_rec = min(pivot_rec, hop2_rec)
                 max_chain = max(max_chain, chain_rec)
             recencies.append(max_chain)
@@ -1452,11 +1453,8 @@ class TokenGraphWorldModel(nn.Module):
                 opt_ids.append(None)
         opt_id_set = {oid for oid in opt_ids if oid is not None}
 
-        # Find max position in sequence index
-        max_pos = 0
-        for (_, pos) in self._token_pos_sequences:
-            if pos > max_pos:
-                max_pos = pos
+        # Use cached max position (updated in observe_sequence)
+        max_pos = min(getattr(self, '_max_seq_pos', 0), 30)  # cap at 30
 
         scores = [0.0] * len(option_tokens)
 
@@ -1634,8 +1632,8 @@ class TokenGraphWorldModel(nn.Module):
                 for nb_id in nb_set:
                     e1 = self._edges.get((tid, nb_id))
                     e2 = self._edges.get((nb_id, tid))
-                    w = max((e1["weight"] if e1 else 0.0),
-                            (e2["weight"] if e2 else 0.0))
+                    w = max((e1[0] if e1 else 0.0),
+                            (e2[0] if e2 else 0.0))
                     scored.append((nb_id, w))
                 scored.sort(key=lambda x: -x[1])
                 for nb_id, _ in scored[:max_candidates]:
@@ -2021,58 +2019,46 @@ class TokenGraphWorldModel(nn.Module):
         # tokens that appear as options (e.g., Sequence domain).
         full_ctx = context_tokens or []
 
+        # Compute all channels in ONE pass across all options.
+        # Previous approach called each channel per-option (5x overhead)
+        # with per-option context exclusion. Now we use full context for
+        # all channels — the scoring MLP handles any self-boost signal.
+        ctx = context_tokens or []
+
+        # Positional channels: full context
+        rich = self.query_token_relevance_rich(
+            flat_options, context_tokens=full_ctx, context_weights=cw)
+        blended_all = rich["blended"]
+        outside_all = rich["outside"]
+        match_ct_all = rich["match_count"]
+
+        # Graph-based channels: full context (no per-option exclusion)
+        affinity_all = self.compute_edge_affinity(
+            ctx, option_tokens, context_weights=cw)
+        unpos_all = self.query_token_relevance_unpositioned(
+            flat_options, context_tokens=ctx, context_weights=cw)
+        nb_overlap_all = self.compute_neighbor_overlap(
+            ctx, option_tokens, context_weights=cw)
+        edge_rec_all = self.compute_edge_recency(
+            ctx, option_tokens, context_weights=cw)
+        multihop_rec_all = self.compute_multihop_edge_recency(
+            ctx, option_tokens, context_weights=cw)
+        pivot_aff_all = self.compute_pivot_affinity(
+            ctx, option_tokens, context_weights=cw)
+        opt_cov_all = self.compute_option_coverage(option_tokens)
+        abs_aff_all = self.compute_absolute_affinity(
+            ctx, option_tokens, context_weights=cw)
+        familiarity_all = self.compute_option_familiarity(option_tokens)
+        seq_cooc_all = self.compute_sequence_cooccurrence(ctx, option_tokens)
+
         per_option_channels = []
         for oi in range(num_options):
-            opt_toks_i = option_tokens[oi]  # tokens for this option
-            excl_set = set(opt_toks_i)
-
-            # Filtered context for graph channels only
-            if context_tokens and excl_set:
-                ctx_i = [t for t in context_tokens if t not in excl_set]
-                if not ctx_i:
-                    ctx_i = context_tokens  # fallback if all removed
-            else:
-                ctx_i = context_tokens or []
-
-            cw_i = cw
-            if cw_i and excl_set:
-                cw_i = {k: v for k, v in cw_i.items() if k not in excl_set}
-
-            # Single-option lists for channel methods
-            single_opt = [option_tokens[oi]]
-            single_flat = [flat_options[oi]]
-
-            # Positional channels: FULL context (no exclusion)
-            rich = self.query_token_relevance_rich(
-                single_flat, context_tokens=full_ctx, context_weights=cw)
-            blended = rich["blended"][0]
-            outside = rich["outside"][0]
-            match_ct = rich["match_count"][0]
-
-            # Graph-based channels: FILTERED context (per-option exclusion)
-            affinity = self.compute_edge_affinity(
-                ctx_i, single_opt, context_weights=cw_i)[0]
-            unpos = self.query_token_relevance_unpositioned(
-                single_flat, context_tokens=ctx_i, context_weights=cw_i)[0]
-            nb_overlap = self.compute_neighbor_overlap(
-                ctx_i, single_opt, context_weights=cw_i)[0]
-            edge_rec = self.compute_edge_recency(
-                ctx_i, single_opt, context_weights=cw_i)[0]
-            multihop_rec = self.compute_multihop_edge_recency(
-                ctx_i, single_opt, context_weights=cw_i)[0]
-            pivot_aff = self.compute_pivot_affinity(
-                ctx_i, single_opt, context_weights=cw_i)[0]
-            opt_cov = self.compute_option_coverage(single_opt)[0]
-            abs_aff = self.compute_absolute_affinity(
-                ctx_i, single_opt, context_weights=cw_i)[0]
-            familiarity = self.compute_option_familiarity(single_opt)[0]
-            seq_cooc = self.compute_sequence_cooccurrence(
-                ctx_i, single_opt)[0]
-
             per_option_channels.append([
-                blended, outside, match_ct, affinity,
-                unpos, nb_overlap, edge_rec, multihop_rec, pivot_aff,
-                opt_cov, abs_aff, familiarity, seq_cooc,
+                blended_all[oi], outside_all[oi], match_ct_all[oi],
+                affinity_all[oi], unpos_all[oi], nb_overlap_all[oi],
+                edge_rec_all[oi], multihop_rec_all[oi], pivot_aff_all[oi],
+                opt_cov_all[oi], abs_aff_all[oi], familiarity_all[oi],
+                seq_cooc_all[oi],
                 0.0,  # placeholder for sliding window (filled below)
             ])
 
@@ -2402,7 +2388,13 @@ class TokenGraphWorldModel(nn.Module):
         self._edges = {}
         for k, v in state["edges"].items():
             parts = k.split(",")
-            self._edges[(int(parts[0]), int(parts[1]))] = v
+            key = (int(parts[0]), int(parts[1]))
+            # Backward compat: old checkpoints store edge as dict, new as list
+            if isinstance(v, dict):
+                self._edges[key] = [v["weight"], v["avg_distance"], v["count"],
+                                    v.get("recency", 0.0)]
+            else:
+                self._edges[key] = v
         # Sequence indices
         self._token_sequences = defaultdict(set)
         for k, v in state.get("token_sequences", {}).items():
@@ -2424,3 +2416,5 @@ class TokenGraphWorldModel(nn.Module):
             self._neighbors[dst].add(src)
         # Rebuild incremental embedding sums from edges + embeddings
         self._rebuild_incremental_sums()
+        # Rebuild max seq position from positional index
+        self._max_seq_pos = max((pos for (_, pos) in self._token_pos_sequences), default=0)
