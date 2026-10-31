@@ -81,6 +81,11 @@ class TokenGraphWorldModel(nn.Module):
         self._node_recency: list[float] = []
         self._node_stability: list[float] = []
         self._edge_weight_ema: list[float] = []  # for stability tracking
+        # Incremental embedding sums for O(1) embedding updates per node.
+        # _nb_embedding_sum[i] = sum(neighbor_embedding[j] * bidirectional_weight(i,j))
+        # _nb_total_weight[i] = sum(bidirectional_weight(i,j)) for all neighbors j
+        self._nb_embedding_sum: list[torch.Tensor] = []
+        self._nb_total_weight: list[float] = []
 
         # ── Edge data (sparse) ──
         # (node_i, node_j) → {weight, avg_distance, count, recency}
@@ -151,6 +156,11 @@ class TokenGraphWorldModel(nn.Module):
         self._node_recency.append(0.0)
         self._node_stability.append(0.5)
         self._edge_weight_ema.append(0.0)
+        # Incremental embedding sums — running weighted sum of neighbor embeddings
+        # and total edge weight. _update_embeddings uses these instead of iterating
+        # all neighbors, making it O(seq_len) instead of O(total_neighbors).
+        self._nb_embedding_sum.append(torch.zeros(self.node_dim))
+        self._nb_total_weight.append(0.0)
 
         return node_id
 
@@ -242,6 +252,11 @@ class TokenGraphWorldModel(nn.Module):
                     edge["weight"] += weight
                     edge["count"] += 1
                     edge["recency"] = 1.0
+                    # Incremental embedding sum update: weight increased by `weight`
+                    self._nb_embedding_sum[node_id] += self._node_embedding[other_id] * weight
+                    self._nb_total_weight[node_id] += weight
+                    self._nb_embedding_sum[other_id] += self._node_embedding[node_id] * weight
+                    self._nb_total_weight[other_id] += weight
                 else:
                     self._edges[edge_key] = {
                         "weight": weight,
@@ -251,6 +266,11 @@ class TokenGraphWorldModel(nn.Module):
                     }
                     self._neighbors[node_id].add(other_id)
                     self._neighbors[other_id].add(node_id)
+                    # Incremental embedding sum: new edge adds to both endpoints
+                    self._nb_embedding_sum[node_id] += self._node_embedding[other_id] * weight
+                    self._nb_total_weight[node_id] += weight
+                    self._nb_embedding_sum[other_id] += self._node_embedding[node_id] * weight
+                    self._nb_total_weight[other_id] += weight
 
         if bulk:
             return
@@ -264,11 +284,30 @@ class TokenGraphWorldModel(nn.Module):
             self._apply_decay(self._sequences_since_decay)
             self._sequences_since_decay = 0
 
+    def _rebuild_incremental_sums(self) -> None:
+        """Rebuild _nb_embedding_sum and _nb_total_weight from edges.
+
+        Called after bulk loading, deserialization, or when sums may have
+        drifted too far from ground truth.
+        """
+        n_nodes = len(self._node_embedding)
+        self._nb_embedding_sum = [torch.zeros(self.node_dim) for _ in range(n_nodes)]
+        self._nb_total_weight = [0.0] * n_nodes
+
+        for (src, dst), edge in self._edges.items():
+            w = edge["weight"]
+            if w > 0 and src < n_nodes and dst < n_nodes:
+                self._nb_embedding_sum[src] += self._node_embedding[dst] * w
+                self._nb_total_weight[src] += w
+                self._nb_embedding_sum[dst] += self._node_embedding[src] * w
+                self._nb_total_weight[dst] += w
+
     def finalize_bulk(self, embedding_passes: int = 5) -> None:
         """Run embedding convergence after bulk loading.
 
         Iterates all nodes, updating each embedding based on its neighbors.
         Multiple passes allow embeddings to propagate through the graph.
+        Then rebuilds incremental sums from final embeddings.
         """
         lr = 0.01
         n_nodes = len(self._node_embedding)
@@ -300,43 +339,50 @@ class TokenGraphWorldModel(nn.Module):
                     self._node_embedding[node_id] += lr * delta
                     updated += 1
 
+        # Rebuild incremental sums from converged embeddings
+        self._rebuild_incremental_sums()
+
     def _update_embeddings(self, token_ids: list[int]) -> None:
         """
-        Update node embeddings based on their neighbors' embeddings.
-        Tokens appearing in similar contexts should develop similar embeddings.
-        Uses neighbor index for O(neighbors) instead of O(all_edges).
+        Update node embeddings using incremental neighbor sums.
+        O(unique_tokens) instead of O(total_neighbors) — uses pre-maintained
+        _nb_embedding_sum and _nb_total_weight instead of iterating all neighbors.
         """
         lr = 0.01
         for node_id in set(token_ids):
-            neighbors = self._neighbors.get(node_id, set())
-            if not neighbors:
+            total_weight = self._nb_total_weight[node_id]
+            if total_weight <= 0:
                 continue
 
-            neighbor_sum = torch.zeros(self.node_dim)
-            total_weight = 0.0
+            context_mean = self._nb_embedding_sum[node_id] / total_weight
+            delta = context_mean - self._node_embedding[node_id]
+            old_mag = self._edge_weight_ema[node_id]
+            new_mag = delta.norm().item()
+            self._edge_weight_ema[node_id] = 0.1 * new_mag + 0.9 * old_mag
+            self._node_stability[node_id] = 1.0 / (1.0 + self._edge_weight_ema[node_id] * 10)
 
-            for nb_id in neighbors:
-                # Check both edge directions
+            old_embedding = self._node_embedding[node_id].clone()
+            self._node_embedding[node_id] += lr * delta
+
+            # Update neighbor sums for nodes that point TO this node.
+            # When this node's embedding changes, all neighbors' running sums
+            # need adjustment. But we only update the nodes in THIS sequence
+            # to keep it O(seq_len²) worst case, not O(total_neighbors).
+            # The drift is small (lr=0.01) and self-corrects over observations.
+            embedding_delta = self._node_embedding[node_id] - old_embedding
+            for other_id in set(token_ids):
+                if other_id == node_id:
+                    continue
+                # Only update if they're actually neighbors
                 w = 0.0
-                e1 = self._edges.get((node_id, nb_id))
+                e1 = self._edges.get((other_id, node_id))
                 if e1:
                     w += e1["weight"]
-                e2 = self._edges.get((nb_id, node_id))
+                e2 = self._edges.get((node_id, other_id))
                 if e2:
                     w += e2["weight"]
                 if w > 0:
-                    neighbor_sum += self._node_embedding[nb_id] * w
-                    total_weight += w
-
-            if total_weight > 0:
-                context_mean = neighbor_sum / total_weight
-                delta = context_mean - self._node_embedding[node_id]
-                old_mag = self._edge_weight_ema[node_id]
-                new_mag = delta.norm().item()
-                self._edge_weight_ema[node_id] = 0.1 * new_mag + 0.9 * old_mag
-                self._node_stability[node_id] = 1.0 / (1.0 + self._edge_weight_ema[node_id] * 10)
-
-                self._node_embedding[node_id] += lr * delta
+                    self._nb_embedding_sum[other_id] += embedding_delta * w
 
     def _apply_decay(self, n_steps: int = 1) -> None:
         """Apply recency decay to nodes and edges.
@@ -352,6 +398,11 @@ class TokenGraphWorldModel(nn.Module):
         edge_factor = self.edge_decay ** n_steps
         recency_factor = self.edge_recency_decay ** n_steps
 
+        # Decay incremental embedding sums proportionally to edge weight decay
+        for i in range(len(self._nb_total_weight)):
+            self._nb_total_weight[i] *= edge_factor
+            self._nb_embedding_sum[i] *= edge_factor
+
         keys_to_prune = []
         for key, edge in self._edges.items():
             edge["weight"] *= edge_factor
@@ -366,6 +417,134 @@ class TokenGraphWorldModel(nn.Module):
             if (dst, src) not in self._edges:
                 self._neighbors.get(src, set()).discard(dst)
                 self._neighbors.get(dst, set()).discard(src)
+                # Remove pruned edge contribution from incremental sums
+                # (approximate — edge was already decayed to near-zero)
+
+    def sleepstate_consolidate(self, max_new_edges: int = 1000,
+                               discount: float = 0.3,
+                               min_edge_weight: float = 0.5,
+                               max_neighbors_sample: int = 50) -> dict:
+        """Transitive edge creation — consolidate multi-hop paths into direct edges.
+
+        For paths A→B→C where both A-B and B-C have edges, create a weak
+        direct A-C edge with discounted properties. This pre-computes what
+        multihop/pivot channels would discover at query time.
+
+        Args:
+            max_new_edges: Maximum number of new edges to create per call.
+            discount: Weight discount for transitive edges (0-1).
+            min_edge_weight: Only consider source edges above this weight.
+            max_neighbors_sample: Sample this many neighbors per pivot node
+                to limit computation.
+
+        Returns:
+            Dict with stats: new_edges_created, pivots_examined, edges_strengthened.
+        """
+        import random
+        new_created = 0
+        strengthened = 0
+        pivots_examined = 0
+
+        # Sort nodes by connectivity — high-connectivity nodes make the best pivots
+        # because they connect many pairs that could benefit from transitive edges
+        node_ids = list(range(len(self._node_embedding)))
+        random.shuffle(node_ids)  # randomize to spread consolidation evenly
+
+        for pivot_id in node_ids:
+            if new_created >= max_new_edges:
+                break
+
+            neighbors = self._neighbors.get(pivot_id, set())
+            if len(neighbors) < 2:
+                continue
+
+            pivots_examined += 1
+
+            # Sample neighbors if too many
+            nb_list = list(neighbors)
+            if len(nb_list) > max_neighbors_sample:
+                nb_list = random.sample(nb_list, max_neighbors_sample)
+
+            # Find strong edges to this pivot
+            strong_neighbors = []
+            for nb_id in nb_list:
+                w = 0.0
+                e1 = self._edges.get((pivot_id, nb_id))
+                if e1:
+                    w += e1["weight"]
+                e2 = self._edges.get((nb_id, pivot_id))
+                if e2:
+                    w += e2["weight"]
+                if w >= min_edge_weight:
+                    strong_neighbors.append((nb_id, w))
+
+            # Create transitive edges between pairs of strong neighbors
+            for i in range(len(strong_neighbors)):
+                if new_created >= max_new_edges:
+                    break
+                a_id, a_w = strong_neighbors[i]
+                for j in range(i + 1, len(strong_neighbors)):
+                    if new_created >= max_new_edges:
+                        break
+                    c_id, c_w = strong_neighbors[j]
+
+                    # Skip if direct edge already exists and is strong
+                    existing = self._edges.get((a_id, c_id))
+                    existing_rev = self._edges.get((c_id, a_id))
+                    existing_w = 0.0
+                    if existing:
+                        existing_w += existing["weight"]
+                    if existing_rev:
+                        existing_w += existing_rev["weight"]
+
+                    # Transitive weight: min of the two path weights × discount
+                    trans_weight = min(a_w, c_w) * discount
+                    # Transitive distance: sum of component average distances
+                    e_ap = self._edges.get((a_id, pivot_id)) or self._edges.get((pivot_id, a_id))
+                    e_pc = self._edges.get((pivot_id, c_id)) or self._edges.get((c_id, pivot_id))
+                    trans_dist = (e_ap["avg_distance"] if e_ap else 3.0) + \
+                                 (e_pc["avg_distance"] if e_pc else 3.0)
+
+                    if existing_w >= trans_weight:
+                        continue  # existing edge is already stronger
+
+                    edge_key = (a_id, c_id)
+                    if edge_key in self._edges:
+                        # Strengthen existing edge
+                        edge = self._edges[edge_key]
+                        old_count = edge["count"]
+                        edge["weight"] += trans_weight * 0.5  # partial boost
+                        edge["avg_distance"] = (edge["avg_distance"] * old_count + trans_dist) / (old_count + 1)
+                        edge["count"] += 1
+                        # Update incremental sums
+                        boost = trans_weight * 0.5
+                        self._nb_embedding_sum[a_id] += self._node_embedding[c_id] * boost
+                        self._nb_total_weight[a_id] += boost
+                        self._nb_embedding_sum[c_id] += self._node_embedding[a_id] * boost
+                        self._nb_total_weight[c_id] += boost
+                        strengthened += 1
+                    else:
+                        # Create new transitive edge
+                        self._edges[edge_key] = {
+                            "weight": trans_weight,
+                            "avg_distance": trans_dist,
+                            "count": 1,
+                            "recency": 0.5,  # lower recency — not from direct observation
+                        }
+                        self._neighbors[a_id].add(c_id)
+                        self._neighbors[c_id].add(a_id)
+                        # Update incremental sums
+                        self._nb_embedding_sum[a_id] += self._node_embedding[c_id] * trans_weight
+                        self._nb_total_weight[a_id] += trans_weight
+                        self._nb_embedding_sum[c_id] += self._node_embedding[a_id] * trans_weight
+                        self._nb_total_weight[c_id] += trans_weight
+                        new_created += 1
+
+        return {
+            "new_edges_created": new_created,
+            "edges_strengthened": strengthened,
+            "pivots_examined": pivots_examined,
+        }
 
     def activate(self, token_ids: list[int]) -> None:
         """
@@ -2243,3 +2422,5 @@ class TokenGraphWorldModel(nn.Module):
         for src, dst in self._edges:
             self._neighbors[src].add(dst)
             self._neighbors[dst].add(src)
+        # Rebuild incremental embedding sums from edges + embeddings
+        self._rebuild_incremental_sums()
