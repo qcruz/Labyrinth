@@ -4,13 +4,17 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
-## Session 52 (part 2) — 2026-10-31 | Live WM observation + performance diagnosis
+## Session 52 (part 2) — 2026-10-31 | Live WM observation + performance diagnosis + architectural solutions
 
 **Tasks accomplished:**
 - Diagnosed Memory D1 stuck at random: WM has zero signal for episode-internal sequences (word pool tokens never observed together). All channels return 0.0 or noise.
 - Implemented live WM observation: `observe_sequence(context_tokens)` at each step in ControlEnv. Base weight 0.1, boosted by AN confidence. Gives the WM live edges from the episode's token stream.
 - Verified Memory D1 signal: sliding window correctly ranks answers 1st in 5/5 test trials (was 0.0 before).
 - Discovered severe performance regression: one epoch went from ~80s to ~506s (6.3x slower) due to WM edge growth during training.
+- Profiled leading WM (45K nodes, 2.8M edges) to isolate bottleneck sources.
+- Tested 3 optimization approaches (cache, thinning, sampling) — none sufficient.
+- Designed 2 long-term architectural solutions: parallel array edge storage + incremental embedding sums.
+- Designed sleepstate concept: transitive edge creation pass (A-B + B-C → weak A-C).
 
 **Performance diagnosis:**
 
@@ -43,11 +47,32 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 Top 3 channels (multihop, pivot, seq_cooc) account for 70% of query time. All involve neighbor traversal that scales with edge density. As WM grows from 6K to 20K+ edges, these become 3-4x slower.
 
-**Optimization candidates (to test):**
-1. Cache/skip channels that haven't changed — reuse values when context is same
-2. ~~Reduce computation frequency~~ (skipped — not testing)
-3. More aggressive probabilistic neighbor thinning in expensive methods
-4. Lazy edge evaluation — sample instead of iterating all edges
+**Deep profiling — leading WM (45K nodes, 2.8M edges):**
+
+| Operation | Time | Details |
+|-----------|------|---------|
+| observe_sequence (bulk=True, edge creation only) | 0.0ms | Dict updates are O(1) per edge |
+| observe_sequence (full, with embeddings) | 56.5ms | 56.4ms is `_update_embeddings` |
+| _update_embeddings per call | 56ms | Iterates ALL neighbors of each observed token |
+
+**Hub token neighbor counts (leading WM):**
+
+| Token | Neighbors |
+|-------|-----------|
+| "the" | 30,846 |
+| "is" | 8,729 |
+| "what" | 4,740 |
+| "of" | ~20K+ |
+
+Root cause: `_update_embeddings` does `for nb_id in neighbors:` for each observed token. Hub tokens with 30K+ neighbors → 30K+ dict lookups × 2 (bidirectional edges) per call. Edge creation itself is O(context_window²) per observation and takes ~0ms.
+
+**Edge growth from 40 observations at leading WM:** Only ~90 new edges created (existing edges just strengthened). The cost is NOT new edge creation — it's iterating existing neighbors for embedding convergence.
+
+**Two time drains identified:**
+1. `get_compact_state_structured`: 70% of epoch time. Neighbor traversal in multihop/pivot/seq_cooc channels. Scales with edge density per token.
+2. `_update_embeddings` in `observe_sequence`: 56ms per call at leading WM. Iterates ALL neighbors of observed tokens for embedding convergence step.
+
+**Sliding window uses positional sequence index, NOT edges:** `_token_pos_sequences` is a parallel data structure mapping `(token_id, position) → set[sequence_ids]`. This was flagged — all signal channels should eventually use WM edge data exclusively. The positional index is a shortcut that doesn't scale with the rest of the graph.
 
 **Optimization approach comparison (v13 checkpoint, 3 domains × 5 eps each):**
 
@@ -61,9 +86,15 @@ Top 3 channels (multihop, pivot, seq_cooc) account for 70% of query time. All in
 - Cache: 9.9% hit rate — context changes almost every call, cache rarely fires
 - Thin20: Modest speedup but accuracy hurt across all domains
 - Sample30: Best speedup, best Memory, but FactsQA dropped 8pp from lost edge info
-- None are dramatic wins — the fundamental issue is edge growth during live observation
+- None are dramatic wins — the fundamental issue is neighbor iteration scaling
 
-**Next:** Test live observation cost with the leading WM (45K nodes, 2.8M edges) to separate edge creation cost from edge query cost at scale. Edge growth is a fundamental scaling challenge that needs a creative long-term solution.
+**Architectural solutions designed (implementing next):**
+
+1. **Incremental embedding sums**: Maintain running `_nb_embedding_sum[node_id]` and `_nb_total_weight[node_id]` per node. When a new edge is created or weight updated, adjust the running sum incrementally. `_update_embeddings` becomes O(sequence_length) instead of O(total_neighbors). Eliminates the 56ms bottleneck at leading WM scale.
+
+2. **Sleepstate — transitive edge creation**: A WM update pass that creates edges from sequence-mediated paths. If A-B and B-C have edges, create weak A-C edge with discounted properties (weight = min(A-B, B-C) × discount, avg_distance = sum of component distances). Consolidates multi-hop relationships into direct edges, potentially replacing expensive multihop/pivot computation at query time. Could be implemented as a control token (AN decides when to "consolidate").
+
+**Next:** Implement incremental embedding sums, create moderate WM for testing, implement sleepstate.
 
 ---
 
