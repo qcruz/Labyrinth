@@ -2019,46 +2019,58 @@ class TokenGraphWorldModel(nn.Module):
         # tokens that appear as options (e.g., Sequence domain).
         full_ctx = context_tokens or []
 
-        # Compute all channels in ONE pass across all options.
-        # Previous approach called each channel per-option (5x overhead)
-        # with per-option context exclusion. Now we use full context for
-        # all channels — the scoring MLP handles any self-boost signal.
-        ctx = context_tokens or []
-
-        # Positional channels: full context
-        rich = self.query_token_relevance_rich(
-            flat_options, context_tokens=full_ctx, context_weights=cw)
-        blended_all = rich["blended"]
-        outside_all = rich["outside"]
-        match_ct_all = rich["match_count"]
-
-        # Graph-based channels: full context (no per-option exclusion)
-        affinity_all = self.compute_edge_affinity(
-            ctx, option_tokens, context_weights=cw)
-        unpos_all = self.query_token_relevance_unpositioned(
-            flat_options, context_tokens=ctx, context_weights=cw)
-        nb_overlap_all = self.compute_neighbor_overlap(
-            ctx, option_tokens, context_weights=cw)
-        edge_rec_all = self.compute_edge_recency(
-            ctx, option_tokens, context_weights=cw)
-        multihop_rec_all = self.compute_multihop_edge_recency(
-            ctx, option_tokens, context_weights=cw)
-        pivot_aff_all = self.compute_pivot_affinity(
-            ctx, option_tokens, context_weights=cw)
-        opt_cov_all = self.compute_option_coverage(option_tokens)
-        abs_aff_all = self.compute_absolute_affinity(
-            ctx, option_tokens, context_weights=cw)
-        familiarity_all = self.compute_option_familiarity(option_tokens)
-        seq_cooc_all = self.compute_sequence_cooccurrence(ctx, option_tokens)
-
         per_option_channels = []
         for oi in range(num_options):
+            opt_toks_i = option_tokens[oi]  # tokens for this option
+            excl_set = set(opt_toks_i)
+
+            # Filtered context for graph channels only
+            if context_tokens and excl_set:
+                ctx_i = [t for t in context_tokens if t not in excl_set]
+                if not ctx_i:
+                    ctx_i = context_tokens  # fallback if all removed
+            else:
+                ctx_i = context_tokens or []
+
+            cw_i = cw
+            if cw_i and excl_set:
+                cw_i = {k: v for k, v in cw_i.items() if k not in excl_set}
+
+            # Single-option lists for channel methods
+            single_opt = [option_tokens[oi]]
+            single_flat = [flat_options[oi]]
+
+            # Positional channels: FULL context (no exclusion)
+            rich = self.query_token_relevance_rich(
+                single_flat, context_tokens=full_ctx, context_weights=cw)
+            blended = rich["blended"][0]
+            outside = rich["outside"][0]
+            match_ct = rich["match_count"][0]
+
+            # Graph-based channels: FILTERED context (per-option exclusion)
+            affinity = self.compute_edge_affinity(
+                ctx_i, single_opt, context_weights=cw_i)[0]
+            unpos = self.query_token_relevance_unpositioned(
+                single_flat, context_tokens=ctx_i, context_weights=cw_i)[0]
+            nb_overlap = self.compute_neighbor_overlap(
+                ctx_i, single_opt, context_weights=cw_i)[0]
+            edge_rec = self.compute_edge_recency(
+                ctx_i, single_opt, context_weights=cw_i)[0]
+            multihop_rec = self.compute_multihop_edge_recency(
+                ctx_i, single_opt, context_weights=cw_i)[0]
+            pivot_aff = self.compute_pivot_affinity(
+                ctx_i, single_opt, context_weights=cw_i)[0]
+            opt_cov = self.compute_option_coverage(single_opt)[0]
+            abs_aff = self.compute_absolute_affinity(
+                ctx_i, single_opt, context_weights=cw_i)[0]
+            familiarity = self.compute_option_familiarity(single_opt)[0]
+            seq_cooc = self.compute_sequence_cooccurrence(
+                ctx_i, single_opt)[0]
+
             per_option_channels.append([
-                blended_all[oi], outside_all[oi], match_ct_all[oi],
-                affinity_all[oi], unpos_all[oi], nb_overlap_all[oi],
-                edge_rec_all[oi], multihop_rec_all[oi], pivot_aff_all[oi],
-                opt_cov_all[oi], abs_aff_all[oi], familiarity_all[oi],
-                seq_cooc_all[oi],
+                blended, outside, match_ct, affinity,
+                unpos, nb_overlap, edge_rec, multihop_rec, pivot_aff,
+                opt_cov, abs_aff, familiarity, seq_cooc,
                 0.0,  # placeholder for sliding window (filled below)
             ])
 

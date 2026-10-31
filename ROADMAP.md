@@ -76,6 +76,10 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 ## Priority 2 — Self-Directed Learning (AN → WM Write)
 
 ### Next Steps
+- **Train absorb control token (S52)**: Add `absorb` to enabled controls in incremental training. AN should learn to selectively observe context into WM — replaces the removed per-step live observation. Absorb uses AN confidence as weight multiplier (high confidence = strong edges). Key for Memory domain (needs episode-internal WM edges) and real-world continuous learning. Start with absorb + existing controls on current 8 domains.
+  - **Phase 1**: Train absorb alongside existing controls → AN learns when to write to WM
+  - **Phase 2**: Verify Memory domain improves (needs episode-internal WM edges from absorb)
+  - **Phase 3**: Introduce sleepstate as control token → AN decides when to consolidate transitive edges → observe if multihop/pivot accuracy improves from pre-computed paths
 - Medium-difficulty compounding test: re-test at scale on logical extrapolation (60-80% baseline)
 - TextReview confidence signal: wired in (S37), needs training run to validate
 - Error correction via AN control token: AN learns `absorb` action to reinforce correct answers into WM
@@ -181,11 +185,11 @@ Phase 1 (current): Simple waveforms. Phase 2: Musical patterns. Phase 3: Speech.
 
 ### Next Steps
 - **WM modular architecture** (paused — S44 testing showed merge overhead > query time): Embedding k-means gives balanced modules, but merge cost dominates. Masked-query approach (query full WM with node mask, no copying) is the promising direction when revisited.
-- **WM edge growth scaling (S52 — CRITICAL)**: Live observation is essential but causes 6.3x slowdown. Root cause: `_update_embeddings` iterates ALL neighbors per observed token (hub tokens have 30K+ neighbors → 56ms per call at leading WM). Edge creation itself is O(1) and ~0ms. Two architectural solutions designed and being implemented:
-  - **Incremental embedding sums** (IN PROGRESS): Maintain running `_nb_embedding_sum` and `_nb_total_weight` per node. Update O(seq_len) instead of O(total_neighbors). Eliminates the embedding bottleneck.
-  - **Sleepstate — transitive edge creation** (IN PROGRESS): WM consolidation pass. If A-B and B-C have edges, create weak A-C with discounted properties. Replaces expensive multihop/pivot computation at query time with pre-computed direct edges. Potential control token (AN decides when to consolidate).
-  - Short-term mitigations tested (cache=1%, thin20=5%, sample30=13% speedup) — none sufficient. All hurt accuracy except cache (which rarely fires at 9.9% hit rate).
-  - Second bottleneck: `get_compact_state_structured` (70% of epoch). multihop_recency (27%) + pivot_affinity (26%) + seq_cooccurrence (17%) all do neighbor traversal.
+- **Live WM observation (deferred — S52)**: Per-step `observe_sequence(context_tokens)` gives WM live edges from episode token stream. Essential for Memory domain (sliding window needs episode-internal sequences). Caused 6.3x slowdown due to edge growth (6.7K→24.5K per epoch). Optimized to 2.2x slowdown via incremental embedding sums + list edges + cached max_pos. Deferred in favor of training `absorb` control token — model should learn WHEN to observe, not do it every step. Absorb achieves the same result but is learned behavior.
+  - **Incremental embedding sums** (DONE): `_nb_embedding_sum` and `_nb_total_weight` per node. `_update_embeddings` O(seq_len) instead of O(total_neighbors). 93x speedup on leading WM (56ms→0.6ms per observe call).
+  - **Sleepstate — transitive edge creation** (DONE, untrained): `sleepstate_consolidate()` creates weak A-C edges from A-B + B-C paths. Ready as periodic pass or control token.
+  - **List-based edge storage** (DONE): Edges stored as `[w, dist, count, recency]` lists instead of dicts. Faster field access. Backward compat on load.
+  - **Cached max_pos** (DONE): `_max_seq_pos` avoids iterating `_token_pos_sequences` keys. Capped at 30.
   - Sliding window uses `_token_pos_sequences` (parallel positional index), not edges. Flagged: all channels should use WM edge data exclusively long-term.
 - **Unbounded WM scaling blockers** (S44 analysis): Two hard blockers for 500K+ nodes: (1) edge memory — 100M edges × 400B = 40GB, needs compact storage or edge cap per node; (2) decay iteration — `_apply_decay` iterates ALL edges every 100 seqs, needs lazy decay (decay on read using timestamp delta). Medium concerns: sequence index memory (bloom filters), hub node degree (pre-sorted neighbor caches), checkpoint size (incremental saves).
 - **WM bloom filter compression** (deferred — memory optimization): Replace `_token_pos_sequences` set[int] with bloom filters for ~10-20x memory reduction. Not a speed improvement (candidate-based intersection is slower than set intersection). Revisit when WM exceeds 100K+ nodes and memory becomes a constraint.
