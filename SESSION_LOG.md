@@ -49,7 +49,21 @@ Top 3 channels (multihop, pivot, seq_cooc) account for 70% of query time. All in
 3. More aggressive probabilistic neighbor thinning in expensive methods
 4. Lazy edge evaluation — sample instead of iterating all edges
 
-**Next:** Test approaches 1, 3, 4 separately for accuracy impact using v13 checkpoint.
+**Optimization approach comparison (v13 checkpoint, 3 domains × 5 eps each):**
+
+| Approach | TokenMath | Memory | FactsQA | Total Time | Speedup |
+|----------|-----------|--------|---------|------------|---------|
+| Baseline | 33% | 30% | 36% | 123.4s | — |
+| Cache (skip if ctx unchanged) | 36% | 35% | 34% | 122.1s | 1% |
+| Thin20 (threshold 50→20) | 32% | 29% | 28% | 117.8s | 5% |
+| Sample30 (cap 30 nb/token) | 33% | 38% | 28% | 106.9s | 13% |
+
+- Cache: 9.9% hit rate — context changes almost every call, cache rarely fires
+- Thin20: Modest speedup but accuracy hurt across all domains
+- Sample30: Best speedup, best Memory, but FactsQA dropped 8pp from lost edge info
+- None are dramatic wins — the fundamental issue is edge growth during live observation
+
+**Next:** Test live observation cost with the leading WM (45K nodes, 2.8M edges) to separate edge creation cost from edge query cost at scale. Edge growth is a fundamental scaling challenge that needs a creative long-term solution.
 
 ---
 
