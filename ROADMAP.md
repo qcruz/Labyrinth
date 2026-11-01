@@ -6,24 +6,27 @@ Actionable priorities only. Completed results live in `SESSION_LOG.md`. Mileston
 
 ## Current Scores
 
-**Incremental training v13 (S52, 8 domains, 40 epochs, enriched WM ~393 nodes):**
+**Incremental training v15 (S53, 9 domains, 150 epochs, enriched WM ~393 nodes):**
 
-| Domain | Avg (31-40) | Peak | Notes |
-|--------|-------------|------|-------|
-| FactsQA D1 | 72.2% | 89% | Strong WM signal |
-| Category D1 | 52.1% | 67% | Steady climb |
-| Sequence D1 | 22.7% | 31% | Stuck near random |
-| TokenMath D1 | 38.1% | 46% | Broke out of random (was 20% in v12) |
-| Equiv D1 | 40.5% | 54% | Broke out of random (was 20% in v12) |
-| Kinship D1 | 49.6% | 63% | Stable |
-| GapDetect D1 | 91.2% | 98% | Near ceiling |
-| Memory D1 | 20.1% | 24% | Stuck at random — needs investigation |
+| Domain | Last (ep 150) | pp Above Random | Notes |
+|--------|---------------|-----------------|-------|
+| FactsQA D1 | 100% | +80pp | Ceiling |
+| Category D1 | 76% | +56pp | Strong |
+| Sequence D1 | 21% | +1pp | Stuck near random — sliding window fix in progress |
+| TokenMath D1 | 15.7% | -4.3pp | Regressed below random — needs investigation |
+| Equiv D1 | 21% | +1pp | Dropped after config change (fewer training rounds) |
+| Kinship D1 | 51% | +31pp | Stable |
+| GapDetect D1 | 84% | +64pp | Strong |
+| Memory D1 | 20% | 0pp | Stuck at random — absorb ungated but needs structural fix |
+| SelfNoise D3 | 75% | +50pp | New domain (S53), strong immediate performance |
 
-Controls: optionState, submit, decompose, review, evaluate. Checkpoint: `checkpoints/incremental_v13.pt` (epoch 40).
+Controls: optionState, submit, decompose, review, evaluate, absorb. Checkpoint: `checkpoints/incremental_v15.pt` (epoch 150).
 
-**MSI/CLS not current** — last run was S46 (MSI 1.12, CLS +6.6pp) using old training approach. Need fresh MSI/CLS run after v13 integration.
+**Key changes (S53):** Absorb ungated (was blocked in all env subclasses), absorb cost controls added (consecutive penalty -0.5, escalating cost, cap at 6/episode), sliding window backward scoring now negative, NoiseExplorationEnv added. 9 domains, 3 random per epoch.
 
-**Training:** 8 domains at D1, incremental 10-epoch blocks. Enriched WM (~393 nodes) with kinship + equivalence teaching data. Full leading WM (45K nodes, 2.8M edges) for benchmarks. TextGen corpus: 2.56M tokens (78K seqs, incl. 18 books).
+**MSI/CLS not current** — last run was S46 (MSI 1.12, CLS +6.6pp) using old training approach. Need fresh MSI/CLS run after v15 integration.
+
+**Training:** 9 domains at D1 (+ SelfNoise D3), incremental 10-epoch blocks, 3 random domains per epoch. Enriched WM (~393 nodes) with kinship + equivalence teaching data. Full leading WM (45K nodes, 2.8M edges) for benchmarks. TextGen corpus: 2.56M tokens (78K seqs, incl. 18 books).
 
 ---
 
@@ -47,6 +50,8 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 - **Research & evaluate new control tokens** (CONTINUOUS): Maintain candidate list. Current candidates: `selfAssess`, `textOutput`, `audioOutput`, `imageOutput`, `rankOptions`.
 
 ### Known Gaps
+- **TokenMath regression (S53)**: 15.7% at epoch 150, below 20% random baseline. Was 38% at v13 epoch 40. Likely caused by reduced training frequency (3 random from 9 domains = ~33% chance per epoch). Needs investigation — may need fixed inclusion or more domains per epoch.
+- **Equiv regression (S53)**: Dropped from 40% to 21% after config change (9 domains, 3 random per epoch). Same training frequency issue as TokenMath.
 - **Equiv control-looping trap (S50)**: Equiv collapses to review=100% or decompose=99% when enrichment controls are available. AN avoids submit risk by looping on zero/low-reward controls. Enrichment cost (-0.1) fixes training but greedy eval still traps. Domain-general fix needed.
 - **Content selection accuracy not converged**: Multi-domain training at 50 eps reaches ~35% (vs 20% random). Focused single-domain training reaches 55-77%. Need full 200 eps run to determine ceiling.
 - **GapDetect regression**: -8pp at leading WM (24%→16%). Still on old flat Environment base — ControlEnv migration candidate.
@@ -76,9 +81,8 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 ## Priority 2 — Self-Directed Learning (AN → WM Write)
 
 ### Next Steps
-- **Train absorb control token (S52)**: Add `absorb` to enabled controls in incremental training. AN should learn to selectively observe context into WM — replaces the removed per-step live observation. Absorb uses AN confidence as weight multiplier (high confidence = strong edges). Key for Memory domain (needs episode-internal WM edges) and real-world continuous learning. Start with absorb + existing controls on current 8 domains.
-  - **Phase 1**: Train absorb alongside existing controls → AN learns when to write to WM
-  - **Phase 2**: Verify Memory domain improves (needs episode-internal WM edges from absorb)
+- **Absorb training & refinement (S52-S53)**: Absorb ungated (S53 — was blocked in all env subclasses). Cost controls: consecutive penalty (-0.5), escalating cost (-0.05 × call#), cap at 6/episode (no-op after). Absorb now fires ~637/ep (down from ~1500 before cost controls). Memory domain still stuck at 20% — absorb creates co-occurrence edges but not ordinal structure needed for "what comes before X?" questions. Needs investigation into what WM structure absorb actually creates vs what Memory needs.
+  - **Phase 2**: Verify Memory domain improves (needs episode-internal WM edges from absorb) — NOT YET WORKING
   - **Phase 3**: Introduce sleepstate as control token → AN decides when to consolidate transitive edges → observe if multihop/pivot accuracy improves from pre-computed paths
 - Medium-difficulty compounding test: re-test at scale on logical extrapolation (60-80% baseline)
 - TextReview confidence signal: wired in (S37), needs training run to validate
@@ -176,6 +180,7 @@ Phase 1 (current): Simple waveforms. Phase 2: Musical patterns. Phase 3: Speech.
 - Match text domain depth: multiple difficulty levels, curriculum progression, benchmark tracking
 
 ### New Domains
+- **Logic puzzles domain**: Simple deductive reasoning stories. "Alice has a red hat, Bob has a blue hat. Who has the red hat?" Graduated difficulty: D1 = 2 entities/1 fact, D2 = 3-4 entities/2 facts, D3 = 4+ entities with negation/elimination. Source puzzles from online examples or generate programmatically. Tests WM-backed reasoning without math.
 - Coding domain: expression evaluation, code completion
 - Game library expansion (see P11)
 
