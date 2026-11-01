@@ -24,13 +24,14 @@ from src.environments.equivalence_proof import EquivalenceProofEnv
 from src.environments.gap_detection import GapDetectionEnv
 from src.environments.kinship_reasoning import KinshipReasoningEnv
 from src.environments.memory_test import MemoryTestEnv
+from src.environments.noise_exploration import NoiseExplorationEnv
 
 CKPT_PATH = "checkpoints/incremental_v15.pt"
 EPOCHS_PER_RUN = 10
 
 # ── Configure these between runs ──
 ENABLED_CONTROLS = {"optionState", "submit", "decompose", "review", "evaluate", "absorb"}
-# All available domains at D1 — each epoch picks 4 (random + always Memory)
+# All domains — 3 random per epoch, no fixed
 ALL_DOMAINS = [
     ("FactsQA_lv1", FactsQAEnv, 1),
     ("Category_lv1", CategoryMembershipEnv, 1),
@@ -40,9 +41,10 @@ ALL_DOMAINS = [
     ("Kinship_lv1", KinshipReasoningEnv, 1),
     ("GapDetect_lv1", GapDetectionEnv, 1),
     ("Memory_lv1", MemoryTestEnv, 1),
+    ("SelfNoise_D3", NoiseExplorationEnv, 3),
 ]
-DOMAINS_PER_EPOCH = 4
-ALWAYS_INCLUDE = {"Memory_lv1"}  # always in every epoch
+DOMAINS_PER_EPOCH = 3
+ALWAYS_INCLUDE = set()  # no fixed domains
 DOMAIN_GROUPS = {
     "FactsQA": ["FactsQA_lv1"],
     "Category": ["Category_lv1"],
@@ -52,6 +54,7 @@ DOMAIN_GROUPS = {
     "Kinship": ["Kinship_lv1"],
     "GapDetect": ["GapDetect_lv1"],
     "Memory": ["Memory_lv1"],
+    "SelfNoise": ["SelfNoise_D3"],
 }
 
 
@@ -176,7 +179,8 @@ def main():
     # Session averages
     print(f"\n  Session avg (ep {start_epoch+1}-{end_epoch}):")
     for group, vals in session_accs.items():
-        print(f"    {group}: {sum(vals)/len(vals):.1%}")
+        if vals:
+            print(f"    {group}: {sum(vals)/len(vals):.1%}")
     ctrl_avg = " ".join(f"{k}={v//EPOCHS_PER_RUN}" for k, v in sorted(session_controls.items()))
     print(f"    controls/ep: {ctrl_avg}")
 

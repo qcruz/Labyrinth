@@ -1508,20 +1508,20 @@ class TokenGraphWorldModel(nn.Module):
                         length = match_len + 1
                         if length > scores[oi]:
                             scores[oi] = float(length)
-                    # Before chain — option would be at position 1,
-                    # shifting all others up (effective length = match_len + 1)
+                    # Before chain — backward extension, scored negative
+                    # so MLP can learn to use directional information
                     if anchor_pos > 0:
                         pre_seqs = self._token_pos_sequences.get(
                             (oid, anchor_pos - 1), set())
                         if matched_seqs & pre_seqs:
-                            length = match_len + 1
-                            if length > scores[oi]:
-                                scores[oi] = float(length)
+                            neg_length = -(match_len + 1)
+                            if neg_length < scores[oi]:
+                                scores[oi] = float(neg_length)
 
-        # Normalize by max
-        max_score = max(scores) if scores else 0.0
-        if max_score > 0:
-            scores = [s / max_score for s in scores]
+        # Normalize by max absolute value (preserves sign)
+        max_abs = max((abs(s) for s in scores), default=0.0)
+        if max_abs > 0:
+            scores = [s / max_abs for s in scores]
         return scores
 
     def score_sequence_coherence(self, tokens: list[str]) -> dict:
