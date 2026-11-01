@@ -135,12 +135,12 @@ class TransformerActionNetwork(nn.Module):
         )
 
         # Scoring head: per-option WM channel scorer for submit answer selection.
-        # Takes 14 normalized WM channels per option, outputs scalar score.
+        # Takes 15 normalized WM channels per option, outputs scalar score.
         # Shared weights across options — learns nonlinear channel→score function.
         # Trained via CE loss with separate optimizer, decoupled from PPO.
-        # 481 params (14×32 + 32 + 32×1 + 1).
+        # 513 params (15×32 + 32 + 32×1 + 1).
         self.scoring_head = nn.Sequential(
-            nn.Linear(14, 32),
+            nn.Linear(15, 32),
             nn.ReLU(),
             nn.Linear(32, 1),
         )

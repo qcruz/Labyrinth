@@ -1411,27 +1411,24 @@ class TokenGraphWorldModel(nn.Module):
         return [0.0] * len(option_tokens)
 
     def compute_sliding_window_signal(self, context_tokens: list[str],
-                                       option_tokens: list[list[str]]) -> list[float]:
+                                       option_tokens: list[list[str]]) -> tuple[list[float], list[float]]:
         """Score options by sliding window subsequence match in WM.
 
-        Builds contiguous subsequences from ALL context tokens (including
-        enrichment from controls and candidates from optionState), finds
-        matching WM sequences, then scores each option by the longest
-        chain it participates in — either as a chain member or as an
-        extension at either end.
+        Returns (fwd_scores, bwd_scores) — two separate positive signals:
+        - fwd_scores: option continues/extends the context chain forward
+        - bwd_scores: option precedes the context chain backward
+
+        Both are positive values, independently normalized to [0,1].
+        The MLP learns when each matters (e.g., "what comes after?" uses
+        fwd, "what comes before?" uses bwd, math uses fwd).
 
         Algorithm:
         1. Build ordered list of context tokens in vocab
         2. For each starting index i, for each WM anchor position p:
            Extend match forward through subsequent context tokens.
            Record which token IDs participated in each chain.
-        3. For each option: if it's a chain member, score = chain length
-           up to and including that option's position. If it extends the
-           chain, score = full chain length + 1.
-
-        Naturally robust to noise — tokens not in vocab are skipped,
-        and non-matching tokens break chains. Enrichment tokens from
-        retrieve/decompose strengthen signal when they match WM patterns.
+        3. For each option: if it's a chain member or forward extension,
+           update fwd_scores. If backward extension, update bwd_scores.
         """
         _skip = {"?", "??", "???", "_", "__", "___"}
 
@@ -1441,8 +1438,9 @@ class TokenGraphWorldModel(nn.Module):
             if t in self.vocab and t not in _skip:
                 ctx_ordered.append((t, self.vocab[t]))
 
+        n_opts = len(option_tokens)
         if not ctx_ordered:
-            return [0.0] * len(option_tokens)
+            return [0.0] * n_opts, [0.0] * n_opts
 
         # Precompute option IDs
         opt_ids = []
@@ -1518,19 +1516,18 @@ class TokenGraphWorldModel(nn.Module):
                             if neg_length < bwd_scores[oi]:
                                 bwd_scores[oi] = float(neg_length)
 
-        # Merge: forward wins when present, backward only fills gaps
-        scores = []
-        for i in range(len(option_tokens)):
-            if fwd_scores[i] > 0:
-                scores.append(fwd_scores[i])
-            else:
-                scores.append(bwd_scores[i])
+        # Make backward scores positive (they were stored as negative)
+        bwd_pos = [-s for s in bwd_scores]
 
-        # Normalize by max absolute value (preserves sign)
-        max_abs = max((abs(s) for s in scores), default=0.0)
-        if max_abs > 0:
-            scores = [s / max_abs for s in scores]
-        return scores
+        # Normalize each independently to [0, 1]
+        fwd_max = max(fwd_scores, default=0.0)
+        if fwd_max > 0:
+            fwd_scores = [s / fwd_max for s in fwd_scores]
+        bwd_max = max(bwd_pos, default=0.0)
+        if bwd_max > 0:
+            bwd_pos = [s / bwd_max for s in bwd_pos]
+
+        return fwd_scores, bwd_pos
 
     def score_sequence_coherence(self, tokens: list[str]) -> dict:
         """Score how well a token sequence's internal ordering matches WM patterns.
@@ -2079,16 +2076,17 @@ class TokenGraphWorldModel(nn.Module):
                 blended, outside, match_ct, affinity,
                 unpos, nb_overlap, edge_rec, multihop_rec, pivot_aff,
                 opt_cov, abs_aff, familiarity, seq_cooc,
-                0.0,  # placeholder for sliding window (filled below)
+                0.0,  # ch13: seq_forward (filled below)
+                0.0,  # ch14: seq_backward (filled below)
             ])
 
         # Sliding window signal: computed once for ALL options using FULL context.
-        # Position-aware sequential matching — each option scored by how deep it
-        # sits in the longest contiguous WM sequence chain found in context.
+        # Returns separate forward/backward scores (both positive, 0-1).
         if full_ctx and option_tokens:
-            sw_scores = self.compute_sliding_window_signal(full_ctx, option_tokens)
+            sw_fwd, sw_bwd = self.compute_sliding_window_signal(full_ctx, option_tokens)
             for oi in range(num_options):
-                per_option_channels[oi][13] = sw_scores[oi]
+                per_option_channels[oi][13] = sw_fwd[oi]
+                per_option_channels[oi][14] = sw_bwd[oi]
 
         option_tensor = torch.tensor(per_option_channels, dtype=torch.float32)
 
@@ -2138,7 +2136,7 @@ class TokenGraphWorldModel(nn.Module):
                 if opt in self._control_tokens:
                     option_tensor[i] = 0.0
 
-        # Channel 14 (index 14): Control token ID — fixed value per control
+        # Channel 15 (index 15): Control token ID — fixed value per control
         # token. Injected AFTER zeroing so control tokens always have a unique,
         # distinguishable signal regardless of attenuation or WM state.
         ctrl_id_channel = torch.zeros(num_options)
@@ -2161,8 +2159,8 @@ class TokenGraphWorldModel(nn.Module):
         return self.node_dim * 2 + 4 + 1 + 1  # embeddings + meta + coverage + env_flag
 
     def compact_num_signals(self) -> int:
-        """Number of per-option signal channels (14 WM + 1 control token ID)."""
-        return 15
+        """Number of per-option signal channels (15 WM + 1 control token ID)."""
+        return 16
 
     def compact_output_size(self, num_options: int = 5) -> int:
         """Size of the compact state tensor (flat format)."""

@@ -26,7 +26,7 @@ from src.environments.kinship_reasoning import KinshipReasoningEnv
 from src.environments.memory_test import MemoryTestEnv
 from src.environments.noise_exploration import NoiseExplorationEnv
 
-CKPT_PATH = "checkpoints/incremental_v15.pt"
+CKPT_PATH = "checkpoints/incremental_v16.pt"
 EPOCHS_PER_RUN = 10
 
 # ── Configure these between runs ──
@@ -112,6 +112,7 @@ def main():
     cw_optimizer = torch.optim.Adam(an.scoring_head.parameters(), lr=0.01)
     start_epoch = 0
 
+    MIGRATE_PATH = "checkpoints/incremental_v15.pt"
     if os.path.exists(CKPT_PATH):
         ckpt = torch.load(CKPT_PATH, weights_only=False)
         an.load_state_dict(ckpt["an_state"])
@@ -120,6 +121,18 @@ def main():
             cw_optimizer.load_state_dict(ckpt["cw_opt_state"])
         start_epoch = ckpt["epoch"]
         print(f"Resumed from epoch {start_epoch}")
+    elif os.path.exists(MIGRATE_PATH):
+        # Migrate from v15: load AN policy weights, skip scoring head (size changed)
+        ckpt = torch.load(MIGRATE_PATH, weights_only=False)
+        state = ckpt["an_state"]
+        # Remove layers with size mismatch (14→15 WM channels, 15→16 option width)
+        skip_prefixes = ["scoring_head", "option_proj"]
+        for k in list(state):
+            if any(k.startswith(p) for p in skip_prefixes):
+                del state[k]
+        an.load_state_dict(state, strict=False)
+        start_epoch = ckpt["epoch"]
+        print(f"Migrated from v15 epoch {start_epoch} (scoring_head + option_proj reset for 15ch split)")
     else:
         print("Starting fresh")
 

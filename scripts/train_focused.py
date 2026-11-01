@@ -218,7 +218,7 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3,
             tgt_b = torch.tensor([s[2] for s in samples], dtype=torch.long)
 
             # Normalize WM channels per-problem
-            wm_channels = opt_b[:, :, :14]  # (batch, N, 14)
+            wm_channels = opt_b[:, :, :15]  # (batch, N, 15)
             ch_min = wm_channels.min(dim=1, keepdim=True).values
             ch_range = wm_channels.max(dim=1, keepdim=True).values - ch_min + 1e-8
             norm_channels = (wm_channels - ch_min) / ch_range

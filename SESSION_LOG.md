@@ -4,6 +4,133 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
+## Session 54 — 2026-11-01 | TokenMath regression fix, split sliding window, sleepstate analysis
+
+**Tasks accomplished:**
+- **Diagnosed TokenMath regression root cause**: Sliding window backward extensions overwrote forward scores (`-2 < +5` is true, so backward replaced forward). All options scored -1.0 after normalization — zero discrimination. Confirmed with chain trace: correct answer had valid forward match but got destroyed by backward match from other sequences.
+- **Fixed sliding window forward/backward overwrite**: Split into separate `fwd_scores` and `bwd_scores` arrays. Forward wins when present, backward fills gaps. TokenMath recovered 15.7% → 42.1% over 20 epochs.
+- **Split slide_win into two channels (v16)**: Channel 13 = `seq_forward` (positive, forward chain extension), channel 14 = `seq_backward` (positive, backward chain extension). Both normalized 0-1 independently. MLP learns when each matters. Scoring MLP input 14→15 channels, option tensor 15→16 wide.
+- **v16 migration**: AN policy weights carried from v15, scoring_head + option_proj reset for new dimensions. Recovery to v15 levels in ~20 epochs.
+- **Created docs/WM_SIGNALS.md**: Living document tracking all 15 WM channels, limitations, proposed additions (edge_distance, transition_prob, relative_position), ablation plan, signal interaction hypotheses. Includes full WM data store inventory.
+- **Sleepstate analysis**: Tested `sleepstate_consolidate` on enriched WM. Created 5,000 transitive edges (+80% edges, avg neighbors 15.8→39.4). Category +10pp, Equiv +5pp, TokenMath +5pp. But Sequence -3pp, Kinship -4pp. New edges are weak (avg 0.52 vs 11.49) and distant (avg 4.1 vs 2.3). 32% math↔math, 50% other↔other. Helps broad connectivity domains, hurts precise sequential domains.
+
+**Ideas & concepts tested:**
+- Forward/backward sliding window signals are complementary, not conflicting — splitting them lets the MLP learn each independently
+- Memory D1 "before" queries need seq_backward; "after" queries need seq_forward. With split channels, absorb→submit gives 60% on Memory (10% without absorb)
+- Sleepstate creates useful category associations (France↔Italy, Thailand↔Japan) but also noisy cross-domain links (7↔followed_by, second↔liter, 36↔26). Need targeted consolidation that avoids polluting sequential structure.
+
+**Training / Testing / Benchmark Results:**
+
+v16 training (split sliding window, migrated from v15 epoch 170):
+
+| Domain | v16 ep 180 | v16 ep 190 | v16s ep 200 (sleepstate) |
+|--------|-----------|-----------|--------------------------|
+| FactsQA | 41.9% | 66.9% | 66.5% |
+| Category | 40.0% | 56.3% | 66.2% |
+| Sequence | 25.8% | 39.3% | 36.1% |
+| TokenMath | 18.0% | 33.3% | 38.1% |
+| Equiv | 19.5% | 41.1% | 45.6% |
+| Kinship | 49.6% | 50.9% | 46.8% |
+| GapDetect | 75.9% | 93.9% | 93.8% |
+| Memory | 22.4% | 23.6% | 21.9% |
+| SelfNoise | 51.3% | 43.5% | 41.7% |
+
+Sleepstate WM impact:
+
+| Metric | Before | After | Change |
+|--------|--------|-------|--------|
+| Edges | 6,228 | 11,228 | +80% |
+| Avg weight/edge | 11.42 | 6.66 | -42% |
+| Avg neighbors/node | 15.8 | 39.4 | +149% |
+| New edge avg dist | — | 4.1 | (vs 2.3 original) |
+
+**Control usage (v16s ep 191-200):**
+
+| Control | Per epoch |
+|---------|----------|
+| optionState | 1735 |
+| submit | 1288 |
+| absorb | 820 |
+| review | 825 |
+| decompose | 700 |
+| evaluate | 322 |
+
+**Next session:**
+- Implement targeted sleepstate that avoids creating sequential noise (filter by edge type or limit to high-confidence category associations)
+- Continue v16 training to see full convergence with split channels
+- Add edge_distance and transition_probability channels (highest priority from WM_SIGNALS.md)
+- Investigate Memory domain workflow — AN needs absorb→optionState→submit pattern consistently
+
+---
+
+## Session 53 — 2026-11-01 | Absorb ungating, directional sliding window, NoiseExploration, model integration roadmap
+
+**Tasks accomplished:**
+- **Discovered absorb was gated OFF in all environments**: Every training env had `CTRL_ABSORB` in `_is_control_available` return False. This is why absorb was never selected across 90+ epochs. Removed gate from all 8 training envs.
+- **Added absorb cost controls**: Consecutive absorb penalty (-0.5), per-episode escalating cost (-0.05 * call_number), hard cap at 6 per episode. Prevents absorb spam that caused 180s/epoch slowdown.
+- **Directional sliding window fix**: Backward chain extensions in `compute_sliding_window_signal` now score negative instead of same as forward. Normalization uses max absolute value to preserve sign. Fixes Sequence domain where predecessor scored same as successor.
+- **New NoiseExplorationEnv**: Pure AN decision-making without WM context. D1=any selection (100%), D2=different from last (~55%), D3=pick unused (~7% raw). Difficulty is cumulative mix (D3 = 33% each lv1/lv2/lv3). Tests baseline AN competency.
+- **Model-to-model integration roadmap**: Added 5-layer plan to P7 — WM merge, MLP merge, head integration (undetermined, preserves model identity), conversational knowledge extraction, generalized AI interaction.
+- **Cyclic knowledge representation bug identified**: WM teaching data for days/months creates uniform positional coverage (every token at every position). Sliding window can't discriminate because intersection always finds overlap. Interesting architectural finding — logged for future investigation.
+
+**Ideas & concepts tested:**
+- Absorb creates co-occurrence edges but not ordinal structure — Memory D1 (ordinal recall) doesn't benefit because random word sequences have no pre-existing WM relationships
+- Directional sliding window helps Sequence (21%→26-29%) but not a full breakthrough — other channels (nb_overlap, edge_rec, etc.) saturated at 1.0 for all day/month options, drowning the signal
+- SelfNoise D3 level-3 (pick unused) is essentially unsolvable without episodic memory — the AN has no mechanism to remember previous round selections
+- Model identity preservation: head weights encode behavioral identity, merging may erase individuality. Left as undetermined research question.
+
+**Training Results:**
+
+v15 checkpoint progression (loaded from v13 epoch 90, absorb ungated):
+
+| Domain | Ep 91-100 | Ep 101-110 | Ep 111-120 | Ep 131-140 | Ep 141-150 |
+|--------|-----------|------------|------------|------------|------------|
+| GapDetect | 83.1% | 90.8% | 94.5% | 86.4% | 93.7% |
+| FactsQA | 44.5% | 68.2% | 68.2% | 62.5% | 56.2% |
+| Category | 44.6% | 53.2% | 61.3% | 52.4% | 51.4% |
+| Kinship | 38.7% | 38.6% | 45.5% | 43.7% | 42.5% |
+| Sequence | 20.7% | 22.6% | 21.8% | 29.0% | 24.9% |
+| Memory | 20.7% | 24.3% | 21.6% | 23.0% | 22.1% |
+| Equiv | 39.4% | 40.7% | 46.6% | 20.6% | 21.2% |
+| TokenMath | 34.6% | 31.7% | 43.0% | 20.1% | 15.7% |
+| SelfNoise | — | — | — | 40.5% | 38.5% |
+
+Note: Ep 121-130+ added SelfNoise and switched to 3 random domains/epoch (no fixed). Equiv and TokenMath dropped after reduced training frequency.
+
+**Control usage (ep 141-150 avg):**
+
+| Control | Uses/ep |
+|---------|---------|
+| optionState | 1,687 |
+| submit | 1,227 |
+| decompose | 756 |
+| review | 666 |
+| absorb | 637 |
+| evaluate | 589 |
+
+**Key combos:** optionState→submit (dominant), absorb→optionState→submit (stable pattern), decompose→optionState→submit.
+
+**Absorb trajectory:** 0 (gated) → 1,500/ep (ungated, no constraints) → 1,086/ep (with constraints) → 637/ep (stabilized). Healthy integration into workflow.
+
+**Focused SelfNoise D3 test (v15, 10 epochs):** D1=100%, D2=40.1% (18%→55% climbing), D3=6.8% (stuck, needs episodic memory).
+
+**Files changed:**
+- `src/environments/control_env.py` — absorb consecutive penalty, escalating cost, episode cap
+- `src/environments/*.py` (8 envs) — removed CTRL_ABSORB from gating
+- `src/environments/noise_exploration.py` — new env
+- `src/world_model/token_graph_world_model.py` — directional sliding window
+- `scripts/train_incremental.py` — v15/v16 configs, NoiseExploration import, domain groups
+- `ROADMAP.md` — model-to-model integration (P7)
+
+**Next session:**
+- Investigate TokenMath regression (15.7%, below random)
+- Consider restoring fixed domain inclusion or increasing DOMAINS_PER_EPOCH to ensure coverage
+- Continue v15 training or start v17 with adjusted config
+- Logic puzzles domain (roadmap item)
+- Model-to-model integration Layer 1 (WM merge) test when ready
+
+---
+
 ## Session 52 (part 2) — 2026-10-31 | Live WM observation + performance diagnosis + architectural solutions
 
 **Tasks accomplished:**
