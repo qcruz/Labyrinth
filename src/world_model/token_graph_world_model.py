@@ -1456,7 +1456,8 @@ class TokenGraphWorldModel(nn.Module):
         # Use cached max position (updated in observe_sequence)
         max_pos = min(getattr(self, '_max_seq_pos', 0), 30)  # cap at 30
 
-        scores = [0.0] * len(option_tokens)
+        fwd_scores = [0.0] * len(option_tokens)
+        bwd_scores = [0.0] * len(option_tokens)
 
         # Build chains and score options in one pass
         for ci in range(len(ctx_ordered)):
@@ -1494,29 +1495,36 @@ class TokenGraphWorldModel(nn.Module):
                 for oi, oid in enumerate(opt_ids):
                     if oid is not None and oid in chain_positions:
                         pos_score = float(chain_positions[oid])
-                        if pos_score > scores[oi]:
-                            scores[oi] = pos_score
+                        if pos_score > fwd_scores[oi]:
+                            fwd_scores[oi] = pos_score
 
                 # Score options that extend the chain (after or before)
                 for oi, oid in enumerate(opt_ids):
                     if oid is None or oid in chain_positions:
                         continue
-                    # After chain — option would be at match_len + 1
+                    # After chain — forward extension (positive)
                     opt_seqs = self._token_pos_sequences.get(
                         (oid, wm_pos), set())
                     if matched_seqs & opt_seqs:
-                        length = match_len + 1
-                        if length > scores[oi]:
-                            scores[oi] = float(length)
-                    # Before chain — backward extension, scored negative
-                    # so MLP can learn to use directional information
+                        length = float(match_len + 1)
+                        if length > fwd_scores[oi]:
+                            fwd_scores[oi] = length
+                    # Before chain — backward extension (negative)
                     if anchor_pos > 0:
                         pre_seqs = self._token_pos_sequences.get(
                             (oid, anchor_pos - 1), set())
                         if matched_seqs & pre_seqs:
                             neg_length = -(match_len + 1)
-                            if neg_length < scores[oi]:
-                                scores[oi] = float(neg_length)
+                            if neg_length < bwd_scores[oi]:
+                                bwd_scores[oi] = float(neg_length)
+
+        # Merge: forward wins when present, backward only fills gaps
+        scores = []
+        for i in range(len(option_tokens)):
+            if fwd_scores[i] > 0:
+                scores.append(fwd_scores[i])
+            else:
+                scores.append(bwd_scores[i])
 
         # Normalize by max absolute value (preserves sign)
         max_abs = max((abs(s) for s in scores), default=0.0)
