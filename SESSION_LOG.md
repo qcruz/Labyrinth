@@ -4,6 +4,47 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
+## Session 55 — 2026-11-01 | AN/MLP merge test — parallel training + weight averaging
+
+**Tasks accomplished:**
+- **Designed and ran AN/MLP merge experiment**: Trained two specialized models on same enriched WM — Model A (TokenMath, Equiv, Sequence) for 20 epochs, Model B (FactsQA, Category, Kinship) for 20 epochs
+- **Tested MLP merge via weight averaging**: Averaged scoring_head weights from A+B, then trained on standard incremental setup (3 shuffled domains/epoch, all 9 domains) for 10 epochs
+- **Created merge checkpoint pipeline**: `checkpoints/absorb_test_A.pt`, `absorb_test_B.pt`, `incremental_merged.pt`
+
+**Training Results — Specialized Models (20 epochs each):**
+
+| Model | Domain | Final Epoch Acc |
+|-------|--------|----------------|
+| A (Math) | TokenMath | 36% |
+| A (Math) | Equiv | 33% |
+| A (Math) | Sequence | 23% |
+| B (Lang) | FactsQA | 69% |
+| B (Lang) | Category | 48% |
+| B (Lang) | Kinship | 54% |
+
+**MLP Merge Results — 10 epochs incremental training (avg across appearances):**
+
+| Domain | Control (fresh) | MLP Merge | Delta |
+|--------|----------------|-----------|-------|
+| FactsQA | 39% | 44% | +5pp |
+| Category | 26% | 43% | **+17pp** |
+| Sequence | 16% | 29% | **+13pp** |
+| TokenMath | 17% | 24% | +7pp |
+| Equiv | 20% | 17% | -3pp |
+| Kinship | 43% | 48% | +5pp |
+| GapDetect | 71% | 67% | -4pp |
+| Memory | 23% | 23% | 0pp |
+| SelfNoise | 56% | 59% | +3pp |
+
+**Ideas & concepts tested:**
+- **MLP merge works**: Averaged scoring_head from two domain-specialized models gives a fresh transformer a significantly better starting point. Category +17pp, Sequence +13pp — the MLP learns WM signal patterns that generalize across domains
+- **Partial condition 3 (MLP + transformer merge)** also looked promising (Category 40%, Kinship 57% in first 5 epochs) but had timing anomalies — needs further investigation
+- **Key insight**: The scoring MLP is the most transferable component. It learns to read WM channels in a domain-general way. Merging two specialized MLPs creates a scorer that handles both math and language signal patterns
+
+**Next session:** Review llama absorb environment status. Consider full merge test (conditions 3+4). Update roadmap.
+
+---
+
 ## Session 54 — 2026-11-01 | TokenMath regression fix, split sliding window, sleepstate analysis
 
 **Tasks accomplished:**
