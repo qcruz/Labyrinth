@@ -200,27 +200,15 @@ class LlamaConversationEnv(ControlEnv):
         self.topic = random.choice(self.topics)
         topic_tokens = _tokenize(self.topic)
 
-        # 50% chance model goes first (must compose from WM knowledge)
+        # 50% chance model goes first (must learn to seed its own context)
         if random.random() < 0.5:
             self._model_goes_first = True
             self.llama_message = ""
             self.llama_tokens = []
 
-            # Seed context with topic only — model must retrieve/compose
+            # Context starts sparse — just the topic. Model must use
+            # retrieve/optionState to build context before generating.
             self.context_tokens = ["conversation:", "topic:"] + topic_tokens
-
-            # Pull WM neighbors for the topic to give the model something to work with
-            if self._wm:
-                seed_knowledge = []
-                for t in topic_tokens[:3]:
-                    tid = self._wm.vocab.get(t)
-                    if tid is not None:
-                        for nb_id in list(self._wm._neighbors.get(tid, set()))[:5]:
-                            nb = self._wm.reverse_vocab.get(nb_id, "")
-                            if nb and len(nb) > 1 and not nb.startswith("<"):
-                                seed_knowledge.append(nb)
-                if seed_knowledge:
-                    self.context_tokens += ["knowledge:"] + seed_knowledge[:8]
 
             self.transcript.append({
                 "speaker": "system", "text": f"Topic: {self.topic}",
@@ -527,25 +515,61 @@ class LlamaConversationEnv(ControlEnv):
         return 0.3  # positive for engaging with content
 
     def _do_retrieve(self, info: dict) -> float:
-        """Re-prime WM activations with Llama's message."""
-        if self._wm and self.llama_tokens:
-            self._wm.observe_tokens(self.llama_tokens[:15], read_only=True)
+        """Pull WM knowledge into context.
+
+        When Llama message exists: re-prime activations with it and pivot-hop.
+        When context is sparse (model-first): seed from WM recency signals —
+        most recently observed nodes + pivot hops from there.
+        """
+        if not self._wm:
+            return 0.0
+
         info["action"] = "retrieve_context"
-        # Also pull neighbors into working buffer
-        if self._wm:
-            seed = self.llama_tokens[-5:] if self.llama_tokens else self.context_tokens[-3:]
+        new_tokens = []
+        exclude = set(self.working_buffer) | set(self.output_buffer) | set(ALL_CONTROL_TOKENS)
+
+        if self.llama_tokens:
+            # Standard: re-prime with Llama's message and pivot-hop
+            self._wm.observe_tokens(self.llama_tokens[:15], read_only=True)
+            seed = self.llama_tokens[-5:]
+        elif self.working_buffer:
+            # Have some composed context — pivot from that
+            seed = self.working_buffer[-5:]
+        else:
+            # Sparse context (model-first, nothing composed yet):
+            # Use WM recency — most recently observed nodes as seeds
+            recency_pairs = []
+            for nid in range(len(self._wm._node_recency)):
+                r = self._wm._node_recency[nid]
+                if r > 0.01:
+                    token = self._wm.reverse_vocab.get(nid, "")
+                    if token and len(token) > 1 and not token.startswith("<"):
+                        recency_pairs.append((token, r))
+            recency_pairs.sort(key=lambda x: -x[1])
+            seed = [t for t, _ in recency_pairs[:5]]
+            info["recency_seed"] = seed
+
+        if seed:
             try:
-                pivots = self._wm.find_pivot_candidates(seed, k=10)
-                new_tokens = []
+                pivots = self._wm.find_pivot_candidates(seed, k=15)
                 for token, _ in pivots:
-                    if len(token) > 1 and not token.startswith("<"):
+                    if (len(token) > 1 and not token.startswith("<")
+                            and token not in exclude):
                         new_tokens.append(token)
-                    if len(new_tokens) >= 4:
+                        exclude.add(token)
+                    if len(new_tokens) >= 5:
                         break
-                self.working_buffer.extend(new_tokens)
-                info["retrieved"] = new_tokens
             except Exception:
                 pass
+
+        self.working_buffer.extend(new_tokens)
+        if new_tokens:
+            # Add retrieved tokens to context
+            self.context_tokens = (
+                self.context_tokens
+                + ["retrieved:"] + new_tokens
+            )
+        info["retrieved"] = new_tokens
         return 0.0
 
     def _do_review(self, info: dict) -> float:
