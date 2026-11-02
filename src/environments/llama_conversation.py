@@ -195,33 +195,63 @@ class LlamaConversationEnv(ControlEnv):
         self.num_responses = 0
         self.transcript = []
         self._generated_tokens = []
+        self._model_goes_first = False
 
-        # Llama opens
         self.topic = random.choice(self.topics)
-        if self._check_llama():
-            self.llama_message = _call_llama(self.topic, max_tokens=150)
+        topic_tokens = _tokenize(self.topic)
+
+        # 50% chance model goes first (must compose from WM knowledge)
+        if random.random() < 0.5:
+            self._model_goes_first = True
+            self.llama_message = ""
+            self.llama_tokens = []
+
+            # Seed context with topic only — model must retrieve/compose
+            self.context_tokens = ["conversation:", "topic:"] + topic_tokens
+
+            # Pull WM neighbors for the topic to give the model something to work with
+            if self._wm:
+                seed_knowledge = []
+                for t in topic_tokens[:3]:
+                    tid = self._wm.vocab.get(t)
+                    if tid is not None:
+                        for nb_id in list(self._wm._neighbors.get(tid, set()))[:5]:
+                            nb = self._wm.reverse_vocab.get(nb_id, "")
+                            if nb and len(nb) > 1 and not nb.startswith("<"):
+                                seed_knowledge.append(nb)
+                if seed_knowledge:
+                    self.context_tokens += ["knowledge:"] + seed_knowledge[:8]
+
+            self.transcript.append({
+                "speaker": "system", "text": f"Topic: {self.topic}",
+                "topic": self.topic, "model_first": True
+            })
         else:
-            self.llama_message = random.choice(FALLBACK_RESPONSES)
+            # Llama opens
+            if self._check_llama():
+                self.llama_message = _call_llama(self.topic, max_tokens=150)
+            else:
+                self.llama_message = random.choice(FALLBACK_RESPONSES)
 
-        self.llama_tokens = _tokenize(self.llama_message)
-        self.transcript.append({
-            "speaker": "llama", "text": self.llama_message[:200],
-            "topic": self.topic
-        })
+            self.llama_tokens = _tokenize(self.llama_message)
+            self.transcript.append({
+                "speaker": "llama", "text": self.llama_message[:200],
+                "topic": self.topic
+            })
 
-        # Initial absorption into WM
-        if self._wm and self.llama_tokens:
-            self._wm.observe_sequence(self.llama_tokens)
+            # Initial absorption into WM
+            if self._wm and self.llama_tokens:
+                self._wm.observe_sequence(self.llama_tokens)
 
-        # D1: auto-absorb (AN doesn't need to learn absorb yet)
-        if self._auto_absorb:
-            self.absorbed_this_exchange = True
+            # D1: auto-absorb (AN doesn't need to learn absorb yet)
+            if self._auto_absorb:
+                self.absorbed_this_exchange = True
 
-        # Set initial context
-        self.context_tokens = (
-            ["conversation:", self.topic.lower().split()[0]]
-            + self.llama_tokens[:10]
-        )
+            # Set initial context with Llama's message
+            self.context_tokens = (
+                ["conversation:", self.topic.lower().split()[0]]
+                + self.llama_tokens[:10]
+            )
 
     def _is_control_available(self, token: str) -> bool:
         if token == CTRL_SUBMIT:
@@ -233,11 +263,10 @@ class LlamaConversationEnv(ControlEnv):
         if token == CTRL_REVIEW:
             return len(self.output_buffer) >= 2
         if token == CTRL_GENERATE:
-            # Available when TextGen exists and no pending generated tokens
-            has_textgen = (self._textgen is not None
-                           and hasattr(self._textgen, 'generate')
-                           and self._textgen._trained)
-            return has_textgen and not self._generated_tokens
+            # Available whenever TextGen exists — no gating
+            return (self._textgen is not None
+                    and hasattr(self._textgen, 'generate')
+                    and self._textgen._trained)
         if token == CTRL_SKIP:
             return False  # no skipping in conversation
         return super()._is_control_available(token)
@@ -273,11 +302,11 @@ class LlamaConversationEnv(ControlEnv):
             info["generate_failed"] = True
             return -0.1
 
-        # Build prompt: topic context + llama's message summary
-        prompt_tokens = (
-            ["format", "a", "response"]
-            + self.llama_tokens[:12]
-        )
+        # Build prompt from context: topic + any llama message + working buffer
+        topic_tokens = _tokenize(self.topic)
+        prompt_tokens = ["format", "a", "response"] + topic_tokens[:4]
+        if self.llama_tokens:
+            prompt_tokens = prompt_tokens + self.llama_tokens[:8]
         if self.working_buffer:
             prompt_tokens = prompt_tokens + self.working_buffer[-5:]
 
@@ -485,7 +514,12 @@ class LlamaConversationEnv(ControlEnv):
         return reward
 
     def _get_absorbable_content(self) -> list[str]:
-        return list(self.llama_tokens)
+        if self.llama_tokens:
+            return list(self.llama_tokens)
+        # Model goes first — absorb topic knowledge from context
+        return [t for t in self.context_tokens
+                if t not in ("conversation:", "topic:", "knowledge:", "composing:",
+                             "response:", "generated:", "available:")]
 
     def _on_absorb(self, content, weight, info):
         self.absorbed_this_exchange = True
