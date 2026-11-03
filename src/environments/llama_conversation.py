@@ -18,9 +18,11 @@ Episode structure:
   5. Conversation advances for max_exchanges rounds
 
 Difficulty levels:
-  D1: Auto-absorb, 3 exchanges, simple topics, heavy guardrails
-  D2: AN controls absorb, 5 exchanges, broader topics
-  D3: Full control, 7 exchanges, all topics
+  D1: Auto-absorb, 3 exchanges, simple topics. Reward: content submitted + length
+  D2: AN controls absorb, 5 exchanges, broader topics. Reward: WM growth (nodes/edges)
+  D3: Full control, 7 exchanges, all topics. Reward: WM growth + transfer improvement
+  D4: 10 exchanges, empty seed. Reward: all D3 + model initiates topic
+  D5: Unlimited exchanges, empty seed. Reward: sustained WM growth rate
 
 Requires live ollama at http://localhost:11434, or falls back to
 pre-cached responses for offline testing.
@@ -158,12 +160,12 @@ class LlamaConversationEnv(ControlEnv):
             self.max_exchanges = 3
             self.topics = TOPICS_D1
             self._auto_absorb = True
-            self._min_tokens_to_submit = 3
+            self._min_tokens_to_submit = 1
         elif difficulty == 2:
             self.max_exchanges = 5
             self.topics = TOPICS_D2
             self._auto_absorb = False
-            self._min_tokens_to_submit = 3
+            self._min_tokens_to_submit = 1
         else:
             self.max_exchanges = 7
             self.topics = TOPICS_D3
@@ -179,7 +181,14 @@ class LlamaConversationEnv(ControlEnv):
         self.total_grade = 0.0
         self.num_responses = 0
         self.transcript: list[dict] = []
-        self._generated_tokens: list[str] = []  # TextGen output awaiting selection
+        self._generated_responses: list[str] = []  # Full TextGen responses awaiting selection
+        self._wm_snapshot = (0, 0)  # (nodes, edges) at start of exchange
+
+    def _get_wm_size(self) -> tuple[int, int]:
+        if self._wm:
+            diag = self._wm.get_diagnostics()
+            return diag["total_nodes"], diag["total_edges"]
+        return 0, 0
 
     def _check_llama(self) -> bool:
         if self._llama_available is not None:
@@ -194,52 +203,38 @@ class LlamaConversationEnv(ControlEnv):
         self.total_grade = 0.0
         self.num_responses = 0
         self.transcript = []
-        self._generated_tokens = []
-        self._model_goes_first = False
+        self._generated_responses = []
+        self._wm_snapshot = self._get_wm_size()
 
         self.topic = random.choice(self.topics)
-        topic_tokens = _tokenize(self.topic)
 
-        # 50% chance model goes first (must learn to seed its own context)
-        if random.random() < 0.5:
-            self._model_goes_first = True
+        # 50% model goes first, 50% llama goes first
+        # Both cases: conversation starts with just "hello"
+        self._model_goes_first = random.random() < 0.5
+
+        if self._model_goes_first:
             self.llama_message = ""
             self.llama_tokens = []
-
-            # Context starts sparse — just the topic. Model must use
-            # retrieve/optionState to build context before generating.
-            self.context_tokens = ["conversation:", "topic:"] + topic_tokens
-
-            self.transcript.append({
-                "speaker": "system", "text": f"Topic: {self.topic}",
-                "topic": self.topic, "model_first": True
-            })
+            self.context_tokens = ["hello"]
         else:
-            # Llama opens
+            # Llama gets "hello", responds naturally
             if self._check_llama():
-                self.llama_message = _call_llama(self.topic, max_tokens=150)
+                self.llama_message = _call_llama("hello", max_tokens=150)
             else:
                 self.llama_message = random.choice(FALLBACK_RESPONSES)
 
             self.llama_tokens = _tokenize(self.llama_message)
             self.transcript.append({
                 "speaker": "llama", "text": self.llama_message[:200],
-                "topic": self.topic
             })
 
-            # Initial absorption into WM
             if self._wm and self.llama_tokens:
                 self._wm.observe_sequence(self.llama_tokens)
 
-            # D1: auto-absorb (AN doesn't need to learn absorb yet)
             if self._auto_absorb:
                 self.absorbed_this_exchange = True
 
-            # Set initial context with Llama's message
-            self.context_tokens = (
-                ["conversation:", self.topic.lower().split()[0]]
-                + self.llama_tokens[:10]
-            )
+            self.context_tokens = ["hello"] + self.llama_tokens[:10]
 
     def _is_control_available(self, token: str) -> bool:
         if token == CTRL_SUBMIT:
@@ -260,99 +255,88 @@ class LlamaConversationEnv(ControlEnv):
         return super()._is_control_available(token)
 
     def _get_correct_idx(self) -> int:
-        # Ideal workflow: absorb → retrieve → generate → optionState (select from gen) → submit
+        # Ideal workflow: retrieve → generate → optionState (select response) → submit
         for i, opt in enumerate(self.options):
             if not self.absorbed_this_exchange and opt == CTRL_ABSORB:
                 return i
-            if not self.output_buffer and not self._generated_tokens and opt == CTRL_RETRIEVE:
+            if not self._generated_responses and not self.output_buffer and opt == CTRL_RETRIEVE:
                 return i
-            if not self._generated_tokens and not self.output_buffer and opt == CTRL_GENERATE:
+            if not self._generated_responses and opt == CTRL_GENERATE:
                 return i
-            if self._generated_tokens and opt == CTRL_OPTION_STATE:
-                return i  # select from generated tokens
-            if not self.output_buffer and opt == CTRL_OPTION_STATE:
-                return i
+            if self._generated_responses and opt == CTRL_OPTION_STATE:
+                return i  # select from generated responses
             if len(self.output_buffer) >= self._min_tokens_to_submit and opt == CTRL_SUBMIT:
-                return i
-            if self.output_buffer and opt == CTRL_OPTION_STATE:
                 return i
         return 0
 
     def _do_generate(self, info: dict) -> float:
-        """Call TextGen with formatted context prompt, store result for optionState.
+        """Call TextGen with full context, store complete response as one option.
 
-        Prompt format: "format a response - " + conversation context.
-        Generated tokens go into _generated_tokens and are added to context
-        as the "response:" section. The AN then uses optionState to select
-        from these tokens to build the output buffer.
+        Each generate call produces one full response string. Multiple calls
+        accumulate multiple response options. optionState then picks from them.
         """
         if not self._textgen or not self._textgen._trained:
             info["generate_failed"] = True
             return -0.1
 
-        # Build prompt from context: topic + any llama message + working buffer
-        topic_tokens = _tokenize(self.topic)
-        prompt_tokens = ["format", "a", "response"] + topic_tokens[:4]
-        if self.llama_tokens:
-            prompt_tokens = prompt_tokens + self.llama_tokens[:8]
-        if self.working_buffer:
-            prompt_tokens = prompt_tokens + self.working_buffer[-5:]
+        # Build prompt from full current context
+        prompt_tokens = ["format", "a", "response", "from", "this", "context:"] + list(self.context_tokens)
 
         try:
             gen = self._textgen.generate(
-                prompt_tokens, max_tokens=15,
+                prompt_tokens, max_tokens=20,
                 temperature=0.8, top_k=30, repetition_penalty=1.3)
             new_tokens = gen[len(prompt_tokens):]
-            # Filter out special tokens
             filtered = [t for t in new_tokens
                         if t not in ("<PAD>", "<UNK>", "<BOS>", "<EOS>", ".")
                         and len(t) > 0]
-            self._generated_tokens = filtered[:10]  # cap at 10 candidates
         except Exception:
-            self._generated_tokens = []
             info["generate_failed"] = True
             return -0.1
 
-        if not self._generated_tokens:
+        if not filtered:
             info["generate_empty"] = True
             return -0.05
 
-        # Add generated tokens to context as response preview
+        # Store full response as one selectable option
+        response_text = " ".join(filtered)
+        self._generated_responses.append(response_text)
+
+        # Add to context so subsequent generates see previous output
         self.context_tokens = (
-            ["conversation:", self.topic.lower().split()[0]]
-            + self.llama_tokens[:8]
-            + ["generated:"] + self._generated_tokens
+            self.context_tokens[:10]
+            + [f"[gen{len(self._generated_responses)}]:"] + filtered
         )
 
         info["action"] = "generate"
-        info["generated"] = list(self._generated_tokens)
-        return 0.1  # small positive for using the tool
+        info["generated_response"] = response_text
+        info["num_responses_available"] = len(self._generated_responses)
+        return 0.1
 
     def _get_content_options(self) -> tuple[list[str], int]:
-        """Content candidates: generated tokens if available, else WM pivots."""
-        # After generate: present generated tokens as selectable options
-        if self._generated_tokens:
-            candidates = list(self._generated_tokens)
-            # Best = highest WM connectivity to conversation context
+        """Content options: full generated responses if available, else WM pivots."""
+        # Generated responses available — each is a full response string
+        if self._generated_responses:
+            candidates = list(self._generated_responses)
+            # Score each by WM relevance of its tokens to context
             best_idx, best_score = 0, -1.0
-            for i, token in enumerate(candidates):
-                score = self._token_relevance(token)
+            for i, resp in enumerate(candidates):
+                score = sum(self._token_relevance(t) for t in resp.split()[:5])
                 if score > best_score:
                     best_score = score
                     best_idx = i
             return candidates, best_idx
 
-        # No generation: fall back to WM pivots + basic candidates
+        # No generation: WM pivot candidates only
         candidates = []
         exclude = set(self.output_buffer[-3:]) | set(ALL_CONTROL_TOKENS)
 
-        # WM pivot candidates
         if self._wm:
             seed = self.context_tokens[-5:] if self.context_tokens else _tokenize(self.topic)[:2]
             try:
                 pivots = self._wm.find_pivot_candidates(seed, k=20)
                 for token, _ in pivots:
-                    if (token not in candidates and len(token) > 1
+                    if (token not in candidates
                             and token not in exclude
                             and not token.startswith("<")):
                         candidates.append(token)
@@ -361,18 +345,8 @@ class LlamaConversationEnv(ControlEnv):
             except Exception:
                 pass
 
-        # Fallback
-        if len(candidates) < 3:
-            fallback = ["the", "is", "and", "a", "to", "in", "of", "that",
-                        "for", "it", "with", "on", "this", "from", "are"]
-            for t in fallback:
-                if t not in candidates and t not in exclude:
-                    candidates.append(t)
-                if len(candidates) >= 5:
-                    break
-
         if not candidates:
-            return ["the", "is", "a"], 0
+            return [], 0
 
         best_idx, best_score = 0, -1.0
         for i, token in enumerate(candidates):
@@ -397,25 +371,27 @@ class LlamaConversationEnv(ControlEnv):
         return score
 
     def _do_option_state(self, info: dict) -> float:
-        """Override: dual-purpose optionState based on conversation state.
+        """Select content and add to response buffer.
 
-        BEFORE generate (no generated tokens): selected token goes to
-        working_buffer — the AN is composing a prompt for TextGen.
-
-        AFTER generate (generated tokens available): selected token goes to
-        output_buffer — the AN is building its response from TextGen output.
-
-        The AN learns: optionState before generate = prompt engineering,
-        optionState after generate = response selection.
+        If generated responses exist, each option is a full response string.
+        The selected response replaces the output buffer entirely.
+        Otherwise falls back to single-token WM pivot selection.
         """
         content_opts, correct_idx = self._get_content_options()
         if not content_opts:
             info["option_state_empty"] = True
             return -0.1
 
-        # WM-scored selection via AN scoring head
-        opt_tokens = [[t] for t in content_opts]
-        cand_set = set(content_opts)
+        # Score options via WM + scoring head
+        # For full responses, tokenize each for WM scoring
+        if self._generated_responses:
+            opt_tokens = [resp.split()[:5] for resp in content_opts]
+        else:
+            opt_tokens = [[t] for t in content_opts]
+
+        cand_set = set()
+        for opt in opt_tokens:
+            cand_set.update(opt)
         scoring_ctx = [t for t in self.context_tokens if t not in cand_set]
 
         selected_idx = 0
@@ -438,48 +414,26 @@ class LlamaConversationEnv(ControlEnv):
         selected = content_opts[selected_idx]
         correct = (selected_idx == correct_idx)
 
-        # Dual-purpose: prompt engineering vs response building
-        if self._generated_tokens:
-            # POST-GENERATE: building response from TextGen output
-            self.output_buffer.append(selected)
-            info["action"] = "write"
+        if self._generated_responses:
+            # Full response selected — replace output buffer
+            self.output_buffer = selected.split()
+            # Remove selected from pool
+            self._generated_responses.remove(selected)
             info["mode"] = "response_select"
-            info["from_textgen"] = True
-
-            # Consume from generated pool
-            if selected in self._generated_tokens:
-                self._generated_tokens.remove(selected)
         else:
-            # PRE-GENERATE: composing prompt for TextGen
-            self.working_buffer.append(selected)
-            info["action"] = "prompt_compose"
-            info["mode"] = "prompt_compose"
-            info["from_textgen"] = False
+            # Single token selection
+            self.output_buffer.append(selected)
+            info["mode"] = "token_select"
 
         info["token"] = selected
         info["correct"] = correct
         info["candidates"] = content_opts
 
-        # Update context to reflect current state
-        if self._generated_tokens:
-            self.context_tokens = (
-                ["conversation:", self.topic.lower().split()[0]]
-                + self.llama_tokens[:8]
-                + ["response:"] + self.output_buffer[-6:]
-                + ["available:"] + self._generated_tokens[:5]
-            )
-        elif self.output_buffer:
-            self.context_tokens = (
-                ["conversation:", self.topic.lower().split()[0]]
-                + self.llama_tokens[:8]
-                + ["response:"] + self.output_buffer[-6:]
-            )
-        else:
-            self.context_tokens = (
-                ["conversation:", self.topic.lower().split()[0]]
-                + self.llama_tokens[:8]
-                + (["composing:"] + self.working_buffer[-5:] if self.working_buffer else [])
-            )
+        # Update context with response progress
+        self.context_tokens = (
+            self.context_tokens[:10]
+            + ["response:"] + self.output_buffer[-8:]
+        )
         return 0.1
 
     def _do_submit(self, info: dict) -> float:
@@ -497,7 +451,7 @@ class LlamaConversationEnv(ControlEnv):
         self._has_retrieved = False
         self._queried_this_round = False
         self._pending_answers = None
-        self._generated_tokens = []  # clear for next exchange
+        self._generated_responses = []  # clear for next exchange
 
         return reward
 
@@ -551,18 +505,42 @@ class LlamaConversationEnv(ControlEnv):
 
         if seed:
             try:
-                pivots = self._wm.find_pivot_candidates(seed, k=15)
+                pivots = self._wm.find_pivot_candidates(seed, k=30)
+                # Score by edge count — prefer less common (lower count)
+                scored = []
                 for token, _ in pivots:
-                    if (len(token) > 1 and not token.startswith("<")
-                            and token not in exclude):
-                        new_tokens.append(token)
-                        exclude.add(token)
+                    if token.startswith("<") or token in exclude:
+                        continue
+                    tid = self._wm.vocab.get(token)
+                    ec = len(self._wm._neighbors.get(tid, [])) if tid is not None else 0
+                    scored.append((token, ec))
+                # Sort ascending — least connected first (outliers)
+                scored.sort(key=lambda x: x[1])
+                for token, _ in scored:
+                    new_tokens.append(token)
+                    exclude.add(token)
                     if len(new_tokens) >= 5:
                         break
             except Exception:
                 pass
 
-        self.working_buffer.extend(new_tokens)
+        # Fallback: if pivots returned nothing, sample random WM nodes
+        # preferring less common ones (outliers)
+        if not new_tokens and self._wm and self._wm.vocab:
+            all_nodes = []
+            for token, tid in self._wm.vocab.items():
+                if token.startswith("<") or token in exclude:
+                    continue
+                ec = len(self._wm._neighbors.get(tid, []))
+                all_nodes.append((token, ec))
+            if all_nodes:
+                # Sample 30 random, take 5 least connected
+                sample = random.sample(all_nodes, min(30, len(all_nodes)))
+                sample.sort(key=lambda x: x[1])
+                for token, _ in sample[:5]:
+                    new_tokens.append(token)
+                    exclude.add(token)
+
         if new_tokens:
             # Add retrieved tokens to context
             self.context_tokens = (
@@ -581,35 +559,42 @@ class LlamaConversationEnv(ControlEnv):
         return 0.0
 
     def _on_submit(self, info: dict) -> float:
-        """Submit output to Llama for grading."""
+        """Submit response to Llama. Reward varies by difficulty."""
         output_text = " ".join(self.output_buffer) if self.output_buffer else ""
         info["output_text"] = output_text
         info["buffer_len"] = len(self.output_buffer)
 
         if not output_text:
-            grade, explanation = 1, "empty response"
-        elif self._check_llama():
-            grade, explanation = _grade_response(
-                self.topic, self.llama_message, output_text)
+            self.num_responses += 1
+            info["correct"] = False
+            return -0.2  # penalty for empty submit
+
+        info["correct"] = True  # content was submitted to Llama
+
+        if self.difficulty <= 1:
+            # D1: base reward + length bonus (capped at 10 tokens)
+            reward = 0.5 + 0.1 * min(len(self.output_buffer), 10)
+            # Bonus if response differs from Llama's tokens
+            if self.llama_tokens and self.output_buffer:
+                overlap = set(self.output_buffer) & set(self.llama_tokens)
+                if len(overlap) < len(self.output_buffer) * 0.5:
+                    reward += 0.3
         else:
-            # Offline: score via WM coverage + diversity
-            grade = self._offline_grade(output_text)
-            explanation = "offline grading"
+            # D2+: base reward + WM growth from this exchange
+            reward = 0.3
+            cur_nodes, cur_edges = self._get_wm_size()
+            prev_nodes, prev_edges = self._wm_snapshot
+            new_nodes = cur_nodes - prev_nodes
+            new_edges = cur_edges - prev_edges
+            reward += 0.1 * new_nodes + 0.01 * new_edges
+            info["wm_growth"] = {"new_nodes": new_nodes, "new_edges": new_edges}
 
         self.num_responses += 1
-        self.total_grade += grade
-        info["grade"] = grade
-        info["grade_explanation"] = explanation
-
-        # Reward: grade 1→0.0, grade 2→0.25, grade 3→0.5, grade 4→0.75, grade 5→1.0
-        reward = (grade - 1) / 4.0
 
         self.transcript.append({
             "speaker": "summertalk",
             "text": output_text,
-            "grade": grade,
             "tokens": list(self.output_buffer),
-            "explanation": explanation[:80]
         })
 
         # Advance conversation
@@ -621,6 +606,8 @@ class LlamaConversationEnv(ControlEnv):
             self.working_buffer = []
             self.absorbed_this_exchange = self._auto_absorb
             self.submitted = False  # allow another submit
+            # Snapshot WM for next exchange
+            self._wm_snapshot = self._get_wm_size()
         # else: episode ends via done check
 
         return reward
@@ -663,16 +650,10 @@ class LlamaConversationEnv(ControlEnv):
         return 1
 
     def _advance_conversation(self):
-        """Get Llama's next message and set up for next exchange."""
+        """Get Llama's natural reply to summertalk's last message."""
+        last_text = " ".join(self.output_buffer) if self.output_buffer else self.topic
         if self._check_llama():
-            context = f"Continue a conversation about: {self.topic}\n"
-            for entry in self.transcript[-4:]:
-                if entry.get("speaker") == "llama" and "text" in entry:
-                    context += f"You said: {entry['text'][:100]}\n"
-                elif entry.get("text"):
-                    context += f"They said: {entry['text'][:100]}\n"
-            context += "Continue with your next point (1-2 sentences):"
-            self.llama_message = _call_llama(context, max_tokens=100)
+            self.llama_message = _call_llama(last_text, max_tokens=150)
         else:
             self.llama_message = random.choice(FALLBACK_RESPONSES)
 
@@ -694,7 +675,6 @@ class LlamaConversationEnv(ControlEnv):
     def _on_done(self, info):
         info["transcript"] = self.transcript
         info["num_responses"] = self.num_responses
-        info["avg_grade"] = self.total_grade / max(self.num_responses, 1)
         info["exchanges"] = self.exchange
         if self._wm:
             info["wm_nodes"] = self._wm.get_diagnostics()["total_nodes"]

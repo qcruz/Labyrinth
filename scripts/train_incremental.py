@@ -25,12 +25,14 @@ from src.environments.gap_detection import GapDetectionEnv
 from src.environments.kinship_reasoning import KinshipReasoningEnv
 from src.environments.memory_test import MemoryTestEnv
 from src.environments.noise_exploration import NoiseExplorationEnv
+from src.environments.llama_conversation import LlamaConversationEnv
+from src.tools.text_gen import TextGenTool
 
-CKPT_PATH = "checkpoints/incremental_v16.pt"
+CKPT_PATH = "checkpoints/incremental_v17.pt"
 EPOCHS_PER_RUN = 10
 
 # ── Configure these between runs ──
-ENABLED_CONTROLS = {"optionState", "submit", "decompose", "review", "evaluate", "absorb"}
+ENABLED_CONTROLS = {"optionState", "submit", "decompose", "review", "evaluate", "absorb", "retrieve", "generate"}
 # All domains — 3 random per epoch, no fixed
 ALL_DOMAINS = [
     ("FactsQA_lv1", FactsQAEnv, 1),
@@ -42,9 +44,11 @@ ALL_DOMAINS = [
     ("GapDetect_lv1", GapDetectionEnv, 1),
     ("Memory_lv1", MemoryTestEnv, 1),
     ("SelfNoise_D3", NoiseExplorationEnv, 3),
+    ("LlamaConvo_lv1", LlamaConversationEnv, 1),
+    ("LlamaConvo_lv2", LlamaConversationEnv, 2),
 ]
 DOMAINS_PER_EPOCH = 3
-ALWAYS_INCLUDE = set()  # no fixed domains
+ALWAYS_INCLUDE = set()
 DOMAIN_GROUPS = {
     "FactsQA": ["FactsQA_lv1"],
     "Category": ["Category_lv1"],
@@ -55,6 +59,7 @@ DOMAIN_GROUPS = {
     "GapDetect": ["GapDetect_lv1"],
     "Memory": ["Memory_lv1"],
     "SelfNoise": ["SelfNoise_D3"],
+    "LlamaConvo": ["LlamaConvo_lv1", "LlamaConvo_lv2"],
 }
 
 
@@ -136,6 +141,22 @@ def main():
     else:
         print("Starting fresh")
 
+    # Load TextGen from leading_model checkpoint
+    textgen = None
+    leading_ckpt = "checkpoints/leading_model.pt"
+    if os.path.exists(leading_ckpt):
+        lm = torch.load(leading_ckpt, weights_only=False)
+        if "textgen" in lm and lm["textgen"].get("trained"):
+            textgen = TextGenTool()
+            textgen.load_state_dict(lm["textgen"])
+            print(f"TextGen loaded: vocab={len(textgen.token_to_id)}, trained={textgen._trained}")
+            # Save standalone for future use
+            tg_path = "checkpoints/textgen.pt"
+            if not os.path.exists(tg_path):
+                torch.save(lm["textgen"], tg_path)
+                print(f"  Saved standalone TextGen to {tg_path}")
+        del lm
+
     # Build all domains
     all_domains = []
     for name, cls, diff in ALL_DOMAINS:
@@ -143,7 +164,10 @@ def main():
             env = cls(difficulty=diff)
         except TypeError:
             env = cls()
-        env.set_tools(wm, an=an)
+        if isinstance(env, LlamaConversationEnv):
+            env.set_tools(wm, an=an, textgen=textgen)
+        else:
+            env.set_tools(wm, an=an)
         env._enabled_controls = set(ENABLED_CONTROLS)
         all_domains.append((name, env))
 
@@ -175,6 +199,14 @@ def main():
             ep_raw[name] = acc
             ep_controls.update(counts)
             session_combos.update(combos)
+
+            # Print conversation transcript for LlamaConvo
+            if isinstance(env, LlamaConversationEnv) and hasattr(env, 'transcript') and env.transcript:
+                print(f"    [Convo transcript — {env.topic}]")
+                for entry in env.transcript:
+                    speaker = entry.get("speaker", "?")
+                    text = entry.get("text", "")[:80]
+                    print(f"      {speaker}: {text}")
 
         # Combine into groups (only show domains that ran this epoch)
         ep_combined = []

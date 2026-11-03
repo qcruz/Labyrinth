@@ -4,6 +4,63 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
+## Session 56 — 2026-11-02 | LlamaConversation full pipeline, D2 design, training roadmap
+
+**Tasks accomplished:**
+- **Full-response TextGen flow**: Rewrote `_do_generate` — TextGen called with `"format a response from this context:" + context`, produces complete response string stored as selectable option. Multiple generates accumulate options. `optionState` selects one full response. `submit` sends to Llama.
+- **Removed grading/prompting**: Llama replies naturally — no grade scoring, no system prompts. Transcript records raw conversation.
+- **TextGen integration**: Loaded trained TextGen from `leading_model.pt`, extracted standalone to `checkpoints/textgen.pt`. Passed to LlamaConvo envs via `set_tools(wm, an=an, textgen=textgen)`.
+- **Retrieve fallback for sparse WM**: Random WM node sampling when pivot candidates return nothing. Sorted by edge count ascending (outliers/less common nodes preferred).
+- **Removed content fallback lists**: `_get_content_options` returns empty if no candidates — no hardcoded stopword fallbacks.
+- **Integrated LlamaConvo as standard domain**: Added `LlamaConvo_lv1` (D1) and `LlamaConvo_lv2` (D2) to `train_incremental.py`. Same structure as all other domains — interleaved rotation, same controls, same PPO updates.
+- **D1 reward**: `0.5 + 0.1 * min(len(output), 10)` content+length bonus + 0.3 different-content bonus.
+- **D2 implemented**: WM growth reward (`0.3 base + 0.1 * new_nodes + 0.01 * new_edges`). AN controls absorb (no auto-absorb). 5 exchanges per episode. `_wm_snapshot` tracks pre-exchange WM size.
+- **"hello" seed**: Both model-first and llama-first episodes seed with `["hello"]`.
+- **Generate + retrieve enabled on ALL domains**: `ENABLED_CONTROLS` includes both for every environment.
+- **Created `docs/TRAINING_ROADMAP.md`**: Difficulty progression plan for LlamaConversation (D1-D5) and all 9 standard domains (D1-D3), with escalation rules and training config.
+- **Created `scripts/train_llama_conversation.py`**: Standalone conversation training script (superseded by incremental integration but retained).
+
+**Key bugs fixed:**
+- AN forward returns `(logits, value)` tuple, not dict — fixed unpacking in conversation training
+- Dual-mode output_buffer/working_buffer prevented submit — unified to always build output_buffer
+- `_is_control_available` filtered generate when TextGen not passed to env
+- Median edge-count filter in retrieve eliminated all candidates at small WM scale
+- Scoring head trained on math domains scored all content words identically (-0.660) — mitigated by full-response selection
+
+**Training Results — Incremental v17 (10 epochs, 3 domains/epoch):**
+
+| Domain | Accuracy (when sampled) |
+|--------|------------------------|
+| FactsQA | 60% |
+| Category | 40% |
+| TokenMath | 20% |
+| Equiv | 20% |
+| Sequence | 20% |
+| Kinship | 40% |
+| GapDetect | 60% |
+| Memory | 20% |
+| SelfNoise | 60% |
+| LlamaConvo | 0% (multi-exchange metric issue) |
+
+**Control usage (typical epoch):**
+| Control | Count/epoch |
+|---------|------------|
+| optionState | ~8 |
+| submit | ~5 |
+| generate | ~3 |
+| retrieve | ~2 |
+| review | ~2 |
+| absorb | ~1 |
+
+**Ideas & concepts tested:**
+- Full-response generate flow works — TextGen produces complete sentences, AN selects from multiple options. Quality limited by TextGen corpus (science-heavy regardless of topic).
+- Scoring head bias toward math tokens is structural — trained on math/category domains. Full-response selection mitigates by operating on multi-token options.
+- LlamaConvo acc=0% is a metric artifact — `collect_episodes` tracks per-step accuracy, but conversation correctness is per-exchange. Need conversation-specific metrics.
+
+**Next session:** Test D2 conversation training. Run incremental training with LlamaConvo_lv2 and observe WM growth. Update ROADMAP.md with current status.
+
+---
+
 ## Session 55 — 2026-11-01 | AN/MLP merge test — parallel training + weight averaging
 
 **Tasks accomplished:**
