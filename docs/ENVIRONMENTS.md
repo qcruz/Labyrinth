@@ -1,14 +1,16 @@
 # Labyrinth — Environment Catalog
 
-Complete list of training and evaluation environments. Updated S49 (2026-10-27).
+Complete list of training and evaluation environments. Updated S56 (2026-11-03).
 
-**Totals:** 67 environments (39 ControlEnv, 28 old Environment base). 34 in active training.
+**Totals:** 67 environments (39 ControlEnv, 28 old Environment base). 11 in active incremental training (v17), 33 in full training script across 4 tiers.
+
+**Active incremental training (v17):** FactsQA, Category, Sequence, TokenMath, Equiv, Kinship, GapDetect, Memory, SelfNoise (D3), LlamaConvo (D1), LlamaConvo (D2). All 8 controls active, TextGen available to all. See `docs/TRAINING_ROADMAP.md` for difficulty progression.
 
 ---
 
-## Training Environments (33 domains)
+## Training Environments (34 domains)
 
-Trained via `scripts/train_leading_model.py`. Progressive scaffold: Tier 1 (core) → Tier 2 (expanded) → Tier 3 (generative) → Tier 4 (all).
+Trained via `scripts/train_leading_model.py` (full 33) or `scripts/train_incremental.py` (active 11). Progressive scaffold: Tier 1 (core) → Tier 2 (expanded) → Tier 3 (generative) → Tier 4 (all).
 
 ### Tier 1 — Core (8 domains, from 0%)
 
@@ -52,6 +54,7 @@ Trained via `scripts/train_leading_model.py`. Progressive scaffold: Tier 1 (core
 |--------|-------|------|-------------|
 | TextProd | `TextProductionEnv` | `text_production.py` | Topic → retrieve → generate → review → submit. |
 | LlamaInt | `LlamaInteractionEnv` | `llama_interaction.py` | Absorb Llama response → generate → submit. Requires ollama. |
+| LlamaConvo | `LlamaConversationEnv` | `llama_conversation.py` | **Live model-to-model dialogue.** Full-response generate→select→submit. D1: mechanics, D2: WM growth. Requires ollama or falls back to cached responses. In active v17 training. |
 | FactsGen | `FactsGenEnv` | `facts_gen.py` | Factual Q&A via TextGen generation (not MC selection). |
 | TextReview | `TextReviewEnv` | `text_review.py` | Review/regenerate cycle. When is generation good enough? |
 | MathGen | `MathGenEnv` | `math_gen.py` | Token-by-token math answer generation via TextGen. |
@@ -108,7 +111,7 @@ These exist in `src/environments/` but are not currently in the training loop. S
 | AudioGen | `AudioGenEnv` | `audio_gen.py` | Environment | Reproduce audio tokens. TextFidelity pattern. |
 | KnowledgeExchange | `KnowledgeExchangeEnv` | `knowledge_exchange.py` | Environment | Multi-agent cooperative knowledge sharing. |
 | TrustGame | `TrustGameEnv` | `trust_game.py` | Environment | Iterated trust/cooperation game. |
-| LlamaConversation | `LlamaConversationEnv` | `llama_conversation.py` | Environment | Model-to-model dialogue. Requires ollama. |
+| LlamaConversation | `LlamaConversationEnv` | `llama_conversation.py` | ControlEnv | **Moved to Tier 3 training.** Model-to-model dialogue. D1-D2 active. |
 | TextFidelity | `TextFidelityEnv` | `text_fidelity.py` | ControlEnv | Faithful text generation. Scaffold reduction validated (S34). |
 
 ---

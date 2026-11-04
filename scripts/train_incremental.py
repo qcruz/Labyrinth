@@ -164,10 +164,7 @@ def main():
             env = cls(difficulty=diff)
         except TypeError:
             env = cls()
-        if isinstance(env, LlamaConversationEnv):
-            env.set_tools(wm, an=an, textgen=textgen)
-        else:
-            env.set_tools(wm, an=an)
+        env.set_tools(wm, an=an, textgen=textgen)
         env._enabled_controls = set(ENABLED_CONTROLS)
         all_domains.append((name, env))
 

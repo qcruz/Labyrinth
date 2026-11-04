@@ -182,6 +182,7 @@ class LlamaConversationEnv(ControlEnv):
         self.num_responses = 0
         self.transcript: list[dict] = []
         self._generated_responses: list[str] = []  # Full TextGen responses awaiting selection
+        self._used_generate_this_exchange = False
         self._wm_snapshot = (0, 0)  # (nodes, edges) at start of exchange
 
     def _get_wm_size(self) -> tuple[int, int]:
@@ -204,6 +205,7 @@ class LlamaConversationEnv(ControlEnv):
         self.num_responses = 0
         self.transcript = []
         self._generated_responses = []
+        self._used_generate_this_exchange = False
         self._wm_snapshot = self._get_wm_size()
 
         self.topic = random.choice(self.topics)
@@ -228,10 +230,8 @@ class LlamaConversationEnv(ControlEnv):
                 "speaker": "llama", "text": self.llama_message[:200],
             })
 
-            if self._wm and self.llama_tokens:
+            if self._auto_absorb and self._wm and self.llama_tokens:
                 self._wm.observe_sequence(self.llama_tokens)
-
-            if self._auto_absorb:
                 self.absorbed_this_exchange = True
 
             self.context_tokens = ["hello"] + self.llama_tokens[:10]
@@ -301,6 +301,7 @@ class LlamaConversationEnv(ControlEnv):
         # Store full response as one selectable option
         response_text = " ".join(filtered)
         self._generated_responses.append(response_text)
+        self._used_generate_this_exchange = True
 
         # Add to context so subsequent generates see previous output
         self.context_tokens = (
@@ -408,6 +409,14 @@ class LlamaConversationEnv(ControlEnv):
                     with torch.no_grad():
                         scores = self._an.scoring_head(norm_channels).squeeze(-1)
                     selected_idx = scores.argmax().item()
+                    # Log scoring detail when multiple generated responses
+                    if self._generated_responses and len(content_opts) > 1:
+                        info["mlp_scores"] = {
+                            i: {"score": scores[i].item(),
+                                "preview": content_opts[i][:60]}
+                            for i in range(len(content_opts))
+                        }
+                        info["mlp_selected"] = selected_idx
                 else:
                     selected_idx = norm_channels.sum(dim=-1).argmax().item()
 
@@ -440,9 +449,27 @@ class LlamaConversationEnv(ControlEnv):
         """Override: submit sends output buffer to Llama for grading.
 
         Bypasses standard ControlEnv content-selection-at-submit flow.
+        Sets content_selected so collect_episodes tracks accuracy:
+          D1: correct = non-empty submit
+          D2+: correct = non-empty submit AND absorbed this exchange
         """
         self.submitted = False  # don't end episode — multi-exchange
         reward = self._on_submit(info)
+
+        # Hook into collect_episodes accuracy tracking
+        # Composite: each exchange scores up to 2 attempts worth of credit
+        # - 1 attempt + correct for non-empty submit (base workflow)
+        # - 1 attempt + correct if absorbed OR generated (deeper engagement)
+        has_content = len(self.output_buffer) > 0 or info.get("buffer_len", 0) > 0
+        engaged = self.absorbed_this_exchange or self._used_generate_this_exchange
+
+        # Base attempt: did you submit content?
+        info["content_selected"] = True
+        info["correct"] = has_content and engaged if self.difficulty >= 2 else has_content
+
+        # Log workflow quality for diagnostics
+        info["convo_generated"] = self._used_generate_this_exchange
+        info["convo_absorbed"] = self.absorbed_this_exchange
 
         # Reset per-round state for next exchange
         self._enrichment_count = 0
@@ -452,6 +479,7 @@ class LlamaConversationEnv(ControlEnv):
         self._queried_this_round = False
         self._pending_answers = None
         self._generated_responses = []  # clear for next exchange
+        self._used_generate_this_exchange = False
 
         return reward
 
@@ -566,10 +594,7 @@ class LlamaConversationEnv(ControlEnv):
 
         if not output_text:
             self.num_responses += 1
-            info["correct"] = False
             return -0.2  # penalty for empty submit
-
-        info["correct"] = True  # content was submitted to Llama
 
         if self.difficulty <= 1:
             # D1: base reward + length bonus (capped at 10 tokens)
@@ -662,8 +687,8 @@ class LlamaConversationEnv(ControlEnv):
             "speaker": "llama", "text": self.llama_message[:200]
         })
 
-        # Absorb new message into WM
-        if self._wm and self.llama_tokens:
+        # D1: auto-absorb Llama's message. D2+: AN must choose absorb
+        if self._auto_absorb and self._wm and self.llama_tokens:
             self._wm.observe_sequence(self.llama_tokens)
 
         # Update context for new exchange

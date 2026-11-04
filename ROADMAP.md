@@ -6,27 +6,28 @@ Actionable priorities only. Completed results live in `SESSION_LOG.md`. Mileston
 
 ## Current Scores
 
-**Incremental training v15 (S53, 9 domains, 150 epochs, enriched WM ~393 nodes):**
+**Incremental training v17 (S56, 11 domains, epoch 227, enriched WM ~393 nodes base):**
 
-| Domain | Last (ep 150) | pp Above Random | Notes |
-|--------|---------------|-----------------|-------|
-| FactsQA D1 | 100% | +80pp | Ceiling |
-| Category D1 | 76% | +56pp | Strong |
-| Sequence D1 | 21% | +1pp | Stuck near random — sliding window fix in progress |
-| TokenMath D1 | 15.7% | -4.3pp | Regressed below random — needs investigation |
-| Equiv D1 | 21% | +1pp | Dropped after config change (fewer training rounds) |
+| Domain | Avg Acc (ep 223-227) | pp Above Random | Notes |
+|--------|---------------------|-----------------|-------|
+| GapDetect D1 | 91% | +71pp | Near ceiling |
+| Category D1 | 55% | +35pp | Strong, climbing |
 | Kinship D1 | 51% | +31pp | Stable |
-| GapDetect D1 | 84% | +64pp | Strong |
-| Memory D1 | 20% | 0pp | Stuck at random — absorb ungated but needs structural fix |
-| SelfNoise D3 | 75% | +50pp | New domain (S53), strong immediate performance |
+| SelfNoise D3 | 40% | +20pp | Exploration domain |
+| Sequence D1 | 35% | +15pp | Improved via sliding window split (was 22% at v13) |
+| Equiv D1 | 31% | +11pp | Recovering from regression |
+| TokenMath D1 | 30% | +10pp | Fixed via sliding window split (S54) |
+| Memory D1 | 24% | +4pp | Near random — needs structural fix |
+| LlamaConvo D1 | 100% | n/a | Full pipeline: generate→select→submit |
+| LlamaConvo D2 | 80-100% | n/a | WM growth reward, AN-controlled absorb |
 
-Controls: optionState, submit, decompose, review, evaluate, absorb. Checkpoint: `checkpoints/incremental_v15.pt` (epoch 150).
+Controls: optionState, submit, decompose, review, evaluate, absorb, retrieve, generate. All 8 active on ALL domains. TextGen available everywhere. Checkpoint: `checkpoints/incremental_v17.pt` (epoch 227).
 
-**Key changes (S53):** Absorb ungated (was blocked in all env subclasses), absorb cost controls added (consecutive penalty -0.5, escalating cost, cap at 6/episode), sliding window backward scoring now negative, NoiseExplorationEnv added. 9 domains, 3 random per epoch.
+**Key changes (S54-S56):** Sliding window split into seq_forward/seq_backward (S54, TokenMath 15%→30%). Scoring MLP merge validated (+5-17pp transfer, S55). LlamaConversation full pipeline — generate→optionState→submit with TextGen, D2 WM growth reward, composite accuracy metric (S56). TextGen passed to all domains (S56). Generate + retrieve active on all environments.
 
-**MSI/CLS not current** — last run was S46 (MSI 1.12, CLS +6.6pp) using old training approach. Need fresh MSI/CLS run after v15 integration.
+**MSI/CLS not current** — last run was S46 (MSI 1.12, CLS +6.6pp) using old training approach. Need fresh MSI/CLS run after v17 integration.
 
-**Training:** 9 domains at D1 (+ SelfNoise D3), incremental 10-epoch blocks, 3 random domains per epoch. Enriched WM (~393 nodes) with kinship + equivalence teaching data. Full leading WM (45K nodes, 2.8M edges) for benchmarks. TextGen corpus: 2.56M tokens (78K seqs, incl. 18 books).
+**Training:** 11 domains (9 at D1 + SelfNoise D3 + LlamaConvo D1/D2), incremental 5-10 epoch blocks, 3 random domains per epoch. Enriched WM (~393 nodes base, grows to 1700+ during convo training). Full leading WM (45K nodes, 2.8M edges) for benchmarks.
 
 ---
 
@@ -50,18 +51,16 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 - **Research & evaluate new control tokens** (CONTINUOUS): Maintain candidate list. Current candidates: `selfAssess`, `textOutput`, `audioOutput`, `imageOutput`, `rankOptions`.
 
 ### Known Gaps
-- **TokenMath regression (S53)**: 15.7% at epoch 150, below 20% random baseline. Was 38% at v13 epoch 40. Likely caused by reduced training frequency (3 random from 9 domains = ~33% chance per epoch). Needs investigation — may need fixed inclusion or more domains per epoch.
-- **Equiv regression (S53)**: Dropped from 40% to 21% after config change (9 domains, 3 random per epoch). Same training frequency issue as TokenMath.
-- **Equiv control-looping trap (S50)**: Equiv collapses to review=100% or decompose=99% when enrichment controls are available. AN avoids submit risk by looping on zero/low-reward controls. Enrichment cost (-0.1) fixes training but greedy eval still traps. Domain-general fix needed.
-- **Content selection accuracy not converged**: Multi-domain training at 50 eps reaches ~35% (vs 20% random). Focused single-domain training reaches 55-77%. Need full 200 eps run to determine ceiling.
-- **GapDetect regression**: -8pp at leading WM (24%→16%). Still on old flat Environment base — ControlEnv migration candidate.
-- **Generation gap: 67pp**: TextGen generates statistical continuations, not answers.
+- **Memory domain stuck at random (S52-S56)**: 24% through 227 epochs. Absorb creates co-occurrence edges but not ordinal structure needed for "what comes before X?" questions. Needs investigation into what WM structure absorb actually creates vs what Memory needs.
+- **Equiv control-looping trap (S50)**: Equiv collapses to review=100% or decompose=99% in greedy eval. Enrichment cost (-0.1) fixes training but greedy eval still traps. Domain-general fix needed.
+- **Generation gap**: TextGen generates science-heavy fragments regardless of conversation topic. Corpus-limited. TextGen corpus expansion or fine-tuning needed.
 - **AN zero base competency**: 19.7% at empty WM = random (confirmed S46 CLS). Signal recognition (P4) aims to fix.
 - **5 generative envs on old Environment base**: TextProd, LlamaInt, FactsGen, TextReview, MathGen. Not yet using control token architecture.
-- **MSI sweep performance**: Leading WM (45K) benchmarks take ~12 min. CLS takes ~10+ min (5 WM levels × 7 domains × 50 eps).
-- **Per-option self-exclusion vs positional matching (S51)**: Per-option exclusion shortens positional context when option tokens overlap with context tokens (common in Sequence domain). Current fix: use full context for positional channels, filtered context for graph channels. Longer-term: consider position-quality weighting (score × match_length/max_length) so longer positional matches always dominate shorter ones. Also review whether seq_cooc channel should use directed positional matching instead of undirected co-occurrence.
-- **Scoring MLP context-independence (S51)**: The scoring MLP sees 13 normalized channels per option but no domain/context information. Forces generalization but limits adaptability. If different domains need different channel patterns, the MLP must find one function that works for all. Monitor for ceiling effects as domain count grows.
-- **Two-pass WM+AN blend (Approach 4, S51)**: Showed strongest upward trend (+6.7%) in 20-epoch test but alpha parameter didn't learn (stuck at 0.5). The internal WM scorer did the work while AN logits were still random. Revisit when AN policy is more mature — blending WM scores with AN logits could exceed either alone. Architecture: `score = sigmoid(alpha) * wm_score + (1-alpha) * an_score` with learned alpha.
+- **Generate unused in standard domains**: TextGen available to all domains (S56) but AN doesn't call it — optionState→submit is shorter path in MC tasks. Generate only fires in LlamaConvo where it's required.
+- **Scoring MLP context-independence (S51)**: The scoring MLP sees 15 normalized channels per option but no domain/context information. Forces generalization but limits adaptability. Monitor for ceiling effects.
+- **Two-pass WM+AN blend (S51)**: Showed strongest upward trend (+6.7%) but alpha stuck at 0.5. Revisit when AN policy is more mature.
+- **MSI/CLS stale**: Last run S46. Need fresh run after v17 integration.
+- **Project docs drift**: Docs go stale within 2-3 sessions. Added as continuous maintenance item.
 
 ### Validated
 - **Sliding window sequence channel** (S52): `compute_sliding_window_signal` — position-aware sequential matching. Each option scored by chain depth up to its position in longest matching WM sequence. Channel 13 in option tensor. Broke TokenMath (20%→40%) and Equiv (20%→43%) out of random baseline. Works on full context including candidates.
@@ -93,13 +92,20 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 ## Priority 3 — Conversational Ability & Text Generation
 
 ### Next Steps
-- **Dialogue corpus**: Conversation-heavy texts (plays, dialogue-rich novels) for conversational ability.
-- **TextGen corpus expansion** (continued): 8 books added (S42, 2.56M tokens). Add remaining Gutenberg titles as needed. Target 5M+ tokens.
+- **TextGen corpus expansion**: Current corpus is science-heavy. Add dialogue-rich texts (plays, conversation-heavy novels) to improve conversational output quality. Target 5M+ tokens.
 - **TextGen architecture scaling** (future): Current 2L/4h/128d → evaluate 4L/8h/256d. Benchmark PPL on held-out fiction.
-- **TextGen buildout phases**: 1) Corpus expansion, 2) Architecture evaluation, 3) Full retrain, 4) Dialogue/narrative fine-tuning, 5) Generation quality evaluation.
+- **AN-directed TextGen improvement**: AN learns to manipulate context before calling generate to get better outputs. Key test: does context engineering improve TextGen response quality over time?
+- **MLP scoring improvement for generated responses**: MLP currently discriminates (spread -0.8 to +1.3) but trained on math domains. Needs more diverse training signal.
+- **LlamaConvo D3 implementation**: Reward = WM growth + mini-benchmark delta after conversation. Tests cross-domain transfer from conversation.
+- **LlamaConvo D4 implementation**: Empty seed — model must initiate topic from nothing using retrieve.
 - Review/edit environment: train AN to evaluate TextGen output and re-prompt
-- **Human chat interface**: built (S39). Baseline: incoherent (untrained on conversation).
-- Llama chat as sandbox option
+
+### Validated
+- **LlamaConversation full pipeline (S56)**: generate→optionState→submit with TextGen. Full-response generation, multi-option MLP scoring, natural Llama replies. D1 (mechanics) and D2 (WM growth) implemented and training.
+- **TextGen integration across all domains (S56)**: TextGen passed to all envs via set_tools. Generate control available everywhere.
+- **Composite accuracy metric (S56)**: D1 = non-empty submit. D2 = submit AND (generated OR absorbed). Comparable across all domains.
+- **Human chat interface** (S39): `scripts/chat_sandbox.py`. Interactive REPL, transcript logging.
+- **MLP merge transfer (S55)**: Weight-averaged scoring MLPs from specialized models give +5-17pp on fresh training.
 
 ---
 
@@ -335,16 +341,15 @@ Creative environments serve a cross-cutting goal: **self-directed experiences th
 ---
 
 ## Continuous Items
-- Grow TextGen corpus toward 5M+ tokens (fiction focus)
+- **Project cleanup & doc sync** (every 5 sessions or after major changes): Update README, ROADMAP, ENVIRONMENTS, ARCHITECTURE_SPEC, TRAINING_ROADMAP. Archive stale test scripts. Review code organization. Last done: S56.
+- Grow TextGen corpus toward 5M+ tokens (dialogue + fiction focus)
 - Game library expansion
 - Periodic sandbox observation
 - MSI + CLS after every significant change
 - Game score tracking across sessions
 - CL Robustness tracking: fixed AN budget + growing WM
 - Benchmark/reward audit after adding new environments
-- **Update README.md** after each Integration & Update session (currently outdated — old scores, old architecture)
-- **Update docs/ENVIRONMENTS.md** when environments are added, removed, or migrated
-- **Update docs/ARCHITECTURE_SPEC.md** after architectural changes (novelty head not yet documented)
-- **AN confidence-scaled rewards (all envs)**: Use AN confidence head as reward multiplier across all training environments. High-confidence correct → bonus reward. High-confidence wrong → extra penalty. Low-confidence wrong → reduced penalty (AN knew it didn't know). This incentivizes calibration as a core training signal, not just an observation metric. Central to the insight objective.
-- **Novelty head (S49-S50)**: Per-option prediction head. Architecture done, training signal integrated (MSE vs WM channels 5,6,7,11,12 before control zeroing, coeff 0.3). MSE low (0.0005-0.027) but predictions clustered — learns mean, not per-option discrimination. Needs more training at higher difficulties where option familiarity actually varies.
-- **Long-term eval tracking**: Discuss and design a system for tracking training/eval metrics across sessions — persistent logging, comparison dashboards, trend visualization. Current approach (print-and-read) doesn't scale. Need to track per-domain accuracy, control usage, novelty MSE, and CLS/MSI over time.
+- **AN confidence-scaled rewards (all envs)**: Use AN confidence head as reward multiplier across all training environments.
+- **Novelty head (S49-S50)**: Per-option prediction head. Architecture done, training signal integrated. Needs more training at higher difficulties.
+- **Long-term eval tracking**: Persistent logging, comparison dashboards, trend visualization across sessions.
+- **Training roadmap maintenance**: Update `docs/TRAINING_ROADMAP.md` as difficulty levels are implemented and tested.

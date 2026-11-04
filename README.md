@@ -173,32 +173,35 @@ The AN learns WHEN and HOW MANY times to call each control. Simple tasks: `optio
 
 ## Current Performance
 
-### Incremental Training v13 (S52, 8 domains, 40 epochs)
+### Incremental Training v17 (S56, 11 domains, epoch 227)
 
-Full control token architecture with sliding window channel. Enriched WM (~393 nodes).
+Full control token architecture with split sliding window channels, scoring MLP, TextGen integration. Enriched WM (~393 nodes base, grows during training). All 8 control tokens active on all domains.
 
-| Domain | Avg (31-40) | Peak | Notes |
-|--------|-------------|------|-------|
-| FactsQA D1 | 72.2% | 89% | Strong WM signal |
-| Category D1 | 52.1% | 67% | Steady climb |
-| GapDetect D1 | 91.2% | 98% | Near ceiling |
-| Kinship D1 | 49.6% | 63% | Stable |
-| TokenMath D1 | 38.1% | 46% | Sliding window broke out of random (was 20% in v12) |
-| Equiv D1 | 40.5% | 54% | Sliding window broke out of random (was 20% in v12) |
-| Sequence D1 | 22.7% | 31% | Stuck near random |
-| Memory D1 | 20.1% | 24% | Stuck at random — under investigation |
+| Domain | Avg Acc | Notes |
+|--------|---------|-------|
+| GapDetect D1 | 91% | Near ceiling |
+| Category D1 | 55% | Strong, climbing |
+| Kinship D1 | 51% | Stable |
+| SelfNoise D3 | 40% | Exploration domain |
+| Sequence D1 | 35% | Improving (was 22% at v13) |
+| Equiv D1 | 31% | Recovering |
+| TokenMath D1 | 30% | Fixed via sliding window split (S54) |
+| Memory D1 | 24% | Near random — needs structural fix |
+| LlamaConvo D1 | 100% | Full-response generate→select→submit pipeline |
+| LlamaConvo D2 | 80-100% | WM growth reward, AN-controlled absorb |
 
-Controls: optionState, submit, decompose, review, evaluate. Dominant workflow: `optionState→submit` (54%).
+Controls: optionState, submit, decompose, review, evaluate, absorb, retrieve, generate. All active on all domains. TextGen available everywhere.
 
-### Focused Training — Progressive Control Introduction (S50)
+### LlamaConversation Pipeline (S56)
 
-5 core domains, progressive control + difficulty ramp (before content selection via scoring MLP).
+Live model-to-model dialogue with Llama 3.1 via ollama. The AN drives the conversation using standard control tokens:
+- `generate` calls TextGen with context → produces full response strings
+- Multiple `generate` calls accumulate response options
+- `optionState` selects one full response via MLP scoring
+- `submit` sends selected response to Llama, Llama replies naturally
+- `absorb` (D2+) AN-controlled, writes Llama content to WM
 
-| Phase | Controls | FactsQA | Category | Sequence | Equiv | TokenMath |
-|-------|----------|---------|----------|----------|-------|-----------|
-| 1 | os+sub (D1) | 100% | 100% | 100% | 90% | 96% |
-| 2 | +ret (D1+D2) | 100% | 100% | 100%/36% | 84%/40% | 94%/79% |
-| 3 | +dec/rev (D1-D3) | 93%/95%/91% | 100%/87%/86% | 98%/38%/23% | 0%* | 92%/71%/49% |
+D2 accuracy = submitted content AND (generated OR absorbed) per exchange. MLP scores discriminate between generated options (spread: -0.8 to +1.3).
 
 ### Historical Benchmarks (Pre-S45, Direct Option Selection)
 
@@ -221,28 +224,46 @@ These results used direct content selection (AN picks from content options), not
 - **Cross-domain transfer**: Unified WM provides +14.4% average transfer
 - **Zero dilution**: Adding new domains never degrades existing ones (confirmed at 20x node scale)
 - **Confidence calibration**: 100% — knows when the WM lacks coverage
-- **Gap detection**: 100% — identifies which questions it can answer
-- **Logical extrapolation**: 76.7% average across 6 domains with unified focus
+- **Gap detection**: 91%+ — identifies which questions it can answer
+- **MLP merge transfer**: Weight-averaged scoring MLPs from specialized models give +5-17pp on fresh training (S55)
+- **Model-to-model conversation**: Full generate→select→submit pipeline with live Llama dialogue (S56)
 - **Cooperative behavior**: Tournament dominance at 81.5%, reciprocity emerges at 1000 eps
-- **Cross-architecture conversation**: 99% fidelity at 3x Llama absorption volume
 - **Sandbox exploration**: 5/5 pages visited, zero-reward emergent behavior from game training
 
 ---
 
 ## Environments (67 total)
 
-39 ControlEnv (control token architecture), 28 old Environment base. 8 in active incremental training (v13), 33 in full training script across 4 tiers.
+39 ControlEnv (control token architecture), 28 old Environment base. 11 in active incremental training (v17), 33 in full training script across 4 tiers.
 
-See `docs/ENVIRONMENTS.md` for the complete catalog.
+See `docs/ENVIRONMENTS.md` for the complete catalog. See `docs/TRAINING_ROADMAP.md` for difficulty progression plan.
 
-### Training Tiers
+### Active Incremental Training (v17)
 
-| Tier | Domains | Controls Available |
-|------|---------|-------------------|
-| 1 — Core (8) | Facts, Category, Sequence, Math, Calibration, Signal, Exploration, Equiv | optionState, submit |
-| 2 — Expanded (17) | + GapDetect, TopicCont, Kinship, Logic, AdvMath, CoopAcq, TextPred, ReadComp, LitUnd, games... | + retrieve |
-| 3 — Generative (5) | TextProd, LlamaInt, FactsGen, TextReview, MathGen | + generate, queries |
-| 4 — Audio (4) | AudioListen, AudioSimon, AudioPitch, AudioMorse | All controls |
+All domains share the same 8 control tokens. 3 random domains per epoch, interleaved rotation.
+
+| Domain | Env Class | Difficulty | Notes |
+|--------|-----------|------------|-------|
+| FactsQA | FactsQAEnv | D1 | Relational knowledge retrieval |
+| Category | CategoryMembershipEnv | D1 | Inverted FactsQA |
+| Sequence | SequenceCompletionEnv | D1 | Ordered pattern completion |
+| TokenMath | TokenMathEnv | D1 | Character-level arithmetic |
+| Equiv | EquivalenceProofEnv | D1 | Direct equivalence chains |
+| Kinship | KinshipReasoningEnv | D1 | Compositional family relations |
+| GapDetect | GapDetectionEnv | D1 | Meta-knowledge — pick answerable questions |
+| Memory | MemoryTestEnv | D1 | Working memory + temporal reasoning |
+| SelfNoise | NoiseExplorationEnv | D3 | Reward exploration diversity |
+| LlamaConvo | LlamaConversationEnv | D1 | Generate→select→submit to Llama |
+| LlamaConvo | LlamaConversationEnv | D2 | WM growth reward, AN-controlled absorb |
+
+### Full Training Tiers (33 domains)
+
+| Tier | Domains | Description |
+|------|---------|-------------|
+| 1 — Core (9) | Facts, Category, Sequence, Math, Calibration, Signal, Exploration, Equiv, Memory | Foundation — workflow + WM retrieval |
+| 2 — Expanded (17) | + GapDetect, TopicCont, Kinship, Logic, AdvMath, CoopAcq, TextPred, ReadComp, LitUnd, games... | Broader reasoning + strategy |
+| 3 — Generative (5) | TextProd, LlamaInt, FactsGen, TextReview, MathGen | TextGen integration |
+| 4 — Audio (4) | AudioListen, AudioSimon, AudioPitch, AudioMorse | Multimodal |
 
 ---
 
@@ -259,7 +280,7 @@ See `docs/ENVIRONMENTS.md` for the complete catalog.
 src/
   world_model/    — world model components (token graph, memory)
   neural_net/     — action network (transformer actor-critic)
-  environments/   — training environments (66 domains)
+  environments/   — training environments (67 domains)
   training/       — training loops, loggers, evaluation
   tools/          — internal tools (TextGen)
   data_generators/ — teaching data generators
@@ -276,8 +297,9 @@ checkpoints/      — saved model states (gitignored)
 
 | Script | Purpose |
 |--------|---------|
-| `scripts/train_leading_model.py` | Full training: builds WM, trains AN across all domains, saves checkpoint |
-| `scripts/train_focused.py` | Focused training: progressive control introduction on core domains |
+| `scripts/train_incremental.py` | **Primary**: 10-epoch resumable blocks, all domains, all controls. Checkpoint: `incremental_v17.pt` |
+| `scripts/train_leading_model.py` | Full training: builds WM, trains AN across all 33 domains, saves checkpoint |
+| `scripts/train_focused.py` | Focused training: core functions (build_wm, build_an, collect_episodes, ppo_update) |
 | `scripts/observe_sandbox.py` | Load checkpoint, run sandbox (zero reward, observation only) |
 | `scripts/build_leading_wm.py` | Build/rebuild leading WM with all accumulated data |
 | `scripts/measure_cls.py` | Continual Learning Score: same AN with 4 WM levels |
