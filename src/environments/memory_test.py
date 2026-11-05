@@ -3,14 +3,15 @@ MemoryTest — Working memory and temporal reasoning via control tokens.
 
 Three difficulty tiers testing progressively deeper temporal understanding:
 
-  D1: Sequence recall. Agent sees a random word sequence in context, then
-      answers ordinal/temporal queries: "what is first?", "what is last?",
-      "what comes after X?"
+  D1: General knowledge ordering. Tests what the WM already knows about
+      ordered domains: days of the week, months, numbers, seasons, alphabet.
+      "what day comes after Wednesday?", "what month is third?"
+      WM should already have these sequences from corpus/teaching data.
 
-  D2: General knowledge ordering. No priming sequence — tests what the WM
-      already knows about ordered domains: days of the week, months, numbers,
-      seasons, alphabet. "what day comes after Wednesday?", "what month is
-      third?", "what is the last season?"
+  D2: Sequence recall via absorb. Agent sees a random word sequence in
+      context and must ABSORB it into WM before answering ordinal/temporal
+      queries. Without absorb, the sliding window has no chain to match.
+      Tests the absorb → optionState → submit workflow.
 
   D3: Historical temporal ordering. (STUB) Wikipedia articles absorbed into
       WM before training. Questions about real-world event ordering.
@@ -25,7 +26,7 @@ from .control_env import (
     ControlEnv, CTRL_GENERATE, CTRL_ABSORB, CTRL_SKIP,
 )
 
-# ── D1: Random word sequences ──
+# ── D2: Random word sequences (absorb required) ──
 
 WORD_POOL = [
     "cat", "dog", "sun", "hat", "red", "blue", "tree", "fish",
@@ -37,7 +38,7 @@ WORD_POOL = [
 
 ORDINALS = ["first", "second", "third", "fourth"]
 
-# ── D2: General knowledge ordered domains ──
+# ── D1: General knowledge ordered domains ──
 
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 MONTHS = [
@@ -51,8 +52,16 @@ NUMBER_WORDS = [
 ]
 ALPHABET = list("abcdefghijklmnopqrstuvwxyz")
 
-# All ordered domains for D2: (sequence, domain_label, distractor_pool)
-ORDERED_DOMAINS = [
+# Ordered domains with WM sliding window data (days/months from facts_generator).
+# Seasons, numbers, alphabet lack dedicated WM teaching sequences — add them
+# here once the WM naturally encounters that data.
+ORDERED_DOMAINS_WM = [
+    (DAYS, "day", DAYS),
+    (MONTHS, "month", MONTHS),
+]
+
+# All ordered domains (including those without WM coverage — for future use)
+ORDERED_DOMAINS_ALL = [
     (DAYS, "day", DAYS),
     (MONTHS, "month", MONTHS),
     (SEASONS, "season", SEASONS),
@@ -88,17 +97,27 @@ def _make_d1_query(sequence: list[str]) -> tuple[list[str], str, list[str]]:
     return ["what", "is", ORDINALS[idx], "?"], sequence[idx], WORD_POOL
 
 
-def _make_d2_question() -> tuple[list[str], str, list[str]]:
-    """D2: general knowledge ordering — no priming sequence.
+def _make_ordered_question(wm_only: bool = True) -> tuple[list[str], str, list[str]]:
+    """General knowledge ordering — no priming sequence.
+
+    Args:
+        wm_only: If True, only use domains with WM teaching data (days/months).
+                 If False, use all ordered domains.
 
     Returns (context_tokens, correct_answer, distractor_pool).
     """
-    domain_seq, domain_label, pool = random.choice(ORDERED_DOMAINS)
+    domains = ORDERED_DOMAINS_WM if wm_only else ORDERED_DOMAINS_ALL
+    domain_seq, domain_label, pool = random.choice(domains)
     n = len(domain_seq)
 
-    query_type = random.choice([
-        "ordinal", "last", "after", "before", "next", "previous",
-    ])
+    # Weighted toward after/before/next/previous — these use sliding window
+    # signal which the WM can actually discriminate. Ordinal/last require
+    # absolute position encoding the WM doesn't have (yet).
+    query_type = random.choices(
+        ["ordinal", "last", "after", "before", "next", "previous"],
+        weights=[1, 1, 3, 3, 3, 3],
+        k=1,
+    )[0]
 
     if query_type == "ordinal":
         max_ord = min(n, len(ORDINALS))
@@ -129,23 +148,23 @@ def _make_d3_question() -> tuple[list[str], str, list[str]]:
     """D3: historical temporal ordering. STUB — not yet implemented.
 
     Requires Wikipedia article data absorbed into WM before training.
-    Falls back to D2 questions until historical data is loaded.
+    Falls back to ordered questions until historical data is loaded.
     """
     # TODO: Load historical timeline data, ask ordering questions like:
     #   "what happened first: Renaissance or Industrial_Revolution?"
     #   "what came before World_War_II?"
     #   "what century was the printing_press invented?"
     # Data source: curated Wikipedia articles on major historical events.
-    return _make_d2_question()
+    return _make_ordered_question(wm_only=True)
 
 
 class MemoryTestEnv(ControlEnv):
     """
     Working memory and temporal reasoning via control tokens.
 
-    D1: sequence + ordinal recall (primed)
-    D2: general knowledge ordering (no priming, WM must know)
-    D3: historical ordering (stub, falls back to D2)
+    D1: general knowledge ordering (WM already knows days/months/etc)
+    D2: random sequence recall (must absorb into WM first)
+    D3: historical ordering (stub, falls back to D1-style)
     """
 
     def __init__(self, difficulty: int = 1, max_rounds: int = 100,
@@ -155,7 +174,7 @@ class MemoryTestEnv(ControlEnv):
         self.max_rounds = max_rounds
         self.max_steps_per_round = max_steps_per_round
 
-        # D1 sequence params
+        # D2 random sequence params
         self.min_len = 3
         self.max_len = 4
 
@@ -184,7 +203,15 @@ class MemoryTestEnv(ControlEnv):
         self.steps_this_round = 0
 
         if self.difficulty == 1:
-            # D1: generate random sequence, then query it
+            # D1: general knowledge ordering — WM already knows these
+            self.context_tokens, self.correct_answer, self._distractor_pool = \
+                _make_ordered_question(wm_only=True)
+            self.sequence = []
+
+        elif self.difficulty == 2:
+            # D2: random sequence recall — AN must absorb first
+            # Without absorb, sliding window has no chain → random accuracy.
+            # With absorb, sequence enters WM → sliding window discriminates.
             seq_len = random.randint(self.min_len, self.max_len)
             pool = list(WORD_POOL)
             random.shuffle(pool)
@@ -193,14 +220,8 @@ class MemoryTestEnv(ControlEnv):
                 _make_d1_query(self.sequence)
             self.context_tokens = list(self.sequence) + query_tokens
 
-        elif self.difficulty == 2:
-            # D2: no priming sequence, general knowledge
-            self.context_tokens, self.correct_answer, self._distractor_pool = \
-                _make_d2_question()
-            self.sequence = []
-
         else:
-            # D3: stub — falls back to D2
+            # D3: stub — falls back to D2 (general knowledge)
             self.context_tokens, self.correct_answer, self._distractor_pool = \
                 _make_d3_question()
             self.sequence = []

@@ -4,6 +4,72 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
+## Session 57 — 2026-11-04 | Context stripping fix, Memory redesign, 4 new domains
+
+**Tasks accomplished:**
+- **Context stripping bug fix (CRITICAL)**: Removed all context stripping from `_do_submit` in `control_env.py`. Old code used `set(candidates)` filtering which stripped problem tokens that matched distractors (e.g., "13" in "13-2=?" when 13 is a distractor). WM handles self-exclusion internally — graph channels use per-option filtered context, positional channels use full context.
+- **Memory D1 redesign**: Swapped D1 from random sequences (unsolvable by WM) to ordered domains (days/months from WM teaching data). D2 becomes random sequence recall requiring absorb. Created `ORDERED_DOMAINS_WM` (days/months) and `ORDERED_DOMAINS_ALL` (5 domains). Weighted question distribution toward after/before/next/previous (3x) over ordinal/last (1x).
+- **Diagnostic script**: `scripts/diag_scoring_channels.py` — dumps MLP channel importance, per-option channel values, DISCRIMINATES/ANTI flags. Key finding: seq_fwd is #1 channel at 11.4%.
+- **WikiCompletionEnv** (NEW): Fill-in-the-blank passage completion from corpus. D1: same-topic distractors, D2: cross-domain distractors, D3: multi-token gaps. `src/environments/wiki_completion.py`.
+- **SelfTrainEnv** (NEW): AN-directed learning. Three-phase rounds: pick topic → study passage → quiz. 10 topic pools (chemistry, physics, biology, etc.). Absorption bonus (+0.5) incentivizes absorb→quiz connection. `src/environments/self_train.py`.
+- **Added 4 domains to incremental training**: AdvMath_lv1, Logic_lv1, WikiComp_lv1, SelfTrain_lv1. Domain count 11→15.
+
+**Key bugs fixed:**
+- Context stripping in `_do_submit` was the PRIMARY cause of Equiv/TokenMath stuck at 30%. Set-based filtering removed problem tokens matching distractors, zeroing all WM signal.
+
+**Training Results — Focused test (4 new domains, 10 epochs, NOT saved to checkpoint):**
+
+| Domain | Ep 1 | Ep 5 | Ep 10 | Random | Trend |
+|--------|------|------|-------|--------|-------|
+| Logic_lv1 | 15% | 6% | 35% | 20% | Strong late surge |
+| WikiComp_lv1 | 23% | 22% | 19% | 20% | Flat (needs leading WM) |
+| AdvMath_lv1 | 13% | 17% | 21% | 20% | Slight climb |
+| SelfTrain_lv1 | 26% | 31% | 12% | 20% | Volatile, peaked ep 4-5 |
+
+**Training Results — Incremental v17 (ep 238-247, 15 domains, 3/epoch):**
+
+| Domain | Session Avg | Previous (ep 223-227) | Delta |
+|--------|-----------|----------------------|-------|
+| GapDetect D1 | 87.2% | 91% | -4pp |
+| TokenMath D1 | **55.5%** | 30% | **+25.5pp** |
+| Kinship D1 | 55.7% | 51% | +4.7pp |
+| FactsQA D1 | 53.8% | — | — |
+| SelfNoise D3 | 52.6% | 40% | +12.6pp |
+| Category D1 | 51.5% | 55% | -3.5pp |
+| Equiv D1 | **49.2%** | 31% | **+18.2pp** |
+| Sequence D1 | 32.8% | 35% | -2.2pp |
+| SelfTrain D1 | 26.1% | — | NEW (+6pp) |
+| Memory D1 | 24.0% | 24% | 0pp |
+| AdvMath D1 | 21.2% | — | NEW (~random) |
+| Logic D1 | 16.8% | — | NEW |
+| WikiComp D1 | 12.5% | — | NEW (below random) |
+| LlamaConvo D1 | 100% | 100% | 0pp |
+
+**Control usage (avg per epoch):**
+
+| Control | Count/ep |
+|---------|----------|
+| optionState | 1137 |
+| submit | 821 |
+| review | 493 |
+| decompose | 472 |
+| absorb | 436 |
+| evaluate | 321 |
+| retrieve | 320 |
+| generate | 30 |
+
+**Top control combos:** optionState→submit (1340), submit alone (321), optionState→optionState→submit (181), optionState→review→submit (180), decompose→optionState→submit (164), absorb→optionState→submit (164).
+
+**Ideas & concepts tested:**
+- Context stripping was the root cause of math domain stagnation — not MLP dilution as initially hypothesized. The MLP already weighted seq_fwd as #1 channel (11.4%), but the signal was being zeroed by the bug.
+- Memory D1 ordinal questions (first/last) still unsolvable because cyclic WM wrapping makes all day/month tokens identical. After/before/next questions work via sliding window. User decided to let MLP learn patterns through training rather than hand-feeding ordinal data.
+- WikiComp needs the leading WM (45K nodes) — enriched WM (393 nodes) has insufficient corpus coverage for passage fill-in.
+- SelfTrain's multi-phase flow is complex for the AN; needs more training time.
+
+**Next session:** Continue incremental training. Consider running with leading WM for WikiComp/SelfTrain. Fresh MSI/CLS run. Investigate Sequence stagnation. Explore difficulty escalation for TokenMath/Equiv (now >45%).
+
+---
+
 ## Session 56 — 2026-11-02 | LlamaConversation full pipeline, D2 design, training roadmap
 
 **Tasks accomplished:**

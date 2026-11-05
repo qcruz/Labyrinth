@@ -883,14 +883,14 @@ class ControlEnv(Environment):
             correct_idx = ans["correct_idx"]
             correct_answer = ans["correct_answer"]
 
-            # Score each candidate against context WITHOUT the candidates
-            # themselves. optionState appends candidates to context_tokens,
-            # but including them pollutes WM channels — each candidate
-            # co-occurs with other candidates in math sequences, destroying
-            # the discriminative signal (especially seq_cooc).
+            # Pass full context (question + options) to the WM. The WM
+            # handles self-exclusion internally: graph channels use
+            # per-option filtered context, positional channels (sliding
+            # window) use full context. This lets the sliding window find
+            # chains among option tokens — critical for ordinal questions
+            # where the question itself has no sequence-member tokens.
             opt_tokens = [t.split() if ' ' in t else [t] for t in candidates]
-            cand_set = set(candidates)
-            scoring_ctx = [t for t in self.context_tokens if t not in cand_set]
+            scoring_ctx = list(self.context_tokens)
             ctx_t, opt_t = self._wm.get_compact_state_structured(
                 opt_tokens, context_tokens=scoring_ctx)
 

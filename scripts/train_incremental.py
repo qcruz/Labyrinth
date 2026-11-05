@@ -26,6 +26,10 @@ from src.environments.kinship_reasoning import KinshipReasoningEnv
 from src.environments.memory_test import MemoryTestEnv
 from src.environments.noise_exploration import NoiseExplorationEnv
 from src.environments.llama_conversation import LlamaConversationEnv
+from src.environments.advanced_math import AdvancedMathEnv
+from src.environments.logic_puzzles import LogicPuzzleEnv
+from src.environments.wiki_completion import WikiCompletionEnv
+from src.environments.self_train import SelfTrainEnv
 from src.tools.text_gen import TextGenTool
 
 CKPT_PATH = "checkpoints/incremental_v17.pt"
@@ -46,6 +50,10 @@ ALL_DOMAINS = [
     ("SelfNoise_D3", NoiseExplorationEnv, 3),
     ("LlamaConvo_lv1", LlamaConversationEnv, 1),
     ("LlamaConvo_lv2", LlamaConversationEnv, 2),
+    ("AdvMath_lv1", AdvancedMathEnv, 1),
+    ("Logic_lv1", LogicPuzzleEnv, 1),
+    ("WikiComp_lv1", WikiCompletionEnv, 1),
+    ("SelfTrain_lv1", SelfTrainEnv, 1),
 ]
 DOMAINS_PER_EPOCH = 3
 ALWAYS_INCLUDE = set()
@@ -60,6 +68,10 @@ DOMAIN_GROUPS = {
     "Memory": ["Memory_lv1"],
     "SelfNoise": ["SelfNoise_D3"],
     "LlamaConvo": ["LlamaConvo_lv1", "LlamaConvo_lv2"],
+    "AdvMath": ["AdvMath_lv1"],
+    "Logic": ["Logic_lv1"],
+    "WikiComp": ["WikiComp_lv1"],
+    "SelfTrain": ["SelfTrain_lv1"],
 }
 
 

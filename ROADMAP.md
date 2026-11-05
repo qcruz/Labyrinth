@@ -6,28 +6,32 @@ Actionable priorities only. Completed results live in `SESSION_LOG.md`. Mileston
 
 ## Current Scores
 
-**Incremental training v17 (S56, 11 domains, epoch 227, enriched WM ~393 nodes base):**
+**Incremental training v17 (S57, 15 domains, epoch 247, enriched WM ~393 nodes base):**
 
-| Domain | Avg Acc (ep 223-227) | pp Above Random | Notes |
+| Domain | Avg Acc (ep 238-247) | pp Above Random | Notes |
 |--------|---------------------|-----------------|-------|
-| GapDetect D1 | 91% | +71pp | Near ceiling |
-| Category D1 | 55% | +35pp | Strong, climbing |
-| Kinship D1 | 51% | +31pp | Stable |
-| SelfNoise D3 | 40% | +20pp | Exploration domain |
-| Sequence D1 | 35% | +15pp | Improved via sliding window split (was 22% at v13) |
-| Equiv D1 | 31% | +11pp | Recovering from regression |
-| TokenMath D1 | 30% | +10pp | Fixed via sliding window split (S54) |
-| Memory D1 | 24% | +4pp | Near random — needs structural fix |
-| LlamaConvo D1 | 100% | n/a | Full pipeline: generate→select→submit |
-| LlamaConvo D2 | 80-100% | n/a | WM growth reward, AN-controlled absorb |
+| GapDetect D1 | 87% | +67pp | Near ceiling |
+| TokenMath D1 | 56% | +36pp | **+25pp from context fix (S57)** |
+| Kinship D1 | 56% | +36pp | Climbing |
+| FactsQA D1 | 54% | +34pp | Strong |
+| SelfNoise D3 | 53% | +33pp | Climbing |
+| Category D1 | 52% | +32pp | Stable |
+| Equiv D1 | 49% | +29pp | **+18pp from context fix (S57)** |
+| Sequence D1 | 33% | +13pp | Flat — needs investigation |
+| SelfTrain D1 | 26% | +6pp | NEW (S57) — multi-phase learning |
+| Memory D1 | 24% | +4pp | Redesigned D1 (S57) — needs time |
+| AdvMath D1 | 21% | +1pp | NEW (S57) — near random |
+| Logic D1 | 17% | -3pp | NEW (S57) — hit 37% in focused test |
+| WikiComp D1 | 13% | -7pp | NEW (S57) — needs leading WM |
+| LlamaConvo D1 | 100% | n/a | Full pipeline |
 
-Controls: optionState, submit, decompose, review, evaluate, absorb, retrieve, generate. All 8 active on ALL domains. TextGen available everywhere. Checkpoint: `checkpoints/incremental_v17.pt` (epoch 227).
+Controls: optionState, submit, decompose, review, evaluate, absorb, retrieve, generate. All 8 active on ALL domains. TextGen available everywhere. Checkpoint: `checkpoints/incremental_v17.pt` (epoch 247).
 
-**Key changes (S54-S56):** Sliding window split into seq_forward/seq_backward (S54, TokenMath 15%→30%). Scoring MLP merge validated (+5-17pp transfer, S55). LlamaConversation full pipeline — generate→optionState→submit with TextGen, D2 WM growth reward, composite accuracy metric (S56). TextGen passed to all domains (S56). Generate + retrieve active on all environments.
+**Key changes (S57):** Context stripping bug fix in `_do_submit` (TokenMath +25pp, Equiv +18pp). Memory D1 redesigned to ordered domains. 4 new domains added (AdvMath, Logic, WikiComp, SelfTrain). Domain count 11→15.
 
 **MSI/CLS not current** — last run was S46 (MSI 1.12, CLS +6.6pp) using old training approach. Need fresh MSI/CLS run after v17 integration.
 
-**Training:** 11 domains (9 at D1 + SelfNoise D3 + LlamaConvo D1/D2), incremental 5-10 epoch blocks, 3 random domains per epoch. Enriched WM (~393 nodes base, grows to 1700+ during convo training). Full leading WM (45K nodes, 2.8M edges) for benchmarks.
+**Training:** 15 domains (11 at D1 + SelfNoise D3 + LlamaConvo D1/D2 + AdvMath D1 + Logic D1 + WikiComp D1 + SelfTrain D1), incremental 10 epoch blocks, 3 random domains per epoch. Enriched WM (~393 nodes base). Full leading WM (45K nodes, 2.8M edges) for benchmarks.
 
 ---
 
@@ -36,10 +40,13 @@ Controls: optionState, submit, decompose, review, evaluate, absorb, retrieve, ge
 Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not just 5-way selection.
 
 ### Next Steps
+- **Fresh MSI/CLS run**: Stale since S46. Need updated scores after context fix and new domains.
+- **Sequence domain flat at 33% (S52-S57)**: Sliding window fires but MLP can't discriminate. Context fix didn't help (day names already in context). Needs investigation — possibly WM signal too uniform across options.
+- **Difficulty escalation for TokenMath/Equiv**: Both now >45% at D1. Ready for D2 introduction (TokenMath: +sub ≤20, Equiv: one-hop + true/false). Add D2 instances to training after confirming D1 stability.
+- **WikiComp needs leading WM**: 12.5% at enriched WM (393 nodes). Corpus passages need 45K-node WM for meaningful co-occurrence signal. Test with leading WM.
+- **SelfTrain multi-phase complexity**: Volatile accuracy (peaked 31%, dropped to 12%). Three-phase flow may need longer training or simplified study phase.
 - **Full code review**: Systematic review of all environments and core components to catch issues like the CTRL_REVIEW block that prevented review from ever being selected in training. Check for stale gating logic, unused imports, inconsistent control token handling, and any other patterns that silently break intended behavior.
 - **Full 200 eps training run with content selection**: Validate that content selection training reaches S44-level accuracy (100% on core domains at leading WM). Currently at 37% after 50 eps — focused test showed 55-77% is achievable.
-- **Memory domain stuck at random (S52)**: 20% through 40 epochs. D1 (sequence recall) should be learnable — investigate WM signal quality for temporal/ordinal queries. May need WM teaching data for temporal vocabulary (first, last, before, after) or different channel weighting.
-- **Sequence domain stuck at random (S52)**: 22% through 40 epochs. Similar to Memory — positional signals may not differentiate options.
 - **Migrate remaining old-style envs**: GapDetect, TopicCont still use flat `Environment` base. Consider ControlEnv migration.
 - **Migrate 5 generative envs to ControlEnv**: TextProd, LlamaInt, FactsGen, TextReview, MathGen still on old Environment base. Need ControlEnv pattern with generate→review→submit workflow.
 - **Fix CoopAcq workflow**: Stuck on absorb action (0% accuracy). 3-phase detect→acquire→verify doesn't map cleanly to optionState→submit.
@@ -51,7 +58,6 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 - **Research & evaluate new control tokens** (CONTINUOUS): Maintain candidate list. Current candidates: `selfAssess`, `textOutput`, `audioOutput`, `imageOutput`, `rankOptions`.
 
 ### Known Gaps
-- **Memory domain stuck at random (S52-S56)**: 24% through 227 epochs. Absorb creates co-occurrence edges but not ordinal structure needed for "what comes before X?" questions. Needs investigation into what WM structure absorb actually creates vs what Memory needs.
 - **Equiv control-looping trap (S50)**: Equiv collapses to review=100% or decompose=99% in greedy eval. Enrichment cost (-0.1) fixes training but greedy eval still traps. Domain-general fix needed.
 - **Generation gap**: TextGen generates science-heavy fragments regardless of conversation topic. Corpus-limited. TextGen corpus expansion or fine-tuning needed.
 - **AN zero base competency**: 19.7% at empty WM = random (confirmed S46 CLS). Signal recognition (P4) aims to fix.
@@ -63,6 +69,9 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 - **Project docs drift**: Docs go stale within 2-3 sessions. Added as continuous maintenance item.
 
 ### Validated
+- **Context stripping fix** (S57): Removed set-based context filtering from `_do_submit`. Was stripping problem tokens matching distractors, zeroing WM signal. TokenMath +25pp (30→56%), Equiv +18pp (31→49%).
+- **Memory D1 redesign** (S57): Swapped from random sequences to ordered domains (days/months from WM). D2 becomes absorb-required random sequences.
+- **4 new training domains** (S57): AdvancedMathEnv (two-step arithmetic, word problems, algebra), LogicPuzzleEnv (conditionals, syllogisms, ordering), WikiCompletionEnv (corpus fill-in-the-blank), SelfTrainEnv (AN-directed topic selection + absorption + quiz). Domain count 11→15.
 - **Sliding window sequence channel** (S52): `compute_sliding_window_signal` — position-aware sequential matching. Each option scored by chain depth up to its position in longest matching WM sequence. Channel 13 in option tensor. Broke TokenMath (20%→40%) and Equiv (20%→43%) out of random baseline. Works on full context including candidates.
 - **MemoryTestEnv** (S52): Working memory + temporal reasoning. D1: sequence recall (ordinal/temporal queries). D2: general knowledge ordering (days, months, seasons, numbers, alphabet). D3: historical ordering (stub). Uses ControlEnv base.
 - **Scoring MLP for WM channel weighting** (S51-S52): `Linear(14,32)→ReLU→Linear(32,1)` per option, shared weights, 481 params. Replaces equal-channel-sum in submit. Trained via CE loss with separate optimizer (lr=0.01). Now takes 14 WM channels (added sliding window). Domain-general, scale-invariant. Pluggable via `_submit_scorer` callback in ControlEnv.
