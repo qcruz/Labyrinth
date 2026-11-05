@@ -111,7 +111,11 @@ def build_wm_enriched():
         equiv_seqs.append(["equals", "=", "same"])
         equiv_seqs.append(["equal", "equivalent", "="])
         equiv_seqs.append(["not_equal", "different", "!="])
-    wm.pre_teach(kinship_seqs + equiv_seqs, verbose=False)
+    # Word relations: synonyms, antonyms, definitions
+    from src.data_generators.word_relations_generator import generate_word_relations_teaching_set
+    word_seqs = generate_word_relations_teaching_set(repetitions=1)
+
+    wm.pre_teach(kinship_seqs + equiv_seqs + word_seqs, verbose=False)
     diag = wm.get_diagnostics()
     print(f"  Enriched WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
     return wm
