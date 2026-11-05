@@ -4,6 +4,54 @@ Reverse chronological — newest first. Sessions 1-26 archived in `docs/session_
 
 ---
 
+## Session 58 — 2026-11-04 | WordRelations D1-D7, relational meta-vocabulary, Logic breakthrough
+
+**Tasks accomplished:**
+- **WordRelations expanded to 7 difficulty levels**: D1 synonyms, D2 +antonyms, D3 +definitions, D4 +analogies ("A is to B as C is to ?"), D5 +two-hop chains ("synonym of opposite of X"), D6 +odd-one-out (group outlier detection), D7 +relationship identification (meta-relational reasoning).
+- **New word data**: Intensity scales (14 scales, e.g. content→happy→joyful→ecstatic→euphoric), part-whole pairs (30 pairs, e.g. wheel/car, page/book), category membership (9 categories with 7-10 members each). Teaching sequences: 758→1477. WM: 714→866 nodes, 9932→12264 edges.
+- **Relational meta-vocabulary**: Taught WM that relational terms themselves are synonymous — "opposite"/"not"/"antonym" linked as synonyms, "synonym"/"means"/"same_as" linked, "defined_as"/"is"/"definition" linked. 48 meta-sequences.
+- **WordRelations added to incremental training**: WordRel_lv1 added to ALL_DOMAINS in train_incremental.py. Domain count 15→16.
+- **Focused training script**: `scripts/train_focused_wordrel_logic.py` — resumable focused training on WordRel + Logic with per-epoch breakdown.
+
+**Training / Testing / Benchmark Results:**
+
+Focused training on WordRel + Logic, 45 epochs total (ep 247→312), loaded from incremental v17 checkpoint:
+
+| Phase | Epochs | WordRel Level | WordRel Avg | WordRel Peak | Logic D1 Avg | Logic Peak |
+|-------|--------|---------------|-------------|-------------|-------------|------------|
+| 1 (D1 syn only) | 247-257 | D1 | 49.5% | 59% | 14.5% | 16% |
+| 2 (D1→D3 chained) | 257-267 | D3 | 72.2% | 80% | 19.0% | 27% |
+| 3 (D3 continued) | 267-282 | D3 | 70.2% | 85% | 20.6% | 26% |
+| 4 (D4 analogies) | 282-292 | D4 | 67.3% | 77% | 31.1% | 37% |
+| 5 (D7 all types) | 292-312 | D7 | 48.1% | 54% | 35.7% | 45% |
+
+Key observations:
+- **WordRel D7 at 48% = +28pp above random** with all 7 question types (synonyms, antonyms, definitions, analogies, chains, odd-one-out, relation ID)
+- **WordRel D3 peaked at 85%** — strong synonym/antonym/definition recognition
+- **Logic D1 broke through** from ~20% plateau to sustained 30-45% range (+15-25pp above random)
+- Logic improvement correlated with expanded WM vocabulary (866 nodes with categories, intensity, part-whole data)
+- Analogy questions learned quickly (D4 recovered from 46% dip to 77% within 5 epochs)
+
+**Control usage / environment interaction:**
+
+| Epoch Range | Top Combo | Submit Rate | Retrieve Trend |
+|-------------|-----------|-------------|----------------|
+| 247-267 | optionState→submit (95) | High | Low (~100/ep) |
+| 282-292 | optionState→submit (63) | Medium | Rising (~140/ep) |
+| 302-312 | optionState→submit (69) | Medium | High (~200+/ep) |
+
+Retrieve usage climbed steadily as training progressed — model learning to query WM before answering. Decompose and review used as enrichment steps in secondary combos.
+
+**Ideas & concepts tested:**
+- Relational meta-vocabulary hypothesis validated: teaching WM that relationship terms are synonymous improves cross-phrasing generalization
+- Expanded WM vocabulary (intensity/part-whole/categories) appeared to help Logic D1 break through its plateau
+- D7 question types (chains, odd-one-out, relation ID) are fundamentally harder — require multi-step reasoning the architecture is learning gradually
+- Logic D1 still architecturally limited for negation/conditional structure (identified last session)
+
+**Next session:** Run WordRel D7 in main incremental training. Consider adding higher WordRel difficulties to domain list. Investigate what's driving Logic improvement — is it WM size, training time, or the combined training signal from WordRel? Update ROADMAP with validated results.
+
+---
+
 ## Session 57 — 2026-11-04 | Context stripping fix, Memory redesign, 4 new domains
 
 **Tasks accomplished:**

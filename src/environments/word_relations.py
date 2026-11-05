@@ -1,14 +1,22 @@
 """
-WordRelations — Synonym, antonym, and definition recognition via control tokens.
+WordRelations — Semantic relationship reasoning via control tokens.
 
-Tests whether the model can discriminate semantic relationships:
+Tests whether the model can discriminate and reason about semantic relationships:
   - Synonym: "happy" → pick "joyful"
   - Antonym: "hot" opposite → pick "cold"
   - Definition: "a large body of salt water" → pick "ocean"
+  - Analogy: "happy is to joyful as sad is to ?" → pick "sorrowful"
+  - Two-hop chain: "synonym of opposite of happy ?" → pick "sorrowful"
+  - Odd-one-out: 4 synonyms + 1 unrelated → pick the outlier
+  - Relationship ID: "happy joyful" → pick "synonym"
 
-D1: Synonyms only (co-occurrence friendly — synonyms appear in similar contexts)
-D2: + Antonyms (harder — antonyms also co-occur frequently)
-D3: + Definitions (hardest — multi-word descriptions → single concept)
+D1: Synonyms only
+D2: + Antonyms
+D3: + Definitions
+D4: + Analogies (pattern matching across pairs)
+D5: + Two-hop chains (multi-step relational reasoning)
+D6: + Odd-one-out (group membership detection)
+D7: + Relationship identification (meta-relational reasoning)
 
 Actions: Control tokens only. Content selection via optionState.
 """
@@ -104,30 +112,105 @@ DEFINITIONS = [
     ("the speed of something in a given direction", "velocity"),
 ]
 
+# ── Intensity scales (weaker → stronger) ──
+INTENSITY_SCALES = [
+    ["content", "happy", "joyful", "ecstatic", "euphoric"],
+    ["annoyed", "angry", "furious", "enraged", "livid"],
+    ["warm", "hot", "scorching", "blazing", "infernal"],
+    ["cool", "cold", "freezing", "frigid", "glacial"],
+    ["dislike", "hate", "despise", "loathe", "abhor"],
+    ["like", "love", "adore", "cherish", "worship"],
+    ["tired", "weary", "exhausted", "drained", "spent"],
+    ["damp", "wet", "soaked", "drenched", "saturated"],
+    ["nervous", "scared", "frightened", "terrified", "petrified"],
+    ["uneasy", "worried", "anxious", "panicked", "hysteric"],
+    ["good", "great", "excellent", "superb", "magnificent"],
+    ["bad", "poor", "terrible", "awful", "catastrophic"],
+    ["small", "little", "tiny", "miniature", "microscopic"],
+    ["big", "large", "huge", "enormous", "colossal"],
+    ["fast", "quick", "rapid", "swift", "lightning"],
+    ["slow", "sluggish", "crawling", "glacial", "frozen"],
+]
+
+# ── Part-whole pairs ──
+PART_WHOLE = [
+    ("wheel", "car"), ("page", "book"), ("leaf", "tree"),
+    ("key", "keyboard"), ("pixel", "screen"), ("brick", "wall"),
+    ("string", "guitar"), ("petal", "flower"), ("wing", "bird"),
+    ("fin", "fish"), ("root", "plant"), ("chapter", "novel"),
+    ("verse", "poem"), ("scene", "movie"), ("note", "melody"),
+    ("cell", "body"), ("star", "galaxy"), ("island", "archipelago"),
+    ("room", "house"), ("branch", "tree"), ("tooth", "mouth"),
+    ("finger", "hand"), ("toe", "foot"), ("bone", "skeleton"),
+    ("letter", "word"), ("word", "sentence"), ("sentence", "paragraph"),
+    ("drop", "ocean"), ("grain", "sand"), ("stitch", "fabric"),
+]
+
+# ── Category membership ──
+CATEGORIES = {
+    "emotion": ["happy", "sad", "angry", "scared", "calm", "love", "hate"],
+    "color": ["red", "blue", "green", "yellow", "purple", "orange", "pink",
+              "black", "white", "brown"],
+    "animal": ["dog", "cat", "bird", "fish", "horse", "snake", "bear",
+               "lion", "eagle", "whale"],
+    "body_part": ["heart", "brain", "hand", "foot", "eye", "ear", "mouth",
+                  "bone", "tooth", "finger"],
+    "weather": ["rain", "snow", "wind", "storm", "hurricane", "thunder",
+                "lightning", "fog", "hail", "frost"],
+    "science": ["biology", "physics", "mathematics", "chemistry", "astronomy",
+                "geology", "ecology", "genetics", "botany", "zoology"],
+    "building": ["house", "school", "hospital", "church", "castle", "tower",
+                 "bridge", "factory", "library", "museum"],
+    "tool": ["knife", "pen", "hammer", "saw", "drill", "wrench", "pliers",
+             "screwdriver", "chisel", "scissors"],
+    "vehicle": ["car", "bus", "train", "plane", "boat", "bicycle",
+                "motorcycle", "truck", "helicopter", "submarine"],
+    "landform": ["mountain", "river", "island", "valley", "desert", "glacier",
+                 "canyon", "plateau", "volcano", "cliff"],
+}
+
 # Distractor pool — common words for wrong options
 DISTRACTOR_POOL = list(set(
     [w for pair in SYNONYMS for w in pair]
     + [w for pair in ANTONYMS for w in pair]
     + [d for _, d in DEFINITIONS]
+    + [w for scale in INTENSITY_SCALES for w in scale]
+    + [w for pair in PART_WHOLE for w in pair]
+    + [w for members in CATEGORIES.values() for w in members]
     + ["table", "window", "paper", "stone", "water", "fire", "earth",
        "air", "food", "music", "color", "shape", "number", "letter",
        "animal", "plant", "metal", "glass", "wood", "cloth"]
 ))
 
+# Build lookup dicts for chain reasoning
+_SYN_MAP: dict[str, list[str]] = {}
+for _w1, _w2 in SYNONYMS:
+    _SYN_MAP.setdefault(_w1, []).append(_w2)
+    _SYN_MAP.setdefault(_w2, []).append(_w1)
+
+_ANT_MAP: dict[str, list[str]] = {}
+for _w1, _w2 in ANTONYMS:
+    _ANT_MAP.setdefault(_w1, []).append(_w2)
+    _ANT_MAP.setdefault(_w2, []).append(_w1)
+
 
 class WordRelationsEnv(ControlEnv):
     """
-    Synonym, antonym, and definition recognition.
+    Semantic relationship reasoning across 7 difficulty levels.
 
     D1: synonyms only
-    D2: synonyms + antonyms
-    D3: synonyms + antonyms + definitions
+    D2: + antonyms
+    D3: + definitions
+    D4: + analogies
+    D5: + two-hop chains
+    D6: + odd-one-out
+    D7: + relationship identification
     """
 
     def __init__(self, difficulty: int = 1, max_rounds: int = 50,
                  max_steps_per_round: int = 4):
         super().__init__(max_steps=max_rounds * max_steps_per_round)
-        self.difficulty = max(1, min(3, difficulty))
+        self.difficulty = max(1, min(7, difficulty))
         self.max_rounds = max_rounds
 
         self._answer_options: list[str] = []
@@ -144,43 +227,269 @@ class WordRelationsEnv(ControlEnv):
         self._new_question()
 
     def _new_question(self):
-        # Build question pool based on difficulty
         question_types = ["synonym"]
         if self.difficulty >= 2:
             question_types.append("antonym")
         if self.difficulty >= 3:
             question_types.append("definition")
+        if self.difficulty >= 4:
+            question_types.append("analogy")
+        if self.difficulty >= 5:
+            question_types.append("chain")
+        if self.difficulty >= 6:
+            question_types.append("odd_one_out")
+        if self.difficulty >= 7:
+            question_types.append("relation_id")
 
         qtype = random.choice(question_types)
 
         if qtype == "synonym":
-            word, answer = random.choice(SYNONYMS)
-            # Randomly swap direction
-            if random.random() < 0.5:
-                word, answer = answer, word
-            self.context_tokens = ["synonym", "of", word, "?"]
-            self.working_buffer = ["synonym", word]
-
+            self._make_synonym_question()
         elif qtype == "antonym":
-            word, answer = random.choice(ANTONYMS)
-            if random.random() < 0.5:
-                word, answer = answer, word
-            self.context_tokens = ["opposite", "of", word, "?"]
-            self.working_buffer = ["opposite", word]
+            self._make_antonym_question()
+        elif qtype == "definition":
+            self._make_definition_question()
+        elif qtype == "analogy":
+            self._make_analogy_question()
+        elif qtype == "chain":
+            self._make_chain_question()
+        elif qtype == "odd_one_out":
+            self._make_odd_one_out_question()
+        elif qtype == "relation_id":
+            self._make_relation_id_question()
 
-        else:  # definition
-            definition, answer = random.choice(DEFINITIONS)
-            def_tokens = definition.split()
-            self.context_tokens = def_tokens + ["?"]
-            self.working_buffer = list(def_tokens)
+    def _make_synonym_question(self):
+        word, answer = random.choice(SYNONYMS)
+        if random.random() < 0.5:
+            word, answer = answer, word
+        self.context_tokens = ["synonym", "of", word, "?"]
+        self.working_buffer = ["synonym", word]
+        self._build_options(answer, qtype="synonym", query_word=word)
 
-        # Build 5 options
+    def _make_antonym_question(self):
+        word, answer = random.choice(ANTONYMS)
+        if random.random() < 0.5:
+            word, answer = answer, word
+        self.context_tokens = ["opposite", "of", word, "?"]
+        self.working_buffer = ["opposite", word]
+        self._build_options(answer, qtype="antonym", query_word=word)
+
+    def _make_definition_question(self):
+        definition, answer = random.choice(DEFINITIONS)
+        def_tokens = definition.split()
+        self.context_tokens = def_tokens + ["?"]
+        self.working_buffer = list(def_tokens)
+        self._build_options(answer, qtype="definition")
+
+    def _make_analogy_question(self):
+        """A is to B as C is to ? — uses same relation type across two pairs."""
+        rel_type = random.choice(["synonym", "antonym"])
+        pairs = SYNONYMS if rel_type == "synonym" else ANTONYMS
+        # Pick two different pairs
+        p1, p2 = random.sample(pairs, 2)
+        a, b = p1
+        c, answer = p2
+        # Randomly swap direction within pairs
+        if random.random() < 0.5:
+            a, b = b, a
+        if random.random() < 0.5:
+            c, answer = answer, c
+
+        self.context_tokens = [a, "is", "to", b, "as", c, "is", "to", "?"]
+        self.working_buffer = [a, b, c, rel_type]
+        self._build_options(answer, qtype="analogy", query_word=c)
+
+    def _make_chain_question(self):
+        """Two-hop reasoning: synonym of opposite, opposite of synonym, etc."""
+        chain_type = random.choice([
+            "synonym_of_opposite",
+            "opposite_of_synonym",
+            "synonym_of_synonym",
+            "opposite_of_opposite",
+        ])
+
+        # Try to find a valid chain (some words may not have both relations)
+        for _ in range(20):
+            if chain_type == "synonym_of_opposite":
+                # Pick word with antonym, then find synonym of that antonym
+                word = random.choice([w for w in _ANT_MAP if _ANT_MAP[w]])
+                mid = random.choice(_ANT_MAP[word])
+                if mid in _SYN_MAP and _SYN_MAP[mid]:
+                    answer = random.choice(_SYN_MAP[mid])
+                    self.context_tokens = ["synonym", "of", "opposite",
+                                           "of", word, "?"]
+                    self.working_buffer = ["synonym", "opposite", word]
+                    self._build_options(answer, qtype="chain",
+                                        query_word=word, exclude=[mid])
+                    return
+
+            elif chain_type == "opposite_of_synonym":
+                word = random.choice([w for w in _SYN_MAP if _SYN_MAP[w]])
+                mid = random.choice(_SYN_MAP[word])
+                if mid in _ANT_MAP and _ANT_MAP[mid]:
+                    answer = random.choice(_ANT_MAP[mid])
+                    self.context_tokens = ["opposite", "of", "synonym",
+                                           "of", word, "?"]
+                    self.working_buffer = ["opposite", "synonym", word]
+                    self._build_options(answer, qtype="chain",
+                                        query_word=word, exclude=[mid])
+                    return
+
+            elif chain_type == "synonym_of_synonym":
+                word = random.choice([w for w in _SYN_MAP if _SYN_MAP[w]])
+                mid = random.choice(_SYN_MAP[word])
+                if mid in _SYN_MAP:
+                    candidates = [s for s in _SYN_MAP[mid] if s != word]
+                    if candidates:
+                        answer = random.choice(candidates)
+                        self.context_tokens = ["synonym", "of", "synonym",
+                                               "of", word, "?"]
+                        self.working_buffer = ["synonym", "synonym", word]
+                        self._build_options(answer, qtype="chain",
+                                            query_word=word, exclude=[mid])
+                        return
+
+            elif chain_type == "opposite_of_opposite":
+                word = random.choice([w for w in _ANT_MAP if _ANT_MAP[w]])
+                mid = random.choice(_ANT_MAP[word])
+                if mid in _ANT_MAP:
+                    candidates = [a for a in _ANT_MAP[mid] if a != word]
+                    if candidates:
+                        answer = random.choice(candidates)
+                        self.context_tokens = ["opposite", "of", "opposite",
+                                               "of", word, "?"]
+                        self.working_buffer = ["opposite", "opposite", word]
+                        self._build_options(answer, qtype="chain",
+                                            query_word=word, exclude=[mid])
+                        return
+
+        # Fallback to synonym question if no valid chain found
+        self._make_synonym_question()
+
+    def _make_odd_one_out_question(self):
+        """4 words from same group + 1 outlier. Pick the outlier."""
+        source = random.choice(["synonym_group", "category", "intensity"])
+
+        if source == "synonym_group":
+            # Pick a word with synonyms, gather the synonym cluster
+            base_word = random.choice([w for w in _SYN_MAP if len(_SYN_MAP[w]) >= 1])
+            group = [base_word] + _SYN_MAP[base_word]
+            # Pick 4 from group
+            if len(group) < 4:
+                group = group * 3  # repeat if needed
+            members = random.sample(group, min(4, len(group)))
+            while len(members) < 4:
+                members.append(random.choice(group))
+            # Outlier: an antonym or unrelated word
+            if base_word in _ANT_MAP and _ANT_MAP[base_word]:
+                answer = random.choice(_ANT_MAP[base_word])
+            else:
+                answer = random.choice([w for w in DISTRACTOR_POOL
+                                        if w not in group])
+
+        elif source == "category":
+            cat_name = random.choice(list(CATEGORIES.keys()))
+            cat_members = CATEGORIES[cat_name]
+            members = random.sample(cat_members, min(4, len(cat_members)))
+            # Outlier from a different category
+            other_cats = [c for c in CATEGORIES if c != cat_name]
+            other_cat = random.choice(other_cats)
+            answer = random.choice(CATEGORIES[other_cat])
+
+        else:  # intensity
+            scale = random.choice(INTENSITY_SCALES)
+            members = random.sample(scale, min(4, len(scale)))
+            # Outlier from a different scale
+            other_scales = [s for s in INTENSITY_SCALES if s is not scale]
+            answer = random.choice(random.choice(other_scales))
+
+        self.context_tokens = ["which", "does", "not", "belong", "?"]
+        # Shuffle members + answer into options
         self._answer_correct_idx = random.randint(0, 4)
         self._answer_options = []
-        distractors = [w for w in DISTRACTOR_POOL if w != answer]
-        # For antonyms, make sure the synonym isn't a distractor (too confusing)
-        if qtype == "antonym":
-            syn_matches = [s for w, s in SYNONYMS if w == word] + [w for w, s in SYNONYMS if s == word]
+        pool = list(members)
+        random.shuffle(pool)
+        for i in range(5):
+            if i == self._answer_correct_idx:
+                self._answer_options.append(answer)
+            elif pool:
+                self._answer_options.append(pool.pop())
+            else:
+                self._answer_options.append(members[0])
+        # Working buffer has all items for WM lookup
+        self.working_buffer = list(self._answer_options)
+
+    def _make_relation_id_question(self):
+        """Given two words, identify the relationship: synonym/antonym/definition/part_of/intensity."""
+        rel_types = ["synonym", "antonym", "definition", "part_of", "intensity"]
+        rel = random.choice(rel_types)
+
+        if rel == "synonym":
+            w1, w2 = random.choice(SYNONYMS)
+            answer = "synonym"
+        elif rel == "antonym":
+            w1, w2 = random.choice(ANTONYMS)
+            answer = "antonym"
+        elif rel == "definition":
+            defn, w2 = random.choice(DEFINITIONS)
+            w1 = defn.split()[0]  # first word of definition as hint
+            answer = "definition"
+            self.context_tokens = defn.split() + ["and", w2, "?",
+                                                   "what", "relation"]
+            self.working_buffer = defn.split() + [w2]
+            self._answer_correct_idx = random.randint(0, 4)
+            self._answer_options = []
+            distractors = [r for r in rel_types if r != answer]
+            random.shuffle(distractors)
+            for i in range(5):
+                if i == self._answer_correct_idx:
+                    self._answer_options.append(answer)
+                elif distractors:
+                    self._answer_options.append(distractors.pop())
+                else:
+                    self._answer_options.append("unrelated")
+            return
+        elif rel == "part_of":
+            w1, w2 = random.choice(PART_WHOLE)
+            answer = "part_of"
+        else:  # intensity
+            scale = random.choice(INTENSITY_SCALES)
+            idx1, idx2 = sorted(random.sample(range(len(scale)), 2))
+            w1, w2 = scale[idx1], scale[idx2]
+            answer = "intensity"
+
+        if random.random() < 0.5:
+            w1, w2 = w2, w1
+
+        self.context_tokens = [w1, "and", w2, "?", "what", "relation"]
+        self.working_buffer = [w1, w2]
+
+        self._answer_correct_idx = random.randint(0, 4)
+        self._answer_options = []
+        distractors = [r for r in rel_types if r != answer]
+        random.shuffle(distractors)
+        for i in range(5):
+            if i == self._answer_correct_idx:
+                self._answer_options.append(answer)
+            elif distractors:
+                self._answer_options.append(distractors.pop())
+            else:
+                self._answer_options.append("unrelated")
+
+    def _build_options(self, answer: str, qtype: str = "",
+                       query_word: str = "", exclude: list[str] | None = None):
+        """Build 5 options with answer at random position."""
+        self._answer_correct_idx = random.randint(0, 4)
+        self._answer_options = []
+        excluded = set(exclude or [])
+        excluded.add(answer)
+        if query_word:
+            excluded.add(query_word)
+
+        distractors = [w for w in DISTRACTOR_POOL if w not in excluded]
+        # For antonyms, exclude synonyms of query (too confusing)
+        if qtype == "antonym" and query_word:
+            syn_matches = set(_SYN_MAP.get(query_word, []))
             distractors = [d for d in distractors if d not in syn_matches]
         random.shuffle(distractors)
 

@@ -182,6 +182,100 @@ def _relational_meta_sequences() -> list[list[str]]:
     return seqs
 
 
+# ── Intensity scales (weaker → stronger) ──
+INTENSITY_SCALES = [
+    ["content", "happy", "joyful", "ecstatic", "euphoric"],
+    ["annoyed", "angry", "furious", "enraged", "livid"],
+    ["warm", "hot", "scorching", "blazing", "infernal"],
+    ["cool", "cold", "freezing", "frigid", "glacial"],
+    ["dislike", "hate", "despise", "loathe", "abhor"],
+    ["like", "love", "adore", "cherish", "worship"],
+    ["tired", "weary", "exhausted", "drained", "spent"],
+    ["damp", "wet", "soaked", "drenched", "saturated"],
+    ["nervous", "scared", "frightened", "terrified", "petrified"],
+    ["good", "great", "excellent", "superb", "magnificent"],
+    ["bad", "poor", "terrible", "awful", "catastrophic"],
+    ["small", "little", "tiny", "miniature", "microscopic"],
+    ["big", "large", "huge", "enormous", "colossal"],
+    ["fast", "quick", "rapid", "swift", "lightning"],
+]
+
+# ── Part-whole pairs ──
+PART_WHOLE = [
+    ("wheel", "car"), ("page", "book"), ("leaf", "tree"),
+    ("key", "keyboard"), ("pixel", "screen"), ("brick", "wall"),
+    ("string", "guitar"), ("petal", "flower"), ("wing", "bird"),
+    ("fin", "fish"), ("root", "plant"), ("chapter", "novel"),
+    ("verse", "poem"), ("scene", "movie"), ("note", "melody"),
+    ("cell", "body"), ("star", "galaxy"), ("island", "archipelago"),
+    ("room", "house"), ("branch", "tree"), ("tooth", "mouth"),
+    ("finger", "hand"), ("toe", "foot"), ("bone", "skeleton"),
+    ("letter", "word"), ("word", "sentence"), ("sentence", "paragraph"),
+    ("drop", "ocean"), ("grain", "sand"), ("stitch", "fabric"),
+]
+
+# ── Category membership ──
+CATEGORIES = {
+    "emotion": ["happy", "sad", "angry", "scared", "calm", "love", "hate"],
+    "color": ["red", "blue", "green", "yellow", "purple", "orange", "pink",
+              "black", "white", "brown"],
+    "animal": ["dog", "cat", "bird", "fish", "horse", "snake", "bear",
+               "lion", "eagle", "whale"],
+    "body_part": ["heart", "brain", "hand", "foot", "eye", "ear", "mouth",
+                  "bone", "tooth", "finger"],
+    "weather": ["rain", "snow", "wind", "storm", "hurricane", "thunder",
+                "lightning", "fog", "hail", "frost"],
+    "science": ["biology", "physics", "mathematics", "chemistry", "astronomy",
+                "geology", "ecology", "genetics", "botany", "zoology"],
+    "tool": ["knife", "pen", "hammer", "saw", "drill", "wrench", "pliers",
+             "screwdriver", "chisel", "scissors"],
+    "vehicle": ["car", "bus", "train", "plane", "boat", "bicycle",
+                "motorcycle", "truck", "helicopter", "submarine"],
+    "landform": ["mountain", "river", "island", "valley", "desert", "glacier",
+                 "canyon", "plateau", "volcano", "cliff"],
+}
+
+
+def _intensity_sequences() -> list[list[str]]:
+    """Generate intensity scale teaching sequences."""
+    seqs = []
+    for scale in INTENSITY_SCALES:
+        # Adjacent pairs as intensity relations
+        for i in range(len(scale) - 1):
+            seqs.append([scale[i], "intensity", scale[i+1]])
+            seqs.append([scale[i+1], "stronger", scale[i]])
+            seqs.append([scale[i], "weaker", scale[i+1]])
+        # All in same scale are synonyms (related intensity)
+        for i in range(len(scale)):
+            for j in range(i+1, len(scale)):
+                seqs.append([scale[i], "synonym", scale[j]])
+    return seqs
+
+
+def _part_whole_sequences() -> list[list[str]]:
+    """Generate part-whole teaching sequences."""
+    seqs = []
+    for part, whole in PART_WHOLE:
+        seqs.append([part, "part_of", whole])
+        seqs.append([whole, "has", part])
+        seqs.append([part, "is", "part", "of", whole])
+    return seqs
+
+
+def _category_sequences() -> list[list[str]]:
+    """Generate category membership teaching sequences."""
+    seqs = []
+    for cat, members in CATEGORIES.items():
+        for m in members:
+            seqs.append([m, "is", cat])
+            seqs.append([m, "type_of", cat])
+        # Members of same category are related
+        for i in range(len(members)):
+            for j in range(i+1, min(i+3, len(members))):
+                seqs.append([members[i], "related", members[j]])
+    return seqs
+
+
 def generate_word_relations_teaching_set(
     include_synonyms: bool = True,
     include_antonyms: bool = True,
@@ -197,6 +291,9 @@ def generate_word_relations_teaching_set(
     if include_definitions:
         all_seqs.extend(_definition_sequences())
     all_seqs.extend(_relational_meta_sequences())
+    all_seqs.extend(_intensity_sequences())
+    all_seqs.extend(_part_whole_sequences())
+    all_seqs.extend(_category_sequences())
 
     result = []
     for _ in range(repetitions):

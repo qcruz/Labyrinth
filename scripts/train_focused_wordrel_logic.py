@@ -20,7 +20,7 @@ from src.tools.text_gen import TextGenTool
 CKPT_OUT = "checkpoints/focused_wordrel_logic.pt"
 # Resume from own checkpoint if it exists, otherwise from incremental v17
 CKPT_IN = CKPT_OUT if os.path.exists(CKPT_OUT) else "checkpoints/incremental_v17.pt"
-EPOCHS = 5
+EPOCHS = 10
 ENABLED_CONTROLS = {"optionState", "submit", "decompose", "review", "evaluate", "absorb", "retrieve", "generate"}
 
 
@@ -59,7 +59,7 @@ def main():
 
     # Build domains — both run every epoch
     domains = []
-    for name, cls, diff in [("WordRel_D1", WordRelationsEnv, 1),
+    for name, cls, diff in [("WordRel_D7", WordRelationsEnv, 7),
                              ("Logic_D1", LogicPuzzleEnv, 1)]:
         env = cls(difficulty=diff)
         env.set_tools(wm, an=an, textgen=textgen)
