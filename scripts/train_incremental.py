@@ -30,6 +30,7 @@ from src.environments.advanced_math import AdvancedMathEnv
 from src.environments.logic_puzzles import LogicPuzzleEnv
 from src.environments.wiki_completion import WikiCompletionEnv
 from src.environments.self_train import SelfTrainEnv
+from src.environments.word_relations import WordRelationsEnv
 from src.tools.text_gen import TextGenTool
 
 CKPT_PATH = "checkpoints/incremental_v17.pt"
@@ -54,6 +55,7 @@ ALL_DOMAINS = [
     ("Logic_lv1", LogicPuzzleEnv, 1),
     ("WikiComp_lv1", WikiCompletionEnv, 1),
     ("SelfTrain_lv1", SelfTrainEnv, 1),
+    ("WordRel_lv1", WordRelationsEnv, 1),
 ]
 DOMAINS_PER_EPOCH = 3
 ALWAYS_INCLUDE = set()
@@ -72,6 +74,7 @@ DOMAIN_GROUPS = {
     "Logic": ["Logic_lv1"],
     "WikiComp": ["WikiComp_lv1"],
     "SelfTrain": ["SelfTrain_lv1"],
+    "WordRel": ["WordRel_lv1"],
 }
 
 

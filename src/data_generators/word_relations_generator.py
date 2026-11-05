@@ -145,6 +145,43 @@ def _definition_sequences() -> list[list[str]]:
     return seqs
 
 
+def _relational_meta_sequences() -> list[list[str]]:
+    """Teach WM that relational terms themselves are synonymous."""
+    seqs = []
+    # Antonym-family: opposite, not, antonym all mean the same relation
+    antonym_terms = ["opposite", "not", "antonym"]
+    for i, t1 in enumerate(antonym_terms):
+        for t2 in antonym_terms[i+1:]:
+            seqs.append([t1, "synonym", t2])
+            seqs.append([t2, "synonym", t1])
+            seqs.append([t1, "means", t2])
+            seqs.append([t2, "means", t1])
+            seqs.append([t1, "same_as", t2])
+            seqs.append([t2, "same_as", t1])
+
+    # Synonym-family: synonym, means, same_as all mean the same relation
+    synonym_terms = ["synonym", "means", "same_as"]
+    for i, t1 in enumerate(synonym_terms):
+        for t2 in synonym_terms[i+1:]:
+            seqs.append([t1, "synonym", t2])
+            seqs.append([t2, "synonym", t1])
+            seqs.append([t1, "means", t2])
+            seqs.append([t2, "means", t1])
+            seqs.append([t1, "same_as", t2])
+            seqs.append([t2, "same_as", t1])
+
+    # Definition-family: defined_as, is, definition linked
+    defn_terms = ["defined_as", "is", "definition"]
+    for i, t1 in enumerate(defn_terms):
+        for t2 in defn_terms[i+1:]:
+            seqs.append([t1, "synonym", t2])
+            seqs.append([t2, "synonym", t1])
+            seqs.append([t1, "means", t2])
+            seqs.append([t2, "means", t1])
+
+    return seqs
+
+
 def generate_word_relations_teaching_set(
     include_synonyms: bool = True,
     include_antonyms: bool = True,
@@ -159,6 +196,7 @@ def generate_word_relations_teaching_set(
         all_seqs.extend(_antonym_sequences())
     if include_definitions:
         all_seqs.extend(_definition_sequences())
+    all_seqs.extend(_relational_meta_sequences())
 
     result = []
     for _ in range(repetitions):
