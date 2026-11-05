@@ -92,6 +92,13 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 - **Absorb training & refinement (S52-S53)**: Absorb ungated (S53 — was blocked in all env subclasses). Cost controls: consecutive penalty (-0.5), escalating cost (-0.05 × call#), cap at 6/episode (no-op after). Absorb now fires ~637/ep (down from ~1500 before cost controls). Memory domain still stuck at 20% — absorb creates co-occurrence edges but not ordinal structure needed for "what comes before X?" questions. Needs investigation into what WM structure absorb actually creates vs what Memory needs.
   - **Phase 2**: Verify Memory domain improves (needs episode-internal WM edges from absorb) — NOT YET WORKING
   - **Phase 3**: Introduce sleepstate as control token → AN decides when to consolidate transitive edges → observe if multihop/pivot accuracy improves from pre-computed paths
+- **SelfTrain autonomous learning loop (S57 design)**: Long-term goal for SelfTrainEnv to become fully autonomous self-improvement. Phased build:
+  - **Phase A**: Corpus write access — `corpus_append(sequences, source_tag)` with confidence gate (≥0.7) and dedup. Extend absorb to optionally write to corpus.
+  - **Phase B**: Data collection tools — Wikipedia/Gutenberg fetchers as AN-callable tools. New `collect` control token. AN triggers collection on a topic, content appears in context.
+  - **Phase C**: SelfTrain uses collect + corpus append in training loop. AN learns what to collect via quiz reward.
+  - **Phase D**: TextGen incremental fine-tuning — fine-tune on new corpus sequences with replay buffer (30% old data). PPL regression check + rollback. New `train_textgen` control token.
+  - **Phase E**: Gap-driven topic selection — emergent from GapDetect + novelty head + SelfTrain reward.
+  - **Phase F**: Full autonomous loop with self-assessment. AN identifies gaps → collects → absorbs → trains TextGen → verifies improvement.
 - Medium-difficulty compounding test: re-test at scale on logical extrapolation (60-80% baseline)
 - TextReview confidence signal: wired in (S37), needs training run to validate
 - Error correction via AN control token: AN learns `absorb` action to reinforce correct answers into WM

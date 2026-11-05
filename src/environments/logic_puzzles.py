@@ -18,6 +18,35 @@ import random
 import torch
 from .control_env import ControlEnv
 
+# LogiQA integration — loaded lazily on first D2+ reset
+_LOGIQA_CACHE: dict[str, list] | None = None
+
+
+def _load_logiqa() -> dict[str, list[tuple[list[str], str, list[str]]]]:
+    """Load LogiQA problems, converted to (context, correct, distractors) format."""
+    global _LOGIQA_CACHE
+    if _LOGIQA_CACHE is not None:
+        return _LOGIQA_CACHE
+
+    try:
+        from src.data_generators.logiqa_loader import load_logiqa_by_difficulty
+    except ImportError:
+        _LOGIQA_CACHE = {"easy": [], "medium": [], "hard": []}
+        return _LOGIQA_CACHE
+
+    raw = load_logiqa_by_difficulty("train")
+    result = {}
+    for tier, problems in raw.items():
+        converted = []
+        for ctx_tokens, opt_strings, correct_idx in problems:
+            correct = opt_strings[correct_idx]
+            distractors = [o for i, o in enumerate(opt_strings) if i != correct_idx]
+            converted.append((ctx_tokens, correct, distractors))
+        result[tier] = converted
+
+    _LOGIQA_CACHE = result
+    return result
+
 
 def _generate_syllogisms() -> list[tuple[list[str], str, list[str]]]:
     """Generate syllogistic reasoning problems."""
@@ -156,13 +185,20 @@ class LogicPuzzleEnv(ControlEnv):
         if self.difficulty <= 1:
             self.problems = _generate_conditionals()
         elif self.difficulty <= 2:
+            # D2: procedural + easy LogiQA
             self.problems = (_generate_conditionals()
                              + _generate_syllogisms())
+            logiqa = _load_logiqa()
+            self.problems.extend(logiqa.get("easy", []))
         else:
+            # D3: all procedural + easy + medium LogiQA
             self.problems = (_generate_conditionals()
                              + _generate_syllogisms()
                              + _generate_ordering()
                              + _generate_set_problems())
+            logiqa = _load_logiqa()
+            self.problems.extend(logiqa.get("easy", []))
+            self.problems.extend(logiqa.get("medium", []))
 
     def _on_reset(self):
         self.round_num = 0
