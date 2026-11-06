@@ -899,7 +899,9 @@ class ControlEnv(Environment):
             # channels contribute on equal scale — the weight head learns
             # WHICH channels matter, not how to compensate for scale.
             if opt_t is not None and opt_t.numel() > 0:
-                wm_channels = opt_t[:, :15]
+                # All data channels (exclude last column = control token ID)
+                n_data_ch = opt_t.shape[1] - 1
+                wm_channels = opt_t[:, :n_data_ch]
                 # Per-channel min-max normalization across options
                 ch_min = wm_channels.min(dim=0, keepdim=True).values
                 ch_range = wm_channels.max(dim=0, keepdim=True).values - ch_min + 1e-8

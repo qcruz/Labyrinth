@@ -20,7 +20,7 @@ from src.tools.text_gen import TextGenTool
 CKPT_OUT = "checkpoints/focused_wordrel_logic.pt"
 # Resume from own checkpoint if it exists, otherwise from incremental v17
 CKPT_IN = CKPT_OUT if os.path.exists(CKPT_OUT) else "checkpoints/incremental_v17.pt"
-EPOCHS = 10
+EPOCHS = 5
 ENABLED_CONTROLS = {"optionState", "submit", "decompose", "review", "evaluate", "absorb", "retrieve", "generate"}
 
 
@@ -37,10 +37,36 @@ def main():
 
     if os.path.exists(CKPT_IN):
         ckpt = torch.load(CKPT_IN, weights_only=False)
-        an.load_state_dict(ckpt["an_state"])
-        optimizer.load_state_dict(ckpt["opt_state"])
+        state = ckpt["an_state"]
+        # Migrate layers if input size changed
+        sh_key = "scoring_head.0.weight"
+        op_key = "option_proj.weight"
+        needs_migrate = False
+        if sh_key in state and state[sh_key].shape[1] != an.num_wm_channels:
+            print(f"  Migrating scoring head: {state[sh_key].shape[1]}→{an.num_wm_channels} ch")
+            for k in list(state):
+                if k.startswith("scoring_head"):
+                    del state[k]
+            needs_migrate = True
+        if op_key in state and state[op_key].shape[1] != 27:
+            print(f"  Migrating option_proj: {state[op_key].shape[1]}→27 ch")
+            for k in list(state):
+                if k.startswith("option_proj"):
+                    del state[k]
+            needs_migrate = True
+        if needs_migrate:
+            an.load_state_dict(state, strict=False)
+        else:
+            an.load_state_dict(state)
+        try:
+            optimizer.load_state_dict(ckpt["opt_state"])
+        except (ValueError, KeyError):
+            print("  Optimizer state mismatch — reinitializing")
         if "cw_opt_state" in ckpt:
-            cw_optimizer.load_state_dict(ckpt["cw_opt_state"])
+            try:
+                cw_optimizer.load_state_dict(ckpt["cw_opt_state"])
+            except (ValueError, KeyError):
+                print("  CW optimizer state mismatch — reinitializing")
         start_epoch = ckpt["epoch"]
         print(f"Loaded from {CKPT_IN} (epoch {start_epoch})")
     else:
@@ -60,7 +86,8 @@ def main():
     # Build domains — both run every epoch
     domains = []
     for name, cls, diff in [("WordRel_D7", WordRelationsEnv, 7),
-                             ("Logic_D1", LogicPuzzleEnv, 1)]:
+                             ("Logic_D1", LogicPuzzleEnv, 1),
+                             ("Logic_D2", LogicPuzzleEnv, 2)]:
         env = cls(difficulty=diff)
         env.set_tools(wm, an=an, textgen=textgen)
         env._enabled_controls = set(ENABLED_CONTROLS)

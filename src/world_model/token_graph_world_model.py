@@ -1980,6 +1980,260 @@ class TokenGraphWorldModel(nn.Module):
 
         return torch.cat(parts)
 
+    # ── Atomic Feature Channels (A-J) ──
+    # Each returns a list of floats, one per option. These are the smallest
+    # decomposable WM data signals — used as base channels and as building
+    # blocks for automated combination testing.
+
+    def compute_edge_distance(self, context_tokens: list[str],
+                              option_tokens: list[list[str]],
+                              context_weights: dict | None = None,
+                              ) -> list[float]:
+        """Feature A: Mean edge distance (context→option). Lower = closer in sequences."""
+        results = []
+        for opts in option_tokens:
+            total_d, count = 0.0, 0
+            for ctx_tok in context_tokens:
+                ctx_id = self.vocab.get(ctx_tok)
+                if ctx_id is None:
+                    continue
+                w = context_weights.get(ctx_tok, 1.0) if context_weights else 1.0
+                for opt_tok in opts:
+                    opt_id = self.vocab.get(opt_tok)
+                    if opt_id is None:
+                        continue
+                    edge = self._edges.get((ctx_id, opt_id))
+                    if edge:
+                        total_d += edge[_E_D] * w
+                        count += 1
+            # Invert: close distance = high signal. Cap at 10.
+            avg_d = (total_d / count) if count > 0 else 10.0
+            results.append(max(0.0, 1.0 - avg_d / 10.0))
+        return results
+
+    def compute_edge_count(self, context_tokens: list[str],
+                           option_tokens: list[list[str]],
+                           context_weights: dict | None = None,
+                           ) -> list[float]:
+        """Feature B: Total co-fire count (context→option edges)."""
+        results = []
+        for opts in option_tokens:
+            total_c = 0.0
+            for ctx_tok in context_tokens:
+                ctx_id = self.vocab.get(ctx_tok)
+                if ctx_id is None:
+                    continue
+                w = context_weights.get(ctx_tok, 1.0) if context_weights else 1.0
+                for opt_tok in opts:
+                    opt_id = self.vocab.get(opt_tok)
+                    if opt_id is None:
+                        continue
+                    edge = self._edges.get((ctx_id, opt_id))
+                    if edge:
+                        total_c += edge[_E_C] * w
+            results.append(total_c)
+        return results
+
+    def compute_node_frequency(self, option_tokens: list[list[str]]) -> list[float]:
+        """Feature C: Option token observation frequency."""
+        results = []
+        max_freq = max(self._node_frequency) if self._node_frequency else 1.0
+        for opts in option_tokens:
+            freq = 0.0
+            for tok in opts:
+                nid = self.vocab.get(tok)
+                if nid is not None:
+                    freq += self._node_frequency[nid]
+            results.append(freq / max(max_freq, 1.0))
+        return results
+
+    def compute_node_recency(self, option_tokens: list[list[str]]) -> list[float]:
+        """Feature D: Option token recency (1.0 = just seen, decays to 0)."""
+        results = []
+        for opts in option_tokens:
+            rec = 0.0
+            for tok in opts:
+                nid = self.vocab.get(tok)
+                if nid is not None:
+                    rec = max(rec, self._node_recency[nid])
+            results.append(rec)
+        return results
+
+    def compute_node_stability(self, option_tokens: list[list[str]]) -> list[float]:
+        """Feature E: Option token representation stability (settled = high)."""
+        results = []
+        for opts in option_tokens:
+            stab = 0.0
+            count = 0
+            for tok in opts:
+                nid = self.vocab.get(tok)
+                if nid is not None:
+                    stab += self._node_stability[nid]
+                    count += 1
+            results.append(stab / max(count, 1))
+        return results
+
+    def compute_weight_per_count(self, context_tokens: list[str],
+                                  option_tokens: list[list[str]],
+                                  context_weights: dict | None = None,
+                                  ) -> list[float]:
+        """Feature F: Mean edge weight / count ratio (average strength per co-occurrence)."""
+        results = []
+        for opts in option_tokens:
+            total_r, count = 0.0, 0
+            for ctx_tok in context_tokens:
+                ctx_id = self.vocab.get(ctx_tok)
+                if ctx_id is None:
+                    continue
+                w = context_weights.get(ctx_tok, 1.0) if context_weights else 1.0
+                for opt_tok in opts:
+                    opt_id = self.vocab.get(opt_tok)
+                    if opt_id is None:
+                        continue
+                    edge = self._edges.get((ctx_id, opt_id))
+                    if edge and edge[_E_C] > 0:
+                        total_r += (edge[_E_W] / edge[_E_C]) * w
+                        count += 1
+            results.append(total_r / max(count, 1))
+        return results
+
+    def compute_embedding_cosine(self, context_tokens: list[str],
+                                  option_tokens: list[list[str]],
+                                  context_weights: dict | None = None,
+                                  ) -> list[float]:
+        """Feature G: Mean cosine similarity between option and context embeddings."""
+        results = []
+        # Build context embedding (weighted average)
+        ctx_embs = []
+        ctx_ws = []
+        for tok in context_tokens:
+            nid = self.vocab.get(tok)
+            if nid is not None:
+                ctx_embs.append(self._node_embedding[nid])
+                ctx_ws.append(context_weights.get(tok, 1.0) if context_weights else 1.0)
+        if not ctx_embs:
+            return [0.0] * len(option_tokens)
+        ctx_stack = torch.stack(ctx_embs)
+        ctx_w = torch.tensor(ctx_ws, dtype=torch.float32)
+        ctx_avg = (ctx_stack * ctx_w.unsqueeze(-1)).sum(0) / (ctx_w.sum() + 1e-8)
+        ctx_norm = F.normalize(ctx_avg.unsqueeze(0), dim=-1)
+
+        for opts in option_tokens:
+            opt_embs = []
+            for tok in opts:
+                nid = self.vocab.get(tok)
+                if nid is not None:
+                    opt_embs.append(self._node_embedding[nid])
+            if not opt_embs:
+                results.append(0.0)
+                continue
+            opt_avg = torch.stack(opt_embs).mean(0)
+            opt_norm = F.normalize(opt_avg.unsqueeze(0), dim=-1)
+            cos = (ctx_norm * opt_norm).sum().item()
+            results.append(max(0.0, cos))  # clamp negative
+        return results
+
+    def compute_recency_weighted_affinity(self, context_tokens: list[str],
+                                           option_tokens: list[list[str]],
+                                           context_weights: dict | None = None,
+                                           ) -> list[float]:
+        """Feature H: Sum of edge_weight * edge_recency (fresh strong connections)."""
+        results = []
+        for opts in option_tokens:
+            total = 0.0
+            for ctx_tok in context_tokens:
+                ctx_id = self.vocab.get(ctx_tok)
+                if ctx_id is None:
+                    continue
+                w = context_weights.get(ctx_tok, 1.0) if context_weights else 1.0
+                for opt_tok in opts:
+                    opt_id = self.vocab.get(opt_tok)
+                    if opt_id is None:
+                        continue
+                    edge = self._edges.get((ctx_id, opt_id))
+                    if edge:
+                        total += edge[_E_W] * edge[_E_R] * w
+            results.append(total)
+        return results
+
+    def compute_distance_filtered_affinity(self, context_tokens: list[str],
+                                            option_tokens: list[list[str]],
+                                            context_weights: dict | None = None,
+                                            ) -> list[float]:
+        """Feature I: Edge weight sum for only close co-occurrences (distance < 3)."""
+        results = []
+        for opts in option_tokens:
+            total = 0.0
+            for ctx_tok in context_tokens:
+                ctx_id = self.vocab.get(ctx_tok)
+                if ctx_id is None:
+                    continue
+                w = context_weights.get(ctx_tok, 1.0) if context_weights else 1.0
+                for opt_tok in opts:
+                    opt_id = self.vocab.get(opt_tok)
+                    if opt_id is None:
+                        continue
+                    edge = self._edges.get((ctx_id, opt_id))
+                    if edge and edge[_E_D] < 3.0:
+                        total += edge[_E_W] * w
+            results.append(total)
+        return results
+
+    def compute_neighbor_count_ratio(self, option_tokens: list[list[str]]) -> list[float]:
+        """Feature J: Option neighbor count / max neighbor count (hub vs leaf)."""
+        results = []
+        max_nb = 1.0
+        for opts in option_tokens:
+            for tok in opts:
+                nid = self.vocab.get(tok)
+                if nid is not None:
+                    max_nb = max(max_nb, len(self._neighbors.get(nid, set())))
+        for opts in option_tokens:
+            nb = 0
+            for tok in opts:
+                nid = self.vocab.get(tok)
+                if nid is not None:
+                    nb = max(nb, len(self._neighbors.get(nid, set())))
+            results.append(nb / max_nb)
+        return results
+
+    # ── Channel Signal Automation ──
+    # Registry of all atomic features and candidate combination testing.
+
+    ATOMIC_FEATURES = {
+        "A": "edge_distance",
+        "B": "edge_count",
+        "C": "node_frequency",
+        "D": "node_recency",
+        "E": "node_stability",
+        "F": "weight_per_count",
+        "G": "embedding_cosine",
+        "H": "recency_weighted_affinity",
+        "I": "distance_filtered_affinity",
+        "J": "neighbor_count_ratio",
+    }
+
+    # Active candidate channel: a combination formula being tested.
+    # Set via set_candidate_channel(). None = no candidate testing.
+    _candidate_channel_fn = None
+    _candidate_channel_label = None
+
+    def set_candidate_channel(self, label: str, fn):
+        """Set a candidate channel function for A/B testing.
+
+        Args:
+            label: Human-readable label like "A+B" or "avg(A,B)/C"
+            fn: Callable(wm, context_tokens, option_tokens, context_weights)
+                → list[float] (one value per option)
+        """
+        self._candidate_channel_fn = fn
+        self._candidate_channel_label = label
+
+    def clear_candidate_channel(self):
+        """Remove the candidate channel (baseline mode)."""
+        self._candidate_channel_fn = None
+        self._candidate_channel_label = None
+
     def get_compact_state_structured(self, option_tokens: list[list[str]] | None = None,
                                       context_tokens: list[str] | None = None,
                                       context_weights: dict[str, float] | None = None,
@@ -2072,12 +2326,36 @@ class TokenGraphWorldModel(nn.Module):
             seq_cooc = self.compute_sequence_cooccurrence(
                 ctx_i, single_opt)[0]
 
+            # Atomic features (computed per-option with filtered context)
+            edge_dist = self.compute_edge_distance(ctx_i, single_opt, cw_i)[0]
+            edge_cnt = self.compute_edge_count(ctx_i, single_opt, cw_i)[0]
+            node_freq = self.compute_node_frequency(single_opt)[0]
+            node_rec = self.compute_node_recency(single_opt)[0]
+            node_stab = self.compute_node_stability(single_opt)[0]
+            wt_per_ct = self.compute_weight_per_count(ctx_i, single_opt, cw_i)[0]
+            emb_cos = self.compute_embedding_cosine(ctx_i, single_opt, cw_i)[0]
+            rec_aff = self.compute_recency_weighted_affinity(ctx_i, single_opt, cw_i)[0]
+            dist_aff = self.compute_distance_filtered_affinity(ctx_i, single_opt, cw_i)[0]
+            nb_ratio = self.compute_neighbor_count_ratio(single_opt)[0]
+
             per_option_channels.append([
-                blended, outside, match_ct, affinity,
-                unpos, nb_overlap, edge_rec, multihop_rec, pivot_aff,
-                opt_cov, abs_aff, familiarity, seq_cooc,
+                blended, outside, match_ct, affinity,           # 0-3
+                unpos, nb_overlap, edge_rec, multihop_rec,      # 4-7
+                pivot_aff, opt_cov, abs_aff, familiarity,       # 8-11
+                seq_cooc,                                        # 12
                 0.0,  # ch13: seq_forward (filled below)
                 0.0,  # ch14: seq_backward (filled below)
+                edge_dist,    # ch15: Feature A
+                edge_cnt,     # ch16: Feature B
+                node_freq,    # ch17: Feature C
+                node_rec,     # ch18: Feature D
+                node_stab,    # ch19: Feature E
+                wt_per_ct,    # ch20: Feature F
+                emb_cos,      # ch21: Feature G
+                rec_aff,      # ch22: Feature H
+                dist_aff,     # ch23: Feature I
+                nb_ratio,     # ch24: Feature J
+                0.0,          # ch25: candidate slot (filled below)
             ])
 
         # Sliding window signal: computed once for ALL options using FULL context.
@@ -2087,6 +2365,17 @@ class TokenGraphWorldModel(nn.Module):
             for oi in range(num_options):
                 per_option_channels[oi][13] = sw_fwd[oi]
                 per_option_channels[oi][14] = sw_bwd[oi]
+
+        # Candidate channel slot (ch25): if a candidate is being tested,
+        # compute it and fill the slot.
+        if self._candidate_channel_fn is not None:
+            try:
+                cand_vals = self._candidate_channel_fn(
+                    self, full_ctx, option_tokens, cw)
+                for oi in range(min(num_options, len(cand_vals))):
+                    per_option_channels[oi][25] = cand_vals[oi]
+            except Exception:
+                pass  # candidate failure → slot stays 0
 
         option_tensor = torch.tensor(per_option_channels, dtype=torch.float32)
 
@@ -2136,8 +2425,9 @@ class TokenGraphWorldModel(nn.Module):
                 if opt in self._control_tokens:
                     option_tensor[i] = 0.0
 
-        # Channel 15 (index 15): Control token ID — fixed value per control
-        # token. Injected AFTER zeroing so control tokens always have a unique,
+        # Control token ID — fixed value per control token. Appended as
+        # the LAST channel (after all data channels + candidate slot).
+        # Injected AFTER zeroing so control tokens always have a unique,
         # distinguishable signal regardless of attenuation or WM state.
         ctrl_id_channel = torch.zeros(num_options)
         for i, opt in enumerate(flat_options):
@@ -2159,8 +2449,8 @@ class TokenGraphWorldModel(nn.Module):
         return self.node_dim * 2 + 4 + 1 + 1  # embeddings + meta + coverage + env_flag
 
     def compact_num_signals(self) -> int:
-        """Number of per-option signal channels (15 WM + 1 control token ID)."""
-        return 16
+        """Number of per-option signal channels (26 WM + 1 control token ID)."""
+        return 27
 
     def compact_output_size(self, num_options: int = 5) -> int:
         """Size of the compact state tensor (flat format)."""

@@ -139,10 +139,36 @@ def main():
     MIGRATE_PATH = "checkpoints/incremental_v15.pt"
     if os.path.exists(CKPT_PATH):
         ckpt = torch.load(CKPT_PATH, weights_only=False)
-        an.load_state_dict(ckpt["an_state"])
-        optimizer.load_state_dict(ckpt["opt_state"])
+        state = ckpt["an_state"]
+        # Migrate layers if input size changed (15→26 channels, 16→27 option proj)
+        sh_key = "scoring_head.0.weight"
+        op_key = "option_proj.weight"
+        needs_migrate = False
+        if sh_key in state and state[sh_key].shape[1] != an.num_wm_channels:
+            print(f"  Migrating scoring head: {state[sh_key].shape[1]}→{an.num_wm_channels} ch")
+            for k in list(state):
+                if k.startswith("scoring_head"):
+                    del state[k]
+            needs_migrate = True
+        if op_key in state and state[op_key].shape[1] != wm.compact_num_signals():
+            print(f"  Migrating option_proj: {state[op_key].shape[1]}→{wm.compact_num_signals()} ch")
+            for k in list(state):
+                if k.startswith("option_proj"):
+                    del state[k]
+            needs_migrate = True
+        if needs_migrate:
+            an.load_state_dict(state, strict=False)
+        else:
+            an.load_state_dict(state)
+        try:
+            optimizer.load_state_dict(ckpt["opt_state"])
+        except (ValueError, KeyError):
+            print("  Optimizer state mismatch — reinitializing")
         if "cw_opt_state" in ckpt:
-            cw_optimizer.load_state_dict(ckpt["cw_opt_state"])
+            try:
+                cw_optimizer.load_state_dict(ckpt["cw_opt_state"])
+            except (ValueError, KeyError):
+                print("  CW optimizer state mismatch — reinitializing")
         start_epoch = ckpt["epoch"]
         print(f"Resumed from epoch {start_epoch}")
     elif os.path.exists(MIGRATE_PATH):
