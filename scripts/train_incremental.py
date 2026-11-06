@@ -33,8 +33,12 @@ from src.environments.self_train import SelfTrainEnv
 from src.environments.word_relations import WordRelationsEnv
 from src.tools.text_gen import TextGenTool
 
-CKPT_PATH = "checkpoints/incremental_v17.pt"
-EPOCHS_PER_RUN = 10
+CKPT_PATH = "checkpoints/incremental_v18.pt"
+MIGRATE_FROM = "checkpoints/incremental_v17.pt"
+EPOCHS_PER_RUN = 5
+SLEEPSTATE_ENABLED = True       # Run sleepstate on WM before training
+CORPUS_REPLENISH_INTERVAL = 15  # Feed corpus to WM every N epochs
+CORPUS_SEQS_PER_REPLENISH = 200  # Random sequences to feed
 
 # ── Configure these between runs ──
 ENABLED_CONTROLS = {"optionState", "submit", "decompose", "review", "evaluate", "absorb", "retrieve", "generate"}
@@ -49,13 +53,13 @@ ALL_DOMAINS = [
     ("GapDetect_lv1", GapDetectionEnv, 1),
     ("Memory_lv1", MemoryTestEnv, 1),
     ("SelfNoise_D3", NoiseExplorationEnv, 3),
-    ("LlamaConvo_lv1", LlamaConversationEnv, 1),
-    ("LlamaConvo_lv2", LlamaConversationEnv, 2),
+    # ("LlamaConvo_lv1", LlamaConversationEnv, 1),  # Dropped — validated at 100%, slow (Llama API)
+    # ("LlamaConvo_lv2", LlamaConversationEnv, 2),
     ("AdvMath_lv1", AdvancedMathEnv, 1),
     ("Logic_lv1", LogicPuzzleEnv, 1),
     ("WikiComp_lv1", WikiCompletionEnv, 1),
     ("SelfTrain_lv1", SelfTrainEnv, 1),
-    ("WordRel_lv1", WordRelationsEnv, 1),
+    ("WordRel_lv7", WordRelationsEnv, 7),
 ]
 DOMAINS_PER_EPOCH = 3
 ALWAYS_INCLUDE = set()
@@ -69,13 +73,32 @@ DOMAIN_GROUPS = {
     "GapDetect": ["GapDetect_lv1"],
     "Memory": ["Memory_lv1"],
     "SelfNoise": ["SelfNoise_D3"],
-    "LlamaConvo": ["LlamaConvo_lv1", "LlamaConvo_lv2"],
+    # "LlamaConvo": ["LlamaConvo_lv1", "LlamaConvo_lv2"],
     "AdvMath": ["AdvMath_lv1"],
     "Logic": ["Logic_lv1"],
     "WikiComp": ["WikiComp_lv1"],
     "SelfTrain": ["SelfTrain_lv1"],
-    "WordRel": ["WordRel_lv1"],
+    "WordRel": ["WordRel_lv7"],
 }
+
+
+def replenish_wm(wm, n_seqs=200):
+    """Feed random corpus sequences to WM to replenish trimmed edges."""
+    import json
+    corpus_path = "data/text_corpus/corpus.json"
+    if not os.path.exists(corpus_path):
+        print("  No corpus found for replenishment")
+        return 0
+    with open(corpus_path) as f:
+        corpus = json.load(f)
+    seqs = corpus["sequences"]
+    sample = random.sample(seqs, min(n_seqs, len(seqs)))
+    before = len(wm._edges)
+    for seq in sample:
+        wm.observe_sequence(seq)
+    after = len(wm._edges)
+    print(f"  Replenished WM: fed {len(sample)} seqs, edges {before}→{after} (+{after-before})")
+    return after - before
 
 
 def build_wm_enriched():
@@ -126,7 +149,28 @@ def build_wm_enriched():
 
 def main():
     random.seed(42); torch.manual_seed(42)
-    wm = build_wm_enriched()
+
+    # Load checkpoint once if it exists
+    ckpt = None
+    if os.path.exists(CKPT_PATH):
+        ckpt = torch.load(CKPT_PATH, weights_only=False)
+
+    # Load persistent WM from checkpoint if available, else build fresh
+    wm = None
+    wm_version = "fresh"
+    if ckpt and "wm_state" in ckpt:
+        from src.world_model.token_graph_world_model import TokenGraphWorldModel
+        wm = TokenGraphWorldModel()
+        wm.load_state_dict(ckpt["wm_state"])
+        wm_version = f"persistent (from epoch {ckpt.get('epoch', '?')})"
+        diag = wm.get_diagnostics()
+        print(f"  WM: {wm_version} — {diag['total_nodes']} nodes, {diag['total_edges']} edges")
+    if wm is None:
+        wm = build_wm_enriched()
+        diag = wm.get_diagnostics()
+        wm_version = "fresh enriched"
+        print(f"  WM: {wm_version} — {diag['total_nodes']} nodes, {diag['total_edges']} edges")
+
     an = build_an(wm)
     # Main optimizer for PPO (excludes scoring head)
     sh_params = set(id(p) for p in an.scoring_head.parameters())
@@ -136,9 +180,7 @@ def main():
     cw_optimizer = torch.optim.Adam(an.scoring_head.parameters(), lr=0.01)
     start_epoch = 0
 
-    MIGRATE_PATH = "checkpoints/incremental_v15.pt"
-    if os.path.exists(CKPT_PATH):
-        ckpt = torch.load(CKPT_PATH, weights_only=False)
+    if ckpt:
         state = ckpt["an_state"]
         # Migrate layers if input size changed (15→26 channels, 16→27 option proj)
         sh_key = "scoring_head.0.weight"
@@ -171,18 +213,23 @@ def main():
                 print("  CW optimizer state mismatch — reinitializing")
         start_epoch = ckpt["epoch"]
         print(f"Resumed from epoch {start_epoch}")
-    elif os.path.exists(MIGRATE_PATH):
-        # Migrate from v15: load AN policy weights, skip scoring head (size changed)
-        ckpt = torch.load(MIGRATE_PATH, weights_only=False)
+    elif os.path.exists(MIGRATE_FROM):
+        # Migrate from previous version: load AN policy weights, reset resized layers
+        ckpt = torch.load(MIGRATE_FROM, weights_only=False)
         state = ckpt["an_state"]
-        # Remove layers with size mismatch (14→15 WM channels, 15→16 option width)
-        skip_prefixes = ["scoring_head", "option_proj"]
+        sh_key = "scoring_head.0.weight"
+        op_key = "option_proj.weight"
+        skip_prefixes = []
+        if sh_key in state and state[sh_key].shape[1] != an.num_wm_channels:
+            skip_prefixes.append("scoring_head")
+        if op_key in state and state[op_key].shape[1] != wm.compact_num_signals():
+            skip_prefixes.append("option_proj")
         for k in list(state):
             if any(k.startswith(p) for p in skip_prefixes):
                 del state[k]
         an.load_state_dict(state, strict=False)
         start_epoch = ckpt["epoch"]
-        print(f"Migrated from v15 epoch {start_epoch} (scoring_head + option_proj reset for 15ch split)")
+        print(f"Migrated from {MIGRATE_FROM} epoch {start_epoch} (reset: {skip_prefixes})")
     else:
         print("Starting fresh")
 
@@ -217,63 +264,100 @@ def main():
     print(f"Controls: {ENABLED_CONTROLS}")
     print(f"Domains per epoch: {DOMAINS_PER_EPOCH} (always: {ALWAYS_INCLUDE})")
 
-    end_epoch = start_epoch + EPOCHS_PER_RUN
-    t0 = time.time()
-    session_accs = {g: [] for g in DOMAIN_GROUPS}
-    session_controls = Counter()
-    session_combos = Counter()
+    def run_training_block(wm, an, optimizer, cw_optimizer, all_domains,
+                           start_ep, n_epochs):
+        """Run N training epochs, return per-group averages."""
+        t0 = time.time()
+        session_accs = {g: [] for g in DOMAIN_GROUPS}
+        session_controls = Counter()
+        session_combos = Counter()
+        for ep in range(start_ep, start_ep + n_epochs):
+            always = [(n, e) for n, e in all_domains if n in ALWAYS_INCLUDE]
+            rest = [(n, e) for n, e in all_domains if n not in ALWAYS_INCLUDE]
+            random.shuffle(rest)
+            n_pick = max(0, DOMAINS_PER_EPOCH - len(always))
+            domains = always + rest[:n_pick]
+            random.shuffle(domains)
 
-    for ep in range(start_epoch, end_epoch):
-        # Pick domains: always-include + random sample of the rest
-        always = [(n, e) for n, e in all_domains if n in ALWAYS_INCLUDE]
-        rest = [(n, e) for n, e in all_domains if n not in ALWAYS_INCLUDE]
-        random.shuffle(rest)
-        n_pick = max(0, DOMAINS_PER_EPOCH - len(always))
-        domains = always + rest[:n_pick]
-        random.shuffle(domains)
+            ep_raw = {}
+            ep_controls = Counter()
+            for name, env in domains:
+                steps, acc, counts, combos, sub_samples = collect_episodes(wm, an, env, batch_size=5)
+                ppo_update(an, steps, optimizer, entropy_coeff=0.15,
+                           submit_samples=sub_samples, cw_optimizer=cw_optimizer)
+                ep_raw[name] = acc
 
-        ep_raw = {}  # name -> acc
-        ep_controls = Counter()
-        for name, env in domains:
-            steps, acc, counts, combos, sub_samples = collect_episodes(wm, an, env, batch_size=5)
-            ppo_update(an, steps, optimizer, entropy_coeff=0.15,
-                       submit_samples=sub_samples, cw_optimizer=cw_optimizer)
-            ep_raw[name] = acc
-            ep_controls.update(counts)
-            session_combos.update(combos)
+                ep_controls.update(counts)
+                session_combos.update(combos)
 
-            # Print conversation transcript for LlamaConvo
-            if isinstance(env, LlamaConversationEnv) and hasattr(env, 'transcript') and env.transcript:
-                print(f"    [Convo transcript — {env.topic}]")
-                for entry in env.transcript:
-                    speaker = entry.get("speaker", "?")
-                    text = entry.get("text", "")[:80]
-                    print(f"      {speaker}: {text}")
+                if isinstance(env, LlamaConversationEnv) and hasattr(env, 'transcript') and env.transcript:
+                    print(f"    [Convo transcript — {env.topic}]")
+                    for entry in env.transcript:
+                        speaker = entry.get("speaker", "?")
+                        text = entry.get("text", "")[:80]
+                        print(f"      {speaker}: {text}")
 
-        # Combine into groups (only show domains that ran this epoch)
-        ep_combined = []
-        for group, members in DOMAIN_GROUPS.items():
-            vals = [ep_raw[m] for m in members if m in ep_raw]
+            ep_combined = []
+            for group, members in DOMAIN_GROUPS.items():
+                vals = [ep_raw[m] for m in members if m in ep_raw]
+                if vals:
+                    avg = sum(vals) / len(vals)
+                    session_accs[group].append(avg)
+                    ep_combined.append(f"{group}={avg:.0%}")
+
+            session_controls.update(ep_controls)
+            ctrl_str = " ".join(f"{k}={v}" for k, v in sorted(ep_controls.items()))
+            print(f"  ep {ep+1:3d}: {' '.join(ep_combined)}  | {ctrl_str} [{time.time()-t0:.0f}s]", flush=True)
+
+        # Compute group averages
+        group_avgs = {}
+        for group, vals in session_accs.items():
             if vals:
-                avg = sum(vals) / len(vals)
-                session_accs[group].append(avg)
-                ep_combined.append(f"{group}={avg:.0%}")
+                group_avgs[group] = sum(vals) / len(vals)
 
-        session_controls.update(ep_controls)
-        ctrl_str = " ".join(f"{k}={v}" for k, v in sorted(ep_controls.items()))
-        print(f"  ep {ep+1:3d}: {' '.join(ep_combined)}  | {ctrl_str} [{time.time()-t0:.0f}s]", flush=True)
+        ctrl_avg = " ".join(f"{k}={v//n_epochs}" for k, v in sorted(session_controls.items()))
+        return group_avgs, ctrl_avg, session_combos
 
-    # Session averages
+    # ── Sleepstate: consolidation + forgetting ──
+    if SLEEPSTATE_ENABLED:
+        # Training uses aggressive forgetting to keep WM fast
+        wm.forget_pressure = 1.0
+        wm.forget_target_edges = 15000
+        edges_before = len(wm._edges)
+        nodes_before = len(wm.vocab)
+        sleep_stats = wm.sleepstate(consolidate=True, forget=True,
+                                     forget_chance=1.0, verbose=False)
+        edges_after = len(wm._edges)
+        nodes_after = len(wm.vocab)
+        removed = sleep_stats.get('edges_removed', 0)
+        created = sleep_stats.get('new_edges_created', 0)
+        tombed = sleep_stats.get('nodes_tombstoned', 0)
+        pressure = sleep_stats.get('pressure', 0)
+        size_scale = sleep_stats.get('size_scale', 0)
+        eff_w = sleep_stats.get('eff_max_weight', 0)
+        eff_p = sleep_stats.get('eff_forget_prob', 0)
+        print(f"  Sleepstate: {nodes_before}→{nodes_after} nodes, {edges_before}→{edges_after} edges "
+              f"(+{created} consolidated, -{removed} forgotten, {tombed} tombstoned)")
+        print(f"    pressure={pressure} size_scale={size_scale} "
+              f"eff_weight<{eff_w:.3f} eff_prob={eff_p:.2f}")
+
+    # ── Corpus replenishment every N epochs ──
+    if start_epoch > 0 and start_epoch % CORPUS_REPLENISH_INTERVAL == 0:
+        replenish_wm(wm, n_seqs=CORPUS_SEQS_PER_REPLENISH)
+
+    end_epoch = start_epoch + EPOCHS_PER_RUN
+
+    # ── Training ──
+    avgs, ctrl_avg, combos = run_training_block(
+        wm, an, optimizer, cw_optimizer, all_domains, start_epoch, EPOCHS_PER_RUN)
+
     print(f"\n  Session avg (ep {start_epoch+1}-{end_epoch}):")
-    for group, vals in session_accs.items():
-        if vals:
-            print(f"    {group}: {sum(vals)/len(vals):.1%}")
-    ctrl_avg = " ".join(f"{k}={v//EPOCHS_PER_RUN}" for k, v in sorted(session_controls.items()))
+    for group, val in avgs.items():
+        print(f"    {group}: {val:.1%}")
     print(f"    controls/ep: {ctrl_avg}")
 
-    # Combo chart — top 15 most common control sequences
     print(f"\n  Control combos (top 15):")
-    for combo, count in session_combos.most_common(15):
+    for combo, count in combos.most_common(15):
         print(f"    {count:5d}  {combo}")
 
     os.makedirs("checkpoints", exist_ok=True)
@@ -281,12 +365,15 @@ def main():
         "an_state": an.state_dict(),
         "opt_state": optimizer.state_dict(),
         "cw_opt_state": cw_optimizer.state_dict(),
+        "wm_state": wm.state_dict(),
         "epoch": end_epoch,
     }, CKPT_PATH)
-    print(f"\nSaved checkpoint at epoch {end_epoch}")
+    diag = wm.get_diagnostics()
+    print(f"\nSaved checkpoint at epoch {end_epoch} "
+          f"(WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges)")
 
     if "--eval" in sys.argv:
-        results = evaluate(wm, an, domains, num_eps=3)
+        results = evaluate(wm, an, all_domains, num_eps=3)
         print_eval(results, f"Eval (epoch {end_epoch})")
 
 

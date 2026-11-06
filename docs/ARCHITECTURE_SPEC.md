@@ -20,9 +20,9 @@ Last updated: 2026-10-28 (Session 50)
 - **Batch decay:** `_apply_decay()` runs every 100 sequences, not every sequence (S39, 4.8x speedup)
 - **Probabilistic thinning:** Nodes with >100 neighbors use exponential decay for evaluation (S41, 7-12x speedup)
 
-### Output Interface — 15-Channel Compact State
+### Output Interface — 27-Channel Compact State (26 data + 1 control ID)
 
-| # | Channel | Method | Description |
+| # | Channel | Source | Description |
 |---|---------|--------|-------------|
 | 0 | Blended relevance | `query_token_relevance_rich()` | 0.8x outside + 0.2x any |
 | 1 | Outside-only relevance | `query_token_relevance_rich()` | Precision at result positions |
@@ -37,21 +37,58 @@ Last updated: 2026-10-28 (Session 50)
 | 10 | Absolute affinity | `compute_absolute_affinity()` | Log-scaled raw edge weight |
 | 11 | Option familiarity | `compute_option_familiarity()` | Neighbor density per option |
 | 12 | Sequence co-occurrence | `compute_sequence_cooccurrence()` | Conjunction query on sequence index |
-| 13 | Sliding window | `compute_sliding_window_signal()` | Position-aware sequential chain matching (S52) |
-| 14 | Control token ID | (injected post-zeroing) | Fixed unique value per control token (0.1-1.0) |
+| 13 | Seq forward | `compute_sliding_window_signal()` | Position-aware sequential chain matching (S52) |
+| 14 | Seq backward | `compute_sliding_window_signal()` | Reverse-direction chain matching |
+| 15 | Edge distance [A] | `compute_edge_distance()` | Avg positional distance (normalized) |
+| 16 | Edge count [B] | `compute_edge_count()` | Co-occurrence count (log-normalized) |
+| 17 | Node frequency [C] | `compute_node_frequency()` | How often this token has been observed |
+| 18 | Node recency [D] | `compute_node_recency()` | How recently this token was seen |
+| 19 | Node stability [E] | `compute_node_stability()` | Edge weight stability over time |
+| 20 | Weight/count [F] | `compute_weight_per_count()` | Edge strength per co-occurrence |
+| 21 | Embedding cosine [G] | `compute_embedding_cosine()` | Cosine similarity of embeddings |
+| 22 | Recency-weighted affinity [H] | `compute_recency_weighted_affinity()` | Affinity × recency product |
+| 23 | Distance-filtered affinity [I] | `compute_distance_filtered_affinity()` | Affinity for close co-occurrences only |
+| 24 | Neighbor count ratio [J] | `compute_neighbor_count_ratio()` | Shared/total neighbor ratio |
+| 25 | Candidate slot | `set_candidate_channel()` | A/B testing slot for signal combinations |
+| 26 | Control token ID | (injected post-zeroing) | Fixed unique value per control token (0.1-1.0) |
 
-**Control token handling:** Channels 0-13 are zeroed for control tokens (so English word WM signal doesn't interfere). Channel 14 is injected AFTER zeroing with a fixed unique value per control token. This ensures control tokens are distinguishable by their ID channel alone.
+**Atomic feature channels (A-J, S58):** 10 decomposed WM signals for the scoring MLP. Each is a single atomic measurement from the graph. The MLP learns cross-signal interactions through its hidden layer (products, ratios, nonlinear combinations). Candidate slot (ch 25) reserved for automated A/B testing of computed signal combinations.
+
+**Control token handling:** Channels 0-25 are zeroed for control tokens (so English word WM signal doesn't interfere). Channel 26 is injected AFTER zeroing with a fixed unique value per control token. This ensures control tokens are distinguishable by their ID channel alone.
 
 **Novelty target computation:** Per-option novelty targets are cached in `wm._last_novelty_targets` BEFORE control token zeroing. Uses channels 5, 6, 7, 11, 12 (neighbor_overlap, edge_recency, multihop_recency, familiarity, seq_cooccurrence). `novelty = 1 - mean(channels)`. Control tokens get real WM familiarity values in their novelty targets.
 
 **Confidence-modulated context weighting (S48):** Position-based weights `exp(-i * steepness / n)` where `steepness = 3.0 * (1 - confidence)`. Threaded through all WM channel computations via `context_weights` parameter.
+
+### Sleepstate — Consolidation & Forgetting (S58)
+
+Two maintenance operations run between training sessions:
+
+**Consolidation** (`sleepstate_consolidate()`): Creates transitive edges. For paths A→B→C where both edges are strong, creates a weak direct A→C edge. Pre-computes what multihop/pivot channels would discover at query time. Max 1000 new edges per pass.
+
+**Forgetting** (`sleepstate_forget()`): Adaptive probabilistic edge removal. Edges qualify when weight, recency, AND count are all below thresholds. Each qualifying edge has a probability of removal. Orphaned nodes (zero remaining edges) are tombstoned.
+
+**Adaptive pressure:** Forgetting scales with two parameters:
+- `forget_pressure` (0.0–1.0): Base aggressiveness. Training: 0.7–1.0, production: 0.1–0.3.
+- `forget_target_edges`: Desired WM size. Pressure auto-scales when WM exceeds target.
+- Scaling: `scale = pressure * (1 + sqrt(size_overshoot))` — sub-linear growth prevents cliff-edge removal.
+- Effect on thresholds: weight/recency thresholds loosen, count threshold rises, removal probability increases.
+
+**Persistent WM:** WM state saved in training checkpoint (`wm_state` key). Sleepstate effects accumulate across sessions. Decay accumulates naturally. Every 15 epochs, 200 random corpus sequences are fed to replenish trimmed edges.
+
+| Setting | Pressure | Target Edges | Behavior |
+|---------|----------|-------------|----------|
+| Training | 0.8 | 15,000 | Aggressive — keeps WM small/fast |
+| Evaluation | 0.3 | 100,000 | Conservative — preserves knowledge |
+| Production | 0.1 | 500,000 | Minimal — only removes near-dead edges |
+| Off | 0.0 | — | No forgetting |
 
 ### Context Vector
 70d total: 32d plain mean + 32d weighted mean + 4d graph meta + 1d context coverage + 1d env_flag (answers_ready)
 
 ### Output Formats
 - **Flat:** `get_compact_state_tensor()` -> single tensor (backward compat, stale — uses 12ch)
-- **Structured:** `get_compact_state_structured()` -> `(context[70], options[N, 15])` for variable N
+- **Structured:** `get_compact_state_structured()` -> `(context[70], options[N, 27])` for variable N
 
 ### Additional Capabilities
 - `find_pivot_candidates()` — domain-general multi-hop pivot discovery

@@ -547,6 +547,173 @@ class TokenGraphWorldModel(nn.Module):
             "pivots_examined": pivots_examined,
         }
 
+    # ── Forgetting pressure ──
+    # Controls how aggressively sleepstate removes edges.
+    # 0.0 = no forgetting. 1.0 = maximum aggressiveness.
+    # Higher pressure → looser thresholds → more edges qualify for removal.
+    # Training: 0.7-1.0 (keep WM small/fast). Production: 0.1-0.3 (preserve knowledge).
+    forget_pressure: float = 0.5
+
+    # Target edge count — pressure auto-scales when WM exceeds this.
+    # At target: base thresholds apply. At 2x target: thresholds doubled.
+    forget_target_edges: int = 15000
+
+    def sleepstate(self, consolidate: bool = True, forget: bool = True,
+                   forget_chance: float = 0.3, verbose: bool = False) -> dict:
+        """Run a full sleepstate pass — consolidation + probabilistic forgetting.
+
+        Forgetting thresholds adapt based on forget_pressure and WM size
+        relative to forget_target_edges. Larger WMs get more aggressive
+        forgetting automatically.
+
+        Args:
+            consolidate: Run transitive edge consolidation.
+            forget: Run probabilistic edge/node forgetting.
+            forget_chance: Probability that forgetting actually runs this call.
+            verbose: Print details.
+
+        Returns:
+            Combined stats dict.
+        """
+        import random
+        stats = {}
+        if consolidate:
+            stats.update(self.sleepstate_consolidate())
+        if forget and random.random() < forget_chance:
+            stats.update(self.sleepstate_forget(verbose=verbose))
+        return stats
+
+    def sleepstate_forget(self, verbose: bool = False) -> dict:
+        """Adaptive probabilistic forgetting — remove weak, old, low-count edges.
+
+        Thresholds scale with two factors:
+          1. forget_pressure (0-1): base aggressiveness setting
+          2. size_scale: how far above forget_target_edges the WM is
+
+        Combined effect on base thresholds:
+          effective_threshold = base * (1 + pressure * size_scale)
+
+        At pressure=0: no forgetting. At pressure=1.0 and 2x target size:
+        thresholds are 3x base values, removing many more edges.
+
+        Args:
+            verbose: Print details of removed edges/nodes.
+
+        Returns:
+            Dict with stats: edges_removed, nodes_tombstoned, edges_checked,
+                            effective_max_weight, effective_max_recency,
+                            effective_forget_prob.
+        """
+        import random
+
+        # Base thresholds (conservative)
+        BASE_MAX_WEIGHT = 0.05
+        BASE_MAX_RECENCY = 0.05
+        BASE_MAX_COUNT = 2
+        BASE_FORGET_PROB = 0.1
+
+        pressure = self.forget_pressure
+        if pressure <= 0:
+            return {"edges_removed": 0, "edges_checked": 0,
+                    "nodes_tombstoned": 0}
+
+        # Size scale: how far above target (0.0 = at target, 1.0 = 2x target)
+        n_edges = len(self._edges)
+        size_scale = max(0.0, (n_edges / max(self.forget_target_edges, 1)) - 1.0)
+
+        # Scale factor: pressure * sqrt(size_scale) — sub-linear growth
+        # prevents cliff-edge removal at large WMs
+        import math
+        scale = pressure * (1.0 + math.sqrt(size_scale))
+
+        # Effective thresholds — higher scale = looser thresholds = more removal
+        max_weight = BASE_MAX_WEIGHT * (1.0 + scale * 1.5)    # 0.05 → gradual
+        max_recency = BASE_MAX_RECENCY * (1.0 + scale * 1.5)  # 0.05 → gradual
+        max_count = BASE_MAX_COUNT + int(scale)                # 2 → gradual
+        forget_prob = min(0.5, BASE_FORGET_PROB + scale * 0.1) # 0.1 → capped at 0.5
+
+        edges_removed = 0
+        edges_checked = 0
+        keys_to_remove = []
+
+        for key, edge in self._edges.items():
+            w, dist, count, recency = edge
+            if w < max_weight and recency < max_recency and count < max_count:
+                edges_checked += 1
+                if random.random() < forget_prob:
+                    keys_to_remove.append(key)
+
+        # Remove edges
+        for key in keys_to_remove:
+            del self._edges[key]
+            src, dst = key
+            # Update neighbor index if no edge in either direction
+            if (dst, src) not in self._edges:
+                self._neighbors.get(src, set()).discard(dst)
+                self._neighbors.get(dst, set()).discard(src)
+            edges_removed += 1
+
+        # Tombstone orphan nodes (no remaining edges)
+        nodes_tombstoned = 0
+        if edges_removed > 0:
+            # Collect all nodes touched by removed edges
+            touched = set()
+            for src, dst in keys_to_remove:
+                touched.add(src)
+                touched.add(dst)
+
+            for node_id in touched:
+                # Skip if node has any remaining neighbors
+                if self._neighbors.get(node_id):
+                    continue
+                # Skip control tokens
+                token = self.reverse_vocab.get(node_id)
+                if token and token in self._control_tokens:
+                    continue
+
+                # Tombstone: remove from vocab, zero data
+                if token and token in self.vocab:
+                    del self.vocab[token]
+                if node_id in self.reverse_vocab:
+                    del self.reverse_vocab[node_id]
+                if node_id < len(self._node_embedding):
+                    self._node_embedding[node_id] = torch.zeros(self.node_dim)
+                    self._node_frequency[node_id] = 0.0
+                    self._node_recency[node_id] = 0.0
+                    self._node_stability[node_id] = 0.0
+                    self._edge_weight_ema[node_id] = 0.0
+                    self._nb_embedding_sum[node_id] = torch.zeros(self.node_dim)
+                    self._nb_total_weight[node_id] = 0.0
+                # Remove from sequence indices
+                keys_to_del = [k for k in self._token_sequences if k == node_id]
+                for k in keys_to_del:
+                    del self._token_sequences[k]
+                keys_to_del = [k for k in self._token_pos_sequences
+                               if isinstance(k, tuple) and k[0] == node_id]
+                for k in keys_to_del:
+                    del self._token_pos_sequences[k]
+
+                nodes_tombstoned += 1
+                if verbose:
+                    print(f"    Tombstoned node {node_id} ({token})")
+
+        if verbose and (edges_removed or nodes_tombstoned):
+            print(f"    Forget: {edges_removed} edges removed "
+                  f"({edges_checked} qualified), "
+                  f"{nodes_tombstoned} nodes tombstoned")
+
+        return {
+            "edges_removed": edges_removed,
+            "edges_checked": edges_checked,
+            "nodes_tombstoned": nodes_tombstoned,
+            "pressure": pressure,
+            "size_scale": round(size_scale, 2),
+            "eff_max_weight": round(max_weight, 4),
+            "eff_max_recency": round(max_recency, 4),
+            "eff_max_count": max_count,
+            "eff_forget_prob": round(forget_prob, 3),
+        }
+
     def activate(self, token_ids: list[int]) -> None:
         """
         Activate nodes for the given token IDs and spread activation.
