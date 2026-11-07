@@ -78,20 +78,24 @@ class ControlEnv(Environment):
     OBS_SIZE = 32
 
     def __init__(self, max_steps: int = DEFAULT_MAX_STEPS,
-                 enabled_controls: list[str] | None = None):
+                 enabled_controls: list[str] | None = None,
+                 max_steps_per_round: int = 6):
         """
         Args:
             max_steps: Maximum steps per episode.
             enabled_controls: Which control tokens are available.
                 None = all. List = only those listed.
                 Use for scaffold reduction (introduce one at a time).
+            max_steps_per_round: Max steps before forced submit within a round.
         """
         self.max_steps = max_steps
+        self.max_steps_per_round = max_steps_per_round
         self._enabled_controls = set(enabled_controls) if enabled_controls is not None else None
         self._timeout_penalty = -1.0  # configurable for experiments
         self._max_consecutive_same = 0  # 0 = no limit; >0 = max repeats of same non-workflow control
         self._enrichment_count = 0  # escalating cost counter, resets per round
         self._controls_before_submit = 0  # how many controls used this round before submit
+        self._steps_this_round = 0  # enforced per-round step cap
         self._per_control_cost = {}  # per-token escalating cost with cooldown
         self._wm = None
         self._textgen = None
@@ -305,6 +309,7 @@ class ControlEnv(Environment):
         self._enrichment_count = 0
         self._absorb_count = 0  # total absorbs this episode
         self._controls_before_submit = 0
+        self._steps_this_round = 0
         self._per_control_cost = {}
         self._on_reset()
         self._refresh_options()
@@ -371,6 +376,15 @@ class ControlEnv(Environment):
             info["cooldown_forced"] = True
             # Redirect to optionState to break the loop
             chosen = CTRL_OPTION_STATE
+            info["control"] = chosen
+
+        # Per-round step cap: force submit if too many steps without submitting
+        self._steps_this_round += 1
+        if (self.max_steps_per_round > 0
+                and self._steps_this_round >= self.max_steps_per_round
+                and chosen != CTRL_SUBMIT):
+            info["round_cap_forced"] = True
+            chosen = CTRL_SUBMIT
             info["control"] = chosen
 
         # ── Handle universal controls ──
@@ -973,6 +987,7 @@ class ControlEnv(Environment):
             self._queried_this_round = False
             self._enrichment_count = 0
             self._controls_before_submit = 0
+            self._steps_this_round = 0
             self._per_control_cost = {}
 
             return reward

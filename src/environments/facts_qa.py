@@ -90,9 +90,10 @@ class FactsQAEnv(ControlEnv):
     Multiple rounds per episode.
     """
 
-    def __init__(self, difficulty: int = 1, max_rounds: int = 100,
+    def __init__(self, difficulty: int = 1, max_rounds: int = 20,
                  max_steps_per_round: int = 4):
-        super().__init__(max_steps=max_rounds * max_steps_per_round)
+        super().__init__(max_steps=max_rounds * max_steps_per_round,
+                         max_steps_per_round=max_steps_per_round)
         self.max_rounds = max_rounds
         self.max_steps_per_round = max_steps_per_round
 

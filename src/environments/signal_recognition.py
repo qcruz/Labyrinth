@@ -5,25 +5,17 @@ The AN sees raw token sequences with embedded patterns and must identify
 the signal. This tests the AN's ability to process compact state features
 and find structure — no WM associations needed.
 
-Pattern types:
-  d=1 (basic):
-    - repetition: which token repeats?
-    - outlier: which number doesn't fit the range?
-    - parity: which number breaks the odd/even pattern?
+Pattern types (incremental tiers):
+  d=1: 2 options, repetition only (50% baseline)
+  d=2: 2 options, repetition + outlier + parity
+  d=3: 3 options, repetition + outlier + parity (33% baseline)
+  d=4: 5 options, repetition + outlier + parity (20% baseline)
+  d=5: 5 options + arithmetic/alternating/mirror
+  d=6: 5 options + all patterns (geometric/embedded/anomaly)
 
-  d=2 (intermediate):
-    - arithmetic: what comes next in an arithmetic sequence?
-    - alternating: which token breaks an A-B-A-B pattern?
-    - mirror: which token breaks a palindrome sequence?
-
-  d=3 (advanced):
-    - geometric: what comes next in a geometric sequence?
-    - embedded: find the repeated subsequence in noise
-    - anomaly: which value is statistically anomalous?
-
-Uses ControlEnv with optionState. No retrieve needed — pattern is
-entirely in the presented tokens. AN should develop base competency
-at this task even with an empty WM.
+WM absorbs the context sequence. Channel signals from absorbed
+patterns should let the scoring MLP discriminate answers. Binary
+tiers at D1-D2 make the initial learning achievable.
 """
 
 import random
@@ -42,16 +34,25 @@ class SignalRecognitionEnv(ControlEnv):
     No WM retrieval needed — the signal is in the tokens themselves.
     """
 
-    def __init__(self, difficulty: int = 1, max_rounds: int = 50,
+    def __init__(self, difficulty: int = 1, max_rounds: int = 20,
                  max_steps_per_round: int = 3):
         # Only optionState needed — no retrieve, generate, etc.
         super().__init__(
             max_steps=max_rounds * max_steps_per_round,
             enabled_controls=[CTRL_OPTION_STATE],
+            max_steps_per_round=max_steps_per_round,
         )
         self.difficulty = difficulty
         self.max_rounds = max_rounds
         self.max_steps_per_round = max_steps_per_round
+
+        # Number of answer options varies by difficulty tier
+        if difficulty <= 2:
+            self.num_options = 2
+        elif difficulty <= 3:
+            self.num_options = 3
+        else:
+            self.num_options = 5
 
         self._answer_options: list[str] = []
         self._answer_correct_idx: int = 0
@@ -75,9 +76,11 @@ class SignalRecognitionEnv(ControlEnv):
 
     def _new_question(self):
         if self.difficulty <= 1:
+            self._pattern_type = "repetition"
+        elif self.difficulty <= 4:
             self._pattern_type = random.choice(
                 ["repetition", "outlier", "parity"])
-        elif self.difficulty <= 2:
+        elif self.difficulty <= 5:
             self._pattern_type = random.choice(
                 ["repetition", "outlier", "parity",
                  "arithmetic", "alternating", "mirror"])
@@ -314,10 +317,11 @@ class SignalRecognitionEnv(ControlEnv):
     def _set_mc(self, context_prefix: list[str], sequence: list[str],
                 correct: str, distractors: list[str]):
         """Set up MC question from pattern components."""
-        self._answer_correct_idx = random.randint(0, 4)
+        n = self.num_options
+        self._answer_correct_idx = random.randint(0, n - 1)
         self._answer_options = []
         d_idx = 0
-        for i in range(5):
+        for i in range(n):
             if i == self._answer_correct_idx:
                 self._answer_options.append(correct)
             else:

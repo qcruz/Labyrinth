@@ -117,6 +117,9 @@ class TokenGraphWorldModel(nn.Module):
         self._session_start_seq: int | None = None  # sequence counter at session start
         self._session_sequences: set[int] = set()    # seq IDs added in current session
 
+        # ── Compound tokens (created by sleepstate_recompose) ──
+        self._compound_tokens: set[str] = set()
+
         # ── Control tokens (zero-signal in compact state) ──
         self._control_tokens: set[str] = set()
         # Fixed ID per control token — channel 14, always present
@@ -676,6 +679,220 @@ class TokenGraphWorldModel(nn.Module):
             "decompose_edges_created": created_edges,
         }
 
+    def sleepstate_recompose(self, max_compositions: int = 200,
+                              discount: float = 0.3, min_cooccurrence: int = 5,
+                              max_compound_len: int = 3,
+                              top_k: int = 20,
+                              verbose: bool = False) -> dict:
+        """Compound node creation — join frequently co-occurring sequential tokens.
+
+        The inverse of decompose. Finds token pairs/triples that appear
+        together frequently in observed sequences (high edge count + low avg
+        distance ≈ 1.0), creates a compound node joining them, and transfers
+        edges from both parents at a discount.
+
+        For example: tokens "5", "+", "3" frequently co-occur at distance 1.
+        Creates compound node "5+3". Then if "8" has high affinity to all
+        three parents, "5+3" inherits edges to "8" — giving the scoring MLP
+        a direct WM signal path from math expressions to their answers.
+
+        Over time, compound nodes accumulate their own edges from future
+        observations (if the compound token appears in sequences). Useless
+        compounds get trimmed by forgetting.
+
+        Args:
+            max_compositions: Max new nodes+edges to create per pass.
+            discount: Weight discount for transferred edges (0-1).
+            min_cooccurrence: Minimum edge count to consider a pair frequent.
+            max_compound_len: Max tokens in a compound (2 or 3).
+            top_k: Only process the top-K most eligible candidates per pass.
+            verbose: Print composition details.
+
+        Returns:
+            Dict with stats.
+        """
+        import random as _random
+
+        created_nodes = 0
+        created_edges = 0
+        compounds_made = 0
+
+        # Find frequent adjacent pairs: edges with count >= threshold
+        # and avg_distance close to 1.0 (truly adjacent tokens)
+        candidates = []
+        for (id_a, id_b), edge in self._edges.items():
+            if edge[_E_C] < min_cooccurrence:
+                continue
+            if edge[_E_D] > 1.5:  # avg distance must be ~1 (adjacent)
+                continue
+            tok_a = self.reverse_vocab.get(id_a)
+            tok_b = self.reverse_vocab.get(id_b)
+            if not tok_a or not tok_b:
+                continue
+            # Skip control tokens and very long tokens
+            if tok_a in self._control_tokens or tok_b in self._control_tokens:
+                continue
+            if len(tok_a) > 20 or len(tok_b) > 20:
+                continue
+            # Skip if compound already exists
+            compound = tok_a + tok_b
+            if compound in self.vocab:
+                continue
+            # Score = count * recency — recency-weighted eligibility
+            score = edge[_E_C] * max(edge[_E_R], 0.01)
+            candidates.append((tok_a, tok_b, id_a, id_b, edge[_E_C], edge[_E_W], score))
+
+        # Sort by recency-weighted score (strongest + freshest first), take top-K
+        candidates.sort(key=lambda x: x[6], reverse=True)
+        candidates = candidates[:top_k]
+
+        for tok_a, tok_b, id_a, id_b, count, weight, _score in candidates:
+            if created_nodes + created_edges >= max_compositions:
+                break
+
+            compound = tok_a + tok_b
+            if compound in self.vocab:
+                continue  # may have been created during this pass
+
+            # Create compound node
+            compound_id = self._get_or_create(compound)
+            created_nodes += 1
+            compounds_made += 1
+            self._compound_tokens.add(compound)
+
+            # Blend embeddings from both parents
+            self._node_embedding[compound_id] = (
+                self._node_embedding[id_a] * 0.5
+                + self._node_embedding[id_b] * 0.5
+            )
+
+            # Transfer edges: union of both parents' neighbors
+            parent_ids = {id_a, id_b, compound_id}
+            transferred = set()
+
+            for parent_id in [id_a, id_b]:
+                parent_nbs = self._neighbors.get(parent_id, set())
+                for nb_id in parent_nbs:
+                    if nb_id in parent_ids or nb_id in transferred:
+                        continue
+                    if created_nodes + created_edges >= max_compositions:
+                        break
+
+                    e = self._edges.get((parent_id, nb_id))
+                    if not e:
+                        e = self._edges.get((nb_id, parent_id))
+                    if not e or e[_E_W] < 0.01:
+                        continue
+
+                    trans_weight = e[_E_W] * discount
+                    edge_key = (compound_id, nb_id)
+
+                    if edge_key in self._edges:
+                        # Strengthen (other parent may have already added)
+                        self._edges[edge_key][_E_W] += trans_weight * 0.5
+                    else:
+                        self._edges[edge_key] = [
+                            trans_weight, e[_E_D], 1, e[_E_R] * 0.5
+                        ]
+                        self._neighbors.setdefault(compound_id, set()).add(nb_id)
+                        self._neighbors.setdefault(nb_id, set()).add(compound_id)
+                        created_edges += 1
+
+                    # Update embedding sums
+                    self._nb_embedding_sum[compound_id] += (
+                        self._node_embedding[nb_id] * trans_weight)
+                    self._nb_total_weight[compound_id] += trans_weight
+                    self._nb_embedding_sum[nb_id] += (
+                        self._node_embedding[compound_id] * trans_weight)
+                    self._nb_total_weight[nb_id] += trans_weight
+
+                    transferred.add(nb_id)
+
+            # Also create direct edge between compound and both parents
+            for parent_id in [id_a, id_b]:
+                edge_key = (compound_id, parent_id)
+                if edge_key not in self._edges:
+                    pw = weight * discount
+                    self._edges[edge_key] = [pw, 0.5, count, 1.0]
+                    self._neighbors.setdefault(compound_id, set()).add(parent_id)
+                    self._neighbors.setdefault(parent_id, set()).add(compound_id)
+                    self._nb_embedding_sum[compound_id] += (
+                        self._node_embedding[parent_id] * pw)
+                    self._nb_total_weight[compound_id] += pw
+                    self._nb_embedding_sum[parent_id] += (
+                        self._node_embedding[compound_id] * pw)
+                    self._nb_total_weight[parent_id] += pw
+                    created_edges += 1
+
+            if verbose:
+                print(f"    Recompose: '{tok_a}' + '{tok_b}' → '{compound}' "
+                      f"(cooc={count}, edges={len(transferred)})")
+
+            # Try extending to triple if max_compound_len >= 3
+            if max_compound_len >= 3 and created_nodes + created_edges < max_compositions:
+                # Look for a third token adjacent to tok_b
+                nbs_b = self._neighbors.get(id_b, set())
+                best_third = None
+                best_count = 0
+                for nb_id in nbs_b:
+                    if nb_id in parent_ids:
+                        continue
+                    e = self._edges.get((id_b, nb_id))
+                    if not e:
+                        e = self._edges.get((nb_id, id_b))
+                    if not e:
+                        continue
+                    if e[_E_C] >= min_cooccurrence and e[_E_D] <= 1.5:
+                        tok_c = self.reverse_vocab.get(nb_id)
+                        if tok_c and tok_c not in self._control_tokens and len(tok_c) <= 20:
+                            triple = compound + tok_c
+                            if triple not in self.vocab and e[_E_C] > best_count:
+                                best_third = (tok_c, nb_id, e[_E_C])
+                                best_count = e[_E_C]
+
+                if best_third:
+                    tok_c, id_c, c_count = best_third
+                    triple = compound + tok_c
+                    if triple not in self.vocab:
+                        triple_id = self._get_or_create(triple)
+                        created_nodes += 1
+                        compounds_made += 1
+                        self._compound_tokens.add(triple)
+
+                        # Blend all three parent embeddings
+                        self._node_embedding[triple_id] = (
+                            self._node_embedding[id_a] * 0.33
+                            + self._node_embedding[id_b] * 0.34
+                            + self._node_embedding[id_c] * 0.33
+                        )
+
+                        # Connect triple to compound and all parents
+                        for pid in [compound_id, id_a, id_b, id_c]:
+                            ek = (triple_id, pid)
+                            if ek not in self._edges:
+                                pw = min(weight, c_count) * discount * 0.5
+                                self._edges[ek] = [pw, 0.5, 1, 1.0]
+                                self._neighbors.setdefault(triple_id, set()).add(pid)
+                                self._neighbors.setdefault(pid, set()).add(triple_id)
+                                self._nb_embedding_sum[triple_id] += (
+                                    self._node_embedding[pid] * pw)
+                                self._nb_total_weight[triple_id] += pw
+                                self._nb_embedding_sum[pid] += (
+                                    self._node_embedding[triple_id] * pw)
+                                self._nb_total_weight[pid] += pw
+                                created_edges += 1
+
+                        if verbose:
+                            print(f"    Recompose triple: '{compound}' + '{tok_c}' "
+                                  f"→ '{triple}'")
+
+        return {
+            "recompose_compounds_created": compounds_made,
+            "recompose_nodes_created": created_nodes,
+            "recompose_edges_created": created_edges,
+            "recompose_candidates_found": len(candidates),
+        }
+
     # ── Forgetting pressure ──
     # Controls how aggressively sleepstate removes edges.
     # 0.0 = no forgetting. 1.0 = maximum aggressiveness.
@@ -688,19 +905,21 @@ class TokenGraphWorldModel(nn.Module):
     forget_target_edges: int = 15000
 
     def sleepstate(self, consolidate: bool = True, forget: bool = True,
-                   decompose: bool = True,
+                   decompose: bool = True, recompose: bool = True,
                    forget_chance: float = 0.3, verbose: bool = False) -> dict:
-        """Run a full sleepstate pass — consolidation + decomposition + forgetting.
+        """Run a full sleepstate pass — consolidation + recompose + decomposition + forgetting.
 
-        Three phases:
+        Four phases:
           1. Consolidate: create transitive edges (A→B→C becomes A→C)
-          2. Decompose: split tokens into sub-tokens, transfer edges
-          3. Forget: remove weak/old edges, tombstone orphan nodes
+          2. Recompose: join frequent sequential pairs/triples into compound nodes
+          3. Decompose: split tokens into sub-tokens, transfer edges
+          4. Forget: remove weak/old edges, tombstone orphan nodes
 
         Args:
             consolidate: Run transitive edge consolidation.
             forget: Run probabilistic edge/node forgetting.
             decompose: Run sub-token decomposition.
+            recompose: Run compound node creation.
             forget_chance: Probability that forgetting actually runs this call.
             verbose: Print details.
 
@@ -711,10 +930,13 @@ class TokenGraphWorldModel(nn.Module):
         stats = {}
         if consolidate:
             stats.update(self.sleepstate_consolidate())
+        if recompose:
+            stats.update(self.sleepstate_recompose(verbose=verbose))
         if decompose:
             stats.update(self.sleepstate_decompose(verbose=verbose))
         if forget and random.random() < forget_chance:
             stats.update(self.sleepstate_forget(verbose=verbose))
+        stats["compound_tokens"] = len(self._compound_tokens)
         return stats
 
     def sleepstate_forget(self, verbose: bool = False) -> dict:
@@ -2980,6 +3202,7 @@ class TokenGraphWorldModel(nn.Module):
             "sequence_counter": self._sequence_counter,
             "timestamp": self._timestamp,
             "total_tokens_observed": self._total_tokens_observed,
+            "compound_tokens": list(self._compound_tokens),
         }
 
     def load_state_dict(self, state: dict, strict: bool = True) -> None:
@@ -3027,3 +3250,5 @@ class TokenGraphWorldModel(nn.Module):
         self._rebuild_incremental_sums()
         # Rebuild max seq position from positional index
         self._max_seq_pos = max((pos for (_, pos) in self._token_pos_sequences), default=0)
+        # Restore compound tokens
+        self._compound_tokens = set(state.get("compound_tokens", []))

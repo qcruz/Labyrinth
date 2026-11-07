@@ -1,10 +1,11 @@
 """
 Advanced Math — Multi-step arithmetic, word problems, and algebra via control tokens.
 
-Extends beyond TokenMath with:
-  d1: Two-step arithmetic (a + b - c, a * b + c)
-  d2: Word problems ("Alice has 5 apples, gives 2, how many left?")
-  d3: Simple algebra ("x + 3 = 7, what is x?"), fractions, percentages
+Extends beyond TokenMath with incremental difficulty:
+  d1: Single-step add/sub (operands 0-15, bridges from TokenMath)
+  d2: Two-step arithmetic (a + b - c, a * b + c)
+  d3: Two-step + word problems
+  d4: Two-step + word problems + algebra/fractions/percentages
 
 Actions: Control tokens only. Content selection via optionState.
 """
@@ -12,6 +13,27 @@ Actions: Control tokens only. Content selection via optionState.
 import random
 import torch
 from .control_env import ControlEnv
+
+
+def _single_step_problems() -> list[tuple[list[str], int, list[int]]]:
+    """Generate single-step add/sub problems (bridge from TokenMath)."""
+    problems = []
+    for _ in range(50):
+        a = random.randint(1, 15)
+        b = random.randint(1, 15)
+        op = random.choice(["+", "-"])
+        answer = a + b if op == "+" else a - b
+
+        context = [str(a), op, str(b)]
+        distractors = set()
+        attempts = 0
+        while len(distractors) < 6 and attempts < 100:
+            d = answer + random.randint(-8, 8)
+            if d != answer:
+                distractors.add(d)
+            attempts += 1
+        problems.append((context, answer, list(distractors)[:4]))
+    return problems
 
 
 def _two_step_problems() -> list[tuple[list[str], int, list[int]]]:
@@ -145,9 +167,10 @@ class AdvancedMathEnv(ControlEnv):
     Multi-step math, word problems, and simple algebra via control tokens.
     """
 
-    def __init__(self, difficulty: int = 1, max_rounds: int = 50,
+    def __init__(self, difficulty: int = 1, max_rounds: int = 20,
                  max_steps_per_round: int = 4):
-        super().__init__(max_steps=max_rounds * max_steps_per_round)
+        super().__init__(max_steps=max_rounds * max_steps_per_round,
+                         max_steps_per_round=max_steps_per_round)
         self.difficulty = difficulty
         self.max_rounds = max_rounds
 
@@ -160,8 +183,10 @@ class AdvancedMathEnv(ControlEnv):
 
     def _rebuild_problems(self):
         if self.difficulty <= 1:
-            self.problems = _two_step_problems()
+            self.problems = _single_step_problems()
         elif self.difficulty <= 2:
+            self.problems = _two_step_problems()
+        elif self.difficulty <= 3:
             self.problems = _two_step_problems() + _word_problems()
         else:
             self.problems = (_two_step_problems() + _word_problems()

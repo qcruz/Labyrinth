@@ -37,6 +37,7 @@ from src.environments.episodic_recall import EpisodicRecallEnv
 from src.environments.signal_recognition import SignalRecognitionEnv
 from src.environments.source_evaluation import SourceEvaluationEnv
 from src.environments.comedy_relation import ComedyRelationEnv
+from src.environments.general_train import GeneralTrainEnv
 from src.tools.text_gen import TextGenTool
 
 CKPT_PATH = "checkpoints/incremental_v18.pt"
@@ -72,9 +73,10 @@ ALL_DOMAINS = [
     ("SignalRec_lv1", SignalRecognitionEnv, 1),
     # ("SourceEval_lv1", SourceEvaluationEnv, 1),  # Disabled — uses control decisions not content selection, needs integration work
     ("Comedy_lv1", ComedyRelationEnv, 1),
+    ("GenTrain_lv1", GeneralTrainEnv, 1),
 ]
-DOMAINS_PER_EPOCH = 3
-ALWAYS_INCLUDE = {"AdvMath_lv1", "SignalRec_lv1", "TokenMath_lv1"}  # Focus on bottom math/pattern domains
+DOMAINS_PER_EPOCH = 4
+ALWAYS_INCLUDE = {"AdvMath_lv1", "SignalRec_lv1", "TokenMath_lv1", "GenTrain_lv1"}  # Focus: math/pattern + general training
 ESCALATE_THRESHOLD = 0.40  # Promote domain to next difficulty when running avg >= 40%
 DOMAIN_GROUPS = {
     "FactsQA": ["FactsQA_lv1"],
@@ -98,6 +100,7 @@ DOMAIN_GROUPS = {
     "SignalRec": ["SignalRec_lv1"],
     # "SourceEval": ["SourceEval_lv1"],
     "Comedy": ["Comedy_lv1"],
+    "GenTrain": ["GenTrain_lv1"],
 }
 
 
@@ -284,6 +287,10 @@ def main():
             # Update DOMAIN_GROUPS
             if group in DOMAIN_GROUPS:
                 DOMAIN_GROUPS[group] = [new_name]
+            # Update ALWAYS_INCLUDE if old name was in it
+            if name in ALWAYS_INCLUDE:
+                ALWAYS_INCLUDE.discard(name)
+                ALWAYS_INCLUDE.add(new_name)
             escalated.append(f"{name}→{new_name} (avg {avg:.0%})")
     if escalated:
         print(f"  Escalated: {', '.join(escalated)}")
@@ -320,11 +327,13 @@ def main():
 
             ep_raw = {}
             ep_controls = Counter()
-            for name, env in domains:
+            for di, (name, env) in enumerate(domains):
+                dt0 = time.time()
                 steps, acc, counts, combos, sub_samples = collect_episodes(wm, an, env, batch_size=5)
                 ppo_update(an, steps, optimizer, entropy_coeff=0.15,
                            submit_samples=sub_samples, cw_optimizer=cw_optimizer)
                 ep_raw[name] = acc
+                print(f"    {name}: {acc:.0%} ({time.time()-dt0:.0f}s)", flush=True)
 
                 ep_controls.update(counts)
                 session_combos.update(combos)
@@ -365,6 +374,7 @@ def main():
         edges_before = len(wm._edges)
         nodes_before = len(wm.vocab)
         sleep_stats = wm.sleepstate(consolidate=True, decompose=True,
+                                     recompose=True,
                                      forget=True, forget_chance=1.0,
                                      verbose=False)
         edges_after = len(wm._edges)
@@ -379,8 +389,15 @@ def main():
         dec_split = sleep_stats.get('decompose_tokens_split', 0)
         dec_nodes = sleep_stats.get('decompose_nodes_created', 0)
         dec_edges = sleep_stats.get('decompose_edges_created', 0)
+        rec_compounds = sleep_stats.get('recompose_compounds_created', 0)
+        rec_nodes = sleep_stats.get('recompose_nodes_created', 0)
+        rec_edges = sleep_stats.get('recompose_edges_created', 0)
+        rec_cands = sleep_stats.get('recompose_candidates_found', 0)
+        total_compounds = sleep_stats.get('compound_tokens', 0)
         print(f"  Sleepstate: {nodes_before}→{nodes_after} nodes, {edges_before}→{edges_after} edges "
-              f"(+{created} consolidated, +{dec_nodes}n/{dec_edges}e decomposed, -{removed} forgotten, {tombed} tombstoned)")
+              f"(+{created} consolidated, +{dec_nodes}n/{dec_edges}e decomposed, "
+              f"+{rec_compounds}n/{rec_edges}e recomposed [{rec_cands} cands, {total_compounds} total], "
+              f"-{removed} forgotten, {tombed} tombstoned)")
         print(f"    pressure={pressure} size_scale={size_scale} "
               f"eff_weight<{eff_w:.3f} eff_prob={eff_p:.2f}")
 
@@ -389,6 +406,7 @@ def main():
         replenish_wm(wm, n_seqs=CORPUS_SEQS_PER_REPLENISH)
 
     end_epoch = start_epoch + EPOCHS_PER_RUN
+    print(f"  Starting training block ep {start_epoch+1}-{end_epoch}...", flush=True)
 
     # ── Training ──
     avgs, ctrl_avg, combos = run_training_block(

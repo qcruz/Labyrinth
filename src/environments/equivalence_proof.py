@@ -97,11 +97,12 @@ class EquivalenceProofEnv(ControlEnv):
     }
     DIFF_MAX = {1: 15, 2: 20, 3: 25, 4: 30}
 
-    def __init__(self, difficulty: int = 1, max_rounds: int = 100,
+    def __init__(self, difficulty: int = 1, max_rounds: int = 20,
                  max_steps_per_round: int = 4,
                  enabled_controls: list[str] | None = None):
         super().__init__(max_steps=max_rounds * max_steps_per_round,
-                         enabled_controls=enabled_controls)
+                         enabled_controls=enabled_controls,
+                         max_steps_per_round=max_steps_per_round)
         self.difficulty = min(difficulty, 4)
         self.max_val = self.DIFF_MAX.get(self.difficulty, 20)
         self.ops = self.DIFF_OPS.get(self.difficulty, ["+", "-"])

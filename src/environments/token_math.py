@@ -5,9 +5,11 @@ The agent sees a math problem as tokens and uses the control workflow
 to answer: retrieve → optionState → pick answer → next question.
 
 Difficulty levels:
-  d1: Addition only (max 10)
-  d2: Addition + subtraction (max 20)
-  d3: Add + sub + multiply (max 30)
+  d1: Addition only (max 5)
+  d2: Addition only (max 10)
+  d3: Add + subtract (max 15)
+  d4: Add + subtract (max 20)
+  d5: Add + sub + multiply (max 30)
 
 Actions: Control tokens only. Content selection via optionState.
 """
@@ -61,17 +63,24 @@ class TokenMathEnv(ControlEnv):
     Each round: problem in context → retrieve → optionState → pick answer.
     """
 
-    def __init__(self, difficulty: int = 1, max_rounds: int = 100,
+    def __init__(self, difficulty: int = 1, max_rounds: int = 20,
                  max_steps_per_round: int = 4):
-        super().__init__(max_steps=max_rounds * max_steps_per_round)
+        super().__init__(max_steps=max_rounds * max_steps_per_round,
+                         max_steps_per_round=max_steps_per_round)
         self.difficulty = difficulty
         self.max_rounds = max_rounds
 
-        # Difficulty settings
+        # Difficulty settings (5 tiers for incremental escalation)
         if difficulty <= 1:
+            self.max_operand = 5
+            self.allowed_ops = [0]  # addition only, tiny numbers
+        elif difficulty <= 2:
             self.max_operand = 10
             self.allowed_ops = [0]  # addition only
-        elif difficulty <= 2:
+        elif difficulty <= 3:
+            self.max_operand = 15
+            self.allowed_ops = [0, 1]  # add + subtract
+        elif difficulty <= 4:
             self.max_operand = 20
             self.allowed_ops = [0, 1]  # add + subtract
         else:
