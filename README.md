@@ -18,12 +18,11 @@ No external RL libraries. Built from scratch in PyTorch.
 │  Index: sequence inverted index for triangulation         │
 │                                                           │
 │  observe_sequence() → grow graph                          │
-│  get_compact_state_structured() → (ctx[70], opts[N,15])   │
+│  get_compact_state_structured() → (ctx[70], opts[N,27])   │
 └────────────────────────┬──────────────────────────────────┘
-                         │ 15-channel compact state
-                         │ (relevance, affinity, overlap, recency,
-                         │  coverage, familiarity, seq_cooc,
-                         │  sliding_window, control_token_id)
+                         │ 27-channel compact state
+                         │ (15 composite + 10 atomic [A-J]
+                         │  + 1 candidate slot + 1 control ID)
                          ▼
 ┌──────────────────────────────────────────────────────────┐
 │                   TALK (Action Network)                    │
@@ -158,6 +157,43 @@ The AN learns WHEN and HOW MANY times to call each control. Simple tasks: `optio
 - **Step limit per episode.** Prevents infinite cycling. Negative reward for no submit before limit.
 - **Confidence flows through absorb.** AN confidence head value becomes WM edge weight multiplier.
 
+### WM Signal Channels (27 total)
+
+The WM computes per-option signal vectors that tell the AN how each candidate relates to the current context.
+
+| # | Name | Description |
+|---|------|-------------|
+| 0 | Blended relevance | 0.8× outside + 0.2× any positional relevance |
+| 1 | Outside-only relevance | Precision at result positions |
+| 2 | Match confidence | Normalized raw match counts |
+| 3 | Edge affinity | Direct co-occurrence strength |
+| 4 | Unpositioned relevance | Position-invariant matching |
+| 5 | Neighbor overlap | Structural graph similarity |
+| 6 | Edge recency | Episodic memory signal |
+| 7 | Multihop recency | 2-hop chain recency |
+| 8 | Pivot affinity | Multi-hop reachability via pivots |
+| 9 | Option coverage | Fraction of WM sequences per option |
+| 10 | Absolute affinity | Log-scaled raw edge weight |
+| 11 | Option familiarity | Neighbor density per option |
+| 12 | Sequence co-occurrence | Conjunction query on sequence index |
+| 13 | Seq forward | Position-aware sequential chain matching |
+| 14 | Seq backward | Reverse-direction chain matching |
+| **Atomic channels (A-J):** | | |
+| 15 | Edge distance [A] | Avg positional distance (normalized) |
+| 16 | Edge count [B] | Co-occurrence count (log-normalized) |
+| 17 | Node frequency [C] | How often this token has been observed |
+| 18 | Node recency [D] | How recently this token was seen |
+| 19 | Node stability [E] | Edge weight stability over time |
+| 20 | Weight/count [F] | Edge strength per co-occurrence |
+| 21 | Embedding cosine [G] | Cosine similarity of embeddings |
+| 22 | Recency-weighted affinity [H] | Affinity × recency product |
+| 23 | Distance-filtered affinity [I] | Affinity for close co-occurrences only |
+| 24 | Neighbor count ratio [J] | Shared/total neighbor ratio |
+| 25 | Candidate slot | A/B testing slot for signal combinations |
+| 26 | Control token ID | Fixed unique value per control token (0.1–1.0) |
+
+Channels 0-25 are **zeroed for control tokens** (prevents English word WM signal interference). Channel 26 is injected after zeroing with a fixed unique ID per control. The **Scoring MLP** (`Linear(26,32)→ReLU→Linear(32,1)`) learns cross-signal interactions to score content options during submit.
+
 ### Key Properties
 
 - **Generalization over memorization**: 96.5% OOD accuracy, 100% novel compositions
@@ -173,50 +209,33 @@ The AN learns WHEN and HOW MANY times to call each control. Simple tasks: `optio
 
 ## Current Performance
 
-### Incremental Training v17 (S56, 11 domains, epoch 227)
+### Incremental Training v18 (S60, 19 domains, epoch 437)
 
-Full control token architecture with split sliding window channels, scoring MLP, TextGen integration. Enriched WM (~393 nodes base, grows during training). All 8 control tokens active on all domains.
+27-channel WM, scoring MLP, auto-escalation at 40% running average. Sleepstate with consolidation + decomposition + forgetting. WM: ~7K nodes, ~75K edges (persistent, grows during training).
 
-| Domain | Avg Acc | Notes |
-|--------|---------|-------|
-| GapDetect D1 | 91% | Near ceiling |
-| Category D1 | 55% | Strong, climbing |
-| Kinship D1 | 51% | Stable |
-| SelfNoise D3 | 40% | Exploration domain |
-| Sequence D1 | 35% | Improving (was 22% at v13) |
-| Equiv D1 | 31% | Recovering |
-| TokenMath D1 | 30% | Fixed via sliding window split (S54) |
-| Memory D1 | 24% | Near random — needs structural fix |
-| LlamaConvo D1 | 100% | Full-response generate→select→submit pipeline |
-| LlamaConvo D2 | 80-100% | WM growth reward, AN-controlled absorb |
+| Domain | Level | Running Avg | Notes |
+|--------|-------|-------------|-------|
+| GapDetect | D2 | 70.5% | Meta-knowledge — near ceiling |
+| WordRel | D8 | 51.7% | All 8 question types including homonyms |
+| ReadComp | D2 | 43.0% | Debuted strong — WM recall |
+| EpiRecall | D2 | 34.4% | Episodic memory |
+| Kinship | D1 | 38.4% | Approaching D2 escalation |
+| SelfTrain | D1 | 37.9% | Self-directed |
+| SelfNoise | D3 | 36.8% | Exploration |
+| Equiv | D1 | 35.4% | Algebraic equivalence |
+| FactsQA | D1 | 39.0% | Knowledge retrieval |
+| TokenMath | D1 | 32.8% | Arithmetic |
+| Logic | D1 | 33.0% | Syllogistic reasoning |
+| Comedy | D1 | 30.5% | Puns — 17%→30% in 15 epochs |
+| Category | D1 | 29.2% | Category membership |
+| Sequence | D1 | 28.9% | Pattern completion |
+| WikiComp | D1 | 23.3% | Fill-in-the-blank |
+| ConfCal | D1 | 22.2% | Confidence calibration |
+| Memory | D1 | 21.3% | Temporal ordering |
+| SignalRec | D1 | 18.8% | Pure pattern detection |
+| AdvMath | D1 | 17.4% | Multi-step arithmetic |
 
-Controls: optionState, submit, decompose, review, evaluate, absorb, retrieve, generate. All active on all domains. TextGen available everywhere.
-
-### LlamaConversation Pipeline (S56)
-
-Live model-to-model dialogue with Llama 3.1 via ollama. The AN drives the conversation using standard control tokens:
-- `generate` calls TextGen with context → produces full response strings
-- Multiple `generate` calls accumulate response options
-- `optionState` selects one full response via MLP scoring
-- `submit` sends selected response to Llama, Llama replies naturally
-- `absorb` (D2+) AN-controlled, writes Llama content to WM
-
-D2 accuracy = submitted content AND (generated OR absorbed) per exchange. MLP scores discriminate between generated options (spread: -0.8 to +1.3).
-
-### Historical Benchmarks (Pre-S45, Direct Option Selection)
-
-These results used direct content selection (AN picks from content options), not the current control token architecture. Included for historical reference.
-
-| Domain | d1 | d2 | d3 |
-|--------|-----|-----|-----|
-| Math | 98.8% | 79.5% | 55.0% |
-| FactsQA | 100% | 100% | 100% |
-| Category | 100% | 100% | 100% |
-| Sequence | 100% | 39.4% | 21.8% |
-| TextPred | 46.1% | 42.6% | 43.1% |
-| TopicCont | 97.5% | 98.3% | 98.9% |
-| Calibration | 100% | 100% | 100% |
-| GapDetect | 100% | 100% | 100% |
+Controls: optionState, submit, decompose, review, evaluate, absorb, retrieve, generate. All active on all domains.
 
 ### Validated Capabilities
 
@@ -232,15 +251,15 @@ These results used direct content selection (AN picks from content options), not
 
 ---
 
-## Environments (67 total)
+## Environments (67+ total)
 
-39 ControlEnv (control token architecture), 28 old Environment base. 11 in active incremental training (v17), 33 in full training script across 4 tiers.
+39 ControlEnv (control token architecture), 28+ old Environment base. 19 in active incremental training (v18), with auto-escalation.
 
-See `docs/ENVIRONMENTS.md` for the complete catalog. See `docs/TRAINING_ROADMAP.md` for difficulty progression plan.
+See `docs/ENVIRONMENTS.md` for the complete catalog. See `docs/ARCHITECTURE_SPEC.md` for difficulty level details.
 
-### Active Incremental Training (v17)
+### Active Incremental Training (v18, S60)
 
-All domains share the same 8 control tokens. 3 random domains per epoch, interleaved rotation.
+All domains share the same 8 control tokens. 3 random domains per epoch, interleaved rotation. Domains auto-escalate to next difficulty when their running average crosses 40%.
 
 | Domain | Env Class | Difficulty | Notes |
 |--------|-----------|------------|-------|
@@ -248,22 +267,21 @@ All domains share the same 8 control tokens. 3 random domains per epoch, interle
 | Category | CategoryMembershipEnv | D1 | Inverted FactsQA |
 | Sequence | SequenceCompletionEnv | D1 | Ordered pattern completion |
 | TokenMath | TokenMathEnv | D1 | Character-level arithmetic |
-| Equiv | EquivalenceProofEnv | D1 | Direct equivalence chains |
-| Kinship | KinshipReasoningEnv | D1 | Compositional family relations |
-| GapDetect | GapDetectionEnv | D1 | Meta-knowledge — pick answerable questions |
+| Equiv | EquivalenceProofEnv | D1 | Algebraic equivalence chains |
+| Kinship | KinshipReasoningEnv | D1→D2 | Compositional family relations |
+| GapDetect | GapDetectionEnv | D2 | Meta-knowledge — pick answerable questions |
 | Memory | MemoryTestEnv | D1 | Working memory + temporal reasoning |
 | SelfNoise | NoiseExplorationEnv | D3 | Reward exploration diversity |
-| LlamaConvo | LlamaConversationEnv | D1 | Generate→select→submit to Llama |
-| LlamaConvo | LlamaConversationEnv | D2 | WM growth reward, AN-controlled absorb |
-
-### Full Training Tiers (33 domains)
-
-| Tier | Domains | Description |
-|------|---------|-------------|
-| 1 — Core (9) | Facts, Category, Sequence, Math, Calibration, Signal, Exploration, Equiv, Memory | Foundation — workflow + WM retrieval |
-| 2 — Expanded (17) | + GapDetect, TopicCont, Kinship, Logic, AdvMath, CoopAcq, TextPred, ReadComp, LitUnd, games... | Broader reasoning + strategy |
-| 3 — Generative (5) | TextProd, LlamaInt, FactsGen, TextReview, MathGen | TextGen integration |
-| 4 — Audio (4) | AudioListen, AudioSimon, AudioPitch, AudioMorse | Multimodal |
+| AdvMath | AdvancedMathEnv | D1 | Two-step arithmetic, word problems |
+| Logic | LogicPuzzleEnv | D1 | Syllogistic reasoning |
+| WikiComp | WikiCompletionEnv | D1 | Fill-in-the-blank from corpus |
+| SelfTrain | SelfTrainEnv | D1 | Self-directed training |
+| WordRel | WordRelationsEnv | D8 | Synonyms→antonyms→defs→analogies→chains→odd-one-out→relation ID→homonyms |
+| ReadComp | ReadingComprehensionEnv | D2 | Recall from absorbed book chapters |
+| ConfCal | ConfidenceCalibrationEnv | D1 | Answer or say "unknown" |
+| EpiRecall | EpisodicRecallEnv | D1→D2 | Short-term episodic memory |
+| SignalRec | SignalRecognitionEnv | D1 | Pure pattern detection (no WM) |
+| Comedy | ComedyRelationEnv | D1 | Puns, irony, absurd juxtaposition |
 
 ---
 
