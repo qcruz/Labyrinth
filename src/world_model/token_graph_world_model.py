@@ -547,6 +547,135 @@ class TokenGraphWorldModel(nn.Module):
             "pivots_examined": pivots_examined,
         }
 
+    def sleepstate_decompose(self, max_decompositions: int = 200,
+                              discount: float = 0.2, min_token_len: int = 4,
+                              split_chance: float = 0.3,
+                              verbose: bool = False) -> dict:
+        """Sub-token discovery — randomly split tokens into components.
+
+        During sleepstate, sample tokens and split at a random position,
+        creating sub-token nodes with transferred edges. All tokens are
+        treated the same — no special handling for any format.
+
+        Sub-tokens that appear across multiple parent tokens accumulate
+        connections naturally. Useless ones get trimmed by forgetting.
+        Over time this discovers shared morphology (prefixes, suffixes,
+        roots) and bridges between tokens that share sub-patterns.
+
+        For example: "freezing" split at pos 5 → "freez" + "ing".
+        If "running" later splits → "runn" + "ing", then "ing" accumulates
+        neighbors from both parents, becoming a useful pivot node.
+
+        Args:
+            max_decompositions: Max new nodes+edges to create per pass.
+            discount: Weight discount for transferred edges (0-1).
+            min_token_len: Only decompose tokens with len >= this.
+            split_chance: Probability each eligible token gets split this pass.
+            verbose: Print decomposition details.
+
+        Returns:
+            Dict with stats.
+        """
+        import random as _random
+
+        created_nodes = 0
+        created_edges = 0
+        tokens_decomposed = 0
+
+        # Gather candidate tokens (skip control tokens and short ones)
+        candidates = []
+        for token, nid in list(self.vocab.items()):
+            if token in self._control_tokens:
+                continue
+            if len(token) < min_token_len:
+                continue
+            candidates.append((token, nid))
+
+        _random.shuffle(candidates)
+
+        for token, parent_id in candidates:
+            if created_nodes + created_edges >= max_decompositions:
+                break
+
+            # Probabilistic — only split a fraction per pass
+            if _random.random() > split_chance:
+                continue
+
+            # Pick a random split point (at least 2 chars on each side)
+            split_pos = _random.randint(2, len(token) - 2)
+            parts = [token[:split_pos], token[split_pos:]]
+
+            # Get parent's edges
+            parent_neighbors = self._neighbors.get(parent_id, set())
+            if not parent_neighbors:
+                continue
+
+            parent_edges = []
+            for nb_id in parent_neighbors:
+                e = self._edges.get((parent_id, nb_id))
+                if e:
+                    parent_edges.append((nb_id, e[0], e[1], e[2], e[3]))
+                e_rev = self._edges.get((nb_id, parent_id))
+                if e_rev:
+                    parent_edges.append((nb_id, e_rev[0], e_rev[1], e_rev[2], e_rev[3]))
+
+            if not parent_edges:
+                continue
+
+            tokens_decomposed += 1
+
+            for part in parts:
+                if created_nodes + created_edges >= max_decompositions:
+                    break
+
+                is_new = part not in self.vocab
+                part_id = self._get_or_create(part)
+                if is_new:
+                    created_nodes += 1
+                    # Seed embedding from parent (blend with random init)
+                    self._node_embedding[part_id] = (
+                        self._node_embedding[parent_id].clone() * 0.5
+                        + self._node_embedding[part_id] * 0.5
+                    )
+                    if verbose:
+                        print(f"    Decompose '{token}' → new node '{part}'")
+
+                # Transfer discounted edges from parent to component
+                for nb_id, w, dist, count, recency in parent_edges:
+                    if nb_id == part_id:
+                        continue
+                    if created_nodes + created_edges >= max_decompositions:
+                        break
+
+                    edge_key = (part_id, nb_id)
+                    trans_weight = w * discount
+
+                    if edge_key in self._edges:
+                        # Strengthen existing edge
+                        edge = self._edges[edge_key]
+                        edge[0] += trans_weight * 0.3
+                        boost = trans_weight * 0.3
+                        self._nb_embedding_sum[part_id] += self._node_embedding[nb_id] * boost
+                        self._nb_total_weight[part_id] += boost
+                        self._nb_embedding_sum[nb_id] += self._node_embedding[part_id] * boost
+                        self._nb_total_weight[nb_id] += boost
+                    else:
+                        # Create new edge
+                        self._edges[edge_key] = [trans_weight, dist, 1, recency * 0.5]
+                        self._neighbors.setdefault(part_id, set()).add(nb_id)
+                        self._neighbors.setdefault(nb_id, set()).add(part_id)
+                        self._nb_embedding_sum[part_id] += self._node_embedding[nb_id] * trans_weight
+                        self._nb_total_weight[part_id] += trans_weight
+                        self._nb_embedding_sum[nb_id] += self._node_embedding[part_id] * trans_weight
+                        self._nb_total_weight[nb_id] += trans_weight
+                        created_edges += 1
+
+        return {
+            "decompose_tokens_split": tokens_decomposed,
+            "decompose_nodes_created": created_nodes,
+            "decompose_edges_created": created_edges,
+        }
+
     # ── Forgetting pressure ──
     # Controls how aggressively sleepstate removes edges.
     # 0.0 = no forgetting. 1.0 = maximum aggressiveness.
@@ -559,16 +688,19 @@ class TokenGraphWorldModel(nn.Module):
     forget_target_edges: int = 15000
 
     def sleepstate(self, consolidate: bool = True, forget: bool = True,
+                   decompose: bool = True,
                    forget_chance: float = 0.3, verbose: bool = False) -> dict:
-        """Run a full sleepstate pass — consolidation + probabilistic forgetting.
+        """Run a full sleepstate pass — consolidation + decomposition + forgetting.
 
-        Forgetting thresholds adapt based on forget_pressure and WM size
-        relative to forget_target_edges. Larger WMs get more aggressive
-        forgetting automatically.
+        Three phases:
+          1. Consolidate: create transitive edges (A→B→C becomes A→C)
+          2. Decompose: split tokens into sub-tokens, transfer edges
+          3. Forget: remove weak/old edges, tombstone orphan nodes
 
         Args:
             consolidate: Run transitive edge consolidation.
             forget: Run probabilistic edge/node forgetting.
+            decompose: Run sub-token decomposition.
             forget_chance: Probability that forgetting actually runs this call.
             verbose: Print details.
 
@@ -579,6 +711,8 @@ class TokenGraphWorldModel(nn.Module):
         stats = {}
         if consolidate:
             stats.update(self.sleepstate_consolidate())
+        if decompose:
+            stats.update(self.sleepstate_decompose(verbose=verbose))
         if forget and random.random() < forget_chance:
             stats.update(self.sleepstate_forget(verbose=verbose))
         return stats

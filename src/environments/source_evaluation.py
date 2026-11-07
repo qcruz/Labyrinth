@@ -220,7 +220,7 @@ class SourceEvaluationEnv(ControlEnv):
             if id1 is not None and id2 is not None:
                 total += 1
                 edge = self._wm._edges.get((id1, id2))
-                if edge and edge["weight"] > 0.1:
+                if edge and edge[0] > 0.1:
                     hits += 1
         if total == 0:
             return 0.0
@@ -325,7 +325,7 @@ class SourceEvaluationEnv(ControlEnv):
                 nb_token = self._wm.reverse_vocab.get(nb_id)
                 if nb_token and len(nb_token) >= 2 and not nb_token.startswith("<"):
                     edge = self._wm._edges.get((current_id, nb_id))
-                    w = edge["weight"] if edge else 0.0
+                    w = edge[0] if edge else 0.0
                     cands.append((nb_id, nb_token, w))
             if not cands:
                 break

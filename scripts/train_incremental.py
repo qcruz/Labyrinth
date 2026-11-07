@@ -31,6 +31,12 @@ from src.environments.logic_puzzles import LogicPuzzleEnv
 from src.environments.wiki_completion import WikiCompletionEnv
 from src.environments.self_train import SelfTrainEnv
 from src.environments.word_relations import WordRelationsEnv
+from src.environments.reading_comprehension import ReadingComprehensionEnv
+from src.environments.confidence_calibration import ConfidenceCalibrationEnv
+from src.environments.episodic_recall import EpisodicRecallEnv
+from src.environments.signal_recognition import SignalRecognitionEnv
+from src.environments.source_evaluation import SourceEvaluationEnv
+from src.environments.comedy_relation import ComedyRelationEnv
 from src.tools.text_gen import TextGenTool
 
 CKPT_PATH = "checkpoints/incremental_v18.pt"
@@ -60,9 +66,16 @@ ALL_DOMAINS = [
     ("WikiComp_lv1", WikiCompletionEnv, 1),
     ("SelfTrain_lv1", SelfTrainEnv, 1),
     ("WordRel_lv7", WordRelationsEnv, 7),
+    ("ReadComp_lv1", ReadingComprehensionEnv, 1),
+    ("ConfCal_lv1", ConfidenceCalibrationEnv, 1),
+    ("EpiRecall_lv1", EpisodicRecallEnv, 1),
+    ("SignalRec_lv1", SignalRecognitionEnv, 1),
+    # ("SourceEval_lv1", SourceEvaluationEnv, 1),  # Disabled — uses control decisions not content selection, needs integration work
+    ("Comedy_lv1", ComedyRelationEnv, 1),
 ]
 DOMAINS_PER_EPOCH = 3
-ALWAYS_INCLUDE = set()
+ALWAYS_INCLUDE = {"AdvMath_lv1", "SignalRec_lv1", "TokenMath_lv1"}  # Focus on bottom math/pattern domains
+ESCALATE_THRESHOLD = 0.40  # Promote domain to next difficulty when running avg >= 40%
 DOMAIN_GROUPS = {
     "FactsQA": ["FactsQA_lv1"],
     "Category": ["Category_lv1"],
@@ -79,6 +92,12 @@ DOMAIN_GROUPS = {
     "WikiComp": ["WikiComp_lv1"],
     "SelfTrain": ["SelfTrain_lv1"],
     "WordRel": ["WordRel_lv7"],
+    "ReadComp": ["ReadComp_lv1"],
+    "ConfCal": ["ConfCal_lv1"],
+    "EpiRecall": ["EpiRecall_lv1"],
+    "SignalRec": ["SignalRec_lv1"],
+    # "SourceEval": ["SourceEval_lv1"],
+    "Comedy": ["Comedy_lv1"],
 }
 
 
@@ -249,6 +268,26 @@ def main():
                 print(f"  Saved standalone TextGen to {tg_path}")
         del lm
 
+    # ── Auto-escalate domains at 40% running avg ──
+    running_avgs = ckpt.get("running_avgs", {}) if ckpt else {}
+    escalated = []
+    no_escalate = {"SelfNoise"}  # Non-standard naming, skip auto-escalation
+    for i, (name, cls, diff) in enumerate(ALL_DOMAINS):
+        group = name.rsplit("_", 1)[0]  # e.g. "Logic" from "Logic_lv1"
+        avg = running_avgs.get(group, 0)
+        if group in no_escalate:
+            continue
+        if avg >= ESCALATE_THRESHOLD and diff < 8:  # max difficulty is lv8
+            new_diff = diff + 1
+            new_name = f"{group}_lv{new_diff}"
+            ALL_DOMAINS[i] = (new_name, cls, new_diff)
+            # Update DOMAIN_GROUPS
+            if group in DOMAIN_GROUPS:
+                DOMAIN_GROUPS[group] = [new_name]
+            escalated.append(f"{name}→{new_name} (avg {avg:.0%})")
+    if escalated:
+        print(f"  Escalated: {', '.join(escalated)}")
+
     # Build all domains
     all_domains = []
     for name, cls, diff in ALL_DOMAINS:
@@ -325,8 +364,9 @@ def main():
         wm.forget_target_edges = 15000
         edges_before = len(wm._edges)
         nodes_before = len(wm.vocab)
-        sleep_stats = wm.sleepstate(consolidate=True, forget=True,
-                                     forget_chance=1.0, verbose=False)
+        sleep_stats = wm.sleepstate(consolidate=True, decompose=True,
+                                     forget=True, forget_chance=1.0,
+                                     verbose=False)
         edges_after = len(wm._edges)
         nodes_after = len(wm.vocab)
         removed = sleep_stats.get('edges_removed', 0)
@@ -336,8 +376,11 @@ def main():
         size_scale = sleep_stats.get('size_scale', 0)
         eff_w = sleep_stats.get('eff_max_weight', 0)
         eff_p = sleep_stats.get('eff_forget_prob', 0)
+        dec_split = sleep_stats.get('decompose_tokens_split', 0)
+        dec_nodes = sleep_stats.get('decompose_nodes_created', 0)
+        dec_edges = sleep_stats.get('decompose_edges_created', 0)
         print(f"  Sleepstate: {nodes_before}→{nodes_after} nodes, {edges_before}→{edges_after} edges "
-              f"(+{created} consolidated, -{removed} forgotten, {tombed} tombstoned)")
+              f"(+{created} consolidated, +{dec_nodes}n/{dec_edges}e decomposed, -{removed} forgotten, {tombed} tombstoned)")
         print(f"    pressure={pressure} size_scale={size_scale} "
               f"eff_weight<{eff_w:.3f} eff_prob={eff_p:.2f}")
 
@@ -360,6 +403,19 @@ def main():
     for combo, count in combos.most_common(15):
         print(f"    {count:5d}  {combo}")
 
+    # Update running averages (exponential moving avg, alpha=0.3)
+    alpha = 0.3
+    for group, val in avgs.items():
+        old = running_avgs.get(group, val)
+        running_avgs[group] = old * (1 - alpha) + val * alpha
+    print(f"\n  Running averages:")
+    # Build current difficulty lookup
+    current_diff = {name.rsplit("_", 1)[0]: diff for name, _, diff in ALL_DOMAINS}
+    for group, val in sorted(running_avgs.items()):
+        d = current_diff.get(group, "?")
+        esc = " ↑ESC" if val >= ESCALATE_THRESHOLD and d < 8 else ""
+        print(f"    {group} (D{d}): {val:.1%}{esc}")
+
     os.makedirs("checkpoints", exist_ok=True)
     torch.save({
         "an_state": an.state_dict(),
@@ -367,6 +423,7 @@ def main():
         "cw_opt_state": cw_optimizer.state_dict(),
         "wm_state": wm.state_dict(),
         "epoch": end_epoch,
+        "running_avgs": running_avgs,
     }, CKPT_PATH)
     diag = wm.get_diagnostics()
     print(f"\nSaved checkpoint at epoch {end_epoch} "

@@ -169,6 +169,40 @@ CATEGORIES = {
                  "canyon", "plateau", "volcano", "cliff"],
 }
 
+# ── Homonyms (words with multiple meanings) ──
+HOMONYMS = [
+    ("bank", ["river edge", "financial institution", "to rely on"]),
+    ("bat", ["flying mammal", "sports equipment", "to swing"]),
+    ("bark", ["tree covering", "dog sound", "sailing vessel"]),
+    ("crane", ["large bird", "lifting machine", "to stretch neck"]),
+    ("date", ["calendar day", "romantic outing", "palm fruit"]),
+    ("fair", ["just", "carnival", "light complexion"]),
+    ("fly", ["winged insect", "to travel by air", "zipper flap"]),
+    ("jam", ["fruit preserve", "traffic congestion", "to squeeze"]),
+    ("light", ["illumination", "not heavy", "to ignite"]),
+    ("match", ["fire starter", "competition", "to correspond"]),
+    ("mine", ["belonging to me", "underground excavation", "explosive device"]),
+    ("nail", ["finger covering", "metal fastener", "to succeed perfectly"]),
+    ("palm", ["hand center", "tropical tree", "to conceal"]),
+    ("park", ["green space", "to leave a vehicle", "amusement area"]),
+    ("pitch", ["musical tone", "to throw", "dark substance", "sales talk"]),
+    ("play", ["theatrical performance", "to participate in game", "to perform music"]),
+    ("point", ["sharp tip", "score unit", "to indicate direction"]),
+    ("ring", ["jewelry", "telephone sound", "boxing area"]),
+    ("rock", ["stone", "music genre", "to sway"]),
+    ("rose", ["flower", "past tense of rise", "pinkish color"]),
+    ("run", ["to move quickly", "a tear in fabric", "to operate"]),
+    ("seal", ["marine mammal", "to close tightly", "official stamp"]),
+    ("spring", ["season", "water source", "coiled metal", "to jump"]),
+    ("star", ["celestial body", "famous person", "shape symbol"]),
+    ("stick", ["wooden branch", "to adhere", "to poke"]),
+    ("tear", ["eye drop", "to rip", "a rip"]),
+    ("tire", ["rubber wheel covering", "to become fatigued"]),
+    ("trunk", ["tree stem", "elephant nose", "storage chest", "car compartment"]),
+    ("wave", ["ocean movement", "hand gesture", "physics phenomenon"]),
+    ("well", ["water source", "in good health", "satisfactorily"]),
+]
+
 # Distractor pool — common words for wrong options
 DISTRACTOR_POOL = list(set(
     [w for pair in SYNONYMS for w in pair]
@@ -205,12 +239,13 @@ class WordRelationsEnv(ControlEnv):
     D5: + two-hop chains
     D6: + odd-one-out
     D7: + relationship identification
+    D8: + homonym disambiguation
     """
 
     def __init__(self, difficulty: int = 1, max_rounds: int = 50,
                  max_steps_per_round: int = 4):
         super().__init__(max_steps=max_rounds * max_steps_per_round)
-        self.difficulty = max(1, min(7, difficulty))
+        self.difficulty = max(1, min(8, difficulty))
         self.max_rounds = max_rounds
 
         self._answer_options: list[str] = []
@@ -240,6 +275,8 @@ class WordRelationsEnv(ControlEnv):
             question_types.append("odd_one_out")
         if self.difficulty >= 7:
             question_types.append("relation_id")
+        if self.difficulty >= 8:
+            question_types.append("homonym")
 
         qtype = random.choice(question_types)
 
@@ -257,6 +294,8 @@ class WordRelationsEnv(ControlEnv):
             self._make_odd_one_out_question()
         elif qtype == "relation_id":
             self._make_relation_id_question()
+        elif qtype == "homonym":
+            self._make_homonym_question()
 
     def _make_synonym_question(self):
         word, answer = random.choice(SYNONYMS)
@@ -475,6 +514,30 @@ class WordRelationsEnv(ControlEnv):
                 self._answer_options.append(distractors.pop())
             else:
                 self._answer_options.append("unrelated")
+
+    def _make_homonym_question(self):
+        """Given a word with multiple meanings, pick the correct meaning for a context."""
+        word, meanings = random.choice(HOMONYMS)
+        # Pick one meaning as correct
+        answer = random.choice(meanings)
+        # Build context clue based on the meaning
+        self.context_tokens = ["which", "meaning", "of", word, "?", answer.split()[0]]
+        self.working_buffer = [word, answer.split()[0]]
+
+        # Distractors: other meanings of same word + meanings from other homonyms
+        other_own = [m for m in meanings if m != answer]
+        other_words = [m for hw, ms in HOMONYMS if hw != word for m in ms]
+        random.shuffle(other_words)
+        distractors = other_own + other_words
+
+        self._answer_correct_idx = random.randint(0, 4)
+        self._answer_options = []
+        dist_iter = iter(distractors)
+        for i in range(5):
+            if i == self._answer_correct_idx:
+                self._answer_options.append(answer)
+            else:
+                self._answer_options.append(next(dist_iter, f"unknown_{i}"))
 
     def _build_options(self, answer: str, qtype: str = "",
                        query_word: str = "", exclude: list[str] | None = None):

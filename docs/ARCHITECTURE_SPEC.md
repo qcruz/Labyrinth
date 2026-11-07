@@ -3,7 +3,7 @@
 Full specification of the World Model (Summer), Action Network (Talk), and TextGen tool.
 Updated after each Integration & Update session.
 
-Last updated: 2026-10-28 (Session 50)
+Last updated: 2026-11-07 (Session 60)
 
 ---
 
@@ -60,11 +60,13 @@ Last updated: 2026-10-28 (Session 50)
 
 **Confidence-modulated context weighting (S48):** Position-based weights `exp(-i * steepness / n)` where `steepness = 3.0 * (1 - confidence)`. Threaded through all WM channel computations via `context_weights` parameter.
 
-### Sleepstate — Consolidation & Forgetting (S58)
+### Sleepstate — Consolidation, Decomposition & Forgetting (S58-S60)
 
-Two maintenance operations run between training sessions:
+Three maintenance operations run between training sessions:
 
 **Consolidation** (`sleepstate_consolidate()`): Creates transitive edges. For paths A→B→C where both edges are strong, creates a weak direct A→C edge. Pre-computes what multihop/pivot channels would discover at query time. Max 1000 new edges per pass.
+
+**Decomposition** (`sleepstate_decompose()`, S59): Sub-token discovery. Randomly splits tokens (length >= 4) into sub-tokens, creates new nodes with discounted edge transfer (0.2x parent weight). 30% chance per eligible token, max 200 per pass. Goal: discover sub-patterns that bridge formal training tokens and natural language (e.g., "same_as" → "same" + "as"). Forgetting naturally prunes useless sub-tokens. Embeddings seeded as 50/50 blend of parent + random init.
 
 **Forgetting** (`sleepstate_forget()`): Adaptive probabilistic edge removal. Edges qualify when weight, recency, AND count are all below thresholds. Each qualifying edge has a probability of removal. Orphaned nodes (zero remaining edges) are tombstoned.
 
@@ -266,6 +268,33 @@ Script: `scripts/train_leading_model.py`
 - **Novelty MSE:** weight=0.3, trained jointly. Targets from WM channels before control zeroing.
 - **WM:** Minimal training WM (~300 nodes) for speed. Full leading WM (45K nodes, 2.8M edges) for benchmarks.
 - **Progressive scaffold:** 4-phase controls, 4-tier domains. See Control Token Architecture above.
-- **Domains:** 33 training domains across MC, games, generative, audio, cooperative.
+- **Domains:** 19 active training domains (S60): FactsQA, Category, Sequence, TokenMath, Equiv, Kinship, GapDetect, Memory, SelfNoise, AdvMath, Logic, WikiComp, SelfTrain, WordRel (D8), ReadComp, ConfCal, EpiRecall, SignalRec, Comedy
+- **Auto-escalation (S60):** When a domain's EMA running average reaches 40%, it auto-escalates to the next difficulty level at the start of the next training block. Tracked in checkpoint as `running_avgs`.
 - **Enrichment cost:** -0.1 per non-workflow control call.
 - **Observation:** `scripts/observe_sandbox.py` loads checkpoint, runs sandbox with zero reward
+
+---
+
+## Domain Difficulty Levels (S60)
+
+| Domain | Current Level | Max Defined | Question Type |
+|--------|--------------|-------------|---------------|
+| WordRel | D8 | D8 | Synonyms, antonyms, definitions, analogies, chains, odd-one-out, relation ID, homonyms |
+| GapDetect | D2 | D3 | Meta-knowledge: 1-3 answerable + 2-4 unanswerable questions |
+| ReadComp | D2 | D2+ | Recall from absorbed book chapters |
+| EpiRecall | D2 | D3 | Short-term episodic memory recall |
+| Kinship | D2 | D3 | Family relationship reasoning |
+| FactsQA | D1 | D3 | Factual knowledge retrieval |
+| Equiv | D1 | D3 | Algebraic equivalence proofs |
+| Comedy | D1 | D3 | Puns (D1), irony (D2), absurd juxtaposition (D3) |
+| TokenMath | D1 | D3 | Single-step arithmetic |
+| Logic | D1 | D3 | Syllogistic reasoning |
+| Category | D1 | D3 | Category membership identification |
+| Sequence | D1 | D3 | Sequence completion |
+| AdvMath | D1 | D3 | Two-step arithmetic, word problems, algebra |
+| SignalRec | D1 | D3 | Pattern detection (repeat, outlier, parity) |
+| Memory | D1 | D3 | Temporal ordering (days, months, sequences) |
+| ConfCal | D1 | D3 | Confidence calibration (answer vs "unknown") |
+| WikiComp | D1 | D3 | Fill-in-the-blank from corpus |
+| SelfNoise | D3 | D3 | Noise exploration |
+| SelfTrain | D1 | D1 | Self-directed training |
