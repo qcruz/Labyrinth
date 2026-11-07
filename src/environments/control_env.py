@@ -444,19 +444,16 @@ class ControlEnv(Environment):
         if chosen == CTRL_ABSORB and self._consecutive_count > 1:
             reward -= 0.5
 
-        # Per-control escalating cost with cooldown:
-        # Repeating the same control increases its cost. Using a different
-        # control decays all other costs. submit resets everything.
+        # Per-step escalating cost: every non-free control step costs more.
+        # Total steps this round drive the cost, not per-control repeats.
+        # This makes cycling between controls just as expensive as repeating.
+        # submit resets the counter (via _steps_this_round reset).
+        # 0.08×step: step1=-0.08 (optionState affordable), step3=-0.24 (expensive),
+        # step5=-0.40 (very costly). AN should learn 1-2 steps then submit.
         _FREE_CONTROLS = {CTRL_SUBMIT, CTRL_SKIP}
         if chosen not in _FREE_CONTROLS:
-            # Increase cost for the chosen control
-            self._per_control_cost[chosen] = self._per_control_cost.get(chosen, 0) + 1
-            cost = 0.05 * self._per_control_cost[chosen]
+            cost = 0.08 * self._steps_this_round
             reward -= cost
-            # Decay all OTHER controls' costs by 1 (min 0)
-            for ctrl in list(self._per_control_cost):
-                if ctrl != chosen and self._per_control_cost[ctrl] > 0:
-                    self._per_control_cost[ctrl] -= 1
 
         # Check done conditions
         done = False
@@ -993,14 +990,23 @@ class ControlEnv(Environment):
             return reward
 
         # No pending answers — submitted without optionState
+        # Treat as wrong answer and advance the round
         if hasattr(self, '_on_content_selected'):
             info["correct"] = False
             info["content_selected"] = None
             info["empty_submit"] = True
-            # Bare submit (first action) gets harsher penalty
-            penalty = -2.0 if self._controls_before_submit == 0 else -1.0
-            info["bare_submit"] = (self._controls_before_submit == 0)
-            return penalty
+            bare = (self._controls_before_submit == 0)
+            info["bare_submit"] = bare
+            # Advance the round via subclass (counts as wrong)
+            base_reward = self._on_content_selected(-1, "", info)
+            # Extra penalty on top of normal wrong-answer reward
+            penalty = -1.0 if bare else -0.5
+            reward = base_reward + penalty
+            # Reset round counters
+            self._steps_this_round = 0
+            self._controls_before_submit = 0
+            self._per_control_cost = {}
+            return reward
 
         # Fallback: standard submit for non-content envs
         self.submitted = True

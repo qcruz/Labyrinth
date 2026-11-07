@@ -43,7 +43,8 @@ from src.tools.text_gen import TextGenTool
 CKPT_PATH = "checkpoints/incremental_v18.pt"
 MIGRATE_FROM = "checkpoints/incremental_v17.pt"
 EPOCHS_PER_RUN = 5
-SLEEPSTATE_ENABLED = True       # Run sleepstate on WM before training
+SLEEPSTATE_ENABLED = True
+USE_SPARSE_WM = True            # Building up from sparse — will switch to persistent once large enough
 CORPUS_REPLENISH_INTERVAL = 15  # Feed corpus to WM every N epochs
 CORPUS_SEQS_PER_REPLENISH = 200  # Random sequences to feed
 
@@ -75,8 +76,8 @@ ALL_DOMAINS = [
     ("Comedy_lv1", ComedyRelationEnv, 1),
     ("GenTrain_lv1", GeneralTrainEnv, 1),
 ]
-DOMAINS_PER_EPOCH = 4
-ALWAYS_INCLUDE = {"AdvMath_lv1", "SignalRec_lv1", "TokenMath_lv1", "GenTrain_lv1"}  # Focus: math/pattern + general training
+DOMAINS_PER_EPOCH = 3
+ALWAYS_INCLUDE = set()  # Full random rotation — building up sparse WM
 ESCALATE_THRESHOLD = 0.40  # Promote domain to next difficulty when running avg >= 40%
 DOMAIN_GROUPS = {
     "FactsQA": ["FactsQA_lv1"],
@@ -180,7 +181,7 @@ def main():
     # Load persistent WM from checkpoint if available, else build fresh
     wm = None
     wm_version = "fresh"
-    if ckpt and "wm_state" in ckpt:
+    if not USE_SPARSE_WM and ckpt and "wm_state" in ckpt:
         from src.world_model.token_graph_world_model import TokenGraphWorldModel
         wm = TokenGraphWorldModel()
         wm.load_state_dict(ckpt["wm_state"])
@@ -190,7 +191,7 @@ def main():
     if wm is None:
         wm = build_wm_enriched()
         diag = wm.get_diagnostics()
-        wm_version = "fresh enriched"
+        wm_version = "sparse enriched" if USE_SPARSE_WM else "fresh enriched"
         print(f"  WM: {wm_version} — {diag['total_nodes']} nodes, {diag['total_edges']} edges")
 
     an = build_an(wm)
@@ -329,7 +330,7 @@ def main():
             ep_controls = Counter()
             for di, (name, env) in enumerate(domains):
                 dt0 = time.time()
-                steps, acc, counts, combos, sub_samples = collect_episodes(wm, an, env, batch_size=5)
+                steps, acc, counts, combos, sub_samples = collect_episodes(wm, an, env, batch_size=8)
                 ppo_update(an, steps, optimizer, entropy_coeff=0.15,
                            submit_samples=sub_samples, cw_optimizer=cw_optimizer)
                 ep_raw[name] = acc

@@ -160,6 +160,12 @@ class CardWarEnv(ControlEnv):
             reward = -0.2
             self._new_question()
 
+        else:
+            # Unknown/empty option (e.g. bare submit) — treat as fold
+            reward = -0.3
+            self.result_history.append("folded")
+            round_over = True
+
         info["agent_card"] = self.agent_card
         info["opp_card"] = self.opp_card
 
