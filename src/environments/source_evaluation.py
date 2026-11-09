@@ -93,22 +93,6 @@ class SourceEvaluationEnv(ControlEnv):
             + self.topic_tokens[:3]
         )
 
-    def _is_control_available(self, token: str) -> bool:
-        """Gate controls based on round state."""
-        if self.round_decided:
-            # After decision, only submit to move to next round
-            return token == CTRL_SUBMIT
-        if token == CTRL_SUBMIT:
-            # Can't submit until a decision is made
-            return self.round_decided
-        if token == CTRL_OPTION_STATE:
-            # Not used in this env
-            return False
-        if token == "generate":
-            # Not used in this env
-            return False
-        return super()._is_control_available(token)
-
     def _get_correct_idx(self) -> int:
         """Correct action: absorb reliable, skip unreliable, review mixed."""
         for i, opt in enumerate(self.options):

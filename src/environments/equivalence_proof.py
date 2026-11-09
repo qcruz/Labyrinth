@@ -327,11 +327,6 @@ class EquivalenceProofEnv(ControlEnv):
                 used.add(wrong)
                 self._answer_options.append(str(wrong))
 
-    def _is_control_available(self, token: str) -> bool:
-        if token in (CTRL_GENERATE, CTRL_SKIP):
-            return False
-        return super()._is_control_available(token)
-
     def _execute_targeted_retrieve(self, query_token: str, info: dict) -> float:
         """Override: shaped intermediate reward on top of base pivot retrieval."""
         reward = super()._execute_targeted_retrieve(query_token, info)

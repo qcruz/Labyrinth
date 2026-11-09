@@ -8,8 +8,9 @@ which option belongs to that category:
   3. `optionState` — switch to content selection, see 5 candidates
   4. Pick correct member — scored, advance to next question
 
-Inverts the FactsQA structure: "mammal includes ?" -> cat (one-to-many)
-vs FactsQA's "cat is_a ?" -> mammal (many-to-one).
+D1-D8: Multiple choice (structured or natural language).
+D9: TextGen generate mode — natural language question, AN must generate answer.
+D10: Precise TextGen match required.
 
 Multiple rounds per episode.
 """
@@ -20,6 +21,21 @@ from .control_env import (
     ControlEnv, CTRL_RETRIEVE, CTRL_GENERATE, CTRL_REVIEW,
     CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP, CTRL_OPTION_STATE,
 )
+
+# Natural language question templates for D6+ (keyed by relation type)
+_CAT_NL_TEMPLATES = {
+    "includes": [
+        "name something in the category {entity}",
+        "give an example of {entity}",
+        "what is a type of {entity}",
+        "name a {entity}",
+    ],
+    "contains": [
+        "name a country in {entity}",
+        "which country is in {entity}",
+        "give an example of a country in {entity}",
+    ],
+}
 
 from ..data_generators.facts_generator import (
     CATEGORIES, CONTINENTS, ELEMENTS, CAPITALS,
@@ -76,8 +92,12 @@ class CategoryMembershipEnv(ControlEnv):
                  max_steps_per_round: int = 4):
         super().__init__(max_steps=max_rounds * max_steps_per_round,
                          max_steps_per_round=max_steps_per_round)
+        self.difficulty = difficulty
         self.max_rounds = max_rounds
         self.max_steps_per_round = max_steps_per_round
+
+        # D9+: generate mode — TextGen produces answer
+        self.generate_mode = difficulty >= 9
 
         all_questions = _build_membership_questions()
         if difficulty <= 1:
@@ -90,8 +110,19 @@ class CategoryMembershipEnv(ControlEnv):
         else:
             self.questions = all_questions
 
+        # For generate mode, build valid answers set per category
+        # (any member of the category is correct, not just the one drawn)
+        self._valid_answers: dict[str, set[str]] = {}
+        for ctx, correct, distractors in all_questions:
+            cat = ctx[0]
+            if cat not in self._valid_answers:
+                self._valid_answers[cat] = set()
+            self._valid_answers[cat].add(correct.lower())
+
         self.current_question: list[str] = []
         self.correct_answer: str = ""
+        self._relation: str = ""
+        self._category: str = ""
         self._answer_options: list[str] = []
         self._answer_correct_idx: int = 0
 
@@ -116,28 +147,36 @@ class CategoryMembershipEnv(ControlEnv):
         context, correct, distractors = random.choice(self.questions)
         self.current_question = list(context)
         self.correct_answer = correct
+        self._relation = context[1] if len(context) > 1 else ""
+        self._category = context[0]
         self.steps_this_round = 0
 
-        self._answer_correct_idx = random.randint(0, 4)
-        pool = list(distractors)
-        random.shuffle(pool)
-        self._answer_options = []
-        for i in range(5):
-            if i == self._answer_correct_idx:
-                self._answer_options.append(correct)
-            elif pool:
-                self._answer_options.append(pool.pop())
-            else:
-                self._answer_options.append(f"unknown{i}")
+        # D6+: natural language question format
+        if self.difficulty >= 6 and self._relation in _CAT_NL_TEMPLATES:
+            templates = _CAT_NL_TEMPLATES[self._relation]
+            nl = random.choice(templates).format(entity=context[0])
+            self.context_tokens = nl.split()
+        else:
+            self.context_tokens = self.current_question + ["?"]
 
-        self.context_tokens = self.current_question + ["?"]
-        self.working_buffer = list(self.current_question)
+        self.working_buffer = list(self.context_tokens)
         self.output_buffer = []
 
-    def _is_control_available(self, token: str) -> bool:
-        if token in (CTRL_GENERATE, CTRL_SKIP):
-            return False
-        return super()._is_control_available(token)
+        if self.generate_mode:
+            self._answer_options = []
+            self._answer_correct_idx = 0
+        else:
+            self._answer_correct_idx = random.randint(0, 4)
+            pool = list(distractors)
+            random.shuffle(pool)
+            self._answer_options = []
+            for i in range(5):
+                if i == self._answer_correct_idx:
+                    self._answer_options.append(correct)
+                elif pool:
+                    self._answer_options.append(pool.pop())
+                else:
+                    self._answer_options.append(f"unknown{i}")
 
     def _get_correct_idx(self) -> int:
         for i, opt in enumerate(self.options):
@@ -171,7 +210,45 @@ class CategoryMembershipEnv(ControlEnv):
             self._new_question()
         else:
             self.submitted = True
+        return reward
 
+    def _on_submit(self, info):
+        """Score TextGen output in generate mode."""
+        if not self.generate_mode:
+            return super()._on_submit(info)
+
+        self.total_count += 1
+        generated = [t.lower() for t in self.output_buffer]
+        gen_text = " ".join(generated)
+
+        # Any valid member of the category counts as correct
+        valid = self._valid_answers.get(self._category, {self.correct_answer.lower()})
+
+        if self.difficulty >= 10:
+            # D10: exact match — generated must be exactly one valid answer
+            correct = gen_text in valid
+        else:
+            # D9: any valid answer contained in output
+            correct = any(v in gen_text for v in valid)
+
+        info["correct"] = correct
+        info["generated"] = self.output_buffer
+        info["expected"] = self.correct_answer
+        info["question"] = " ".join(self.context_tokens)
+
+        if correct:
+            self.streak += 1
+            self.correct_count += 1
+            reward = 3.0
+        else:
+            self.streak = 0
+            reward = -0.5
+
+        self.round_num += 1
+        if self.round_num < self.max_rounds:
+            self._new_question()
+        else:
+            self.submitted = True
         return reward
 
     def _on_done(self, info):
@@ -181,6 +258,7 @@ class CategoryMembershipEnv(ControlEnv):
         info["total_count"] = self.total_count
         info["streak"] = self.streak
         info["score"] = self.correct_count
+        info["generate_mode"] = self.generate_mode
 
     def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
         self.steps_this_round += 1

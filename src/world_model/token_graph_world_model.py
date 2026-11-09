@@ -905,9 +905,10 @@ class TokenGraphWorldModel(nn.Module):
     # Training: 0.7-1.0 (keep WM small/fast). Production: 0.1-0.3 (preserve knowledge).
     forget_pressure: float = 0.5
 
-    # Target edge count — pressure auto-scales when WM exceeds this.
-    # At target: base thresholds apply. At 2x target: thresholds doubled.
-    forget_target_edges: int = 15000
+    # Soft caps — pressure ramps continuously as WM approaches these.
+    # Starts gentle at 50% of cap, aggressive at 100%, very aggressive above.
+    forget_target_edges: int = 100000
+    forget_target_nodes: int = 20000
 
     def sleepstate(self, consolidate: bool = True, forget: bool = True,
                    decompose: bool = True, recompose: bool = True,
@@ -945,27 +946,19 @@ class TokenGraphWorldModel(nn.Module):
         return stats
 
     def sleepstate_forget(self, verbose: bool = False) -> dict:
-        """Adaptive probabilistic forgetting — remove weak, old, low-count edges.
+        """Adaptive probabilistic forgetting with continuous pressure ramp.
 
-        Thresholds scale with two factors:
-          1. forget_pressure (0-1): base aggressiveness setting
-          2. size_scale: how far above forget_target_edges the WM is
+        Pressure scales continuously as WM approaches soft caps:
+          - Starts ramping at 50% of cap (gentle)
+          - Linear increase to 100% (moderate)
+          - Superlinear above cap (aggressive, no upper bound)
+          - Multi-pass: runs multiple forgetting sweeps when far above cap
 
-        Combined effect on base thresholds:
-          effective_threshold = base * (1 + pressure * size_scale)
-
-        At pressure=0: no forgetting. At pressure=1.0 and 2x target size:
-        thresholds are 3x base values, removing many more edges.
-
-        Args:
-            verbose: Print details of removed edges/nodes.
-
-        Returns:
-            Dict with stats: edges_removed, nodes_tombstoned, edges_checked,
-                            effective_max_weight, effective_max_recency,
-                            effective_forget_prob.
+        Recency and dependency (edge count) requirements increase with WM size —
+        only well-connected, recently-used knowledge survives at large scale.
         """
         import random
+        import math
 
         # Base thresholds (conservative)
         BASE_MAX_WEIGHT = 0.08
@@ -978,97 +971,121 @@ class TokenGraphWorldModel(nn.Module):
             return {"edges_removed": 0, "edges_checked": 0,
                     "nodes_tombstoned": 0}
 
-        # Size scale: how far above target (0.0 = at target, 1.0 = 2x target)
         n_edges = len(self._edges)
-        size_scale = max(0.0, (n_edges / max(self.forget_target_edges, 1)) - 1.0)
+        n_nodes = len(self.vocab)
 
-        # Scale factor: pressure * sqrt(size_scale) — sub-linear growth
-        # prevents cliff-edge removal at large WMs
-        import math
-        scale = pressure * (1.0 + math.sqrt(size_scale))
+        # Continuous pressure ramp for edges
+        edge_ratio = n_edges / max(self.forget_target_edges, 1)
+        if edge_ratio > 0.5:
+            edge_scale = (edge_ratio - 0.5) * 2.0  # 0 at 50%, 1.0 at 100%
+            if edge_ratio > 1.0:
+                # Superlinear above cap — grows faster the further above
+                edge_scale = 1.0 + (edge_ratio - 1.0) ** 1.5 * 3.0
+        else:
+            edge_scale = 0.0
 
-        # Effective thresholds — higher scale = looser thresholds = more removal
-        max_weight = BASE_MAX_WEIGHT * (1.0 + scale * 1.5)    # 0.05 → gradual
-        max_recency = BASE_MAX_RECENCY * (1.0 + scale * 1.5)  # 0.05 → gradual
-        max_count = BASE_MAX_COUNT + int(scale)                # 2 → gradual
-        forget_prob = min(0.7, BASE_FORGET_PROB + scale * 0.15) # 0.2 → capped at 0.7
+        # Continuous pressure ramp for nodes
+        node_ratio = n_nodes / max(self.forget_target_nodes, 1)
+        if node_ratio > 0.5:
+            node_scale = (node_ratio - 0.5) * 2.0  # 0 at 50%, 1.0 at 100%
+            if node_ratio > 1.0:
+                node_scale = 1.0 + (node_ratio - 1.0) ** 1.5 * 3.0
+        else:
+            node_scale = 0.0
 
-        edges_removed = 0
-        edges_checked = 0
-        keys_to_remove = []
+        size_scale = max(edge_scale, node_scale)
 
-        for key, edge in self._edges.items():
-            w, dist, count, recency = edge
-            if w < max_weight and recency < max_recency and count < max_count:
-                edges_checked += 1
-                if random.random() < forget_prob:
-                    keys_to_remove.append(key)
+        # Scale factor — linear with size (no sqrt damping)
+        scale = pressure * (1.0 + size_scale)
 
-        # Remove edges
-        for key in keys_to_remove:
-            del self._edges[key]
-            src, dst = key
-            # Update neighbor index if no edge in either direction
-            if (dst, src) not in self._edges:
-                self._neighbors.get(src, set()).discard(dst)
-                self._neighbors.get(dst, set()).discard(src)
-            edges_removed += 1
+        # Effective thresholds — grow with scale
+        max_weight = BASE_MAX_WEIGHT * (1.0 + scale * 2.0)
+        max_recency = BASE_MAX_RECENCY * (1.0 + scale * 2.0)
+        max_count = BASE_MAX_COUNT + int(scale * 1.5)
+        forget_prob = min(0.98, BASE_FORGET_PROB + scale * 0.2)
 
-        # Tombstone orphan nodes (no remaining edges)
-        nodes_tombstoned = 0
-        if edges_removed > 0:
-            # Collect all nodes touched by removed edges
-            touched = set()
-            for src, dst in keys_to_remove:
-                touched.add(src)
-                touched.add(dst)
+        # Multi-pass: run more sweeps when far above cap
+        n_passes = 1
+        if size_scale > 1.0:
+            n_passes = min(5, 1 + int(size_scale))
 
-            for node_id in touched:
-                # Skip if node has any remaining neighbors
-                if self._neighbors.get(node_id):
-                    continue
-                # Skip control tokens
-                token = self.reverse_vocab.get(node_id)
-                if token and token in self._control_tokens:
-                    continue
+        total_edges_removed = 0
+        total_edges_checked = 0
+        total_nodes_tombstoned = 0
 
-                # Tombstone: remove from vocab, zero data
-                if token and token in self.vocab:
-                    del self.vocab[token]
-                if node_id in self.reverse_vocab:
-                    del self.reverse_vocab[node_id]
-                if node_id < len(self._node_embedding):
-                    self._node_embedding[node_id] = torch.zeros(self.node_dim)
-                    self._node_frequency[node_id] = 0.0
-                    self._node_recency[node_id] = 0.0
-                    self._node_stability[node_id] = 0.0
-                    self._edge_weight_ema[node_id] = 0.0
-                    self._nb_embedding_sum[node_id] = torch.zeros(self.node_dim)
-                    self._nb_total_weight[node_id] = 0.0
-                # Remove from sequence indices
-                keys_to_del = [k for k in self._token_sequences if k == node_id]
-                for k in keys_to_del:
-                    del self._token_sequences[k]
-                keys_to_del = [k for k in self._token_pos_sequences
-                               if isinstance(k, tuple) and k[0] == node_id]
-                for k in keys_to_del:
-                    del self._token_pos_sequences[k]
+        for pass_num in range(n_passes):
+            keys_to_remove = []
 
-                nodes_tombstoned += 1
-                if verbose:
-                    print(f"    Tombstoned node {node_id} ({token})")
+            for key, edge in self._edges.items():
+                w, dist, count, recency = edge
+                if w < max_weight and recency < max_recency and count < max_count:
+                    total_edges_checked += 1
+                    if random.random() < forget_prob:
+                        keys_to_remove.append(key)
 
-        if verbose and (edges_removed or nodes_tombstoned):
-            print(f"    Forget: {edges_removed} edges removed "
-                  f"({edges_checked} qualified), "
-                  f"{nodes_tombstoned} nodes tombstoned")
+            # Remove edges
+            for key in keys_to_remove:
+                del self._edges[key]
+                src, dst = key
+                if (dst, src) not in self._edges:
+                    self._neighbors.get(src, set()).discard(dst)
+                    self._neighbors.get(dst, set()).discard(src)
+                total_edges_removed += 1
+
+            # Tombstone orphan nodes
+            if keys_to_remove:
+                touched = set()
+                for src, dst in keys_to_remove:
+                    touched.add(src)
+                    touched.add(dst)
+
+                for node_id in touched:
+                    if self._neighbors.get(node_id):
+                        continue
+                    token = self.reverse_vocab.get(node_id)
+                    if token and token in self._control_tokens:
+                        continue
+
+                    if token and token in self.vocab:
+                        del self.vocab[token]
+                    if node_id in self.reverse_vocab:
+                        del self.reverse_vocab[node_id]
+                    if node_id < len(self._node_embedding):
+                        self._node_embedding[node_id] = torch.zeros(self.node_dim)
+                        self._node_frequency[node_id] = 0.0
+                        self._node_recency[node_id] = 0.0
+                        self._node_stability[node_id] = 0.0
+                        self._edge_weight_ema[node_id] = 0.0
+                        self._nb_embedding_sum[node_id] = torch.zeros(self.node_dim)
+                        self._nb_total_weight[node_id] = 0.0
+                    keys_to_del = [k for k in self._token_sequences if k == node_id]
+                    for k in keys_to_del:
+                        del self._token_sequences[k]
+                    keys_to_del = [k for k in self._token_pos_sequences
+                                   if isinstance(k, tuple) and k[0] == node_id]
+                    for k in keys_to_del:
+                        del self._token_pos_sequences[k]
+
+                    total_nodes_tombstoned += 1
+                    if verbose:
+                        print(f"    Tombstoned node {node_id} ({token})")
+
+            # Stop early if we're now under cap
+            if len(self.vocab) <= self.forget_target_nodes and len(self._edges) <= self.forget_target_edges:
+                break
+
+        if verbose and (total_edges_removed or total_nodes_tombstoned):
+            print(f"    Forget: {total_edges_removed} edges removed "
+                  f"({total_edges_checked} qualified, {n_passes} passes), "
+                  f"{total_nodes_tombstoned} nodes tombstoned")
 
         return {
-            "edges_removed": edges_removed,
-            "edges_checked": edges_checked,
-            "nodes_tombstoned": nodes_tombstoned,
+            "edges_removed": total_edges_removed,
+            "edges_checked": total_edges_checked,
+            "nodes_tombstoned": total_nodes_tombstoned,
             "pressure": pressure,
             "size_scale": round(size_scale, 2),
+            "n_passes": n_passes,
             "eff_max_weight": round(max_weight, 4),
             "eff_max_recency": round(max_recency, 4),
             "eff_max_count": max_count,

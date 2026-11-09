@@ -225,12 +225,6 @@ class AudioPitchEnv(ControlEnv):
 
     # ── ControlEnv hooks ──
 
-    def _is_control_available(self, token: str) -> bool:
-        """Disable generate/review/absorb/skip — pure MC selection."""
-        if token in (CTRL_GENERATE, CTRL_ABSORB, CTRL_SKIP):
-            return False
-        return super()._is_control_available(token)
-
     def _get_content_options(self) -> tuple[list[str], int]:
         """Return candidate clip previews and correct index."""
         return list(self._answer_options), self._answer_correct_idx

@@ -272,12 +272,6 @@ class CooperativeAcquisitionEnv(ControlEnv):
 
     # ── ControlEnv hooks ──
 
-    def _is_control_available(self, token: str) -> bool:
-        """Disable generate, review, skip. Keep absorb available."""
-        if token in (CTRL_GENERATE, CTRL_SKIP):
-            return False
-        return super()._is_control_available(token)
-
     def _get_content_options(self) -> tuple[list[str], int]:
         """Return current phase's MC options."""
         return list(self._phase_options), self._phase_correct_idx

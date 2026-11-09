@@ -309,12 +309,6 @@ class EpisodicRecallEnv(ControlEnv):
         self.working_buffer = [tok_a, tok_b]
         self.output_buffer = []
 
-    def _is_control_available(self, token: str) -> bool:
-        """Available controls: retrieve, query_sequence, optionState, submit."""
-        if token in (CTRL_GENERATE, CTRL_ABSORB, CTRL_SKIP):
-            return False
-        return super()._is_control_available(token)
-
     def _get_content_options(self) -> tuple[list[str], int]:
         return list(self._answer_options), self._answer_correct_idx
 

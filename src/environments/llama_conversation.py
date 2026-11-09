@@ -236,24 +236,6 @@ class LlamaConversationEnv(ControlEnv):
 
             self.context_tokens = ["hello"] + self.llama_tokens[:10]
 
-    def _is_control_available(self, token: str) -> bool:
-        if token == CTRL_SUBMIT:
-            return len(self.output_buffer) >= self._min_tokens_to_submit
-        if token == CTRL_ABSORB:
-            if self._auto_absorb:
-                return False  # D1: handled automatically
-            return not self.absorbed_this_exchange
-        if token == CTRL_REVIEW:
-            return len(self.output_buffer) >= 2
-        if token == CTRL_GENERATE:
-            # Available whenever TextGen exists — no gating
-            return (self._textgen is not None
-                    and hasattr(self._textgen, 'generate')
-                    and self._textgen._trained)
-        if token == CTRL_SKIP:
-            return False  # no skipping in conversation
-        return super()._is_control_available(token)
-
     def _get_correct_idx(self) -> int:
         # Ideal workflow: retrieve → generate → optionState (select response) → submit
         for i, opt in enumerate(self.options):

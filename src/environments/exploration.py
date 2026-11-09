@@ -42,10 +42,6 @@ class ExplorationEnv(ControlEnv):
         self._dummy_options = ["alpha", "beta", "gamma", "delta", "epsilon"]
         self._dummy_correct: int = 0
 
-    def _is_control_available(self, token: str) -> bool:
-        """All enabled controls are available — no prerequisite gates."""
-        return True
-
     def _on_reset(self):
         self._used_controls = set()
         self._available_at_start = len(self._available_controls())

@@ -188,7 +188,8 @@ class GeneralTrainEnv(ControlEnv):
         num_options = 5
 
         distractors = self._db.get_distractors(
-            self._current_q, num_options - 1) if self._current_q else []
+            self._current_q, num_options - 1,
+            difficulty=self.difficulty) if self._current_q else []
         while len(distractors) < num_options - 1:
             distractors.append(f"word_{len(distractors)}")
 
@@ -201,14 +202,6 @@ class GeneralTrainEnv(ControlEnv):
             else:
                 self._answer_options.append(distractors[d_idx])
                 d_idx += 1
-
-    def _is_control_available(self, token: str) -> bool:
-        if not self.generate_mode:
-            if token == CTRL_GENERATE:
-                return False
-        if token == CTRL_SKIP:
-            return False
-        return super()._is_control_available(token)
 
     def _get_content_options(self) -> tuple[list[str], int]:
         return list(self._answer_options), self._answer_correct_idx

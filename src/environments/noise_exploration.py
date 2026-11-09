@@ -157,11 +157,6 @@ class NoiseExplorationEnv(ControlEnv):
         self._answer_options = options
         self._answer_correct_idx = options.index(str(answer))
 
-    def _is_control_available(self, token: str) -> bool:
-        if token in (CTRL_GENERATE, CTRL_SKIP, CTRL_ABSORB):
-            return False
-        return super()._is_control_available(token)
-
     def _get_content_options(self) -> tuple[list[str], int]:
         return list(self._answer_options), self._answer_correct_idx
 

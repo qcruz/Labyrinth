@@ -175,12 +175,6 @@ class AudioMorseEnv(ControlEnv):
         self.output_buffer = []
         self.steps_this_round = 0
 
-    def _is_control_available(self, token: str) -> bool:
-        # No generate/review/absorb/skip for MC — just retrieve + optionState
-        if token in (CTRL_GENERATE, CTRL_ABSORB, CTRL_SKIP):
-            return False
-        return super()._is_control_available(token)
-
     def _get_content_options(self) -> tuple[list[str], int]:
         """Return answer options for content selection."""
         return list(self._answer_options), self._answer_correct_idx

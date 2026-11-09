@@ -88,6 +88,9 @@ RETIRE_MASTERED = 0.80      # Success rate above this → mastered
 RETIRE_BROKEN = 0.10        # Success rate below this → broken question
 REFRESH_INTERVAL = 300      # Seconds between refresh checks (5 min)
 STALE_AGE_DAYS = 30         # Passages older than this get evicted
+RERANK_INTERVAL = 50        # Re-rank tiers every N global attempts
+RERANK_MIN_ATTEMPTS = 3     # Min attempts on a question before it's rankable
+NUM_TIERS = 5               # Number of difficulty tiers for percentile distribution
 
 
 def _make_id(prefix: str, content: str) -> str:
@@ -284,43 +287,71 @@ class GenTrainDB:
             self.questions.extend(qs)
 
     def _build_distractor_pool(self):
-        """Build pool of distractor words from all passages."""
+        """Build pool of distractor words from all passages.
+
+        No filtering — every token is a valid distractor. The model must
+        learn to distinguish any token, including common words and punctuation.
+        """
         all_tokens = set()
         for p in self.passages:
             for t in p.get("tokens", []):
-                if t not in STOP_WORDS and len(t) >= 3:
-                    all_tokens.add(t)
+                all_tokens.add(t)
         self._distractor_pool = list(all_tokens)
 
-    def get_distractors(self, question: dict, count: int = 4) -> list[str]:
+    def get_distractors(self, question: dict, count: int = 4,
+                        difficulty: int = None) -> list[str]:
         """Get distractor options for MC questions.
 
-        Prefers passage-local distractors stored in the question (same WM
-        signal characteristics). Falls back to global pool if needed.
+        Distractor source varies by difficulty (gradient):
+          D1: 100% global/random distractors (easy — very different from answer)
+          D2: 75% global, 25% passage-local
+          D3: 50% global, 50% passage-local
+          D4: 25% global, 75% passage-local
+          D5+: 100% passage-local (hardest — share WM signal with answer)
+
+        This gradient gives the AN easy distinctions at low difficulty and
+        forces finer discrimination as difficulty increases.
         """
         answer_str = " ".join(question["masked_tokens"])
         mask_len = question.get("mask_len", len(question["masked_tokens"]))
+        diff = difficulty if difficulty is not None else question.get("difficulty_tier", 3)
 
-        # Start with passage-local distractors
-        distractors = list(question.get("distractors", []))[:count]
+        # Passage-local fraction increases with difficulty
+        # D1=0.0, D2=0.25, D3=0.5, D4=0.75, D5+=1.0
+        local_fraction = min(1.0, max(0.0, (diff - 1) / 4.0))
+        n_local = int(round(count * local_fraction))
+        n_global = count - n_local
 
-        # Fill remaining from global pool if needed
-        if len(distractors) < count:
+        # Gather passage-local distractors
+        local_pool = list(question.get("distractors", []))
+        random.shuffle(local_pool)
+        local_distractors = [d for d in local_pool
+                             if d != answer_str][:n_local]
+
+        # Gather global/random distractors
+        global_distractors = []
+        if n_global > 0 or len(local_distractors) < n_local:
+            need = count - len(local_distractors)
             pool = list(self._distractor_pool)
             random.shuffle(pool)
             if mask_len == 1:
                 for w in pool:
-                    if w != answer_str and w not in distractors:
-                        distractors.append(w)
-                    if len(distractors) >= count:
+                    if (w != answer_str and w not in local_distractors
+                            and w not in global_distractors):
+                        global_distractors.append(w)
+                    if len(global_distractors) >= need:
                         break
             else:
                 for i in range(0, len(pool) - mask_len, mask_len):
                     phrase = " ".join(pool[i:i + mask_len])
-                    if phrase != answer_str and phrase not in distractors:
-                        distractors.append(phrase)
-                    if len(distractors) >= count:
+                    if (phrase != answer_str and phrase not in local_distractors
+                            and phrase not in global_distractors):
+                        global_distractors.append(phrase)
+                    if len(global_distractors) >= need:
                         break
+
+        distractors = local_distractors + global_distractors
+        random.shuffle(distractors)
 
         while len(distractors) < count:
             distractors.append(f"word_{len(distractors)}")
@@ -332,15 +363,31 @@ class GenTrainDB:
 
     def sample_question(self, difficulty: int = None,
                         domain: str = None) -> dict | None:
-        """Sample a question with freshness weighting."""
+        """Sample a question with cumulative difficulty mix and freshness weighting.
+
+        Cumulative mix (matching project convention):
+          D1: 100% tier-1
+          D2: 50% tier-1 + 50% tier-2
+          D3: 33% tier-1 + 33% tier-2 + 33% tier-3
+          D4: 25% each tier 1-4
+          D5: 20% each tier 1-5
+
+        Each tier gets equal probability. A random tier is chosen first,
+        then a question is sampled from that tier with freshness weighting.
+        """
         pool = self.active_questions()
         if not pool:
             return None
 
-        # Filter by difficulty tier if specified (allow ±1 range)
+        # Cumulative difficulty: pick a random tier from 1..difficulty
         if difficulty is not None:
+            chosen_tier = random.randint(1, max(1, difficulty))
             tier_pool = [q for q in pool
-                         if abs(q.get("difficulty_tier", 3) - difficulty) <= 1]
+                         if q.get("difficulty_tier", 3) == chosen_tier]
+            # Fallback: allow ±1 if exact tier is empty
+            if not tier_pool:
+                tier_pool = [q for q in pool
+                             if abs(q.get("difficulty_tier", 3) - chosen_tier) <= 1]
             if tier_pool:
                 pool = tier_pool
 
@@ -392,15 +439,42 @@ class GenTrainDB:
                         q["retired"] = True
                         q["retire_reason"] = "broken"
 
-                # Empirical difficulty adjustment (every 10 attempts)
-                if attempts > 0 and attempts % 10 == 0:
-                    rate = q["correct"] / attempts
-                    tier = q.get("difficulty_tier", 3)
-                    if rate > 0.80 and tier > 1:
-                        q["difficulty_tier"] = tier - 1
-                    elif rate < 0.30 and tier < 10:
-                        q["difficulty_tier"] = tier + 1
+                # Periodic global re-ranking by percentile
+                total = self.stats.get("total_attempts", 0)
+                if total > 0 and total % RERANK_INTERVAL == 0:
+                    self.rerank_questions()
                 break
+
+    def rerank_questions(self):
+        """Re-rank all questions into difficulty tiers by actual success rate.
+
+        Questions with enough attempts get sorted by success rate and
+        distributed into tiers via percentiles. This is relative ranking —
+        the easiest questions (highest success rate) become tier 1 regardless
+        of absolute accuracy. Questions without enough attempts keep their
+        structural estimate.
+        """
+        active = self.active_questions()
+        rankable = [q for q in active
+                    if q.get("attempts", 0) >= RERANK_MIN_ATTEMPTS]
+
+        if len(rankable) < NUM_TIERS:
+            return  # Not enough data to rank
+
+        # Sort by success rate descending (highest accuracy = easiest = tier 1)
+        rankable.sort(
+            key=lambda q: q["correct"] / q["attempts"],
+            reverse=True,
+        )
+
+        # Distribute into tiers by percentile
+        n = len(rankable)
+        for i, q in enumerate(rankable):
+            # Position 0 = highest success rate = tier 1
+            # Position n-1 = lowest success rate = tier NUM_TIERS
+            tier = int(i * NUM_TIERS / n) + 1
+            tier = min(tier, NUM_TIERS)
+            q["difficulty_tier"] = tier
 
     def rotate_stale(self, max_age_days: int = STALE_AGE_DAYS) -> int:
         """Retire questions from passages older than max_age_days. Returns count."""

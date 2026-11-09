@@ -41,8 +41,8 @@ from src.environments.general_train import GeneralTrainEnv
 from src.environments.analogy import AnalogyEnv
 from src.tools.text_gen import TextGenTool
 
-CKPT_PATH = "checkpoints/incremental_v18.pt"
-MIGRATE_FROM = "checkpoints/incremental_v17.pt"
+CKPT_PATH = "checkpoints/incremental_v18_sparse.pt"
+MIGRATE_FROM = "checkpoints/incremental_v18_sparse.pt"
 EPOCHS_PER_RUN = 5
 SLEEPSTATE_ENABLED = True
 USE_SPARSE_WM = False           # Persistent WM — saves/loads from checkpoint
@@ -205,6 +205,28 @@ def build_wm_enriched():
 
 
 def main():
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--only", type=str, default="",
+                        help="Comma-separated domain groups to train (e.g. AdvMath,Memory)")
+    parser.add_argument("--epochs", type=int, default=0,
+                        help="Override epochs per run (0 = use EPOCHS_PER_RUN)")
+    parser.add_argument("--eval", action="store_true")
+    cli_args = parser.parse_args()
+
+    if cli_args.only:
+        only_groups = set(cli_args.only.split(","))
+        global ALL_DOMAINS, DOMAIN_GROUPS, ALWAYS_INCLUDE_GROUPS, DOMAINS_PER_EPOCH
+        ALL_DOMAINS = [(n, c, d) for n, c, d in ALL_DOMAINS
+                       if n.rsplit("_", 1)[0] in only_groups]
+        DOMAIN_GROUPS = {g: v for g, v in DOMAIN_GROUPS.items() if g in only_groups}
+        ALWAYS_INCLUDE_GROUPS = ALWAYS_INCLUDE_GROUPS & only_groups
+        DOMAINS_PER_EPOCH = min(DOMAINS_PER_EPOCH, len(ALL_DOMAINS))
+
+    if cli_args.epochs > 0:
+        global EPOCHS_PER_RUN
+        EPOCHS_PER_RUN = cli_args.epochs
+
     random.seed(42); torch.manual_seed(42)
 
     # Load checkpoint once if it exists
@@ -316,6 +338,7 @@ def main():
         "WordRel": 10, "GenTrain": 8, "SignalRec": 6, "Equiv": 4,
         "Comedy": 3, "Memory": 3, "SelfNoise": 5, "SelfTrain": 3,
         "WikiComp": 3, "GapDetect": 10, "Logic": 6,
+        "FactsQA": 10, "Category": 10,
     }
 
     # Restore previously escalated levels (clamped to current max)
@@ -457,7 +480,8 @@ def main():
     if SLEEPSTATE_ENABLED:
         # Training uses aggressive forgetting to keep WM fast
         wm.forget_pressure = 1.0
-        wm.forget_target_edges = 8000
+        wm.forget_target_edges = 100000
+        wm.forget_target_nodes = 20000
         edges_before = len(wm._edges)
         nodes_before = len(wm.vocab)
         sleep_stats = wm.sleepstate(consolidate=True, decompose=True,
@@ -481,10 +505,11 @@ def main():
         rec_edges = sleep_stats.get('recompose_edges_created', 0)
         rec_cands = sleep_stats.get('recompose_candidates_found', 0)
         total_compounds = sleep_stats.get('compound_tokens', 0)
+        n_passes = sleep_stats.get('n_passes', 1)
         print(f"  Sleepstate: {nodes_before}→{nodes_after} nodes, {edges_before}→{edges_after} edges "
               f"(+{created} consolidated, +{dec_nodes}n/{dec_edges}e decomposed, "
               f"+{rec_compounds}n/{rec_edges}e recomposed [{rec_cands} cands, {total_compounds} total], "
-              f"-{removed} forgotten, {tombed} tombstoned)")
+              f"-{removed} forgotten [{n_passes} passes], {tombed} tombstoned)")
         print(f"    pressure={pressure} size_scale={size_scale} "
               f"eff_weight<{eff_w:.3f} eff_prob={eff_p:.2f}")
 
@@ -601,7 +626,7 @@ def main():
     print(f"\nSaved checkpoint at epoch {end_epoch} "
           f"(WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges)")
 
-    if "--eval" in sys.argv:
+    if cli_args.eval:
         results = evaluate(wm, an, all_domains, num_eps=3)
         print_eval(results, f"Eval (epoch {end_epoch})")
 

@@ -108,25 +108,6 @@ class TextFidelityEnv(ControlEnv):
             self.ground_truth = article[start + self.context_len:
                                         start + self.context_len + self.predict_len]
 
-    def _is_control_available(self, token: str) -> bool:
-        if token == CTRL_OPTION_STATE:
-            return False
-        if token == CTRL_SKIP:
-            return False
-        if token == CTRL_SUBMIT:
-            # Need output to submit
-            return len(self.output_buffer) > 0
-        if token == CTRL_REVIEW:
-            # Need output to review
-            return len(self.output_buffer) > 0
-        if token == CTRL_ABSORB:
-            # Can absorb target context into WM
-            return super()._is_control_available(token)
-        if token == CTRL_GENERATE:
-            # Need TextGen available
-            return self._textgen is not None and hasattr(self._textgen, 'generate')
-        return True
-
     def _get_correct_idx(self) -> int:
         """Guide training: retrieve first, then generate, then submit."""
         for i, opt in enumerate(self.options):

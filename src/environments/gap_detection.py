@@ -338,21 +338,6 @@ class GapDetectionEnv(ControlEnv):
         self._answer_options = []
         self._answerable_indices = []
 
-    def _is_control_available(self, token: str) -> bool:
-        from .control_env import CTRL_GENERATE, CTRL_SKIP, CTRL_SUBMIT
-        if self._use_textgen:
-            # D9-D10: enable generate, disable skip
-            if token == CTRL_SKIP:
-                return False
-            if token == CTRL_SUBMIT:
-                # Need generated output to submit
-                return len(self.output_buffer) > 0
-            return super()._is_control_available(token)
-        # D1-D8: no generate or skip
-        if token in (CTRL_GENERATE, CTRL_SKIP):
-            return False
-        return super()._is_control_available(token)
-
     def _get_content_options(self) -> tuple[list[str], int]:
         # First answerable index is the "correct" one for training signal
         correct_idx = self._answerable_indices[0] if self._answerable_indices else 0

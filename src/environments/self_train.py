@@ -263,14 +263,6 @@ class SelfTrainEnv(ControlEnv):
             else:
                 self._answer_options.append(f"unknown_{i}")
 
-    def _is_control_available(self, token: str) -> bool:
-        if token == CTRL_SKIP:
-            return False
-        if token == CTRL_GENERATE:
-            # Generate only in study phase
-            return self._phase == self.PHASE_STUDY and super()._is_control_available(token)
-        return super()._is_control_available(token)
-
     def _get_content_options(self) -> tuple[list[str], int]:
         if self._phase == self.PHASE_TOPIC:
             # Topic selection — any choice is "correct"

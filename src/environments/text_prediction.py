@@ -288,11 +288,6 @@ class TextPredictionEnv(ControlEnv):
         self.working_buffer = list(self.current_context)
         self.output_buffer = []
 
-    def _is_control_available(self, token: str) -> bool:
-        if token in (CTRL_GENERATE, CTRL_ABSORB, CTRL_SKIP):
-            return False
-        return super()._is_control_available(token)
-
     def _get_correct_idx(self) -> int:
         for i, opt in enumerate(self.options):
             if len(self.working_buffer) <= len(self.current_context) and opt == CTRL_RETRIEVE:

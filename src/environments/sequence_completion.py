@@ -124,11 +124,6 @@ class SequenceCompletionEnv(ControlEnv):
         self.working_buffer = list(self.current_question)
         self.output_buffer = []
 
-    def _is_control_available(self, token: str) -> bool:
-        if token in (CTRL_GENERATE, CTRL_SKIP):
-            return False
-        return super()._is_control_available(token)
-
     def _get_correct_idx(self) -> int:
         for i, opt in enumerate(self.options):
             if len(self.working_buffer) <= len(self.current_question) and opt == CTRL_RETRIEVE:

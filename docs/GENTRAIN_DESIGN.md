@@ -82,23 +82,44 @@ Based on context length and mask length at question creation:
 - **Tier 4**: mask_len<=2, context >= 8 tokens
 - **Tier 5**: mask_len<=3, any context
 
-### Empirical Difficulty Adjustment
-Every 10 attempts on a question:
-- Success rate > 80% and tier > 1 --> decrease tier by 1 (question is easier than estimated)
-- Success rate < 30% and tier < 10 --> increase tier by 1 (question is harder than estimated)
+### Empirical Difficulty Adjustment (Percentile Re-ranking)
+Every 50 global attempts, `rerank_questions()` runs:
+1. Collect all active questions with >= 3 attempts
+2. Sort by success rate (highest = easiest)
+3. Distribute into tiers 1-5 by percentile (top 20% accuracy = tier 1, etc.)
+
+This is **relative ranking** — even if global accuracy is 20%, the best-performing questions still land in tier 1. Prevents the death spiral where absolute thresholds push all questions to harder tiers.
+
+Questions with < 3 attempts keep their structural estimate from `estimate_difficulty()`.
 
 ### Question Retirement
 After 20+ attempts:
 - Success rate >= 80% --> retired as "mastered"
 - Success rate <= 10% --> retired as "broken"
 
-### Sampling (`sample_question`)
-- Filters by difficulty tier (allows +/-1 range from requested tier)
-- Freshness-weighted: `weight = 1 / (1 + sqrt(attempts))` — fresh questions get more exposure
-- Optional domain filtering
+### Sampling (`sample_question`) — Cumulative Difficulty Mix
+Follows the project's cumulative difficulty convention:
+- **D1**: 100% tier-1 questions
+- **D2**: 50% tier-1 + 50% tier-2 (random tier chosen, then sample from that tier)
+- **D3**: 33% each tier 1/2/3
+- **D4**: 25% each tier 1-4
+- **D5**: 20% each tier 1-5
 
-### Distractors (`get_distractors`)
-Currently: all passage-local (from same passage as answer). Falls back to global pool if passage doesn't have enough.
+Implementation: `random.randint(1, difficulty)` picks the tier, then questions from that exact tier are sampled with freshness weighting. Falls back to ±1 range if the exact tier is empty.
+
+Freshness-weighted: `weight = 1 / (1 + sqrt(attempts))` — fresh questions get more exposure. Optional domain filtering.
+
+### Distractors (`get_distractors`) — Difficulty Gradient
+Distractor source varies by difficulty level:
+- **D1**: 100% global/random distractors (very different from answer — easy to distinguish)
+- **D2**: 75% global, 25% passage-local
+- **D3**: 50% global, 50% passage-local
+- **D4**: 25% global, 75% passage-local
+- **D5+**: 100% passage-local (share WM signal characteristics — hardest)
+
+Formula: `local_fraction = (difficulty - 1) / 4.0`, clamped to [0, 1].
+
+Global distractors come from the full token pool across all passages — **no stop word filtering**. Every token is a valid distractor.
 
 ## Training Environment (`src/environments/general_train.py`)
 
@@ -106,32 +127,30 @@ Currently: all passage-local (from same passage as answer). Falls back to global
 - **D1-D5**: Multiple choice (5 options via scoring MLP)
 - **D6-D8**: Generate mode (AN uses TextGen to produce masked word(s))
 
-The environment maps its difficulty level to a DB tier for question sampling. Currently samples with +/-1 range.
+The environment passes its difficulty level to both `sample_question()` (for cumulative tier mix) and `get_distractors()` (for distractor gradient).
 
 ### Episode Flow
 1. Reset: load DB singleton, draw first question
 2. Each round: present question as context + options (MC) or context only (generate)
 3. AN selects via optionState->submit (MC) or retrieve->generate->submit (gen)
-4. Record attempt in DB (updates stats, may trigger difficulty adjustment/retirement)
+4. Record attempt in DB (updates stats, may trigger re-ranking/retirement)
 5. Draw next question, repeat for max_rounds (20)
 6. Save DB stats periodically (every 10 min)
 
 ### WM Fallback
 If DB is empty, generates passages from WM neighbor graph — seeds a token, collects neighbors, builds pseudo-passages.
 
-## Current Issues (as of S62, ep 1012)
+## Resolved Issues
 
-### GenTrain stuck at ~20% (D2, 159 episodes)
-Possible causes:
-1. **Passage-local distractors too hard at low difficulty** — at D1-D2, all distractors come from the same passage, so they share similar WM signal characteristics. The AN can't distinguish answer from distractors because the WM channels look nearly identical for all options. Lower difficulties should use more random/global distractors to give the AN an easier starting point.
-2. **No cumulative difficulty mix** — D2 should present 50% D1 questions + 50% D2 questions (matching the project's difficulty level design). Currently uses +/-1 tier range which doesn't enforce this ratio.
-3. **Stop word filter in distractor pool** — `_build_distractor_pool()` still filters STOP_WORDS from the global fallback pool, contradicting the "no artificial filter" policy.
+### GenTrain stuck at ~20% (D2, 159 episodes) — Fixed S62
+Root causes identified and fixed:
+1. **Passage-local distractors too hard at low difficulty** → Fixed with distractor gradient (D1=100% global, graduating to D5=100% passage-local)
+2. **No cumulative difficulty mix** → Fixed with cumulative sampling (D2 = 50% tier-1 + 50% tier-2)
+3. **Absolute threshold difficulty adjustment** → Replaced with percentile-based re-ranking every 50 attempts
+4. **Stop word filter in distractor pool** → Removed, all tokens are valid distractors
 
-### Planned Improvements
-1. **Distractor gradient by difficulty**: D1-D2 use mostly random/global distractors (easy to distinguish), D3-D4 mix random and passage-local, D5+ use fully passage-local (hardest). Gradual shift across levels.
-2. **Cumulative difficulty mix**: D2 = 50% tier-1 + 50% tier-2 questions. D3 = 33% each tier 1/2/3. Matching project convention.
-3. **Remove STOP_WORDS from distractor pool builder** — no artificial filtering anywhere.
-4. **Source expansion**: Add news feeds (RSS), scientific abstracts (arXiv), song lyrics (public domain), code documentation. Must be copyright-free or permissively licensed.
+### Remaining Improvements
+1. **Source expansion**: Add news feeds (RSS), scientific abstracts (arXiv), song lyrics (public domain), code documentation. Must be copyright-free or permissively licensed.
 
 ## Future Vision
 GenTrain becomes the only training environment needed:

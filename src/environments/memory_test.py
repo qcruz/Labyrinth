@@ -244,11 +244,6 @@ class MemoryTestEnv(ControlEnv):
         self.working_buffer = list(self.context_tokens)
         self.output_buffer = []
 
-    def _is_control_available(self, token: str) -> bool:
-        if token in (CTRL_GENERATE, CTRL_SKIP):
-            return False
-        return super()._is_control_available(token)
-
     def _get_content_options(self) -> tuple[list[str], int]:
         return list(self._answer_options), self._answer_correct_idx
 
