@@ -31,6 +31,7 @@ Edge metadata:
 """
 
 import math
+import random
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -214,7 +215,8 @@ class TokenGraphWorldModel(nn.Module):
 
     def observe_sequence(self, tokens: list[str],
                          weight_multiplier: float = 1.0,
-                         bulk: bool = False) -> None:
+                         bulk: bool = False,
+                         edge_sample_rate: float = 1.0) -> None:
         """
         Feed a sequence of tokens. Build/strengthen nodes and edges.
         This is the primary learning mechanism — no backprop needed.
@@ -226,6 +228,9 @@ class TokenGraphWorldModel(nn.Module):
                 but don't overpower existing learned edges.
             bulk: If True, skip embedding updates and decay (fast mode for
                 bulk loading). Call finalize_bulk() after all bulk sequences.
+            edge_sample_rate: Fraction of new edges to create (0.0-1.0).
+                Existing edges are always strengthened. Only new edge creation
+                is skipped probabilistically. Default 1.0 (create all).
         """
         self._timestamp += 1
         self._sequence_counter += 1
@@ -260,22 +265,22 @@ class TokenGraphWorldModel(nn.Module):
 
                 edge_key = (node_id, other_id)
                 if edge_key in self._edges:
+                    # Always strengthen existing edges
                     edge = self._edges[edge_key]
                     old_count = edge[_E_C]
                     edge[_E_D] = (edge[_E_D] * old_count + distance) / (old_count + 1)
                     edge[_E_W] += weight
                     edge[_E_C] += 1
                     edge[_E_R] = 1.0
-                    # Incremental embedding sum update: weight increased by `weight`
                     self._nb_embedding_sum[node_id] += self._node_embedding[other_id] * weight
                     self._nb_total_weight[node_id] += weight
                     self._nb_embedding_sum[other_id] += self._node_embedding[node_id] * weight
                     self._nb_total_weight[other_id] += weight
-                else:
+                elif edge_sample_rate >= 1.0 or random.random() < edge_sample_rate:
+                    # New edge — skip probabilistically if sparse
                     self._edges[edge_key] = [weight, float(distance), 1, 1.0]
                     self._neighbors[node_id].add(other_id)
                     self._neighbors[other_id].add(node_id)
-                    # Incremental embedding sum: new edge adds to both endpoints
                     self._nb_embedding_sum[node_id] += self._node_embedding[other_id] * weight
                     self._nb_total_weight[node_id] += weight
                     self._nb_embedding_sum[other_id] += self._node_embedding[node_id] * weight
@@ -963,10 +968,10 @@ class TokenGraphWorldModel(nn.Module):
         import random
 
         # Base thresholds (conservative)
-        BASE_MAX_WEIGHT = 0.05
-        BASE_MAX_RECENCY = 0.05
-        BASE_MAX_COUNT = 2
-        BASE_FORGET_PROB = 0.1
+        BASE_MAX_WEIGHT = 0.08
+        BASE_MAX_RECENCY = 0.08
+        BASE_MAX_COUNT = 3
+        BASE_FORGET_PROB = 0.2
 
         pressure = self.forget_pressure
         if pressure <= 0:
@@ -986,7 +991,7 @@ class TokenGraphWorldModel(nn.Module):
         max_weight = BASE_MAX_WEIGHT * (1.0 + scale * 1.5)    # 0.05 → gradual
         max_recency = BASE_MAX_RECENCY * (1.0 + scale * 1.5)  # 0.05 → gradual
         max_count = BASE_MAX_COUNT + int(scale)                # 2 → gradual
-        forget_prob = min(0.5, BASE_FORGET_PROB + scale * 0.1) # 0.1 → capped at 0.5
+        forget_prob = min(0.7, BASE_FORGET_PROB + scale * 0.15) # 0.2 → capped at 0.7
 
         edges_removed = 0
         edges_checked = 0

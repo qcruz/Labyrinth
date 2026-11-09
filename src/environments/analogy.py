@@ -11,12 +11,12 @@ This is harder than FactsQA because the agent must recognize that
 the SAME relation applies to a different entity pair, not just
 retrieve a single fact.
 
-Actions: 0-4 (select answer from options)
+Actions: Control tokens only. Content selection via optionState.
 """
 
 import random
 import torch
-from .base import Environment
+from .control_env import ControlEnv
 
 from ..data_generators.facts_generator import (
     CAPITALS, CONTINENTS, ELEMENTS, CATEGORIES, DAYS, MONTHS,
@@ -68,55 +68,48 @@ def _build_analogy_pairs() -> list[tuple[str, list[tuple[str, str]]]]:
     return groups
 
 
-class AnalogyEnv(Environment):
+class AnalogyEnv(ControlEnv):
     """
-    Analogy completion environment.
+    Analogy completion via control tokens.
 
-    Each round presents "A rel B :: C rel ?" with 5 answer options.
-    The agent must pick the value that completes the same relation for C.
+    Each round: "A rel B :: C rel ?" → retrieve → optionState → pick.
     """
 
-    OBS_SIZE = 32
-    NUM_ACTIONS = 5
-
-    def __init__(self, difficulty: int = 1):
+    def __init__(self, difficulty: int = 1, max_rounds: int = 20,
+                 max_steps_per_round: int = 4):
+        super().__init__(max_steps=max_rounds * max_steps_per_round,
+                         max_steps_per_round=max_steps_per_round)
         self.difficulty = difficulty
-        self.round = 0
-        self.max_rounds = 100
-        self.streak = 0
+        self.max_rounds = max_rounds
+
+        self._answer_options: list[str] = []
+        self._answer_correct_idx: int = 0
+
+        self.round_num = 0
         self.correct_count = 0
         self.total_count = 0
-
-        self.problem_tokens: list[str] = []
-        self.options: list[str] = []
-        self.correct_idx: int = 0
 
         all_groups = _build_analogy_pairs()
 
         if difficulty <= 1:
-            # Capitals + taxonomy only
             self.groups = [g for g in all_groups
                            if g[0] in ("has_capital", "is_a")]
         elif difficulty <= 2:
-            # Add continents, symbols, temporal
             self.groups = [g for g in all_groups
                            if g[0] in ("has_capital", "is_a", "is_in",
                                        "has_symbol", "followed_by")]
         else:
             self.groups = all_groups
 
-    def reset(self) -> torch.Tensor:
-        self.round = 0
-        self.streak = 0
+    def _on_reset(self):
+        self.round_num = 0
         self.correct_count = 0
         self.total_count = 0
-        self._generate_problem()
-        return torch.zeros(self.OBS_SIZE)
+        self._new_question()
 
-    def _generate_problem(self) -> None:
+    def _new_question(self):
         relation, pairs = random.choice(self.groups)
 
-        # Pick two different pairs from the same relation group
         a_entity, a_value = random.choice(pairs)
         remaining = [(e, v) for e, v in pairs
                      if e != a_entity and v != a_value]
@@ -124,69 +117,61 @@ class AnalogyEnv(Environment):
             remaining = [(e, v) for e, v in pairs if e != a_entity]
         c_entity, correct = random.choice(remaining)
 
-        # Problem: "A rel B :: C rel ?"
-        self.problem_tokens = [a_entity, relation, a_value, "::",
+        self.context_tokens = [a_entity, relation, a_value, "::",
                                c_entity, relation, "?"]
+        self.working_buffer = [a_entity, relation, a_value, "::",
+                               c_entity, relation]
 
-        # Build options
-        self.correct_idx = random.randint(0, 4)
+        # Build 5 options
         all_values = list(set(v for _, v in pairs))
         distractors = [v for v in all_values if v != correct]
         random.shuffle(distractors)
 
-        self.options = []
+        self._answer_correct_idx = random.randint(0, 4)
+        self._answer_options = []
         for i in range(5):
-            if i == self.correct_idx:
-                self.options.append(correct)
+            if i == self._answer_correct_idx:
+                self._answer_options.append(correct)
             elif distractors:
-                self.options.append(distractors.pop())
+                self._answer_options.append(distractors.pop())
             else:
-                self.options.append(f"unknown{i}")
+                self._answer_options.append(f"unknown{i}")
 
-    def get_problem_tokens(self) -> list[str]:
-        return self.problem_tokens
+    def _is_control_available(self, token: str) -> bool:
+        from .control_env import CTRL_GENERATE, CTRL_SKIP
+        if token in (CTRL_GENERATE, CTRL_SKIP):
+            return False
+        return super()._is_control_available(token)
 
-    def get_option_tokens(self) -> list[list[str]]:
-        return [[opt] for opt in self.options]
+    def _get_content_options(self) -> tuple[list[str], int]:
+        return list(self._answer_options), self._answer_correct_idx
 
-    def get_context_tokens(self) -> list[str]:
-        # Full analogy context — no reformatting. The AN must learn to
-        # use position-invariant signals when positional matching fails.
-        return self.problem_tokens[:-1]  # everything except "?"
-
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        self.round += 1
+    def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
         self.total_count += 1
-        correct = (action == self.correct_idx)
+        correct = (idx == self._answer_correct_idx)
+        info["correct"] = correct
 
         if correct:
-            self.streak += 1
             self.correct_count += 1
-            reward = 2.0 + 0.3 * min(self.streak, 10)
+            reward = 2.0
         else:
-            self.streak = 0
             reward = -1.0
 
-        done = self.round >= self.max_rounds
+        self.round_num += 1
+        if self.round_num < self.max_rounds:
+            self._new_question()
+        else:
+            self.submitted = True
+
+        return reward
+
+    def _on_done(self, info):
         accuracy = self.correct_count / max(self.total_count, 1)
+        info["accuracy"] = accuracy
+        info["score"] = self.correct_count
 
-        info = {
-            "correct": correct,
-            "streak": self.streak,
-            "accuracy": accuracy,
-            "score": self.correct_count,
-        }
-
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        obs, reward, done, info = super().step(action)
         if not done:
-            self._generate_problem()
-
-        return torch.zeros(self.OBS_SIZE), reward, done, info
-
-    def obs_size(self) -> int:
-        return self.OBS_SIZE
-
-    def num_actions(self) -> int:
-        return self.NUM_ACTIONS
-
-    def render(self, screen=None) -> None:
-        pass
+            reward += -0.02
+        return obs, reward, done, info

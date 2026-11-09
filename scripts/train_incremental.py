@@ -38,13 +38,14 @@ from src.environments.signal_recognition import SignalRecognitionEnv
 from src.environments.source_evaluation import SourceEvaluationEnv
 from src.environments.comedy_relation import ComedyRelationEnv
 from src.environments.general_train import GeneralTrainEnv
+from src.environments.analogy import AnalogyEnv
 from src.tools.text_gen import TextGenTool
 
 CKPT_PATH = "checkpoints/incremental_v18.pt"
 MIGRATE_FROM = "checkpoints/incremental_v17.pt"
 EPOCHS_PER_RUN = 5
 SLEEPSTATE_ENABLED = True
-USE_SPARSE_WM = True            # Building up from sparse — will switch to persistent once large enough
+USE_SPARSE_WM = False           # Persistent WM — saves/loads from checkpoint
 CORPUS_REPLENISH_INTERVAL = 15  # Feed corpus to WM every N epochs
 CORPUS_SEQS_PER_REPLENISH = 200  # Random sequences to feed
 
@@ -60,13 +61,13 @@ ALL_DOMAINS = [
     ("Kinship_lv1", KinshipReasoningEnv, 1),
     ("GapDetect_lv1", GapDetectionEnv, 1),
     ("Memory_lv1", MemoryTestEnv, 1),
-    ("SelfNoise_D3", NoiseExplorationEnv, 3),
+    # ("SelfNoise_lv3", NoiseExplorationEnv, 3),  # Paused — times out at D5, needs investigation
     # ("LlamaConvo_lv1", LlamaConversationEnv, 1),  # Dropped — validated at 100%, slow (Llama API)
     # ("LlamaConvo_lv2", LlamaConversationEnv, 2),
     ("AdvMath_lv1", AdvancedMathEnv, 1),
     ("Logic_lv1", LogicPuzzleEnv, 1),
     ("WikiComp_lv1", WikiCompletionEnv, 1),
-    ("SelfTrain_lv1", SelfTrainEnv, 1),
+    # ("SelfTrain_lv1", SelfTrainEnv, 1),  # Paused — too slow, causes WM bloat via absorb
     ("WordRel_lv7", WordRelationsEnv, 7),
     ("ReadComp_lv1", ReadingComprehensionEnv, 1),
     ("ConfCal_lv1", ConfidenceCalibrationEnv, 1),
@@ -75,9 +76,10 @@ ALL_DOMAINS = [
     # ("SourceEval_lv1", SourceEvaluationEnv, 1),  # Disabled — uses control decisions not content selection, needs integration work
     ("Comedy_lv1", ComedyRelationEnv, 1),
     ("GenTrain_lv1", GeneralTrainEnv, 1),
+    ("Analogy_lv1", AnalogyEnv, 1),
 ]
-DOMAINS_PER_EPOCH = 3
-ALWAYS_INCLUDE = set()  # Full random rotation — building up sparse WM
+DOMAINS_PER_EPOCH = 4
+ALWAYS_INCLUDE_GROUPS = {"GenTrain"}  # These groups appear every epoch
 ESCALATE_THRESHOLD = 0.40  # Promote domain to next difficulty when running avg >= 40%
 DOMAIN_GROUPS = {
     "FactsQA": ["FactsQA_lv1"],
@@ -88,12 +90,12 @@ DOMAIN_GROUPS = {
     "Kinship": ["Kinship_lv1"],
     "GapDetect": ["GapDetect_lv1"],
     "Memory": ["Memory_lv1"],
-    "SelfNoise": ["SelfNoise_D3"],
+    # "SelfNoise": ["SelfNoise_lv3"],
     # "LlamaConvo": ["LlamaConvo_lv1", "LlamaConvo_lv2"],
     "AdvMath": ["AdvMath_lv1"],
     "Logic": ["Logic_lv1"],
     "WikiComp": ["WikiComp_lv1"],
-    "SelfTrain": ["SelfTrain_lv1"],
+    # "SelfTrain": ["SelfTrain_lv1"],
     "WordRel": ["WordRel_lv7"],
     "ReadComp": ["ReadComp_lv1"],
     "ConfCal": ["ConfCal_lv1"],
@@ -102,6 +104,7 @@ DOMAIN_GROUPS = {
     # "SourceEval": ["SourceEval_lv1"],
     "Comedy": ["Comedy_lv1"],
     "GenTrain": ["GenTrain_lv1"],
+    "Analogy": ["Analogy_lv1"],
 }
 
 
@@ -164,7 +167,38 @@ def build_wm_enriched():
     from src.data_generators.word_relations_generator import generate_word_relations_teaching_set
     word_seqs = generate_word_relations_teaching_set(repetitions=1)
 
-    wm.pre_teach(kinship_seqs + equiv_seqs + word_seqs, verbose=False)
+    # Causal/if-then patterns — seed WM with cause→effect associations
+    causal_seqs = []
+    causal_pairs = [
+        # Weather
+        ("rain", "wet"), ("rain", "water"), ("water", "wet"),
+        ("sun", "warm"), ("sun", "bright"), ("sun", "light"),
+        ("cloud", "rain"), ("cloud", "dark"), ("cloud", "cloudy"),
+        ("snow", "cold"), ("ice", "cold"), ("frost", "cold"),
+        ("wind", "cool"), ("storm", "rain"), ("storm", "wind"),
+        # Temperature
+        ("heat", "hot"), ("fire", "hot"), ("fire", "burn"),
+        ("freeze", "ice"), ("freeze", "cold"), ("cold", "frozen"),
+        ("boil", "steam"), ("boil", "hot"), ("melt", "liquid"),
+        # Nature
+        ("plant", "grow"), ("seed", "plant"), ("light", "grow"),
+        ("water", "grow"), ("tree", "wood"), ("flower", "bloom"),
+        ("root", "soil"), ("leaf", "green"), ("fruit", "seed"),
+        # Physical
+        ("push", "move"), ("pull", "move"), ("drop", "fall"),
+        ("throw", "fly"), ("cut", "break"), ("mix", "blend"),
+        ("open", "enter"), ("close", "shut"), ("build", "create"),
+        # Human
+        ("study", "learn"), ("practice", "improve"), ("sleep", "rest"),
+        ("eat", "energy"), ("exercise", "strong"), ("read", "know"),
+        ("teach", "learn"), ("work", "tired"), ("play", "fun"),
+    ]
+    for cause, effect in causal_pairs:
+        causal_seqs.append(["if", cause, "then", effect])
+        causal_seqs.append([cause, "causes", effect])
+        causal_seqs.append([cause, "leads_to", effect])
+
+    wm.pre_teach(kinship_seqs + equiv_seqs + word_seqs + causal_seqs, verbose=False)
     diag = wm.get_diagnostics()
     print(f"  Enriched WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
     return wm
@@ -272,44 +306,82 @@ def main():
                 print(f"  Saved standalone TextGen to {tg_path}")
         del lm
 
-    # ── Auto-escalate domains at 40% running avg ──
+    # ── Restore saved domain levels, then auto-escalate ──
     running_avgs = ckpt.get("running_avgs", {}) if ckpt else {}
-    escalated = []
-    no_escalate = {"SelfNoise"}  # Non-standard naming, skip auto-escalation
+    saved_levels = ckpt.get("domain_levels", {}) if ckpt else {}
+    episode_counts = ckpt.get("episode_counts", {}) if ckpt else {}
+
+    # Per-env max difficulty (default 8 if not listed)
+    MAX_DIFFICULTY = {
+        "WordRel": 10, "GenTrain": 8, "SignalRec": 6, "Equiv": 4,
+        "Comedy": 3, "Memory": 3, "SelfNoise": 5, "SelfTrain": 3,
+        "WikiComp": 3, "GapDetect": 10, "Logic": 6,
+    }
+
+    # Restore previously escalated levels (clamped to current max)
     for i, (name, cls, diff) in enumerate(ALL_DOMAINS):
-        group = name.rsplit("_", 1)[0]  # e.g. "Logic" from "Logic_lv1"
+        group = name.rsplit("_", 1)[0]
+        if group in saved_levels and saved_levels[group] > diff:
+            restored_diff = saved_levels[group]
+            max_d = MAX_DIFFICULTY.get(group, 8)
+            clamped_diff = min(restored_diff, max_d)
+            # If clamped down, reset running avg and episode count
+            if clamped_diff < restored_diff:
+                running_avgs[group] = 0.0
+                episode_counts[group] = 0
+            restored_name = f"{group}_lv{clamped_diff}"
+            ALL_DOMAINS[i] = (restored_name, cls, clamped_diff)
+            if group in DOMAIN_GROUPS:
+                DOMAIN_GROUPS[group] = [restored_name]
+
+    # Auto-escalate domains at 40% running avg
+    escalated = []
+    for i, (name, cls, diff) in enumerate(ALL_DOMAINS):
+        group = name.rsplit("_", 1)[0]
         avg = running_avgs.get(group, 0)
-        if group in no_escalate:
-            continue
-        if avg >= ESCALATE_THRESHOLD and diff < 8:  # max difficulty is lv8
+        max_d = MAX_DIFFICULTY.get(group, 8)
+        # Scaled threshold: harder to escalate at higher difficulties
+        if diff >= 10:
+            threshold = 0.80
+        elif diff >= 5:
+            threshold = 0.60
+        else:
+            threshold = ESCALATE_THRESHOLD  # 0.40
+        if avg >= threshold and diff < max_d:
             new_diff = diff + 1
             new_name = f"{group}_lv{new_diff}"
             ALL_DOMAINS[i] = (new_name, cls, new_diff)
             # Update DOMAIN_GROUPS
             if group in DOMAIN_GROUPS:
                 DOMAIN_GROUPS[group] = [new_name]
-            # Update ALWAYS_INCLUDE if old name was in it
-            if name in ALWAYS_INCLUDE:
-                ALWAYS_INCLUDE.discard(name)
-                ALWAYS_INCLUDE.add(new_name)
+            # ALWAYS_INCLUDE_GROUPS uses group names, no update needed on escalation
+            # Zero running avg and episode count — new difficulty starts fresh
+            running_avgs[group] = 0.0
+            episode_counts[group] = 0
             escalated.append(f"{name}→{new_name} (avg {avg:.0%})")
     if escalated:
         print(f"  Escalated: {', '.join(escalated)}")
 
     # Build all domains
+    MAX_ROUNDS = 20  # Cap rounds to keep episodes fast
     all_domains = []
     for name, cls, diff in ALL_DOMAINS:
         try:
-            env = cls(difficulty=diff)
+            env = cls(difficulty=diff, max_rounds=MAX_ROUNDS)
         except TypeError:
-            env = cls()
+            try:
+                env = cls(difficulty=diff)
+            except TypeError:
+                env = cls()
+        if hasattr(env, 'max_rounds') and env.max_rounds > MAX_ROUNDS:
+            env.max_rounds = MAX_ROUNDS
         env.set_tools(wm, an=an, textgen=textgen)
         env._enabled_controls = set(ENABLED_CONTROLS)
         all_domains.append((name, env))
 
     print(f"All domains: {[n for n,_ in all_domains]}")
     print(f"Controls: {ENABLED_CONTROLS}")
-    print(f"Domains per epoch: {DOMAINS_PER_EPOCH} (always: {ALWAYS_INCLUDE})")
+    print(f"Domains per epoch: {DOMAINS_PER_EPOCH} (always: {ALWAYS_INCLUDE_GROUPS})")
 
     def run_training_block(wm, an, optimizer, cw_optimizer, all_domains,
                            start_ep, n_epochs):
@@ -318,13 +390,21 @@ def main():
         session_accs = {g: [] for g in DOMAIN_GROUPS}
         session_controls = Counter()
         session_combos = Counter()
+        domain_controls = {g: Counter() for g in DOMAIN_GROUPS}  # per-domain controls
+        # Sequential rotation through domains
+        def _is_always(name):
+            group = name.rsplit("_", 1)[0]
+            return group in ALWAYS_INCLUDE_GROUPS
+        rotate_list = [(n, e) for n, e in all_domains if not _is_always(n)]
+        rotate_idx = 0
         for ep in range(start_ep, start_ep + n_epochs):
-            always = [(n, e) for n, e in all_domains if n in ALWAYS_INCLUDE]
-            rest = [(n, e) for n, e in all_domains if n not in ALWAYS_INCLUDE]
-            random.shuffle(rest)
+            always = [(n, e) for n, e in all_domains if _is_always(n)]
             n_pick = max(0, DOMAINS_PER_EPOCH - len(always))
-            domains = always + rest[:n_pick]
-            random.shuffle(domains)
+            picked = []
+            for _ in range(n_pick):
+                picked.append(rotate_list[rotate_idx % len(rotate_list)])
+                rotate_idx += 1
+            domains = always + picked
 
             ep_raw = {}
             ep_controls = Counter()
@@ -338,6 +418,10 @@ def main():
 
                 ep_controls.update(counts)
                 session_combos.update(combos)
+                # Track per-domain controls
+                group = name.rsplit("_", 1)[0]
+                if group in domain_controls:
+                    domain_controls[group].update(counts)
 
                 if isinstance(env, LlamaConversationEnv) and hasattr(env, 'transcript') and env.transcript:
                     print(f"    [Convo transcript — {env.topic}]")
@@ -352,11 +436,13 @@ def main():
                 if vals:
                     avg = sum(vals) / len(vals)
                     session_accs[group].append(avg)
+                    episode_counts[group] = episode_counts.get(group, 0) + 1
                     ep_combined.append(f"{group}={avg:.0%}")
 
             session_controls.update(ep_controls)
             ctrl_str = " ".join(f"{k}={v}" for k, v in sorted(ep_controls.items()))
             print(f"  ep {ep+1:3d}: {' '.join(ep_combined)}  | {ctrl_str} [{time.time()-t0:.0f}s]", flush=True)
+
 
         # Compute group averages
         group_avgs = {}
@@ -365,13 +451,13 @@ def main():
                 group_avgs[group] = sum(vals) / len(vals)
 
         ctrl_avg = " ".join(f"{k}={v//n_epochs}" for k, v in sorted(session_controls.items()))
-        return group_avgs, ctrl_avg, session_combos
+        return group_avgs, ctrl_avg, session_combos, domain_controls
 
     # ── Sleepstate: consolidation + forgetting ──
     if SLEEPSTATE_ENABLED:
         # Training uses aggressive forgetting to keep WM fast
         wm.forget_pressure = 1.0
-        wm.forget_target_edges = 15000
+        wm.forget_target_edges = 8000
         edges_before = len(wm._edges)
         nodes_before = len(wm.vocab)
         sleep_stats = wm.sleepstate(consolidate=True, decompose=True,
@@ -410,30 +496,95 @@ def main():
     print(f"  Starting training block ep {start_epoch+1}-{end_epoch}...", flush=True)
 
     # ── Training ──
-    avgs, ctrl_avg, combos = run_training_block(
+    avgs, ctrl_avg, combos, domain_controls = run_training_block(
         wm, an, optimizer, cw_optimizer, all_domains, start_epoch, EPOCHS_PER_RUN)
 
-    print(f"\n  Session avg (ep {start_epoch+1}-{end_epoch}):")
-    for group, val in avgs.items():
-        print(f"    {group}: {val:.1%}")
-    print(f"    controls/ep: {ctrl_avg}")
-
-    print(f"\n  Control combos (top 15):")
-    for combo, count in combos.most_common(15):
-        print(f"    {count:5d}  {combo}")
+    # Random baselines per domain
+    RANDOM_BASELINES = {
+        "ConfCal": 0.50,  # 2 options
+        "SignalRec": 0.33,  # 3 options at D3
+    }
+    DEFAULT_RANDOM = 0.20  # 5 options
 
     # Update running averages (exponential moving avg, alpha=0.3)
     alpha = 0.3
     for group, val in avgs.items():
         old = running_avgs.get(group, val)
         running_avgs[group] = old * (1 - alpha) + val * alpha
-    print(f"\n  Running averages:")
+
     # Build current difficulty lookup
     current_diff = {name.rsplit("_", 1)[0]: diff for name, _, diff in ALL_DOMAINS}
-    for group, val in sorted(running_avgs.items()):
+
+    # ── Full domain performance table (sorted by difficulty level) ──
+    all_groups = sorted(
+        set(list(avgs.keys()) + list(running_avgs.keys())),
+        key=lambda g: (-(current_diff.get(g, 0) if isinstance(current_diff.get(g), int) else 0), g)
+    )
+    print(f"\n  {'Domain':<12} {'Lvl':>3} {'Avg':>6} {'Rand':>5} {'pp>R':>5} {'RunAvg':>6} {'Eps':>4} {'ESC':<6}")
+    print(f"  {'─'*12} {'─'*3} {'─'*6} {'─'*5} {'─'*5} {'─'*6} {'─'*4} {'─'*6}")
+    for group in all_groups:
         d = current_diff.get(group, "?")
-        esc = " ↑ESC" if val >= ESCALATE_THRESHOLD and d < 8 else ""
-        print(f"    {group} (D{d}): {val:.1%}{esc}")
+        sess_avg = avgs.get(group)
+        run_avg = running_avgs.get(group, 0)
+        eps = episode_counts.get(group, 0)
+        rand = RANDOM_BASELINES.get(group, DEFAULT_RANDOM)
+        max_d = MAX_DIFFICULTY.get(group, 8)
+
+        avg_str = f"{sess_avg:.0%}" if sess_avg is not None else "—"
+        pp = (sess_avg - rand) * 100 if sess_avg is not None else 0
+        pp_str = f"{pp:+.0f}" if sess_avg is not None else "—"
+        run_str = f"{run_avg:.0%}"
+
+        if isinstance(d, int):
+            if d >= 10: thresh = 0.80
+            elif d >= 5: thresh = 0.60
+            else: thresh = ESCALATE_THRESHOLD
+            at_cap = d >= max_d
+            if at_cap: esc = "[CAP]"
+            elif run_avg >= thresh: esc = "↑ESC"
+            else: esc = ""
+        else:
+            esc = ""
+
+        print(f"  {group:<12} D{d:<2} {avg_str:>5} {rand:>4.0%} {pp_str:>5} {run_str:>5} {eps:>4} {esc}")
+
+    # ── Per-domain control token breakout ──
+    # Collect all control names used
+    all_ctrl_names = sorted(set(
+        k for dc in domain_controls.values() for k in dc.keys()
+    ))
+    # Short names for compact display
+    short = {"optionState": "opt", "retrieve": "ret", "generate": "gen",
+             "review": "rev", "submit": "sub", "absorb": "abs",
+             "decompose": "dec", "evaluate": "eval", "skip": "skp"}
+
+    print(f"\n  Per-domain control usage:")
+    hdr = f"  {'Domain':<12}"
+    for c in all_ctrl_names:
+        hdr += f" {short.get(c, c[:4]):>4}"
+    print(hdr)
+    print(f"  {'─'*12}" + "".join(f" {'─'*4}" for _ in all_ctrl_names))
+    for group in all_groups:
+        dc = domain_controls.get(group, Counter())
+        if not dc:
+            continue
+        row = f"  {group:<12}"
+        for c in all_ctrl_names:
+            v = dc.get(c, 0)
+            row += f" {v:>4}"
+        print(row)
+
+    # ── Global controls summary ──
+    print(f"\n  Controls/ep: {ctrl_avg}")
+    print(f"\n  Top 10 control combos:")
+    for combo, count in combos.most_common(10):
+        print(f"    {count:5d}  {combo}")
+
+    # Build domain_levels dict from current ALL_DOMAINS
+    domain_levels = {}
+    for name, cls, diff in ALL_DOMAINS:
+        group = name.rsplit("_", 1)[0]
+        domain_levels[group] = diff
 
     os.makedirs("checkpoints", exist_ok=True)
     torch.save({
@@ -443,6 +594,8 @@ def main():
         "wm_state": wm.state_dict(),
         "epoch": end_epoch,
         "running_avgs": running_avgs,
+        "domain_levels": domain_levels,
+        "episode_counts": episode_counts,
     }, CKPT_PATH)
     diag = wm.get_diagnostics()
     print(f"\nSaved checkpoint at epoch {end_epoch} "

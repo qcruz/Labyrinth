@@ -17,6 +17,10 @@ D4: + Analogies (pattern matching across pairs)
 D5: + Two-hop chains (multi-step relational reasoning)
 D6: + Odd-one-out (group membership detection)
 D7: + Relationship identification (meta-relational reasoning)
+D8: + Homonym disambiguation (multiple meanings of same word)
+D9: + Homophone disambiguation (sound-alike words with different meanings)
+D10: + Context-dependent meaning (sentence uses homonym/homophone, pick correct
+      definition from context). Crossover with GenTrain/ReadComp.
 
 Actions: Control tokens only. Content selection via optionState.
 """
@@ -203,6 +207,94 @@ HOMONYMS = [
     ("well", ["water source", "in good health", "satisfactorily"]),
 ]
 
+# ── Homophones (different words that sound alike) ──
+HOMOPHONES = [
+    ("their", "there", "they're"),
+    ("to", "too", "two"),
+    ("write", "right", "rite"),
+    ("bear", "bare"),
+    ("flour", "flower"),
+    ("night", "knight"),
+    ("pair", "pear", "pare"),
+    ("sea", "see"),
+    ("sun", "son"),
+    ("know", "no"),
+    ("hear", "here"),
+    ("wood", "would"),
+    ("week", "weak"),
+    ("peace", "piece"),
+    ("wait", "weight"),
+    ("break", "brake"),
+    ("mail", "male"),
+    ("tail", "tale"),
+    ("sail", "sale"),
+    ("steal", "steel"),
+    ("meet", "meat"),
+    ("reed", "read"),
+    ("dear", "deer"),
+    ("blew", "blue"),
+    ("ate", "eight"),
+    ("one", "won"),
+    ("hour", "our"),
+    ("die", "dye"),
+    ("buy", "by", "bye"),
+    ("cell", "sell"),
+    ("hole", "whole"),
+    ("made", "maid"),
+    ("rain", "reign", "rein"),
+    ("tied", "tide"),
+    ("waste", "waist"),
+    ("wear", "where"),
+    ("witch", "which"),
+    ("feat", "feet"),
+    ("grown", "groan"),
+    ("plain", "plane"),
+]
+
+# Definitions for homophone disambiguation
+HOMOPHONE_DEFS = {
+    "their": "belonging to them", "there": "in that place", "they're": "they are",
+    "to": "toward", "too": "also or excessive", "two": "the number 2",
+    "write": "to put words on paper", "right": "correct or opposite of left", "rite": "a ceremony",
+    "bear": "large mammal", "bare": "uncovered",
+    "flour": "ground grain for baking", "flower": "plant blossom",
+    "night": "after sunset", "knight": "armored warrior",
+    "pair": "a set of two", "pear": "a fruit", "pare": "to peel",
+    "sea": "large body of salt water", "see": "to perceive with eyes",
+    "sun": "the star in our sky", "son": "male child",
+    "know": "to understand", "no": "negative response",
+    "hear": "to perceive sound", "here": "in this place",
+    "wood": "material from trees", "would": "past tense of will",
+    "week": "seven days", "weak": "lacking strength",
+    "peace": "absence of conflict", "piece": "a part of something",
+    "wait": "to stay in place", "weight": "heaviness",
+    "break": "to shatter", "brake": "device to stop motion",
+    "mail": "postal delivery", "male": "masculine gender",
+    "tail": "animal appendage", "tale": "a story",
+    "sail": "wind-catching cloth on boat", "sale": "selling at reduced price",
+    "steal": "to take without permission", "steel": "strong metal alloy",
+    "meet": "to encounter", "meat": "animal flesh as food",
+    "reed": "tall grass plant", "read": "past tense of read",
+    "dear": "beloved or expensive", "deer": "antlered animal",
+    "blew": "past tense of blow", "blue": "a color",
+    "ate": "past tense of eat", "eight": "the number 8",
+    "one": "the number 1", "won": "past tense of win",
+    "hour": "sixty minutes", "our": "belonging to us",
+    "die": "to cease living", "dye": "to color with pigment",
+    "buy": "to purchase", "by": "near or beside", "bye": "farewell",
+    "cell": "basic unit of life", "sell": "to exchange for money",
+    "hole": "an opening", "whole": "entire or complete",
+    "made": "past tense of make", "maid": "household servant",
+    "rain": "water from clouds", "reign": "period of rule", "rein": "strap to control horse",
+    "tied": "fastened with knot", "tide": "ocean water movement",
+    "waste": "to use carelessly", "waist": "middle of body",
+    "wear": "to have clothing on", "where": "at what place",
+    "witch": "person practicing magic", "which": "what one of several",
+    "feat": "remarkable achievement", "feet": "plural of foot",
+    "grown": "past participle of grow", "groan": "a deep sound of pain",
+    "plain": "simple or flat land", "plane": "aircraft or flat surface",
+}
+
 # Distractor pool — common words for wrong options
 DISTRACTOR_POOL = list(set(
     [w for pair in SYNONYMS for w in pair]
@@ -240,12 +332,14 @@ class WordRelationsEnv(ControlEnv):
     D6: + odd-one-out
     D7: + relationship identification
     D8: + homonym disambiguation
+    D9: + homophone disambiguation
+    D10: + context-dependent meaning
     """
 
     def __init__(self, difficulty: int = 1, max_rounds: int = 50,
                  max_steps_per_round: int = 4):
         super().__init__(max_steps=max_rounds * max_steps_per_round)
-        self.difficulty = max(1, min(8, difficulty))
+        self.difficulty = max(1, min(10, difficulty))
         self.max_rounds = max_rounds
 
         self._answer_options: list[str] = []
@@ -277,6 +371,10 @@ class WordRelationsEnv(ControlEnv):
             question_types.append("relation_id")
         if self.difficulty >= 8:
             question_types.append("homonym")
+        if self.difficulty >= 9:
+            question_types.append("homophone")
+        if self.difficulty >= 10:
+            question_types.append("context_meaning")
 
         qtype = random.choice(question_types)
 
@@ -296,6 +394,10 @@ class WordRelationsEnv(ControlEnv):
             self._make_relation_id_question()
         elif qtype == "homonym":
             self._make_homonym_question()
+        elif qtype == "homophone":
+            self._make_homophone_question()
+        elif qtype == "context_meaning":
+            self._make_context_meaning_question()
 
     def _make_synonym_question(self):
         word, answer = random.choice(SYNONYMS)
@@ -536,6 +638,119 @@ class WordRelationsEnv(ControlEnv):
         for i in range(5):
             if i == self._answer_correct_idx:
                 self._answer_options.append(answer)
+            else:
+                self._answer_options.append(next(dist_iter, f"unknown_{i}"))
+
+    # Context sentences for homonyms — (word, meaning_index, sentence tokens)
+    _CONTEXT_SENTENCES = [
+        ("bank", 0, ["the", "river", "bank", "was", "muddy"]),
+        ("bank", 1, ["she", "went", "to", "the", "bank", "to", "deposit", "money"]),
+        ("bat", 0, ["the", "bat", "flew", "out", "of", "the", "cave"]),
+        ("bat", 1, ["he", "swung", "the", "bat", "and", "hit", "the", "ball"]),
+        ("bark", 0, ["the", "bark", "of", "the", "oak", "tree", "was", "rough"]),
+        ("bark", 1, ["the", "dog", "began", "to", "bark", "loudly"]),
+        ("crane", 0, ["a", "crane", "stood", "in", "the", "shallow", "water"]),
+        ("crane", 1, ["the", "crane", "lifted", "the", "heavy", "beam"]),
+        ("light", 0, ["the", "light", "from", "the", "lamp", "filled", "the", "room"]),
+        ("light", 1, ["the", "box", "was", "very", "light", "to", "carry"]),
+        ("match", 0, ["he", "struck", "a", "match", "to", "start", "the", "fire"]),
+        ("match", 1, ["the", "tennis", "match", "lasted", "three", "hours"]),
+        ("ring", 0, ["she", "wore", "a", "gold", "ring", "on", "her", "finger"]),
+        ("ring", 1, ["the", "phone", "began", "to", "ring", "at", "midnight"]),
+        ("rock", 0, ["the", "large", "rock", "blocked", "the", "path"]),
+        ("rock", 1, ["they", "played", "rock", "music", "at", "the", "concert"]),
+        ("seal", 0, ["the", "seal", "sunbathed", "on", "the", "rocks"]),
+        ("seal", 1, ["she", "pressed", "the", "wax", "seal", "onto", "the", "letter"]),
+        ("spring", 0, ["flowers", "bloom", "in", "spring"]),
+        ("spring", 1, ["water", "flowed", "from", "the", "natural", "spring"]),
+        ("spring", 2, ["the", "spring", "in", "the", "mattress", "broke"]),
+        ("wave", 0, ["a", "huge", "wave", "crashed", "onto", "the", "shore"]),
+        ("wave", 1, ["she", "gave", "a", "friendly", "wave", "from", "across", "the", "street"]),
+        ("fly", 0, ["a", "fly", "landed", "on", "the", "food"]),
+        ("fly", 1, ["birds", "fly", "south", "for", "the", "winter"]),
+        ("jam", 0, ["she", "spread", "strawberry", "jam", "on", "the", "toast"]),
+        ("jam", 1, ["the", "traffic", "jam", "lasted", "two", "hours"]),
+        ("nail", 0, ["she", "painted", "her", "nail", "bright", "red"]),
+        ("nail", 1, ["he", "hammered", "the", "nail", "into", "the", "wall"]),
+        ("palm", 0, ["she", "held", "the", "coin", "in", "her", "palm"]),
+        ("palm", 1, ["the", "tall", "palm", "tree", "swayed", "in", "the", "wind"]),
+        ("pitch", 0, ["the", "singer", "hit", "every", "pitch", "perfectly"]),
+        ("pitch", 1, ["the", "pitcher", "threw", "the", "pitch", "at", "high", "speed"]),
+        ("point", 0, ["the", "point", "of", "the", "knife", "was", "sharp"]),
+        ("point", 1, ["the", "team", "scored", "the", "winning", "point"]),
+        ("star", 0, ["a", "bright", "star", "shone", "in", "the", "night", "sky"]),
+        ("star", 1, ["the", "movie", "star", "signed", "autographs"]),
+        ("trunk", 0, ["the", "tree", "trunk", "was", "three", "feet", "wide"]),
+        ("trunk", 1, ["the", "elephant", "grabbed", "food", "with", "its", "trunk"]),
+        ("trunk", 2, ["she", "put", "the", "luggage", "in", "the", "trunk", "of", "the", "car"]),
+        ("well", 0, ["they", "drew", "water", "from", "the", "old", "well"]),
+        ("well", 1, ["he", "did", "not", "feel", "well", "after", "eating"]),
+    ]
+
+    def _make_context_meaning_question(self):
+        """Given a sentence using a homonym, pick the correct meaning."""
+        entry = random.choice(self._CONTEXT_SENTENCES)
+        word, meaning_idx, sentence = entry
+
+        # Find the homonym data
+        homonym_entry = None
+        for hw, meanings in HOMONYMS:
+            if hw == word:
+                homonym_entry = (hw, meanings)
+                break
+
+        if not homonym_entry or meaning_idx >= len(homonym_entry[1]):
+            self._make_homonym_question()
+            return
+
+        correct_meaning = homonym_entry[1][meaning_idx]
+        all_meanings = homonym_entry[1]
+
+        self.context_tokens = sentence + ["?", "meaning"]
+        self.working_buffer = list(sentence)
+
+        # Distractors: other meanings of same word + meanings from other homonyms
+        other_own = [m for m in all_meanings if m != correct_meaning]
+        other_words = [m for hw, ms in HOMONYMS if hw != word for m in ms]
+        random.shuffle(other_words)
+        distractors = other_own + other_words
+
+        self._answer_correct_idx = random.randint(0, 4)
+        self._answer_options = []
+        dist_iter = iter(distractors)
+        for i in range(5):
+            if i == self._answer_correct_idx:
+                self._answer_options.append(correct_meaning)
+            else:
+                self._answer_options.append(next(dist_iter, f"unknown_{i}"))
+
+    def _make_homophone_question(self):
+        """Given a definition, pick the correct homophone (not its sound-alike)."""
+        group = random.choice(HOMOPHONES)
+        # Pick the target word and its definition
+        target = random.choice(group)
+        if target not in HOMOPHONE_DEFS:
+            # Fallback if definition missing
+            self._make_synonym_question()
+            return
+        definition = HOMOPHONE_DEFS[target]
+
+        self.context_tokens = definition.split() + ["?", "which", "spelling"]
+        self.working_buffer = definition.split()
+
+        # Distractors: the other homophones in the group + random words
+        other_homophones = [w for w in group if w != target]
+        other_words = [w for w in DISTRACTOR_POOL
+                       if w not in group and w not in HOMOPHONE_DEFS]
+        random.shuffle(other_words)
+        distractors = other_homophones + other_words
+
+        self._answer_correct_idx = random.randint(0, 4)
+        self._answer_options = []
+        dist_iter = iter(distractors)
+        for i in range(5):
+            if i == self._answer_correct_idx:
+                self._answer_options.append(target)
             else:
                 self._answer_options.append(next(dist_iter, f"unknown_{i}"))
 

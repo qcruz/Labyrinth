@@ -65,6 +65,12 @@
   - **D2**: 50% level-1 + 50% level-2 questions
   - **D3**: 33% level-1 + 33% level-2 + 33% level-3 questions
   This means a "D2" accuracy score reflects performance on a realistic mix, not just the hardest questions. Implement by including one env instance per level in the domain list (e.g., D2 = one D1 env + one D2 env, each gets equal training time).
+- **Difficulty level design tiers**:
+  - **D1-D5**: Structured/formatted questions allowed (e.g., `"France has_capital"`, `"rain causes"`). Focus on teaching the AN to use WM signals.
+  - **D6-D8**: All questions must be in **natural language** (e.g., `"What is the capital of France?"`). No formatted text like `has_symbol`, `is_a`, `followed_by`. Tests whether the AN can handle realistic phrasing.
+  - **D9**: Requires a **TextGen response containing** the correct answer. AN must generate text, not just select from options.
+  - **D10**: Requires a **precise TextGen match** to the correct answer. Hardest — generative accuracy.
+  This progression applies to ALL domains, not just specific ones. When designing new difficulty levels for any domain, follow this tier structure.
 - **New domains start at D1**: When introducing a new domain to incremental training, always start at D1. Only escalate to D2 after reviewing results and getting user confirmation. Existing domains can stay at their current difficulty level.
 - **Always confirm before running**: Never launch a test, training run, or benchmark without explicit user confirmation. Present the plan (what, how long, which domains) and wait for approval.
 - **Always save checkpoints**: Every training or test run must save AN + optimizer state to a checkpoint file so it can be resumed later. Use `checkpoints/<descriptive_name>.pt` with epoch count included.

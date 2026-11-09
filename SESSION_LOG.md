@@ -4,6 +4,71 @@ Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_
 
 ---
 
+## Session 62 — 2026-11-09 | GenTrain DB system, GapDetect D6-D10, diverse data sources, auto-training prep
+
+**Tasks accomplished:**
+- **GenTrain Question Database** (`src/data_generators/gentrain_db.py`): New persistent JSON database replaces raw passage cache. Per-question stats (attempts, correct, difficulty_tier, domain_tags, retired). Passage-local distractors (from same passage, not random words). Freshness-weighted sampling (inverse sqrt). Empirical difficulty adjustment after 10+ attempts. Auto-retirement after 20+ attempts if mastered (>80%) or broken (<10%).
+- **No stop word filter**: Removed all stop word filtering — every token position is maskable including punctuation. Model must learn common words and punctuation patterns naturally.
+- **Punctuation preserved in tokenizer**: `tokenize_simple()` in fetch_general_train.py no longer strips punctuation, just lowercases.
+- **Diverse data sources**: fetch_general_train.py expanded with Wikipedia random (30%), Wikipedia topic (25%), Simple Wikipedia (15%), Wikiquote (10%), Wiktionary (10%), corpus/books fallback. `--rotate` flag retires stale passages and fetches replacements. `--status` shows DB stats.
+- **Domain auto-tagging**: Keyword-based classification across 10 domains (science, geography, history, math, literature, etc.) stored per question.
+- **GapDetect D6-D10 implemented**: D6-D8 use natural language question pools (answerable/misleading/nearmiss/unanswerable). D9-D10 require TextGen output. D9 checks answer-contains, D10 checks exact match. Constructor updated with `_use_nl` (D6+) and `_use_textgen` (D9+) flags.
+- **ALWAYS_INCLUDE_GROUPS**: Group-based always-include mechanism replaces exact-name matching. GenTrain always appears in every epoch regardless of difficulty level escalation.
+- **Per-domain control tracking**: `domain_controls` dict tracks control token usage per domain group. Output includes per-domain control breakout table.
+- **Bare submit advances rounds** (S61 fix): Bare submit now calls `_on_content_selected(-1, "", info)` — advances round like a wrong answer + extra penalty. Previously caused infinite loops.
+- **Output table sort order fixed**: Results now sorted by difficulty level descending (highest first).
+- **Sequential domain rotation confirmed**: Domains rotate sequentially via `rotate_idx`, GenTrain excluded from rotation and always included.
+- **Multiple environment expansions**: Analogy D6-D10 (NL questions, TextGen), Logic D6-D10, Noise D6-D10, WordRel D8-D10 (homophones, NL, TextGen).
+
+**Training / Testing / Benchmark Results:**
+
+Incremental training v18, epochs 838-872, persistent WM:
+
+| Domain | Lvl | Avg | RunAvg | Eps | Notes |
+|--------|-----|-----|--------|-----|-------|
+| WordRel | D7 | 47% | 48% | 186 | Stable at cap |
+| GapDetect | D6 | 63% | 56% | 42 | Freshly escalated, climbing |
+| ReadComp | D1 | 38% | 41% | 72 | Flagged for escalation |
+| Kinship | D1 | 51% | 52% | 87 | Solid |
+| FactsQA | D1 | 56% | 54% | 94 | Solid |
+| Category | D1 | 46% | 48% | 85 | Stable |
+| Sequence | D1 | 42% | 43% | 78 | Stable |
+| Equiv | D3 | 22% | 21% | 3 | Freshly escalated |
+| TokenMath | D1 | 35% | 36% | 91 | Slow climb |
+| Memory | D1 | 25% | 24% | 68 | Near random |
+| GenTrain | D1 | 22% | 22% | 34 | New DB, honest distractors |
+| AdvMath | D1 | 19% | 18% | 64 | Near random |
+| Logic | D1 | 21% | 20% | 59 | Near random |
+| WikiComp | D1 | 28% | 27% | 71 | Slightly above random |
+| Comedy | D1 | 30% | 31% | 55 | Above random |
+| Analogy | D1 | 24% | 23% | 48 | Near random |
+| EpiRecall | D1 | 22% | 21% | 45 | Near random |
+| SignalRec | D1 | 35% | 34% | 52 | Above random (33% baseline) |
+| ConfCal | D1 | 52% | 51% | 61 | Above random (50% baseline) |
+
+WM: 12,411 nodes, 34,128 edges at ep 872.
+
+**Key design decisions:**
+- GenTrain uses passage-local distractors only — ensures similar WM signal characteristics, making questions genuinely challenging rather than trivially distinguishable from random word salad.
+- No artificial filters on maskable positions — the model needs to learn everything including stop words and punctuation.
+- GenTrain as always-included domain — benefits all other domains over time by providing diverse cloze training.
+
+**Next session:** Build auto_train.py wrapper for continuous autonomous training (5 epochs + sleepstate + periodic GenTrain refresh). Goal: run training autonomously without intervention.
+
+---
+
+## Sessions 60-61 — 2026-11-07/08 | Comedy env, WordRel D8, auto-escalation, per-round step cap, GeneralTrain env, bare submit fix
+
+**Tasks accomplished:**
+- Comedy env added (relation humor). WordRel D8 homophones. Auto-escalation with scaled thresholds. 6 new training domains.
+- Per-round step cap enforced in ControlEnv (max_steps_per_round default 6). Escalating step cost 0.08 x step_number per round. max_rounds reduced to 20 across all domains.
+- GeneralTrain env created — cloze-style training on cached web text. D1-D5 MC, D6-D8 TextGen.
+- Bare submit fix: now advances rounds like a wrong answer + extra penalty, preventing infinite loops.
+
+(Detailed results in commit messages — these sessions were not logged individually.)
+
+---
+
 ## Session 59 — 2026-11-06 | Persistent WM, sleepstate forgetting, 27-channel MLP, incremental training ep 278-327
 
 **Tasks accomplished:**

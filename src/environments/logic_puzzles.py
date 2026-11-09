@@ -106,8 +106,89 @@ def _generate_ordering() -> list[tuple[list[str], str, list[str]]]:
     return problems
 
 
+def _generate_simple_association() -> list[tuple[list[str], str, list[str]]]:
+    """D1: Simple cause→effect completion. WM should have direct signal."""
+    problems = [
+        # Weather
+        (["rain", "causes"], "wet", ["dry", "hot", "bright", "hard"]),
+        (["sun", "causes"], "warm", ["cold", "wet", "dark", "heavy"]),
+        (["cloud", "causes"], "rain", ["sun", "dry", "hot", "clear"]),
+        (["snow", "causes"], "cold", ["hot", "wet", "bright", "dry"]),
+        (["storm", "causes"], "wind", ["calm", "dry", "warm", "light"]),
+        (["frost", "causes"], "cold", ["hot", "warm", "dry", "soft"]),
+        # Temperature
+        (["fire", "causes"], "hot", ["cold", "wet", "dark", "soft"]),
+        (["freeze", "causes"], "ice", ["fire", "warm", "liquid", "soft"]),
+        (["heat", "causes"], "hot", ["cold", "frozen", "dark", "wet"]),
+        (["boil", "causes"], "steam", ["ice", "cold", "frozen", "solid"]),
+        # Nature
+        (["light", "causes"], "grow", ["shrink", "dark", "cold", "fall"]),
+        (["seed", "causes"], "plant", ["rock", "metal", "fire", "ice"]),
+        (["water", "causes"], "grow", ["shrink", "burn", "freeze", "break"]),
+        # Human
+        (["study", "causes"], "learn", ["forget", "sleep", "break", "fall"]),
+        (["sleep", "causes"], "rest", ["work", "run", "burn", "fight"]),
+        (["exercise", "causes"], "strong", ["weak", "tired", "cold", "dark"]),
+        (["eat", "causes"], "energy", ["sleep", "cold", "dark", "empty"]),
+        (["practice", "causes"], "improve", ["forget", "break", "fall", "lose"]),
+        # Physical
+        (["push", "causes"], "move", ["stop", "freeze", "break", "fall"]),
+        (["drop", "causes"], "fall", ["rise", "stop", "grow", "freeze"]),
+    ]
+    return problems
+
+
+def _generate_one_step_causal() -> list[tuple[list[str], str, list[str]]]:
+    """D2: One-step if-then. Slightly more structured than D1."""
+    problems = [
+        (["if", "rain", "then"], "wet", ["dry", "hot", "bright", "hard"]),
+        (["if", "sun", "then"], "warm", ["cold", "wet", "dark", "heavy"]),
+        (["if", "cloud", "then"], "rain", ["sun", "dry", "hot", "clear"]),
+        (["if", "fire", "then"], "hot", ["cold", "wet", "dark", "soft"]),
+        (["if", "freeze", "then"], "cold", ["hot", "warm", "bright", "soft"]),
+        (["if", "snow", "then"], "cold", ["hot", "dry", "bright", "soft"]),
+        (["if", "light", "then"], "grow", ["shrink", "dark", "cold", "fall"]),
+        (["if", "study", "then"], "learn", ["forget", "sleep", "break", "fall"]),
+        (["if", "sleep", "then"], "rest", ["work", "run", "burn", "fight"]),
+        (["if", "push", "then"], "move", ["stop", "freeze", "break", "shrink"]),
+        (["if", "drop", "then"], "fall", ["rise", "stop", "grow", "freeze"]),
+        (["if", "heat", "then"], "hot", ["cold", "frozen", "dark", "wet"]),
+        (["if", "exercise", "then"], "strong", ["weak", "cold", "dark", "empty"]),
+        (["if", "eat", "then"], "energy", ["sleep", "cold", "dark", "empty"]),
+        (["if", "practice", "then"], "improve", ["forget", "break", "fall", "lose"]),
+    ]
+    return problems
+
+
+def _generate_chain_causal() -> list[tuple[list[str], str, list[str]]]:
+    """D3: Two-step chains. Must follow A→B, B→C."""
+    problems = [
+        (["cloud", "causes", "rain", "rain", "causes"], "wet",
+         ["dry", "hot", "bright", "clear"]),
+        (["rain", "is", "water", "water", "causes"], "wet",
+         ["dry", "hot", "cold", "hard"]),
+        (["seed", "causes", "plant", "plant", "causes"], "grow",
+         ["shrink", "burn", "freeze", "break"]),
+        (["study", "causes", "learn", "learn", "causes"], "know",
+         ["forget", "sleep", "break", "fall"]),
+        (["fire", "causes", "hot", "hot", "causes"], "burn",
+         ["freeze", "cold", "wet", "dark"]),
+        (["storm", "causes", "rain", "rain", "causes"], "wet",
+         ["dry", "hot", "bright", "calm"]),
+        (["cold", "causes", "freeze", "freeze", "causes"], "ice",
+         ["fire", "warm", "liquid", "steam"]),
+        (["sun", "causes", "light", "light", "causes"], "grow",
+         ["shrink", "dark", "cold", "fall"]),
+        (["eat", "causes", "energy", "energy", "causes"], "strong",
+         ["weak", "tired", "cold", "empty"]),
+        (["practice", "causes", "improve", "improve", "causes"], "strong",
+         ["weak", "cold", "dark", "empty"]),
+    ]
+    return problems
+
+
 def _generate_conditionals() -> list[tuple[list[str], str, list[str]]]:
-    """Generate conditional/if-then problems."""
+    """D4: Full conditional statements (modus ponens + tollens)."""
     conditions = [
         (["if", "it", "rains", "then", "ground", "is", "wet",
           "it", "is", "raining"], "wet",
@@ -128,11 +209,11 @@ def _generate_conditionals() -> list[tuple[list[str], str, list[str]]]:
 
     tollens = [
         (["if", "it", "rains", "then", "ground", "is", "wet",
-          "ground", "is", "not", "wet"], "not_raining",
-         ["raining", "wet", "dry", "cold"]),
+          "ground", "is", "not", "wet"], "clear",
+         ["raining", "wet", "stormy", "flooding"]),
         (["if", "sun", "shines", "then", "warm",
-          "it", "is", "not", "warm"], "not_shining",
-         ["shining", "warm", "bright", "hot"]),
+          "it", "is", "not", "warm"], "cloudy",
+         ["shining", "sunny", "bright", "hot"]),
     ]
 
     return conditions + tollens
@@ -183,15 +264,31 @@ class LogicPuzzleEnv(ControlEnv):
 
     def _rebuild_problems(self):
         if self.difficulty <= 1:
-            self.problems = _generate_conditionals()
+            # D1: Simple cause→effect association
+            self.problems = _generate_simple_association()
         elif self.difficulty <= 2:
-            # D2: procedural + easy LogiQA
-            self.problems = (_generate_conditionals()
+            # D2: One-step if-then
+            self.problems = (_generate_simple_association()
+                             + _generate_one_step_causal())
+        elif self.difficulty <= 3:
+            # D3: Two-step chains
+            self.problems = (_generate_simple_association()
+                             + _generate_one_step_causal()
+                             + _generate_chain_causal())
+        elif self.difficulty <= 4:
+            # D4: Full conditional statements
+            self.problems = (_generate_one_step_causal()
+                             + _generate_chain_causal()
+                             + _generate_conditionals())
+        elif self.difficulty <= 5:
+            # D5: + syllogisms
+            self.problems = (_generate_chain_causal()
+                             + _generate_conditionals()
                              + _generate_syllogisms())
             logiqa = _load_logiqa()
             self.problems.extend(logiqa.get("easy", []))
         else:
-            # D3: all procedural + easy + medium LogiQA
+            # D6+: all procedural + LogiQA
             self.problems = (_generate_conditionals()
                              + _generate_syllogisms()
                              + _generate_ordering()

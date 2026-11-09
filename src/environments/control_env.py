@@ -444,15 +444,17 @@ class ControlEnv(Environment):
         if chosen == CTRL_ABSORB and self._consecutive_count > 1:
             reward -= 0.5
 
-        # Per-step escalating cost: every non-free control step costs more.
-        # Total steps this round drive the cost, not per-control repeats.
-        # This makes cycling between controls just as expensive as repeating.
-        # submit resets the counter (via _steps_this_round reset).
-        # 0.08×step: step1=-0.08 (optionState affordable), step3=-0.24 (expensive),
-        # step5=-0.40 (very costly). AN should learn 1-2 steps then submit.
+        # Per-step escalating cost: steps 1-2 are cheap, then ramps sharply.
+        # Encourages optionState→submit or optionState→review→submit,
+        # but punishes long chains of 4+ controls before submitting.
+        # step1=-0.05, step2=-0.05, step3=-0.15, step4=-0.30, step5=-0.50
         _FREE_CONTROLS = {CTRL_SUBMIT, CTRL_SKIP}
         if chosen not in _FREE_CONTROLS:
-            cost = 0.08 * self._steps_this_round
+            s = self._steps_this_round
+            if s <= 2:
+                cost = 0.05
+            else:
+                cost = 0.05 + 0.15 * (s - 2)
             reward -= cost
 
         # Check done conditions
@@ -1017,7 +1019,7 @@ class ControlEnv(Environment):
         """How many options to submit. Override in subclasses for multi-select."""
         return 1
 
-    _MAX_ABSORB_PER_EPISODE = 6
+    _MAX_ABSORB_PER_EPISODE = 3
 
     def _do_absorb(self, info: dict) -> float:
         """Absorb context content into WM, weighted by confidence.
@@ -1047,7 +1049,7 @@ class ControlEnv(Environment):
         info["novelty"] = novelty
 
         w = self._get_absorb_weight()
-        self._wm.observe_sequence(content, weight_multiplier=w)
+        self._wm.observe_sequence(content, weight_multiplier=w, edge_sample_rate=0.25)
         info["absorbed"] = content
         info["absorb_weight"] = w
         return self._on_absorb(content, w, info) + escalating_cost
