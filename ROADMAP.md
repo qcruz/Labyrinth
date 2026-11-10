@@ -59,6 +59,14 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 - Full-loop benchmark: built (S37). Baseline: 33% gen vs 100% option. Track with `full_loop_benchmark.py`.
 - **Research & evaluate new control tokens** (CONTINUOUS): Maintain candidate list. Current candidates: `selfAssess`, `textOutput`, `audioOutput`, `imageOutput`, `rankOptions`.
 
+### Active: WM-State Scoring (S64)
+Architecture change: context absorbed into WM activation state, options scored against activation rather than iterating context tokens. Phase 1 implemented and testing.
+- **Phase 1 DONE**: 13 activation-relative channels, `get_compact_state_activated()`, 2.2x faster on WordRel D1, ~15pp accuracy gap vs 27-ch structured
+- **Phase 2**: Control tokens modify WM activation (retrieve re-activates, review attenuates, decompose spreads). Replaces flat context buffer.
+- **Phase 3**: Continuous perception — input tokens auto-absorbed, scoring cost independent of context length
+- **Gap to close**: Activated channels weaker on some domains. Investigate which structured channels carry signal that activated channels miss.
+- Design doc: `docs/WM_STATE_SCORING.md`
+
 ### Known Gaps
 - **Equiv control-looping trap (S50)**: Equiv collapses to review=100% or decompose=99% in greedy eval. Enrichment cost (-0.1) fixes training but greedy eval still traps. Domain-general fix needed.
 - **Generation gap**: TextGen generates science-heavy fragments regardless of conversation topic. Corpus-limited. TextGen corpus expansion or fine-tuning needed.

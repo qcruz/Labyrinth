@@ -100,6 +100,7 @@ class ControlEnv(Environment):
         self._wm = None
         self._textgen = None
         self._an = None
+        self._use_activated = False
 
         # State
         self.step_count = 0
@@ -174,16 +175,24 @@ class ControlEnv(Environment):
         ["query_sequence", "chain", "progression", "series", "follow"],
     ]
 
-    def set_tools(self, wm, textgen=None, an=None):
+    def set_tools(self, wm, textgen=None, an=None, use_activated=False):
         self._wm = wm
         self._textgen = textgen
         self._an = an
+        self._use_activated = use_activated
         if self._wm:
             # Register control tokens so their WM signal is zeroed
             self._wm.register_control_tokens(ALL_CONTROL_TOKENS)
             # Give each control token a unique WM neighborhood
             for seq in self._CONTROL_IDENTITY_SEQS * 5:
                 self._wm.observe_sequence(seq)
+
+    def _get_scoring_state(self, opt_tokens, context_tokens=None):
+        """Get WM state using activated or structured scoring."""
+        if self._use_activated and hasattr(self._wm, 'get_compact_state_activated'):
+            return self._wm.get_compact_state_activated(opt_tokens)
+        return self._wm.get_compact_state_structured(
+            opt_tokens, context_tokens=context_tokens)
 
     def _get_absorb_weight(self) -> float:
         """AN confidence as absorption weight."""
@@ -832,7 +841,7 @@ class ControlEnv(Environment):
 
         # Run AN forward pass: answer tokens as options, full live context
         opt_tokens = [t.split() if ' ' in t else [t] for t in candidates]
-        ctx_t, opt_t = self._wm.get_compact_state_structured(
+        ctx_t, opt_t = self._get_scoring_state(
             opt_tokens, context_tokens=self.context_tokens)
 
         with torch.no_grad():
@@ -904,7 +913,7 @@ class ControlEnv(Environment):
             # where the question itself has no sequence-member tokens.
             opt_tokens = [t.split() if ' ' in t else [t] for t in candidates]
             scoring_ctx = list(self.context_tokens)
-            ctx_t, opt_t = self._wm.get_compact_state_structured(
+            ctx_t, opt_t = self._get_scoring_state(
                 opt_tokens, context_tokens=scoring_ctx)
 
             # Select using AN-learned channel weights applied to WM signals.

@@ -107,6 +107,16 @@ class TokenGraphWorldModel(nn.Module):
         self._activation_scores: dict[int, float] = {}
         self._activation_cache_key: tuple[int, ...] | None = None
 
+        # ── Context activation state (WM-State Scoring, Phase 1) ──
+        # Separate from _activation_scores — tracks continuous context absorption.
+        # Maps node_id → activation level (0.0 = dormant, 1.0 = just activated).
+        # Decays with long-tail per token arrival so temporal order is encoded.
+        self._ctx_activation: dict[int, float] = {}
+        self._ctx_activation_decay: float = 0.99999  # long-tail per-token decay
+        self._ctx_activation_count: dict[int, int] = {}  # times activated in context
+        self._ctx_emb_centroid: torch.Tensor | None = None
+        self._ctx_emb_dirty: bool = True
+
         # ── Sequence inverted index ──
         # token_id → set of sequence IDs that contained this token
         self._token_sequences: dict[int, set[int]] = defaultdict(set)
@@ -2987,6 +2997,213 @@ class TokenGraphWorldModel(nn.Module):
 
         return context, option_tensor
 
+    # ── WM-State Scoring (Phase 1) ──────────────────────────────────
+
+    def activate_context(self, tokens: list[str]) -> None:
+        """Absorb context tokens into WM activation state.
+
+        Each token sets its node activation to 1.0. All previously-activated
+        nodes decay by _ctx_activation_decay per token. This encodes temporal
+        order in the activation values: first token has lowest activation,
+        most recent has highest.
+
+        Does NOT create edges or spread to neighbors. Spreading happens
+        via control tokens (retrieve). This keeps the activated set small
+        and scoring fast.
+        """
+        for token in tokens:
+            if token not in self.vocab:
+                continue
+            node_id = self.vocab[token]
+
+            # Decay all existing activations
+            decay = self._ctx_activation_decay
+            for nid in self._ctx_activation:
+                self._ctx_activation[nid] *= decay
+
+            # Activate this token
+            self._ctx_activation[node_id] = 1.0
+            self._ctx_activation_count[node_id] = (
+                self._ctx_activation_count.get(node_id, 0) + 1)
+
+        # Cache embedding centroid for scoring
+        self._ctx_emb_centroid = None
+        self._ctx_emb_dirty = True
+
+    def clear_context_activation(self) -> None:
+        """Reset context activation state (call between episodes)."""
+        self._ctx_activation.clear()
+        self._ctx_activation_count.clear()
+        self._ctx_emb_centroid = None
+        self._ctx_emb_dirty = True
+
+    def get_compact_state_activated(self, option_tokens: list[list[str]] | None = None,
+                                     ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """Activation-based compact state — no context token iteration.
+
+        Computes per-option features from the WM activation state set by
+        activate_context(). Cost is O(N_options × avg_neighbors) instead of
+        O(N_options × context_length × channels).
+
+        Returns same format as get_compact_state_structured for compatibility.
+        """
+        import math
+
+        plain_mean, weighted_mean, meta = self._build_embedding_parts()
+
+        if option_tokens is None:
+            context = torch.cat([plain_mean, weighted_mean, meta,
+                                 torch.zeros(1), torch.zeros(1)])
+            return context, None
+
+        flat_options = [t[0] for t in option_tokens if t]
+        num_options = len(flat_options)
+
+        # Pre-compute cached values (once, not per-option)
+        _direct_activated = set(self._ctx_activation_count.keys())  # only directly-activated tokens
+
+        # Embedding centroid of activated nodes (cached)
+        _centroid = None
+        if self._ctx_activation:
+            act_sum = torch.zeros(self.node_dim)
+            act_weight = 0.0
+            for nid, act_val in self._ctx_activation.items():
+                if act_val > 0.01 and nid < len(self._node_embedding):
+                    act_sum += self._node_embedding[nid] * act_val
+                    act_weight += act_val
+            if act_weight > 0:
+                _centroid = act_sum / act_weight
+
+        per_option_channels = []
+        for oi in range(num_options):
+            opt_tok = flat_options[oi]
+            opt_id = self.vocab.get(opt_tok, -1)
+
+            if opt_id < 0 or opt_id >= len(self._node_frequency):
+                # Unknown token — all zeros
+                per_option_channels.append([0.0] * 14)
+                continue
+
+            # ── Direct node properties (option-only, O(1)) ──
+            node_freq = self._node_frequency[opt_id]
+            node_rec = self._node_recency[opt_id]
+            node_stab = self._node_stability[opt_id]
+            nb_count = len(self._neighbors.get(opt_id, set()))
+            familiarity = min(self._nb_total_weight[opt_id] / 100.0, 1.0)
+
+            # ── Activation-relative properties (O(neighbors)) ──
+            opt_activation = self._ctx_activation.get(opt_id, 0.0)
+            opt_act_count = self._ctx_activation_count.get(opt_id, 0)
+
+            # Iterate option's neighbors, read their activation values
+            activated_edge_sum = 0.0
+            activated_edge_recency = 0.0
+            activated_nb_count = 0
+            activated_multihop = 0.0
+            max_nb_activation = 0.0
+
+            neighbors = self._neighbors.get(opt_id, set())
+            for nb_id in neighbors:
+                nb_act = self._ctx_activation.get(nb_id, 0.0)
+                if nb_act <= 0.0:
+                    continue
+
+                # Edge weight to this activated neighbor
+                edge_key = (opt_id, nb_id)
+                rev_key = (nb_id, opt_id)
+                edge = self._edges.get(edge_key) or self._edges.get(rev_key)
+                if edge is None:
+                    continue
+
+                raw_w = edge[_E_W]
+                idf_w = self._idf_weight(opt_id, nb_id, raw_w)
+                edge_rec = edge[_E_R]
+
+                activated_edge_sum += idf_w * nb_act
+                activated_edge_recency += edge_rec * nb_act
+                activated_nb_count += 1
+                max_nb_activation = max(max_nb_activation, nb_act)
+
+                # 2-hop: check if this neighbor's neighbors are also activated
+                for nb2_id in self._neighbors.get(nb_id, set()):
+                    nb2_act = self._ctx_activation.get(nb2_id, 0.0)
+                    if nb2_act > 0.0 and nb2_id != opt_id:
+                        activated_multihop += nb2_act * idf_w * 0.3
+
+            # Normalize
+            total_nb = max(len(neighbors), 1)
+            activated_overlap = activated_nb_count / total_nb
+            activated_edge_sum = min(activated_edge_sum, 10.0) / 10.0
+            activated_edge_recency = min(activated_edge_recency, 5.0) / 5.0
+            activated_multihop = min(activated_multihop, 5.0) / 5.0
+
+            # Embedding cosine with cached activation centroid
+            emb_cos = 0.0
+            if _centroid is not None:
+                opt_emb = self._node_embedding[opt_id]
+                cos = torch.cosine_similarity(opt_emb.unsqueeze(0),
+                                               _centroid.unsqueeze(0)).item()
+                emb_cos = (cos + 1.0) / 2.0  # normalize to 0-1
+
+            # Sequence co-occurrence with activated tokens
+            seq_cooc = 0.0
+            opt_seqs = self._token_sequences.get(opt_id, set())
+            if opt_seqs and _direct_activated:
+                for nid in _direct_activated:
+                    if nid != opt_id:
+                        nb_seqs = self._token_sequences.get(nid, set())
+                        overlap = len(opt_seqs & nb_seqs)
+                        if overlap > 0:
+                            act_val = self._ctx_activation.get(nid, 0.0)
+                            seq_cooc += act_val * min(overlap, 10) / 10.0
+                seq_cooc = min(seq_cooc, 5.0) / 5.0
+
+            # ── Assemble feature vector (13 features + ctrl_id slot) ──
+            per_option_channels.append([
+                activated_edge_sum,       # 0: connection to activated context
+                activated_overlap,        # 1: fraction of neighbors activated
+                activated_edge_recency,   # 2: recency of edges to activated nodes
+                activated_multihop,       # 3: 2-hop activation paths
+                emb_cos,                  # 4: embedding similarity to activation centroid
+                seq_cooc,                 # 5: sequence co-occurrence with activated tokens
+                opt_activation,           # 6: is this option itself activated?
+                max_nb_activation,        # 7: max activation among neighbors
+                node_freq / 1000.0,       # 8: node frequency (normalized)
+                node_rec,                 # 9: node recency
+                node_stab,                # 10: node stability
+                familiarity,              # 11: overall connectivity
+                float(opt_act_count) / 10.0,  # 12: times activated in context
+                0.0,                      # 13: control token ID (filled below)
+            ])
+
+        option_tensor = torch.tensor(per_option_channels, dtype=torch.float32)
+
+        # Novelty targets (before control zeroing)
+        _nov_channels = [1, 2, 3, 5, 11]  # overlap, edge_rec, multihop, seq_cooc, familiarity
+        _fam = option_tensor[:, _nov_channels].mean(dim=-1)
+        self._last_novelty_targets = (1.0 - _fam.clamp(0.0, 1.0)).detach()
+
+        # Zero out control tokens and inject control ID
+        for i, opt in enumerate(flat_options):
+            if opt in self._control_tokens:
+                option_tensor[i] = 0.0
+            option_tensor[i, -1] = self._control_token_ids.get(opt, 0.0)
+
+        # Context tensor (same format as structured)
+        coverage = 0.0
+        if self._ctx_activation:
+            total_vocab = max(len(self.vocab), 1)
+            coverage = len(self._ctx_activation) / total_vocab
+        context = torch.cat([plain_mean, weighted_mean, meta,
+                             torch.tensor([coverage]),
+                             torch.zeros(1)])
+
+        return context, option_tensor
+
+    def activated_num_signals(self) -> int:
+        """Number of per-option channels in activation-based mode."""
+        return 14  # 13 features + control token ID
+
     def compact_context_size(self) -> int:
         """Size of the context portion of the compact state.
         Last dim is reserved for environment state flags (e.g., answers_ready).
@@ -3100,6 +3317,7 @@ class TokenGraphWorldModel(nn.Module):
         self._activation_scores = {}
         self._activation_cache_key = None
         self._channel_overrides.clear()
+        self.clear_context_activation()
 
     def hard_reset(self) -> None:
         """Full reset — wipe all learned knowledge."""

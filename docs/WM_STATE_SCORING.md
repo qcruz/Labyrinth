@@ -1,6 +1,13 @@
 # WM-State Scoring — Context as World Model State
 
-## Status: Testing Concept (S63)
+## Status: Phase 1 Implemented & Testing (S64)
+
+### Phase 1 Results (S64)
+- **Implementation complete**: 13 activation-relative channels, no context iteration
+- **WordRel D1 A/B test**: 2.2x faster, ~15pp accuracy gap vs 27-ch structured
+- **Strong channels**: max_nb_activation, seq_cooccurrence, activated_overlap, emb_cosine
+- **Speed scaling**: 6.5x faster at 4 ctx tokens, 14.1x at 22 ctx tokens
+- **Full-domain training**: Started, all domains at D1 with activated scoring
 
 ## Problem
 

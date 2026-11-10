@@ -41,11 +41,12 @@ from src.environments.general_train import GeneralTrainEnv
 from src.environments.analogy import AnalogyEnv
 from src.tools.text_gen import TextGenTool
 
-CKPT_PATH = "checkpoints/incremental_v18_sparse.pt"
-MIGRATE_FROM = "checkpoints/incremental_v18_sparse.pt"
+CKPT_PATH = "checkpoints/incremental_v19_activated.pt"
+MIGRATE_FROM = ""  # Fresh start for activated architecture
 EPOCHS_PER_RUN = 5
 SLEEPSTATE_ENABLED = True
 USE_SPARSE_WM = False           # Persistent WM — saves/loads from checkpoint
+USE_ACTIVATED = True            # Use activation-based WM scoring
 CORPUS_REPLENISH_INTERVAL = 15  # Feed corpus to WM every N epochs
 CORPUS_SEQS_PER_REPLENISH = 200  # Random sequences to feed
 
@@ -68,7 +69,7 @@ ALL_DOMAINS = [
     ("Logic_lv1", LogicPuzzleEnv, 1),
     ("WikiComp_lv1", WikiCompletionEnv, 1),
     # ("SelfTrain_lv1", SelfTrainEnv, 1),  # Paused — too slow, causes WM bloat via absorb
-    ("WordRel_lv7", WordRelationsEnv, 7),
+    ("WordRel_lv1", WordRelationsEnv, 1),
     ("ReadComp_lv1", ReadingComprehensionEnv, 1),
     ("ConfCal_lv1", ConfidenceCalibrationEnv, 1),
     ("EpiRecall_lv1", EpisodicRecallEnv, 1),
@@ -96,7 +97,7 @@ DOMAIN_GROUPS = {
     "Logic": ["Logic_lv1"],
     "WikiComp": ["WikiComp_lv1"],
     # "SelfTrain": ["SelfTrain_lv1"],
-    "WordRel": ["WordRel_lv7"],
+    "WordRel": ["WordRel_lv1"],
     "ReadComp": ["ReadComp_lv1"],
     "ConfCal": ["ConfCal_lv1"],
     "EpiRecall": ["EpiRecall_lv1"],
@@ -250,7 +251,7 @@ def main():
         wm_version = "sparse enriched" if USE_SPARSE_WM else "fresh enriched"
         print(f"  WM: {wm_version} — {diag['total_nodes']} nodes, {diag['total_edges']} edges")
 
-    an = build_an(wm)
+    an = build_an(wm, use_activated=USE_ACTIVATED)
     # Main optimizer for PPO (excludes scoring head)
     sh_params = set(id(p) for p in an.scoring_head.parameters())
     main_params = [p for p in an.parameters() if id(p) not in sh_params]
@@ -398,7 +399,7 @@ def main():
                 env = cls()
         if hasattr(env, 'max_rounds') and env.max_rounds > MAX_ROUNDS:
             env.max_rounds = MAX_ROUNDS
-        env.set_tools(wm, an=an, textgen=textgen)
+        env.set_tools(wm, an=an, textgen=textgen, use_activated=USE_ACTIVATED)
         env._enabled_controls = set(ENABLED_CONTROLS)
         all_domains.append((name, env))
 
@@ -433,7 +434,7 @@ def main():
             ep_controls = Counter()
             for di, (name, env) in enumerate(domains):
                 dt0 = time.time()
-                steps, acc, counts, combos, sub_samples = collect_episodes(wm, an, env, batch_size=8)
+                steps, acc, counts, combos, sub_samples = collect_episodes(wm, an, env, batch_size=8, use_activated=USE_ACTIVATED)
                 ppo_update(an, steps, optimizer, entropy_coeff=0.15,
                            submit_samples=sub_samples, cw_optimizer=cw_optimizer)
                 ep_raw[name] = acc

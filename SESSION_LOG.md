@@ -4,6 +4,58 @@ Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_
 
 ---
 
+## Session 64 — 2026-11-09 | WM-State Scoring Phase 1 — Implementation & Testing
+
+**Tasks accomplished:**
+- **Activation-based WM scoring implemented** (Phase 1 of WM-State Scoring):
+  - `activate_context(tokens)` — absorbs context tokens with long-tail decay (0.99999 per token), no spreading
+  - `clear_context_activation()` — resets activation state
+  - `get_compact_state_activated(option_tokens)` — 14-channel feature vector per option from activation state
+  - `activated_num_signals()` returning 14 (13 data + 1 ctrl_id)
+  - Pre-computed embedding centroid for O(1) cosine similarity per option
+  - `_direct_activated` set for efficient seq_cooc computation
+- **13 activation-relative channels**: act_edge_sum, act_overlap, act_edge_rec, act_multihop, emb_cos, seq_cooc, opt_activation, max_nb_act, node_freq, node_rec, node_stab, familiarity, act_count
+- **ControlEnv activated mode**: Added `use_activated` flag to `set_tools()` and `_get_scoring_state()` helper — `_do_evaluate` and `_do_submit` use correct scoring method
+- **Dynamic scoring head**: AN's `scoring_head` now uses `num_signals - 1` instead of hardcoded 26, adapts to both 27-ch structured and 14-ch activated
+- **Full training pipeline wired**: `train_focused.py` `collect_episodes` and `build_an` support `use_activated` parameter, `train_incremental.py` has `USE_ACTIVATED` flag
+- **WordRel D1 A/B training comparison** completed (25 epochs x 5 eps each)
+- **Full-domain activated training run** started (all domains D1, 5 epochs, fresh AN)
+
+**A/B Test Results — WordRel D1 (25 epochs x 5 eps):**
+
+| Metric | A: Structured (27ch) | B: Activated (14ch) |
+|--------|---------------------|---------------------|
+| Peak accuracy | 77% (ep 24) | 63% (ep 18) |
+| Final accuracy | 69% (ep 25) | 62% (ep 25) |
+| Early avg (ep 1-5) | 42% | 34% |
+| Late avg (ep 21-25) | 72% | 54% |
+| Total time | 457s | 211s |
+| Time/epoch | 18.3s | 8.4s |
+| Speedup | 1.0x | 2.2x faster |
+
+**Channel discrimination (from earlier scoring test):**
+- Strong signal: max_nb_activation (+0.33), seq_cooccurrence (+0.26), activated_overlap (+0.15), emb_cosine (+0.08)
+- Speed: 6.5x faster at 4 ctx tokens, 14.1x faster at 22 ctx tokens vs structured
+
+**Key design decisions:**
+- No activation spreading on context absorption — only directly activated tokens. Spreading happens via `retrieve` control token.
+- Embedding centroid computed once per scoring call, not per option
+- `_direct_activated` set (tokens in `_ctx_activation_count`) avoids iterating full activation map for seq_cooc
+
+**Files changed:**
+- `src/world_model/token_graph_world_model.py` — activation fields, activate_context, clear_context_activation, get_compact_state_activated, activated_num_signals
+- `src/environments/control_env.py` — use_activated flag, _get_scoring_state helper
+- `src/neural_net/transformer_action_network.py` — dynamic scoring_head size from num_signals
+- `scripts/train_focused.py` — use_activated support in collect_episodes and build_an
+- `scripts/train_incremental.py` — USE_ACTIVATED flag, v19 checkpoint, all domains D1
+- `scripts/test_activated_scoring.py` — A/B speed/channel test
+- `scripts/test_activated_training.py` — A/B training comparison
+- `docs/WM_STATE_SCORING.md` — full design document
+
+**Next session:** Review full-domain activated training results. If accuracy is viable, continue training. Investigate channels that underperform vs structured to close the gap.
+
+---
+
 ## Session 63 — 2026-11-09 | Control unblock, GenTrain fixes, WM-State Scoring concept
 
 **Tasks accomplished:**

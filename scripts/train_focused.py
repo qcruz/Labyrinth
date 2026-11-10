@@ -39,12 +39,13 @@ def build_wm():
     return wm
 
 
-def build_an(wm):
+def build_an(wm, use_activated=False):
+    num_signals = wm.activated_num_signals() if use_activated else wm.compact_num_signals()
     return TransformerActionNetwork(
         input_size=wm.compact_output_size(5), num_actions=5,
         hidden_size=64, num_layers=2, num_heads=4,
         context_size=wm.compact_context_size(),
-        num_signals=wm.compact_num_signals(),
+        num_signals=num_signals,
         component_splits=wm.compact_component_splits())
 
 
@@ -71,7 +72,7 @@ def _get_novelty_target(wm):
     return getattr(wm, '_last_novelty_targets', None)
 
 
-def collect_episodes(wm, an, env, batch_size=5):
+def collect_episodes(wm, an, env, batch_size=5, use_activated=False):
     """Collect episodes with novelty targets and submit training data."""
     all_steps = []
     submit_samples = []  # (ctx_t, opt_t, correct_idx) for channel weight training
@@ -85,12 +86,24 @@ def collect_episodes(wm, an, env, batch_size=5):
             [], [], [], [], [], [], [], []
         current_combo = []  # track control sequence per submit cycle
         env.reset(); wm.reset_memory(); done = False
+
+        if use_activated:
+            ctx_tokens = env.get_context_tokens()
+            wm.activate_context(ctx_tokens)
+
         while not done:
             tokens = env.get_problem_tokens()
             if tokens:
                 wm.observe_tokens(tokens, read_only=True)
-            ctx_t, opt_t = wm.get_compact_state_structured(
-                env.get_option_tokens(), context_tokens=env.get_context_tokens())
+                if use_activated:
+                    wm.activate_context(tokens)
+
+            if use_activated:
+                ctx_t, opt_t = wm.get_compact_state_activated(
+                    env.get_option_tokens())
+            else:
+                ctx_t, opt_t = wm.get_compact_state_structured(
+                    env.get_option_tokens(), context_tokens=env.get_context_tokens())
             # Set answers_ready flag (last dim) so AN knows submit has content
             if hasattr(env, '_pending_answers') and env._pending_answers:
                 ctx_t[-1] = 1.0
@@ -123,6 +136,12 @@ def collect_episodes(wm, an, env, batch_size=5):
             if "submit_data" in info:
                 sd = info["submit_data"]
                 submit_samples.append((sd["ctx_t"], sd["opt_t"], sd["correct_idx"]))
+
+            # Re-activate on new question (context changes per round)
+            if use_activated and info.get("new_question"):
+                new_ctx = env.get_context_tokens()
+                wm.clear_context_activation()
+                wm.activate_context(new_ctx)
 
         if not rews:
             continue
