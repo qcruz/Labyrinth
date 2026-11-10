@@ -4,6 +4,64 @@ Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_
 
 ---
 
+## Session 63 — 2026-11-09 | Control unblock, GenTrain fixes, WM-State Scoring concept
+
+**Tasks accomplished:**
+- Removed `_is_control_available` overrides from all 43 environments — AN has full control vocabulary everywhere
+- GenTrain: percentile-based difficulty re-ranking, distractor gradient by difficulty, cumulative difficulty mix, removed STOP_WORDS filter
+- Continuous sleepstate pressure ramp: 20K node / 100K edge soft caps, superlinear above cap, multi-pass forgetting
+- FactsQA and Category D9/D10: TextGen generate mode with natural language question templates
+- Added `--only` and `--epochs` CLI args to train_incremental.py for focused domain training
+- Fixed auto_train.py subprocess output buffering
+- Ran 4 auto-training cycles (ep 1112→1132), all controls active across all domains
+
+**Training Results (ep 1112→1132, 4 cycles):**
+
+| Domain | Lvl | C1 Avg | C4 Avg | RunAvg | pp>R | Eps |
+|--------|-----|--------|--------|--------|------|-----|
+| WordRel | D9 | 36% | 45% | 41% | +25 | 80 |
+| GapDetect | D8 | 45% | 41% | 44% | +21 | 27 |
+| FactsQA | D8 | 24% | 28% | 26% | +8 | 34 |
+| Category | D8 | 23% | 23% | 21% | +3 | 29 |
+| ConfCal | D6 | 43% | 40% | 38% | -10 | 74 |
+| ReadComp | D5 | 53% | 60% | 54% | +40 | 45 |
+| Kinship | D5 | 44% | 42% | 39% | +22 | 37 |
+| TokenMath | D5 | 34% | 31% | 31% | +11 | 82 |
+| Logic | D5 | 19% | 20% | 21% | +0 | 37 |
+| EpiRecall | D4 | 27% | 29% | 30% | +9 | 37 |
+| GenTrain | D3 | 37% | 40% | 39% | +20 | 90 |
+| Equiv | D3 | 23% | 28% | 25% | +8 | 54 |
+| Sequence | D2 | 31% | 30% | 30% | +10 | 82 |
+| AdvMath | D1 | 9% | 16% | 18% | -4 | 79 |
+| Memory | D1 | 26% | 30% | 25% | +10 | 79 |
+| WikiComp | D1 | 21% | 24% | 23% | +4 | 82 |
+| Comedy | D1 | — | — | 24% | — | 27 |
+
+**D1 domain investigation:**
+- D1 domains (AdvMath, Memory, WikiComp, Comedy) all stuck below 40% escalation threshold
+- WM has 23 negative number tokens (-1 through -27) with decent connectivity — present from corpus, not AdvMath absorb
+- Absorb now unblocked in all envs, negatives should accumulate further
+- Profiled per-step speed: WikiComp 5 steps/s vs FactsQA 37 steps/s — 7x slower due to 25-token context (WM channel computation scales with context length)
+
+**Ideas & concepts tested:**
+
+WM-State Scoring concept (documented in `docs/WM_STATE_SCORING.md`):
+
+The fundamental bottleneck is that 15 of 26 WM channels iterate over every context token per option. The proposed solution eliminates context iteration entirely by making the WM activation state the representation of context:
+
+1. Context tokens are absorbed into WM on arrival, setting activation/recency values with long-tail decay that encodes temporal order (A=0.99998, B=0.99999, C=1.0 → C is newest)
+2. No K limit — any length context gets compressed into WM node activation values
+3. Scoring reads option's relationship to activated nodes directly: `sum(edge_weight × neighbor.activation)` instead of iterating context tokens
+4. Control tokens modify WM activation state instead of a flat token buffer: retrieve re-activates nodes, review attenuates weak activations, decompose spreads activation to 2-hop neighbors
+5. Cost becomes O(option_neighbors) per option instead of O(context_length × channels)
+6. The MLP must learn to read minute activation differences as compressed data
+
+This aligns with the project's long-term vision: the WM IS the agent's working memory, not a lookup table. Context absorption is continuous, and the agent's "active mental state" is the activation pattern in the WM graph.
+
+**Next session:** Implement Phase 1 of WM-State Scoring — activation-based channel replacement, test on WordRel D1. Then continue D1 domain training.
+
+---
+
 ## Session 62 — 2026-11-09 | GenTrain DB system, GapDetect D6-D10, diverse data sources, auto-training prep
 
 **Tasks accomplished:**
