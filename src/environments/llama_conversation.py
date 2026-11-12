@@ -285,6 +285,10 @@ class LlamaConversationEnv(ControlEnv):
         self._generated_responses.append(response_text)
         self._used_generate_this_exchange = True
 
+        # Fill output buffer directly — generate→submit is a valid workflow.
+        # optionState only needed to pick among multiple generates.
+        self.output_buffer = list(filtered)
+
         # Add to context so subsequent generates see previous output
         self.context_tokens = (
             self.context_tokens[:10]
@@ -379,7 +383,7 @@ class LlamaConversationEnv(ControlEnv):
 
         selected_idx = 0
         if self._wm:
-            ctx_t, opt_t = self._wm.get_compact_state_structured(
+            ctx_t, opt_t = self._get_scoring_state(
                 opt_tokens, context_tokens=scoring_ctx)
             if opt_t is not None and opt_t.numel() > 0:
                 import torch

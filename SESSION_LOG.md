@@ -4,6 +4,54 @@ Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_
 
 ---
 
+## Session 65 — 2026-11-11 | Activation Summary + D1 Diagnosis + LlamaConvo Fix
+
+**Tasks accomplished:**
+- **Diagnosed D1 domain stagnation** — created `scripts/diag_d1_signals.py` to analyze WM channel values for stuck D1 domains (Memory, Category, Sequence, Logic, Equiv, AdvMath). Root cause: cross-domain gradient interference in shared scoring MLP. Channels have opposite discriminating value across domains (e.g., `edge_cnt` favors correct in TokenMath but anti-discriminates in Sequence). MLP converges to ineffective compromise weights.
+- **Designed and implemented WM Activation State Summary** — 8 high-level features computed from `_ctx_activation` appended to each option's channel vector, giving the scoring MLP global activation context for domain-adaptive channel weighting:
+  - `n_activated_norm`, `mean_activation`, `activation_entropy`, `mean_degree_norm`, `edge_density`, `n_sequences_norm`, `mean_hub_norm`, `activation_spread`
+  - Channel layout expanded: 29 option channels + 8 activation summary + 1 ctrl_id = 38 total
+  - Scoring MLP auto-migrates from 29→37 inputs via existing dimension detection logic
+- **Fixed LlamaConvo generate→submit workflow** — `_do_generate()` now fills `output_buffer` directly so `generate→submit` is a valid D1 workflow without requiring `optionState`
+- **Fixed LlamaConvo channel mismatch** — `_do_option_state` routed through `_get_scoring_state()` (30ch activated path) instead of calling `get_compact_state_structured()` directly (26ch)
+- **Re-enabled LlamaConversation** in training rotation
+- **Reduced domains per epoch** from 4 to 3, removed GenTrain as fixed domain
+- **Fixed pre-existing bug** — `_sequence_count` → `_sequence_counter` in seq coverage computation
+
+**Diagnostic results (D1 channel discrimination):**
+
+| Domain | Channels favoring CORRECT | Channels favoring DISTRACTOR | Avg rank (1=best, 3=random) |
+|--------|--------------------------|-----------------------------|-----------------------------|
+| Sequence | 4 | 21 | ~3.0 |
+| Logic | 0 | multiple | ~3.0 |
+| Memory | few | many | ~3.0 |
+
+**Training epochs 445-473** (autorun, various blocks):
+
+| Domain | Lvl | Avg | Rand | pp>R | RunAvg |
+|--------|-----|-----|------|------|--------|
+| GapDetect | D4 | 64% | 20% | +44 | 33% |
+| GenTrain | D3 | 54% | 20% | +34 | 44% |
+| ReadComp | D3 | 55% | 20% | +35 | 43% |
+| Kinship | D2 | 55% | 20% | +35 | 38% |
+| WordRel | D3 | 52% | 20% | +32 | 15% |
+| EpiRecall | D1 | 34% | 20% | +14 | 34% |
+| AdvMath | D1 | 15% | 20% | -5 | 16% |
+| Logic | D1 | 21% | 20% | +1 | 21% |
+| Memory | D1 | 23% | 20% | +3 | 22% |
+| Sequence | D1 | 16% | 20% | -4 | 18% |
+
+**Files changed:**
+- `src/world_model/token_graph_world_model.py` — `_compute_activation_summary()`, expanded `get_compact_state_activated()` to 38ch, `activated_num_signals()` → 38
+- `src/environments/llama_conversation.py` — generate→submit fix (output_buffer), scoring state routing fix
+- `scripts/train_incremental.py` — 3 domains/epoch, GenTrain not fixed, LlamaConvo re-enabled
+- `scripts/diag_d1_signals.py` — new diagnostic script for D1 channel analysis
+- Various env fixes: comedy, kinship, logic, reading_comp, wiki_comp, word_relations
+
+**Next session:** Review 5-epoch training results with activation summary. Monitor whether D1 domains begin improving with the new MLP context. Continue training if positive signal.
+
+---
+
 ## Session 64 — 2026-11-09 | WM-State Scoring Phase 1 — Implementation & Testing
 
 **Tasks accomplished:**

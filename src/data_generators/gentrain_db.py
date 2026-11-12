@@ -528,6 +528,33 @@ class GenTrainDB:
         self._build_distractor_pool()
         return new_q_count
 
+    def trim_pool(self, per_tier: int = 100) -> int:
+        """Retire excess questions so each tier has at most `per_tier` active.
+
+        Keeps the questions with the most attempts (preserves data).
+        Returns number of questions retired.
+        """
+        active = self.active_questions()
+
+        # Group by tier
+        by_tier: dict[int, list[dict]] = {}
+        for q in active:
+            t = q.get("difficulty_tier", 3)
+            by_tier.setdefault(t, []).append(q)
+
+        retired = 0
+        for tier, qs in by_tier.items():
+            if len(qs) <= per_tier:
+                continue
+            # Sort by attempts descending — keep most-tested questions
+            qs.sort(key=lambda q: q.get("attempts", 0), reverse=True)
+            for q in qs[per_tier:]:
+                q["retired"] = True
+                q["retire_reason"] = "pool_trim"
+                retired += 1
+
+        return retired
+
     def summary(self) -> dict:
         """Return DB stats summary."""
         active = self.active_questions()

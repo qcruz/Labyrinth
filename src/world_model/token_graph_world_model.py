@@ -3037,18 +3037,166 @@ class TokenGraphWorldModel(nn.Module):
         self._ctx_emb_centroid = None
         self._ctx_emb_dirty = True
 
-    def get_compact_state_activated(self, option_tokens: list[list[str]] | None = None,
-                                     ) -> tuple[torch.Tensor, torch.Tensor | None]:
-        """Activation-based compact state — no context token iteration.
+    def _compute_activation_summary(self) -> list[float]:
+        """Compute 8 high-level features describing the current activation landscape.
 
-        Computes per-option features from the WM activation state set by
-        activate_context(). Cost is O(N_options × avg_neighbors) instead of
-        O(N_options × context_length × channels).
+        These features are appended to every option's channel vector so the
+        scoring MLP can learn domain-adaptive channel weighting — the same
+        channel values mean different things depending on the activation shape.
 
-        Returns same format as get_compact_state_structured for compatibility.
+        Features:
+          0: n_activated_norm  — fraction of WM vocab that is activated
+          1: mean_activation   — mean activation value across activated nodes
+          2: activation_entropy — Shannon entropy of activation distribution (normalized)
+          3: mean_degree       — mean neighbor count of activated nodes (normalized)
+          4: edge_density      — fraction of possible edges present among activated nodes
+          5: n_sequences_norm  — fraction of WM sequences covered by activated nodes
+          6: mean_hub_score    — mean hub score (neighbor count) of activated nodes (normalized)
+          7: activation_spread — ratio of indirect (spread) to direct activations
         """
         import math
 
+        if not self._ctx_activation:
+            return [0.0] * 8
+
+        act_vals = list(self._ctx_activation.values())
+        n_activated = len(act_vals)
+        total_vocab = max(len(self.vocab), 1)
+
+        # 0: fraction of vocab activated
+        n_activated_norm = min(n_activated / total_vocab, 1.0)
+
+        # 1: mean activation value
+        mean_act = sum(act_vals) / n_activated
+
+        # 2: activation entropy (normalized by log(n_activated))
+        act_sum = sum(act_vals)
+        entropy = 0.0
+        if act_sum > 0 and n_activated > 1:
+            for v in act_vals:
+                p = v / act_sum
+                if p > 1e-10:
+                    entropy -= p * math.log(p)
+            max_entropy = math.log(n_activated)
+            entropy = entropy / max_entropy if max_entropy > 0 else 0.0
+
+        # 3: mean degree of activated nodes (normalized)
+        total_degree = 0
+        for nid in self._ctx_activation:
+            nbs = self._neighbors.get(nid)
+            if nbs:
+                total_degree += len(nbs)
+        mean_degree = total_degree / n_activated
+        # Normalize: 100 neighbors is "high"
+        mean_degree_norm = min(mean_degree / 100.0, 1.0)
+
+        # 4: edge density among activated nodes
+        # Sample-based for large activation sets to avoid O(n^2)
+        activated_ids = list(self._ctx_activation.keys())
+        if n_activated <= 50:
+            edge_count = 0
+            possible = n_activated * (n_activated - 1)
+            for i, nid_a in enumerate(activated_ids):
+                for nid_b in activated_ids[i+1:]:
+                    if (nid_a, nid_b) in self._edges or (nid_b, nid_a) in self._edges:
+                        edge_count += 1
+            edge_density = (2 * edge_count / possible) if possible > 0 else 0.0
+        elif n_activated <= 200:
+            # Sample 500 pairs
+            import random
+            sample_size = 500
+            hits = 0
+            for _ in range(sample_size):
+                a, b = random.sample(activated_ids, 2)
+                if (a, b) in self._edges or (b, a) in self._edges:
+                    hits += 1
+            edge_density = hits / sample_size
+        else:
+            # Very large — sample 200 pairs
+            import random
+            sample_size = 200
+            hits = 0
+            for _ in range(sample_size):
+                a, b = random.sample(activated_ids, 2)
+                if (a, b) in self._edges or (b, a) in self._edges:
+                    hits += 1
+            edge_density = hits / sample_size
+
+        # 5: fraction of sequences covered by activated nodes
+        covered_seqs = set()
+        for nid in self._ctx_activation:
+            seqs = self._token_sequences.get(nid)
+            if seqs:
+                covered_seqs.update(seqs)
+        total_seqs = max(getattr(self, '_sequence_counter', 0), 1)
+        n_sequences_norm = min(len(covered_seqs) / total_seqs, 1.0)
+
+        # 6: mean hub score — same as mean_degree but using raw count
+        # (reuse total_degree, normalize differently: by max neighbor count)
+        max_nb = 1
+        for nid in self._ctx_activation:
+            nbs = self._neighbors.get(nid)
+            if nbs and len(nbs) > max_nb:
+                max_nb = len(nbs)
+        mean_hub_norm = (total_degree / n_activated) / max_nb if max_nb > 0 else 0.0
+
+        # 7: activation spread — ratio of indirect activations to direct
+        n_direct = len(self._ctx_activation_count)
+        n_indirect = n_activated - n_direct
+        spread = n_indirect / n_activated if n_activated > 0 else 0.0
+
+        return [
+            n_activated_norm,
+            mean_act,
+            entropy,
+            mean_degree_norm,
+            edge_density,
+            n_sequences_norm,
+            mean_hub_norm,
+            spread,
+        ]
+
+    def get_compact_state_activated(self, option_tokens: list[list[str]] | None = None,
+                                     ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """Activation-based compact state — full channel set, no method calls.
+
+        All channels computed activation-natively: neighbor loop + directional
+        sequence co-occurrence. No calls to query_token_relevance_rich,
+        query_token_relevance_unpositioned, or compute_sliding_window_signal.
+
+        Channel layout (29 data + 8 activation summary + 1 ctrl_id = 38 total):
+          0: activated_edge_sum      — IDF-weighted edges to activated neighbors
+          1: activated_overlap       — fraction of neighbors activated
+          2: activated_edge_recency  — edge recency to activated nodes
+          3: activated_multihop      — 2-hop activation paths
+          4: emb_cosine              — embedding sim to activation centroid
+          5: seq_cooc                — sequence co-occurrence (sum)
+          6: opt_activation          — is option itself activated?
+          7: max_nb_activation       — max activation among neighbors
+          8: node_freq               — node frequency
+          9: node_rec                — node recency
+         10: node_stab               — node stability
+         11: familiarity             — overall connectivity
+         12: act_count               — times activated in context
+         13: opt_coverage            — is token in WM vocab?
+         14: nb_ratio                — neighbor count normalized
+         15: activated_edge_count    — count of activated neighbors (normalized)
+         16: seq_cooc_fwd            — directional fwd, relative normalized across options
+         17: seq_cooc_bwd            — directional bwd, relative normalized across options
+         18: seq_cooc_count          — count of distinct shared sequences
+         19: seq_cooc_max            — max pairwise overlap fraction
+         20: edge_distance           — graph distance to activated nodes
+         21: pivot_affinity          — bridging through shared neighbors
+         22: wt_per_ct               — weight per count for activated edges
+         23: rec_affinity            — recency-weighted affinity
+         24: dist_affinity           — distance-filtered affinity
+         25: peak_fwd                — seq position+1 from top-3 most activated (rel norm)
+         26: peak_bwd                — seq position-1 from top-3 most activated (rel norm)
+         27: signed_direction        — (fwd - bwd) * activation, sliding window analogue
+         28: context_member          — 1.0 if token is directly activated, else 0.0
+        29-36: activation_summary    — 8 WM activation state features (same for all options)
+         37: ctrl_id                 — control token ID
+        """
         plain_mean, weighted_mean, meta = self._build_embedding_parts()
 
         if option_tokens is None:
@@ -3058,11 +3206,14 @@ class TokenGraphWorldModel(nn.Module):
 
         flat_options = [t[0] for t in option_tokens if t]
         num_options = len(flat_options)
+        NUM_CHANNELS = 38  # 29 data + 8 activation summary + ctrl_id
 
-        # Pre-compute cached values (once, not per-option)
-        _direct_activated = set(self._ctx_activation_count.keys())  # only directly-activated tokens
+        # ── Pre-compute shared state ──
+        _direct_activated = set(self._ctx_activation_count.keys())
+        activated_set = set(nid for nid, av in self._ctx_activation.items()
+                           if av > 0.01)
 
-        # Embedding centroid of activated nodes (cached)
+        # Embedding centroid of activated nodes
         _centroid = None
         if self._ctx_activation:
             act_sum = torch.zeros(self.node_dim)
@@ -3074,41 +3225,101 @@ class TokenGraphWorldModel(nn.Module):
             if act_weight > 0:
                 _centroid = act_sum / act_weight
 
+        # Pre-build activated token positional index for directional seq_cooc.
+        # For each activated token, store (position, sequence_set) pairs.
+        # Cost: O(activated × max_pos) dict lookups — done once, shared by all options.
+        max_pos = min(getattr(self, '_max_seq_pos', 0), 30)
+        _act_positions = {}  # nid -> list of (pos, seq_set)
+        for nid in _direct_activated:
+            positions = []
+            for p in range(max_pos + 1):
+                seqs = self._token_pos_sequences.get((nid, p))
+                if seqs:
+                    positions.append((p, seqs))
+            if positions:
+                _act_positions[nid] = positions
+
+        # Peak nodes: top-3 most activated (most recent context tokens).
+        # These drive peak_fwd/peak_bwd — focused directional prediction
+        # from the most recent context, like the old sliding window.
+        _peak_nodes = []
+        if self._ctx_activation:
+            sorted_act = sorted(self._ctx_activation.items(),
+                                key=lambda x: x[1], reverse=True)
+            _peak_nodes = [(nid, val) for nid, val in sorted_act[:3]
+                           if val > 0.01]
+        _peak_positions = {}  # nid -> list of (pos, seq_set)
+        for nid, _ in _peak_nodes:
+            positions = []
+            for p in range(max_pos + 1):
+                seqs = self._token_pos_sequences.get((nid, p))
+                if seqs:
+                    positions.append((p, seqs))
+            if positions:
+                _peak_positions[nid] = positions
+
+        # Compute activation summary once — shared across all options
+        _act_summary = self._compute_activation_summary()
+
+        # Option coverage and neighbor count ratio (cheap O(1) per option)
+        batch_coverage = [0.0] * num_options
+        batch_nb_ratio = [0.0] * num_options
+        try:
+            batch_coverage = self.compute_option_coverage(option_tokens)
+        except Exception:
+            pass
+        try:
+            batch_nb_ratio = self.compute_neighbor_count_ratio(option_tokens)
+        except Exception:
+            pass
+
+        # ── Per-option computation ──
         per_option_channels = []
         for oi in range(num_options):
             opt_tok = flat_options[oi]
             opt_id = self.vocab.get(opt_tok, -1)
 
             if opt_id < 0 or opt_id >= len(self._node_frequency):
-                # Unknown token — all zeros
-                per_option_channels.append([0.0] * 14)
+                per_option_channels.append([0.0] * NUM_CHANNELS)
                 continue
 
-            # ── Direct node properties (option-only, O(1)) ──
+            # ── Direct node properties (O(1)) ──
             node_freq = self._node_frequency[opt_id]
             node_rec = self._node_recency[opt_id]
             node_stab = self._node_stability[opt_id]
-            nb_count = len(self._neighbors.get(opt_id, set()))
+            neighbors = self._neighbors.get(opt_id, set())
+            nb_count = len(neighbors)
+            total_nb = max(nb_count, 1)
             familiarity = min(self._nb_total_weight[opt_id] / 100.0, 1.0)
 
-            # ── Activation-relative properties (O(neighbors)) ──
+            # ── Activation-relative (neighbor loop) ──
             opt_activation = self._ctx_activation.get(opt_id, 0.0)
             opt_act_count = self._ctx_activation_count.get(opt_id, 0)
 
-            # Iterate option's neighbors, read their activation values
             activated_edge_sum = 0.0
             activated_edge_recency = 0.0
             activated_nb_count = 0
             activated_multihop = 0.0
             max_nb_activation = 0.0
+            rec_affinity_sum = 0.0
+            wt_per_ct_sum = 0.0
+            wt_per_ct_count = 0
+            dist_aff_sum = 0.0
+            pivot_shared = 0
 
-            neighbors = self._neighbors.get(opt_id, set())
             for nb_id in neighbors:
                 nb_act = self._ctx_activation.get(nb_id, 0.0)
+
+                # Pivot check: does this neighbor share any neighbors
+                # with the activated set? (regardless of own activation)
+                if activated_set:
+                    nb_nbs = self._neighbors.get(nb_id, set())
+                    if nb_nbs & activated_set:
+                        pivot_shared += 1
+
                 if nb_act <= 0.0:
                     continue
 
-                # Edge weight to this activated neighbor
                 edge_key = (opt_id, nb_id)
                 rev_key = (nb_id, opt_id)
                 edge = self._edges.get(edge_key) or self._edges.get(rev_key)
@@ -3118,65 +3329,215 @@ class TokenGraphWorldModel(nn.Module):
                 raw_w = edge[_E_W]
                 idf_w = self._idf_weight(opt_id, nb_id, raw_w)
                 edge_rec = edge[_E_R]
+                edge_cnt = edge[_E_C]
 
                 activated_edge_sum += idf_w * nb_act
                 activated_edge_recency += edge_rec * nb_act
                 activated_nb_count += 1
                 max_nb_activation = max(max_nb_activation, nb_act)
 
-                # 2-hop: check if this neighbor's neighbors are also activated
+                # Recency-weighted affinity
+                rec_affinity_sum += idf_w * edge_rec * nb_act
+
+                # Weight per count
+                if edge_cnt > 0:
+                    wt_per_ct_sum += (raw_w / edge_cnt) * nb_act
+                    wt_per_ct_count += 1
+
+                # Distance-filtered affinity (high-recency edges only)
+                if edge_rec > 0.5:
+                    dist_aff_sum += idf_w * nb_act
+
+                # 2-hop: check neighbor's neighbors
                 for nb2_id in self._neighbors.get(nb_id, set()):
                     nb2_act = self._ctx_activation.get(nb2_id, 0.0)
                     if nb2_act > 0.0 and nb2_id != opt_id:
                         activated_multihop += nb2_act * idf_w * 0.3
 
-            # Normalize
-            total_nb = max(len(neighbors), 1)
+            # Normalize activation-native channels
             activated_overlap = activated_nb_count / total_nb
             activated_edge_sum = min(activated_edge_sum, 10.0) / 10.0
             activated_edge_recency = min(activated_edge_recency, 5.0) / 5.0
             activated_multihop = min(activated_multihop, 5.0) / 5.0
+            rec_affinity = min(rec_affinity_sum, 5.0) / 5.0
+            wt_per_ct = min(
+                (wt_per_ct_sum / max(wt_per_ct_count, 1)), 1.0
+            ) if wt_per_ct_count > 0 else 0.0
+            dist_aff = min(dist_aff_sum, 5.0) / 5.0
+            pivot_aff = pivot_shared / total_nb
 
-            # Embedding cosine with cached activation centroid
+            # Embedding cosine
             emb_cos = 0.0
             if _centroid is not None:
                 opt_emb = self._node_embedding[opt_id]
                 cos = torch.cosine_similarity(opt_emb.unsqueeze(0),
                                                _centroid.unsqueeze(0)).item()
-                emb_cos = (cos + 1.0) / 2.0  # normalize to 0-1
+                emb_cos = (cos + 1.0) / 2.0
 
-            # Sequence co-occurrence with activated tokens
+            # ── Sequence co-occurrence (sum, directional, count, max) ──
+            # All computed in one pass over activated tokens.
             seq_cooc = 0.0
+            seq_cooc_fwd = 0.0
+            seq_cooc_bwd = 0.0
+            seq_cooc_count = 0
+            seq_cooc_max = 0.0
+
             opt_seqs = self._token_sequences.get(opt_id, set())
             if opt_seqs and _direct_activated:
                 for nid in _direct_activated:
-                    if nid != opt_id:
-                        nb_seqs = self._token_sequences.get(nid, set())
-                        overlap = len(opt_seqs & nb_seqs)
-                        if overlap > 0:
-                            act_val = self._ctx_activation.get(nid, 0.0)
-                            seq_cooc += act_val * min(overlap, 10) / 10.0
-                seq_cooc = min(seq_cooc, 5.0) / 5.0
+                    if nid == opt_id:
+                        continue
+                    nb_seqs = self._token_sequences.get(nid, set())
+                    overlap = len(opt_seqs & nb_seqs)
+                    if overlap > 0:
+                        act_val = self._ctx_activation.get(nid, 0.0)
+                        # Sum (existing seq_cooc)
+                        seq_cooc += act_val * min(overlap, 10) / 10.0
+                        # Count distinct shared sequences
+                        seq_cooc_count += overlap
+                        # Max pairwise overlap fraction
+                        frac = overlap / max(len(nb_seqs), 1)
+                        if frac > seq_cooc_max:
+                            seq_cooc_max = frac
 
-            # ── Assemble feature vector (13 features + ctrl_id slot) ──
+                seq_cooc = min(seq_cooc, 5.0) / 5.0
+                seq_cooc_count = min(seq_cooc_count, 50) / 50.0
+
+            # Directional: check if option appears at position±1 relative
+            # to activated tokens in shared sequences.
+            # Uses pre-built _act_positions index.
+            # Store RAW hits — relative normalization happens across options below.
+            if _act_positions:
+                fwd_hits = 0.0
+                bwd_hits = 0.0
+                for nid, positions in _act_positions.items():
+                    if nid == opt_id:
+                        continue
+                    act_val = self._ctx_activation.get(nid, 0.0)
+                    if act_val <= 0.01:
+                        continue
+                    for p, act_seqs in positions:
+                        opt_fwd = self._token_pos_sequences.get(
+                            (opt_id, p + 1))
+                        if opt_fwd:
+                            n_fwd = len(act_seqs & opt_fwd)
+                            if n_fwd > 0:
+                                fwd_hits += n_fwd * act_val
+                        if p > 0:
+                            opt_bwd = self._token_pos_sequences.get(
+                                (opt_id, p - 1))
+                            if opt_bwd:
+                                n_bwd = len(act_seqs & opt_bwd)
+                                if n_bwd > 0:
+                                    bwd_hits += n_bwd * act_val
+                seq_cooc_fwd = fwd_hits   # raw — relative normalized below
+                seq_cooc_bwd = bwd_hits   # raw — relative normalized below
+
+            # Peak-focused directional prediction: top-3 most activated nodes only.
+            # Replicates sliding window behavior — most recent context drives prediction.
+            peak_fwd_raw = 0.0
+            peak_bwd_raw = 0.0
+            if _peak_positions:
+                for nid, positions in _peak_positions.items():
+                    if nid == opt_id:
+                        continue
+                    act_val = self._ctx_activation.get(nid, 0.0)
+                    for p, act_seqs in positions:
+                        opt_fwd = self._token_pos_sequences.get(
+                            (opt_id, p + 1))
+                        if opt_fwd:
+                            n = len(act_seqs & opt_fwd)
+                            if n > 0:
+                                peak_fwd_raw += n * act_val
+                        if p > 0:
+                            opt_bwd = self._token_pos_sequences.get(
+                                (opt_id, p - 1))
+                            if opt_bwd:
+                                n = len(act_seqs & opt_bwd)
+                                if n > 0:
+                                    peak_bwd_raw += n * act_val
+
+            # Signed direction: (fwd - bwd) * activation, like old sliding window.
+            # Positive = option follows activated tokens, negative = precedes.
+            # Rescaled to [0, 1] range: 0.5 = neutral, >0.5 = forward, <0.5 = backward.
+            signed_raw = seq_cooc_fwd - seq_cooc_bwd
+            signed_direction = 0.5  # neutral default
+            # Will be rescaled across options below
+
+            # Context membership: explicit binary — is option already in context?
+            context_member = 1.0 if opt_id in _direct_activated else 0.0
+
+            # Edge distance to nearest activated node (tiered)
+            edge_distance = 0.0
+            if activated_set:
+                if opt_id in activated_set:
+                    edge_distance = 1.0   # distance 0 (self)
+                elif activated_nb_count > 0:
+                    edge_distance = 0.75  # distance 1 (direct neighbor)
+                else:
+                    # Check 2-hop
+                    found_2hop = False
+                    for nb_id in neighbors:
+                        nb_nbs = self._neighbors.get(nb_id, set())
+                        if nb_nbs & activated_set:
+                            found_2hop = True
+                            break
+                    edge_distance = 0.5 if found_2hop else 0.0
+
+            # ── Assemble full feature vector ──
             per_option_channels.append([
-                activated_edge_sum,       # 0: connection to activated context
-                activated_overlap,        # 1: fraction of neighbors activated
-                activated_edge_recency,   # 2: recency of edges to activated nodes
-                activated_multihop,       # 3: 2-hop activation paths
-                emb_cos,                  # 4: embedding similarity to activation centroid
-                seq_cooc,                 # 5: sequence co-occurrence with activated tokens
-                opt_activation,           # 6: is this option itself activated?
-                max_nb_activation,        # 7: max activation among neighbors
-                node_freq / 1000.0,       # 8: node frequency (normalized)
-                node_rec,                 # 9: node recency
-                node_stab,                # 10: node stability
-                familiarity,              # 11: overall connectivity
-                float(opt_act_count) / 10.0,  # 12: times activated in context
-                0.0,                      # 13: control token ID (filled below)
+                activated_edge_sum,           # 0
+                activated_overlap,            # 1
+                activated_edge_recency,       # 2
+                activated_multihop,           # 3
+                emb_cos,                      # 4
+                seq_cooc,                     # 5
+                opt_activation,               # 6
+                max_nb_activation,            # 7
+                node_freq / 1000.0,           # 8
+                node_rec,                     # 9
+                node_stab,                    # 10
+                familiarity,                  # 11
+                float(opt_act_count) / 10.0,  # 12
+                batch_coverage[oi],           # 13: opt_coverage
+                batch_nb_ratio[oi],           # 14: nb_ratio
+                float(activated_nb_count),    # 15: edge_count (raw, normalized below)
+                seq_cooc_fwd,                 # 16: directional fwd (raw, rel norm below)
+                seq_cooc_bwd,                 # 17: directional bwd (raw, rel norm below)
+                seq_cooc_count,               # 18: shared sequence count
+                seq_cooc_max,                 # 19: max pairwise overlap
+                edge_distance,                # 20: graph distance to activated
+                pivot_aff,                    # 21: pivot affinity
+                wt_per_ct,                    # 22: weight per count
+                rec_affinity,                 # 23: recency-weighted affinity
+                dist_aff,                     # 24: distance-filtered affinity
+                peak_fwd_raw,                 # 25: peak fwd (raw, rel norm below)
+                peak_bwd_raw,                 # 26: peak bwd (raw, rel norm below)
+                signed_raw,                   # 27: signed direction (raw, rescaled below)
+                context_member,               # 28: explicit context membership
+                *_act_summary,                # 29-36: activation summary (8 features)
+                0.0,                          # 37: ctrl_id (filled below)
             ])
 
         option_tensor = torch.tensor(per_option_channels, dtype=torch.float32)
+
+        # ── Relative normalization across options ──
+        # These channels get max-normalized so best option = 1.0, others proportional.
+        # Prevents saturation when all options have high absolute values.
+        for ch in [15, 16, 17, 25, 26]:  # edge_count, seq_fwd, seq_bwd, peak_fwd, peak_bwd
+            col = option_tensor[:, ch]
+            mx = col.max()
+            if mx > 0:
+                option_tensor[:, ch] = col / (mx + 1e-8)
+
+        # Signed direction: rescale to [0, 1] centered at 0.5.
+        # Raw values are (fwd - bwd), can be positive or negative.
+        sd_col = option_tensor[:, 27]
+        sd_abs_max = sd_col.abs().max()
+        if sd_abs_max > 0:
+            option_tensor[:, 27] = 0.5 + 0.5 * sd_col / (sd_abs_max + 1e-8)
+        else:
+            option_tensor[:, 27] = 0.5
 
         # Novelty targets (before control zeroing)
         _nov_channels = [1, 2, 3, 5, 11]  # overlap, edge_rec, multihop, seq_cooc, familiarity
@@ -3202,7 +3563,7 @@ class TokenGraphWorldModel(nn.Module):
 
     def activated_num_signals(self) -> int:
         """Number of per-option channels in activation-based mode."""
-        return 14  # 13 features + control token ID
+        return 38  # 29 option features + 8 activation summary + control token ID
 
     def compact_context_size(self) -> int:
         """Size of the context portion of the compact state.

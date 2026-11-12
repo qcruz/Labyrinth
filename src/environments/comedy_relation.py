@@ -123,7 +123,7 @@ class ComedyRelationEnv(ControlEnv):
     D3: + Absurd juxtaposition — pick the funny unexpected ending
     """
 
-    def __init__(self, difficulty: int = 1, max_rounds: int = 50,
+    def __init__(self, difficulty: int = 1, max_rounds: int = 20,
                  max_steps_per_round: int = 4):
         super().__init__(max_steps=max_rounds * max_steps_per_round)
         self.difficulty = max(1, min(3, difficulty))

@@ -43,7 +43,7 @@ from src.tools.text_gen import TextGenTool
 
 CKPT_PATH = "checkpoints/incremental_v19_activated.pt"
 MIGRATE_FROM = ""  # Fresh start for activated architecture
-EPOCHS_PER_RUN = 5
+EPOCHS_PER_RUN = 10
 SLEEPSTATE_ENABLED = True
 USE_SPARSE_WM = False           # Persistent WM — saves/loads from checkpoint
 USE_ACTIVATED = True            # Use activation-based WM scoring
@@ -63,8 +63,7 @@ ALL_DOMAINS = [
     ("GapDetect_lv1", GapDetectionEnv, 1),
     ("Memory_lv1", MemoryTestEnv, 1),
     # ("SelfNoise_lv3", NoiseExplorationEnv, 3),  # Paused — times out at D5, needs investigation
-    # ("LlamaConvo_lv1", LlamaConversationEnv, 1),  # Dropped — validated at 100%, slow (Llama API)
-    # ("LlamaConvo_lv2", LlamaConversationEnv, 2),
+    ("LlamaConvo_lv1", LlamaConversationEnv, 1),
     ("AdvMath_lv1", AdvancedMathEnv, 1),
     ("Logic_lv1", LogicPuzzleEnv, 1),
     ("WikiComp_lv1", WikiCompletionEnv, 1),
@@ -79,8 +78,8 @@ ALL_DOMAINS = [
     ("GenTrain_lv1", GeneralTrainEnv, 1),
     ("Analogy_lv1", AnalogyEnv, 1),
 ]
-DOMAINS_PER_EPOCH = 4
-ALWAYS_INCLUDE_GROUPS = {"GenTrain"}  # These groups appear every epoch
+DOMAINS_PER_EPOCH = 3
+ALWAYS_INCLUDE_GROUPS = set()  # No fixed domains — all rotate equally
 ESCALATE_THRESHOLD = 0.40  # Promote domain to next difficulty when running avg >= 40%
 DOMAIN_GROUPS = {
     "FactsQA": ["FactsQA_lv1"],
@@ -92,7 +91,7 @@ DOMAIN_GROUPS = {
     "GapDetect": ["GapDetect_lv1"],
     "Memory": ["Memory_lv1"],
     # "SelfNoise": ["SelfNoise_lv3"],
-    # "LlamaConvo": ["LlamaConvo_lv1", "LlamaConvo_lv2"],
+    "LlamaConvo": ["LlamaConvo_lv1"],
     "AdvMath": ["AdvMath_lv1"],
     "Logic": ["Logic_lv1"],
     "WikiComp": ["WikiComp_lv1"],
@@ -272,25 +271,27 @@ def main():
                 if k.startswith("scoring_head"):
                     del state[k]
             needs_migrate = True
-        if op_key in state and state[op_key].shape[1] != wm.compact_num_signals():
-            print(f"  Migrating option_proj: {state[op_key].shape[1]}→{wm.compact_num_signals()} ch")
+        expected_signals = wm.activated_num_signals() if USE_ACTIVATED else wm.compact_num_signals()
+        if op_key in state and state[op_key].shape[1] != expected_signals:
+            print(f"  Migrating option_proj: {state[op_key].shape[1]}→{expected_signals} ch")
             for k in list(state):
                 if k.startswith("option_proj"):
                     del state[k]
             needs_migrate = True
         if needs_migrate:
             an.load_state_dict(state, strict=False)
+            print("  Skipping optimizer load (layer migration)")
         else:
             an.load_state_dict(state)
-        try:
-            optimizer.load_state_dict(ckpt["opt_state"])
-        except (ValueError, KeyError):
-            print("  Optimizer state mismatch — reinitializing")
-        if "cw_opt_state" in ckpt:
             try:
-                cw_optimizer.load_state_dict(ckpt["cw_opt_state"])
-            except (ValueError, KeyError):
-                print("  CW optimizer state mismatch — reinitializing")
+                optimizer.load_state_dict(ckpt["opt_state"])
+            except (ValueError, KeyError, RuntimeError):
+                print("  Optimizer state mismatch — reinitializing")
+            if "cw_opt_state" in ckpt:
+                try:
+                    cw_optimizer.load_state_dict(ckpt["cw_opt_state"])
+                except (ValueError, KeyError, RuntimeError):
+                    print("  CW optimizer state mismatch — reinitializing")
         start_epoch = ckpt["epoch"]
         print(f"Resumed from epoch {start_epoch}")
     elif os.path.exists(MIGRATE_FROM):
@@ -399,7 +400,8 @@ def main():
                 env = cls()
         if hasattr(env, 'max_rounds') and env.max_rounds > MAX_ROUNDS:
             env.max_rounds = MAX_ROUNDS
-        env.set_tools(wm, an=an, textgen=textgen, use_activated=USE_ACTIVATED)
+        env.set_tools(wm, an=an, textgen=textgen)
+        env._use_activated = USE_ACTIVATED
         env._enabled_controls = set(ENABLED_CONTROLS)
         all_domains.append((name, env))
 
@@ -408,7 +410,7 @@ def main():
     print(f"Domains per epoch: {DOMAINS_PER_EPOCH} (always: {ALWAYS_INCLUDE_GROUPS})")
 
     def run_training_block(wm, an, optimizer, cw_optimizer, all_domains,
-                           start_ep, n_epochs):
+                           start_ep, n_epochs, initial_rotate_idx=0):
         """Run N training epochs, return per-group averages."""
         t0 = time.time()
         session_accs = {g: [] for g in DOMAIN_GROUPS}
@@ -420,7 +422,7 @@ def main():
             group = name.rsplit("_", 1)[0]
             return group in ALWAYS_INCLUDE_GROUPS
         rotate_list = [(n, e) for n, e in all_domains if not _is_always(n)]
-        rotate_idx = 0
+        rotate_idx = initial_rotate_idx
         for ep in range(start_ep, start_ep + n_epochs):
             always = [(n, e) for n, e in all_domains if _is_always(n)]
             n_pick = max(0, DOMAINS_PER_EPOCH - len(always))
@@ -475,7 +477,7 @@ def main():
                 group_avgs[group] = sum(vals) / len(vals)
 
         ctrl_avg = " ".join(f"{k}={v//n_epochs}" for k, v in sorted(session_controls.items()))
-        return group_avgs, ctrl_avg, session_combos, domain_controls
+        return group_avgs, ctrl_avg, session_combos, domain_controls, rotate_idx
 
     # ── Sleepstate: consolidation + forgetting ──
     if SLEEPSTATE_ENABLED:
@@ -522,8 +524,10 @@ def main():
     print(f"  Starting training block ep {start_epoch+1}-{end_epoch}...", flush=True)
 
     # ── Training ──
-    avgs, ctrl_avg, combos, domain_controls = run_training_block(
-        wm, an, optimizer, cw_optimizer, all_domains, start_epoch, EPOCHS_PER_RUN)
+    saved_rotate_idx = ckpt.get("rotate_idx", 0) if ckpt else 0
+    avgs, ctrl_avg, combos, domain_controls, final_rotate_idx = run_training_block(
+        wm, an, optimizer, cw_optimizer, all_domains, start_epoch, EPOCHS_PER_RUN,
+        initial_rotate_idx=saved_rotate_idx)
 
     # Random baselines per domain
     RANDOM_BASELINES = {
@@ -622,6 +626,7 @@ def main():
         "running_avgs": running_avgs,
         "domain_levels": domain_levels,
         "episode_counts": episode_counts,
+        "rotate_idx": final_rotate_idx,
     }, CKPT_PATH)
     diag = wm.get_diagnostics()
     print(f"\nSaved checkpoint at epoch {end_epoch} "

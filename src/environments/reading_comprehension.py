@@ -82,7 +82,7 @@ class ReadingComprehensionEnv(ControlEnv):
     then ask recall questions via optionState. Multiple rounds per episode.
     """
 
-    def __init__(self, difficulty: int = 1, max_rounds: int = 50,
+    def __init__(self, difficulty: int = 1, max_rounds: int = 20,
                  max_steps_per_round: int = 4, passage_len: int = 40):
         super().__init__(max_steps=max_rounds * max_steps_per_round)
         self.difficulty = difficulty

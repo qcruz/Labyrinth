@@ -115,7 +115,7 @@ class KinshipReasoningEnv(ControlEnv):
     CLUTRR-style kinship reasoning via control tokens.
     """
 
-    def __init__(self, difficulty: int = 1, rounds: int = 50,
+    def __init__(self, difficulty: int = 1, rounds: int = 20,
                  max_steps_per_round: int = 4):
         super().__init__(max_steps=rounds * max_steps_per_round)
         self.difficulty = difficulty
