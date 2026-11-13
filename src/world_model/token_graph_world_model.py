@@ -2741,145 +2741,123 @@ class TokenGraphWorldModel(nn.Module):
         self._ctx_emb_centroid = None
         self._ctx_emb_dirty = True
 
+    _cached_activation_summary: list[float] | None = None
+
     def _compute_activation_summary(self) -> list[float]:
         """Compute 8 high-level features describing the current activation landscape.
 
-        Uses lightweight 1-hop spreading (local only, doesn't modify _ctx_activation)
-        to create activation variance even for short contexts. Features use log-scale
-        normalization to avoid saturation.
+        Cached — only recomputed when _ctx_emb_dirty is True.
+        No internal spreading (retrieve handles that now).
 
         Features:
-          0: n_activated_norm  — log-scaled fraction of WM vocab reached by spread
-          1: activation_std    — std of spread activation values (0=uniform, high=peaked)
-          2: activation_entropy — Shannon entropy of spread distribution (normalized)
+          0: n_activated_norm  — log-scaled count of activated nodes
+          1: activation_std    — std of activation values (0=uniform, high=peaked)
+          2: activation_entropy — Shannon entropy of activation distribution
           3: mean_degree       — log-scaled mean neighbor count of activated nodes
-          4: edge_density      — fraction of possible edges among direct activated nodes
+          4: edge_density      — sampled edge density among activated nodes
           5: n_sequences_norm  — log-scaled fraction of sequences covered
-          6: mean_hub_score    — mean hub score relative to WM max hub
-          7: activation_spread — ratio of indirect to total activations after spread
+          6: mean_hub_score    — mean hub score relative to max activated hub
+          7: activation_spread — fraction of activated nodes from spreading (act < 0.5)
         """
+        if not self._ctx_emb_dirty and self._cached_activation_summary is not None:
+            return self._cached_activation_summary
+
+        self._ctx_emb_dirty = False
         import math
 
         if not self._ctx_activation:
-            return [0.0] * 8
+            self._cached_activation_summary = [0.0] * 8
+            return self._cached_activation_summary
 
-        # ── 1-hop local spread (does NOT modify _ctx_activation) ──
-        # Direct nodes keep their activation. For each direct node, spread to
-        # top-8 neighbors by edge weight (capped to avoid flooding).
-        # Spread value = 0.3 * source * edge_weight_norm.
-        spread_map: dict[int, float] = {}
-        for nid, act_val in self._ctx_activation.items():
-            spread_map[nid] = max(spread_map.get(nid, 0.0), act_val)
-            nbs = self._neighbors.get(nid)
-            if nbs:
-                # Get top-8 neighbors by edge weight
-                nb_weights = []
-                for nb_id in nbs:
-                    if nb_id in self._ctx_activation:
-                        continue  # skip already-activated
-                    e = self._edges.get((nid, nb_id)) or self._edges.get((nb_id, nid))
-                    w = e[0] if e else 0.0
-                    nb_weights.append((nb_id, w))
-                nb_weights.sort(key=lambda x: -x[1])
-                max_w = nb_weights[0][1] if nb_weights else 1.0
-                for nb_id, w in nb_weights[:8]:
-                    w_norm = w / (max_w + 1e-8)
-                    spread_val = 0.3 * act_val * w_norm
-                    old = spread_map.get(nb_id, 0.0)
-                    if spread_val > old:
-                        spread_map[nb_id] = spread_val
+        act_vals = list(self._ctx_activation.values())
+        n_direct = len(act_vals)
 
-        spread_vals = list(spread_map.values())
-        n_spread = len(spread_vals)
-        n_direct = len(self._ctx_activation)
-        total_vocab = max(len(self.vocab), 1)
+        # 0: log-scaled count
+        n_activated_norm = math.log(1 + n_direct) / math.log(501)
 
-        # 0: log-scaled count of spread nodes
-        # log(1 + n) / log(1 + 500) — 500 spread nodes → 1.0, 5 → 0.26, 50 → 0.61
-        n_activated_norm = math.log(1 + n_spread) / math.log(501)
-
-        # 1: activation std (measures peakedness of spread)
-        mean_act = sum(spread_vals) / n_spread
-        var = sum((v - mean_act) ** 2 for v in spread_vals) / n_spread
+        # 1: activation std
+        mean_act = sum(act_vals) / n_direct
+        var = sum((v - mean_act) ** 2 for v in act_vals) / n_direct
         activation_std = math.sqrt(var)
-        # Normalize: std of uniform on [0,1] is ~0.29, peaked is higher
-        # Use sigmoid-like: 2*std / (1 + 2*std) to map [0,inf) to [0,1)
         activation_std_norm = 2 * activation_std / (1 + 2 * activation_std)
 
-        # 2: activation entropy (normalized by log(n_spread))
-        act_sum = sum(spread_vals)
+        # 2: activation entropy
+        act_sum = sum(act_vals)
         entropy = 0.0
-        if act_sum > 0 and n_spread > 1:
-            for v in spread_vals:
+        if act_sum > 0 and n_direct > 1:
+            for v in act_vals:
                 p = v / act_sum
                 if p > 1e-10:
                     entropy -= p * math.log(p)
-            max_entropy = math.log(n_spread)
+            max_entropy = math.log(n_direct)
             entropy = entropy / max_entropy if max_entropy > 0 else 0.0
 
-        # 3: mean degree of directly activated nodes (log-scaled)
+        # 3: mean degree (log-scaled)
         total_degree = 0
+        max_hub = 1
         for nid in self._ctx_activation:
             nbs = self._neighbors.get(nid)
             if nbs:
-                total_degree += len(nbs)
-        mean_degree = total_degree / n_direct if n_direct > 0 else 0.0
-        # log(1 + mean_degree) / log(1 + 1000) — soft cap, 1000 neighbors → 1.0
+                n = len(nbs)
+                total_degree += n
+                if n > max_hub:
+                    max_hub = n
+        mean_degree = total_degree / n_direct
         mean_degree_norm = math.log(1 + mean_degree) / math.log(1001)
 
-        # 4: edge density among directly activated nodes
-        direct_ids = list(self._ctx_activation.keys())
-        if n_direct <= 50:
+        # 4: edge density — sample up to 100 pairs
+        if n_direct <= 1:
+            edge_density = 0.0
+        elif n_direct <= 15:
+            direct_ids = list(self._ctx_activation.keys())
             edge_count = 0
             possible = n_direct * (n_direct - 1)
-            for i, nid_a in enumerate(direct_ids):
-                for nid_b in direct_ids[i + 1:]:
-                    if (nid_a, nid_b) in self._edges or (nid_b, nid_a) in self._edges:
+            for i, a in enumerate(direct_ids):
+                for b in direct_ids[i + 1:]:
+                    if (a, b) in self._edges or (b, a) in self._edges:
                         edge_count += 1
             edge_density = (2 * edge_count / possible) if possible > 0 else 0.0
         else:
             import random
-            sample_size = min(500, n_direct * 10)
+            direct_ids = list(self._ctx_activation.keys())
             hits = 0
-            for _ in range(sample_size):
+            samples = 100
+            for _ in range(samples):
                 a, b = random.sample(direct_ids, 2)
                 if (a, b) in self._edges or (b, a) in self._edges:
                     hits += 1
-            edge_density = hits / sample_size
+            edge_density = hits / samples
 
-        # 5: fraction of sequences covered, sqrt-compressed
-        # sqrt(frac) — 1% → 0.1, 10% → 0.32, 50% → 0.71, 100% → 1.0
-        covered_seqs = set()
-        for nid in self._ctx_activation:
-            seqs = self._token_sequences.get(nid)
-            if seqs:
-                covered_seqs.update(seqs)
-        total_seqs = max(getattr(self, '_sequence_counter', 0), 1)
-        n_sequences_norm = math.sqrt(min(len(covered_seqs) / total_seqs, 1.0))
-
-        # 6: mean hub score — relative to WM-global max hub
-        # Compute max hub across entire WM (cached per call since WM changes slowly)
-        global_max_hub = 1
-        for nid in self._ctx_activation:
-            nbs = self._neighbors.get(nid)
-            if nbs and len(nbs) > global_max_hub:
-                global_max_hub = len(nbs)
-        # Also sample a few non-activated hubs for reference
-        if len(self._neighbors) > n_direct:
+        # 5: sequence coverage (sample-based for large activations)
+        if n_direct <= 50:
+            covered_seqs = set()
+            for nid in self._ctx_activation:
+                seqs = self._token_sequences.get(nid)
+                if seqs:
+                    covered_seqs.update(seqs)
+            total_seqs = max(getattr(self, '_sequence_counter', 0), 1)
+            n_sequences_norm = math.sqrt(min(len(covered_seqs) / total_seqs, 1.0))
+        else:
+            # Sample 50 activated nodes
             import random
-            sample_nids = random.sample(list(self._neighbors.keys()),
-                                        min(50, len(self._neighbors)))
-            for snid in sample_nids:
-                nbs = self._neighbors.get(snid)
-                if nbs and len(nbs) > global_max_hub:
-                    global_max_hub = len(nbs)
-        mean_hub_norm = (mean_degree / global_max_hub) if global_max_hub > 0 else 0.0
+            sample = random.sample(list(self._ctx_activation.keys()), 50)
+            covered = set()
+            for nid in sample:
+                seqs = self._token_sequences.get(nid)
+                if seqs:
+                    covered.update(seqs)
+            total_seqs = max(getattr(self, '_sequence_counter', 0), 1)
+            est_frac = len(covered) / total_seqs * (n_direct / 50)
+            n_sequences_norm = math.sqrt(min(est_frac, 1.0))
 
-        # 7: activation spread — ratio of indirect to total after 1-hop spread
-        n_indirect = n_spread - n_direct
-        spread = n_indirect / n_spread if n_spread > 0 else 0.0
+        # 6: mean hub score relative to max activated hub
+        mean_hub_norm = (mean_degree / max_hub) if max_hub > 0 else 0.0
 
-        return [
+        # 7: spread ratio — fraction of nodes with low activation (from spreading)
+        n_spread = sum(1 for v in act_vals if v < 0.5)
+        spread = n_spread / n_direct if n_direct > 0 else 0.0
+
+        self._cached_activation_summary = [
             n_activated_norm,
             activation_std_norm,
             entropy,
@@ -2889,6 +2867,7 @@ class TokenGraphWorldModel(nn.Module):
             mean_hub_norm,
             spread,
         ]
+        return self._cached_activation_summary
 
     def get_compact_state_activated(self, option_tokens: list[list[str]] | None = None,
                                      ) -> tuple[torch.Tensor, torch.Tensor | None]:
@@ -3020,6 +2999,13 @@ class TokenGraphWorldModel(nn.Module):
 
             if opt_id < 0 or opt_id >= len(self._node_frequency):
                 per_option_channels.append([0.0] * NUM_CHANNELS)
+                continue
+
+            # Skip expensive computation for control tokens (zeroed later anyway)
+            if opt_tok in self._control_tokens:
+                channels = [0.0] * NUM_CHANNELS
+                channels[-1] = self._control_token_ids.get(opt_tok, 0.0)
+                per_option_channels.append(channels)
                 continue
 
             # ── Direct node properties (O(1)) ──
