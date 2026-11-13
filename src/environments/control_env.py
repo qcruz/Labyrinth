@@ -586,21 +586,27 @@ class ControlEnv(Environment):
             )
         info["retrieved"] = new_tokens
 
-        # Activation transform: spread activation 1-hop from all activated nodes
+        # Activation transform: activate top-N strongest unactivated neighbors
+        _RETRIEVE_TOP_N = 20
         if self._wm and self._wm._ctx_activation:
             wm = self._wm
-            new_activations = {}
+            candidates = {}  # nb_id -> best spread_val
             for nid, act_val in list(wm._ctx_activation.items()):
                 for nb_id in wm._neighbors.get(nid, set()):
                     if nb_id not in wm._ctx_activation:
                         ew = wm._get_raw_edge_weight(nid, nb_id)
                         spread_val = act_val * min(ew, 1.0) * 0.5
-                        if spread_val > new_activations.get(nb_id, 0):
-                            new_activations[nb_id] = spread_val
-            for nb_id, val in new_activations.items():
+                        if spread_val > candidates.get(nb_id, 0):
+                            candidates[nb_id] = spread_val
+            # Keep only top-N by activation strength
+            if len(candidates) > _RETRIEVE_TOP_N:
+                top = sorted(candidates.items(), key=lambda x: -x[1])[:_RETRIEVE_TOP_N]
+                candidates = dict(top)
+            for nb_id, val in candidates.items():
                 wm._ctx_activation[nb_id] = val
-            wm._ctx_emb_dirty = True
-            info["retrieve_activated"] = len(new_activations)
+            if candidates:
+                wm._ctx_emb_dirty = True
+            info["retrieve_activated"] = len(candidates)
 
         return -0.1  # small cost for the retrieval step
 
