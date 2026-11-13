@@ -161,7 +161,7 @@ def collect_episodes(wm, an, env, batch_size=5, use_activated=False):
 
 
 def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3,
-               submit_samples=None, cw_optimizer=None):
+               submit_samples=None, scoring_an=None, scoring_optimizer=None):
     if not all_steps:
         return
     by_width = {}
@@ -219,9 +219,11 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3,
             torch.nn.utils.clip_grad_norm_(an.parameters(), 0.5)
             optimizer.step()
 
-    # Scoring head training: supervised cross-entropy on submit data.
-    # Per-option MLP scores normalized WM channels. Correct answer should
-    # score highest. Separate optimizer, decoupled from PPO.
+    # Content scoring training: supervised cross-entropy on submit data.
+    # Uses a separate scoring transformer — dedicated to content discrimination
+    # without competing with PPO control-token training.
+    scorer = scoring_an or an
+    scorer_opt = scoring_optimizer or optimizer
     if submit_samples:
         by_width_s = {}
         for ctx_t, opt_t, cidx in submit_samples:
@@ -230,33 +232,26 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3,
             n = opt_t.shape[0]
             by_width_s.setdefault(n, []).append((ctx_t, opt_t, cidx))
 
-        sh_loss = torch.tensor(0.0)
-        sh_n = 0
+        cs_loss = torch.tensor(0.0)
+        cs_n = 0
         for width, samples in by_width_s.items():
+            ctx_b = torch.stack([s[0] for s in samples])
             opt_b = torch.stack([s[1] for s in samples])
             tgt_b = torch.tensor([s[2] for s in samples], dtype=torch.long)
 
-            # Normalize WM channels per-problem
-            n_data_ch = opt_b.shape[2] - 1  # exclude control token ID
-            wm_channels = opt_b[:, :, :n_data_ch]
-            ch_min = wm_channels.min(dim=1, keepdim=True).values
-            ch_range = wm_channels.max(dim=1, keepdim=True).values - ch_min + 1e-8
-            norm_channels = (wm_channels - ch_min) / ch_range
-
-            # Scoring MLP: per-option score from normalized channels
-            scores = an.scoring_head(norm_channels).squeeze(-1)  # (batch, N)
+            # Scoring AN forward pass: self-attention scores options against each other
+            logits, _ = scorer.forward((ctx_b, opt_b))
 
             # Cross-entropy: correct answer should score highest
-            sh_loss = sh_loss + F.cross_entropy(scores, tgt_b) * len(samples)
-            sh_n += len(samples)
+            cs_loss = cs_loss + F.cross_entropy(logits, tgt_b) * len(samples)
+            cs_n += len(samples)
 
-        if sh_n > 0:
-            avg_sh_loss = sh_loss / sh_n
-            opt = cw_optimizer if cw_optimizer is not None else optimizer
-            opt.zero_grad()
-            avg_sh_loss.backward()
-            torch.nn.utils.clip_grad_norm_(an.scoring_head.parameters(), 0.5)
-            opt.step()
+        if cs_n > 0:
+            avg_cs_loss = cs_loss / cs_n
+            scorer_opt.zero_grad()
+            avg_cs_loss.backward()
+            torch.nn.utils.clip_grad_norm_(scorer.parameters(), 0.5)
+            scorer_opt.step()
 
 
 def fmt_controls(counts):

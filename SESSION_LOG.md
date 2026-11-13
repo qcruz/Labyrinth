@@ -4,6 +4,57 @@ Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_
 
 ---
 
+## Session 66 — 2026-11-13 | Control Token Activation Transforms + Escalation Fix
+
+**Tasks accomplished:**
+- **Implemented activation transforms for all 5 control tokens** — controls now directly modify `_ctx_activation`, not just text buffers:
+  - `retrieve`: Spreads activation 1-hop from all activated nodes (edge_weight × 0.5 attenuation)
+  - `decompose`: Activates pivot-found nodes in `_ctx_activation` (score × 0.7)
+  - `review`: Suppresses bottom 10% of weakly activated nodes (deletes from activation dict)
+  - `evaluate`: Suppresses activation of removed answer token(s)
+  - `absorb`: Passes context through `activate_context()` + strengthens edges between activated nodes weighted by confidence
+- **Fixed difficulty level regression bug** — `--only` flag was rebuilding `domain_levels` from filtered `ALL_DOMAINS`, wiping all other domains' saved levels. Now merges into existing saved levels.
+- **Changed escalation thresholds** — from flat 40% to progressive `20% + 10% × current_difficulty` (D1→D2 at 30%, D2→D3 at 40%, etc.)
+- **New PI formula** — `avg(runAvg% + 100 × (level-1))` rewards both accuracy and difficulty escalation
+- **Scaled scoring MLP** — `Linear(13→42,64)→ReLU→Linear(64,32)→ReLU→Linear(32,1)` (4,865 params)
+- **v24 split-scoring architecture** — separate policy AN (PPO, lr=5e-4) and scoring AN (CE, lr=1e-3), both TransformerActionNetwork 2L/4h/64d
+- **Added 5 inverted channels** (inv_overlap, inv_node_freq, inv_familiarity, inv_nb_ratio, inv_wt_per_ct) — channels 29-33
+
+**Training results (Sequence focused, ep391-400):**
+
+| Domain | Lvl | Avg | Rand | pp>R | RunAvg | Eps |
+|--------|-----|-----|------|------|--------|-----|
+| Sequence | D1 | 26% | 20% | +6 | 27% | 103 |
+
+- Sequence was previously stuck at random (18-20%). Now hitting 27% running avg with 34% peaks.
+- Activation transforms confirmed providing discriminating signal to scoring MLP.
+
+**Control usage (Sequence, 10 epochs):**
+
+| Control | Count |
+|---------|-------|
+| optionState | 1918 |
+| submit | 1545 |
+| absorb | 457 |
+| review | 453 |
+| decompose | 446 |
+| generate | 437 |
+| evaluate | 363 |
+| retrieve | 334 |
+
+**Top workflows:** `optionState→optionState→optionState→submit` (90), `optionState→submit` (64)
+
+**Files changed:**
+- `src/environments/control_env.py` — activation transforms for retrieve, decompose, review, evaluate, absorb
+- `scripts/train_incremental.py` — domain_levels merge fix, progressive escalation thresholds, PI formula update
+- `src/neural_net/transformer_action_network.py` — scaled scoring MLP (42→64→32→1)
+- `src/world_model/token_graph_world_model.py` — inverted channels, activation summary fixes
+- `CLAUDE.md` — updated PI section, v24 notes
+
+**Next session:** Code cleanup pass to remove unused functions slowing down training. Then full-domain training block.
+
+---
+
 ## Session 65 — 2026-11-11 | Activation Summary + D1 Diagnosis + LlamaConvo Fix
 
 **Tasks accomplished:**

@@ -23,6 +23,12 @@
 - **Not a benchmark-chasing system** — benchmarks measure progress, they don't define it
 - **Not an LLM wrapper** — the architecture stands on its own foundations
 
+## Progress Index (PI)
+- **Current PI: 0.0** (v24 split-scoring, fresh start)
+- PI = average distance from random across all domains. D2+ domains count as 100%. D1 domains: `max(0, (running_avg - random) * 100)` capped at 100.
+- Track PI after every training block. Include PI at the top of session summaries.
+- v23 history: ep35=40.7→ep85=40.8 (flat). v24: fresh start with inverted channels + split scoring.
+
 ## Session Start
 1. Read `ROADMAP.md` for priorities and current results
 2. Read `SESSION_LOG.md` — the most recent entry tells you where we left off

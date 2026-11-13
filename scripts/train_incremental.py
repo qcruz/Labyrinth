@@ -41,9 +41,10 @@ from src.environments.general_train import GeneralTrainEnv
 from src.environments.analogy import AnalogyEnv
 from src.tools.text_gen import TextGenTool
 
-CKPT_PATH = "checkpoints/incremental_v19_activated.pt"
-MIGRATE_FROM = ""  # Fresh start for activated architecture
+CKPT_PATH = "checkpoints/incremental_v25_scaled_scoring.pt"
+MIGRATE_FROM = ""  # Fresh start for scaled scoring MLP (42→64→32→1)
 EPOCHS_PER_RUN = 10
+SAVE_EVERY = 5           # Save checkpoint every N epochs during long runs
 SLEEPSTATE_ENABLED = True
 USE_SPARSE_WM = False           # Persistent WM — saves/loads from checkpoint
 USE_ACTIVATED = True            # Use activation-based WM scoring
@@ -80,7 +81,7 @@ ALL_DOMAINS = [
 ]
 DOMAINS_PER_EPOCH = 3
 ALWAYS_INCLUDE_GROUPS = set()  # No fixed domains — all rotate equally
-ESCALATE_THRESHOLD = 0.40  # Promote domain to next difficulty when running avg >= 40%
+ESCALATE_THRESHOLD = 0.30  # Base threshold: escalate D1→D2 at 30%, then +10% per level
 DOMAIN_GROUPS = {
     "FactsQA": ["FactsQA_lv1"],
     "Category": ["Category_lv1"],
@@ -251,26 +252,17 @@ def main():
         print(f"  WM: {wm_version} — {diag['total_nodes']} nodes, {diag['total_edges']} edges")
 
     an = build_an(wm, use_activated=USE_ACTIVATED)
-    # Main optimizer for PPO (excludes scoring head)
-    sh_params = set(id(p) for p in an.scoring_head.parameters())
-    main_params = [p for p in an.parameters() if id(p) not in sh_params]
-    optimizer = torch.optim.Adam(main_params, lr=5e-4)
-    # Separate optimizer for scoring head at higher lr
-    cw_optimizer = torch.optim.Adam(an.scoring_head.parameters(), lr=0.01)
+    scoring_an = build_an(wm, use_activated=USE_ACTIVATED)  # Separate transformer for content scoring
+    # Separate optimizers: PPO for policy AN, CE for scoring AN
+    optimizer = torch.optim.Adam(an.parameters(), lr=5e-4)
+    scoring_optimizer = torch.optim.Adam(scoring_an.parameters(), lr=1e-3)
     start_epoch = 0
 
     if ckpt:
         state = ckpt["an_state"]
-        # Migrate layers if input size changed (15→26 channels, 16→27 option proj)
-        sh_key = "scoring_head.0.weight"
+        # Migrate option_proj if input size changed
         op_key = "option_proj.weight"
         needs_migrate = False
-        if sh_key in state and state[sh_key].shape[1] != an.num_wm_channels:
-            print(f"  Migrating scoring head: {state[sh_key].shape[1]}→{an.num_wm_channels} ch")
-            for k in list(state):
-                if k.startswith("scoring_head"):
-                    del state[k]
-            needs_migrate = True
         expected_signals = wm.activated_num_signals() if USE_ACTIVATED else wm.compact_num_signals()
         if op_key in state and state[op_key].shape[1] != expected_signals:
             print(f"  Migrating option_proj: {state[op_key].shape[1]}→{expected_signals} ch")
@@ -282,28 +274,35 @@ def main():
             an.load_state_dict(state, strict=False)
             print("  Skipping optimizer load (layer migration)")
         else:
-            an.load_state_dict(state)
+            an.load_state_dict(state, strict=False)
             try:
                 optimizer.load_state_dict(ckpt["opt_state"])
             except (ValueError, KeyError, RuntimeError):
                 print("  Optimizer state mismatch — reinitializing")
-            if "cw_opt_state" in ckpt:
+        # Load scoring AN state
+        if "scoring_an_state" in ckpt:
+            scoring_state = ckpt["scoring_an_state"]
+            s_op_key = "option_proj.weight"
+            if s_op_key in scoring_state and scoring_state[s_op_key].shape[1] != expected_signals:
+                for k in list(scoring_state):
+                    if k.startswith("option_proj"):
+                        del scoring_state[k]
+                scoring_an.load_state_dict(scoring_state, strict=False)
+            else:
+                scoring_an.load_state_dict(scoring_state, strict=False)
                 try:
-                    cw_optimizer.load_state_dict(ckpt["cw_opt_state"])
+                    scoring_optimizer.load_state_dict(ckpt["scoring_opt_state"])
                 except (ValueError, KeyError, RuntimeError):
-                    print("  CW optimizer state mismatch — reinitializing")
+                    print("  Scoring optimizer state mismatch — reinitializing")
         start_epoch = ckpt["epoch"]
         print(f"Resumed from epoch {start_epoch}")
     elif os.path.exists(MIGRATE_FROM):
-        # Migrate from previous version: load AN policy weights, reset resized layers
         ckpt = torch.load(MIGRATE_FROM, weights_only=False)
         state = ckpt["an_state"]
-        sh_key = "scoring_head.0.weight"
         op_key = "option_proj.weight"
+        expected_signals = wm.activated_num_signals() if USE_ACTIVATED else wm.compact_num_signals()
         skip_prefixes = []
-        if sh_key in state and state[sh_key].shape[1] != an.num_wm_channels:
-            skip_prefixes.append("scoring_head")
-        if op_key in state and state[op_key].shape[1] != wm.compact_num_signals():
+        if op_key in state and state[op_key].shape[1] != expected_signals:
             skip_prefixes.append("option_proj")
         for k in list(state):
             if any(k.startswith(p) for p in skip_prefixes):
@@ -359,19 +358,13 @@ def main():
             if group in DOMAIN_GROUPS:
                 DOMAIN_GROUPS[group] = [restored_name]
 
-    # Auto-escalate domains at 40% running avg
+    # Auto-escalate: 30% for D1→D2, 40% for D2→D3, 50% for D3→D4, etc.
     escalated = []
     for i, (name, cls, diff) in enumerate(ALL_DOMAINS):
         group = name.rsplit("_", 1)[0]
         avg = running_avgs.get(group, 0)
         max_d = MAX_DIFFICULTY.get(group, 8)
-        # Scaled threshold: harder to escalate at higher difficulties
-        if diff >= 10:
-            threshold = 0.80
-        elif diff >= 5:
-            threshold = 0.60
-        else:
-            threshold = ESCALATE_THRESHOLD  # 0.40
+        threshold = 0.20 + 0.10 * diff  # 30% at D1, 40% at D2, 50% at D3...
         if avg >= threshold and diff < max_d:
             new_diff = diff + 1
             new_name = f"{group}_lv{new_diff}"
@@ -401,6 +394,7 @@ def main():
         if hasattr(env, 'max_rounds') and env.max_rounds > MAX_ROUNDS:
             env.max_rounds = MAX_ROUNDS
         env.set_tools(wm, an=an, textgen=textgen)
+        env._scoring_an = scoring_an
         env._use_activated = USE_ACTIVATED
         env._enabled_controls = set(ENABLED_CONTROLS)
         all_domains.append((name, env))
@@ -409,8 +403,9 @@ def main():
     print(f"Controls: {ENABLED_CONTROLS}")
     print(f"Domains per epoch: {DOMAINS_PER_EPOCH} (always: {ALWAYS_INCLUDE_GROUPS})")
 
-    def run_training_block(wm, an, optimizer, cw_optimizer, all_domains,
-                           start_ep, n_epochs, initial_rotate_idx=0):
+    def run_training_block(wm, an, optimizer, all_domains,
+                           start_ep, n_epochs, initial_rotate_idx=0,
+                           scoring_an=None, scoring_optimizer=None):
         """Run N training epochs, return per-group averages."""
         t0 = time.time()
         session_accs = {g: [] for g in DOMAIN_GROUPS}
@@ -438,7 +433,8 @@ def main():
                 dt0 = time.time()
                 steps, acc, counts, combos, sub_samples = collect_episodes(wm, an, env, batch_size=8, use_activated=USE_ACTIVATED)
                 ppo_update(an, steps, optimizer, entropy_coeff=0.15,
-                           submit_samples=sub_samples, cw_optimizer=cw_optimizer)
+                           submit_samples=sub_samples,
+                           scoring_an=scoring_an, scoring_optimizer=scoring_optimizer)
                 ep_raw[name] = acc
                 print(f"    {name}: {acc:.0%} ({time.time()-dt0:.0f}s)", flush=True)
 
@@ -457,18 +453,86 @@ def main():
                         print(f"      {speaker}: {text}")
 
             ep_combined = []
+            alpha = 0.3
             for group, members in DOMAIN_GROUPS.items():
                 vals = [ep_raw[m] for m in members if m in ep_raw]
                 if vals:
                     avg = sum(vals) / len(vals)
                     session_accs[group].append(avg)
                     episode_counts[group] = episode_counts.get(group, 0) + 1
+                    # Update running average incrementally
+                    old = running_avgs.get(group, avg)
+                    running_avgs[group] = old * (1 - alpha) + avg * alpha
                     ep_combined.append(f"{group}={avg:.0%}")
 
             session_controls.update(ep_controls)
             ctrl_str = " ".join(f"{k}={v}" for k, v in sorted(ep_controls.items()))
             print(f"  ep {ep+1:3d}: {' '.join(ep_combined)}  | {ctrl_str} [{time.time()-t0:.0f}s]", flush=True)
 
+            # Periodic auto-escalation + checkpoint save during long runs
+            epoch_num = ep + 1
+            if SAVE_EVERY > 0 and n_epochs > SAVE_EVERY and epoch_num % SAVE_EVERY == 0:
+                # Auto-escalate domains that hit threshold
+                esc_msgs = []
+                for i, (dname, dcls, ddiff) in enumerate(ALL_DOMAINS):
+                    dgroup = dname.rsplit("_", 1)[0]
+                    davg = running_avgs.get(dgroup, 0)
+                    max_d = MAX_DIFFICULTY.get(dgroup, 8)
+                    thresh = 0.20 + 0.10 * ddiff
+                    if davg >= thresh and ddiff < max_d:
+                        new_diff = ddiff + 1
+                        new_name = f"{dgroup}_lv{new_diff}"
+                        ALL_DOMAINS[i] = (new_name, dcls, new_diff)
+                        if dgroup in DOMAIN_GROUPS:
+                            DOMAIN_GROUPS[dgroup] = [new_name]
+                        running_avgs[dgroup] = 0.0
+                        episode_counts[dgroup] = 0
+                        # Rebuild env for escalated domain
+                        try:
+                            new_env = dcls(difficulty=new_diff, max_rounds=MAX_ROUNDS)
+                        except TypeError:
+                            try:
+                                new_env = dcls(difficulty=new_diff)
+                            except TypeError:
+                                new_env = dcls()
+                        if hasattr(new_env, 'max_rounds') and new_env.max_rounds > MAX_ROUNDS:
+                            new_env.max_rounds = MAX_ROUNDS
+                        new_env.set_tools(wm, an=an, textgen=textgen)
+                        new_env._scoring_an = scoring_an
+                        new_env._use_activated = USE_ACTIVATED
+                        new_env._enabled_controls = set(ENABLED_CONTROLS)
+                        # Update all_domains list and rotate_list
+                        for ai, (an_name, _) in enumerate(all_domains):
+                            if an_name == dname:
+                                all_domains[ai] = (new_name, new_env)
+                                break
+                        # Update rotate_list — just mutate in place
+                        rotate_list[:] = [(n, e) for n, e in all_domains if not _is_always(n)]
+                        esc_msgs.append(f"{dname}→{new_name} (avg {davg:.0%})")
+                if esc_msgs:
+                    print(f"    Escalated: {', '.join(esc_msgs)}", flush=True)
+
+                _levels = {}
+                for _n, _c, _d in ALL_DOMAINS:
+                    _g = _n.rsplit("_", 1)[0]
+                    _levels[_g] = _d
+                os.makedirs("checkpoints", exist_ok=True)
+                _save = {
+                    "an_state": an.state_dict(),
+                    "opt_state": optimizer.state_dict(),
+                    "wm_state": wm.state_dict(),
+                    "epoch": epoch_num,
+                    "running_avgs": running_avgs,
+                    "domain_levels": _levels,
+                    "episode_counts": episode_counts,
+                    "rotate_idx": rotate_idx,
+                }
+                if scoring_an is not None:
+                    _save["scoring_an_state"] = scoring_an.state_dict()
+                if scoring_optimizer is not None:
+                    _save["scoring_opt_state"] = scoring_optimizer.state_dict()
+                torch.save(_save, CKPT_PATH)
+                print(f"    [auto-save at epoch {epoch_num}]", flush=True)
 
         # Compute group averages
         group_avgs = {}
@@ -526,8 +590,9 @@ def main():
     # ── Training ──
     saved_rotate_idx = ckpt.get("rotate_idx", 0) if ckpt else 0
     avgs, ctrl_avg, combos, domain_controls, final_rotate_idx = run_training_block(
-        wm, an, optimizer, cw_optimizer, all_domains, start_epoch, EPOCHS_PER_RUN,
-        initial_rotate_idx=saved_rotate_idx)
+        wm, an, optimizer, all_domains, start_epoch, EPOCHS_PER_RUN,
+        initial_rotate_idx=saved_rotate_idx,
+        scoring_an=scoring_an, scoring_optimizer=scoring_optimizer)
 
     # Random baselines per domain
     RANDOM_BASELINES = {
@@ -536,11 +601,11 @@ def main():
     }
     DEFAULT_RANDOM = 0.20  # 5 options
 
-    # Update running averages (exponential moving avg, alpha=0.3)
-    alpha = 0.3
+    # Running averages are now updated incrementally per-epoch inside the training block.
+    # Only update here for groups that weren't seen during this block (shouldn't happen).
     for group, val in avgs.items():
-        old = running_avgs.get(group, val)
-        running_avgs[group] = old * (1 - alpha) + val * alpha
+        if group not in running_avgs:
+            running_avgs[group] = val
 
     # Build current difficulty lookup
     current_diff = {name.rsplit("_", 1)[0]: diff for name, _, diff in ALL_DOMAINS}
@@ -578,6 +643,27 @@ def main():
 
         print(f"  {group:<12} D{d:<2} {avg_str:>5} {rand:>4.0%} {pp_str:>5} {run_str:>5} {eps:>4} {esc}")
 
+    # ── Progress Index: average distance from random across all domains ──
+    # D1 domains: pp above random (capped at 0 floor, 100 ceiling)
+    # D2+ domains: count as 100% (already proven non-random progress)
+    pi_scores = []
+    for group in all_groups:
+        d = current_diff.get(group, 1)
+        if not isinstance(d, int):
+            d = 1
+        if d > 1:
+            pi_scores.append(100.0)
+        else:
+            ra = running_avgs.get(group, 0)
+            rand = RANDOM_BASELINES.get(group, DEFAULT_RANDOM)
+            pp = max(0, (ra - rand)) * 100  # floor at 0
+            pi_scores.append(min(pp, 100.0))  # cap at 100
+    pi = sum(pi_scores) / len(pi_scores) if pi_scores else 0
+    n_above_d1 = sum(1 for s in pi_scores if s == 100.0)
+    n_above_random = sum(1 for g in all_groups
+                         if running_avgs.get(g, 0) > RANDOM_BASELINES.get(g, DEFAULT_RANDOM))
+    print(f"\n  Progress Index: {pi:.1f}  ({n_above_d1} at D2+, {n_above_random}/{len(all_groups)} above random)")
+
     # ── Per-domain control token breakout ──
     # Collect all control names used
     all_ctrl_names = sorted(set(
@@ -610,8 +696,8 @@ def main():
     for combo, count in combos.most_common(10):
         print(f"    {count:5d}  {combo}")
 
-    # Build domain_levels dict from current ALL_DOMAINS
-    domain_levels = {}
+    # Merge current ALL_DOMAINS levels into saved levels (preserve domains not in this run)
+    domain_levels = ckpt.get("domain_levels", {}) if ckpt else {}
     for name, cls, diff in ALL_DOMAINS:
         group = name.rsplit("_", 1)[0]
         domain_levels[group] = diff
@@ -620,7 +706,8 @@ def main():
     torch.save({
         "an_state": an.state_dict(),
         "opt_state": optimizer.state_dict(),
-        "cw_opt_state": cw_optimizer.state_dict(),
+        "scoring_an_state": scoring_an.state_dict(),
+        "scoring_opt_state": scoring_optimizer.state_dict(),
         "wm_state": wm.state_dict(),
         "epoch": end_epoch,
         "running_avgs": running_avgs,

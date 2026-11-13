@@ -100,6 +100,7 @@ class ControlEnv(Environment):
         self._wm = None
         self._textgen = None
         self._an = None
+        self._scoring_an = None  # Separate transformer for content scoring (set externally)
         self._use_activated = False
 
         # State
@@ -175,11 +176,10 @@ class ControlEnv(Environment):
         ["query_sequence", "chain", "progression", "series", "follow"],
     ]
 
-    def set_tools(self, wm, textgen=None, an=None, use_activated=False):
+    def set_tools(self, wm, textgen=None, an=None):
         self._wm = wm
         self._textgen = textgen
         self._an = an
-        self._use_activated = use_activated
         if self._wm:
             # Register control tokens so their WM signal is zeroed
             self._wm.register_control_tokens(ALL_CONTROL_TOKENS)
@@ -585,6 +585,23 @@ class ControlEnv(Environment):
                 + ["context:"] + new_tokens
             )
         info["retrieved"] = new_tokens
+
+        # Activation transform: spread activation 1-hop from all activated nodes
+        if self._wm and self._wm._ctx_activation:
+            wm = self._wm
+            new_activations = {}
+            for nid, act_val in list(wm._ctx_activation.items()):
+                for nb_id in wm._neighbors.get(nid, set()):
+                    if nb_id not in wm._ctx_activation:
+                        ew = wm._get_raw_edge_weight(nid, nb_id)
+                        spread_val = act_val * min(ew, 1.0) * 0.5
+                        if spread_val > new_activations.get(nb_id, 0):
+                            new_activations[nb_id] = spread_val
+            for nb_id, val in new_activations.items():
+                wm._ctx_activation[nb_id] = val
+            wm._ctx_emb_dirty = True
+            info["retrieve_activated"] = len(new_activations)
+
         return -0.1  # small cost for the retrieval step
 
     # ── Decompose: split context into chunks, resolve selected chunk ──
@@ -643,6 +660,20 @@ class ControlEnv(Environment):
         info["decompose_results"] = new_tokens
         info["decompose_combos_searched"] = len(combos)
         info["decompose_pivots"] = [(t, f"{s:.3f}", c) for t, s, c in all_pivots[:10]]
+
+        # Activation transform: activate pivot-found nodes in _ctx_activation
+        if self._wm and all_pivots:
+            wm = self._wm
+            activated_count = 0
+            for token, score, _combo in all_pivots:
+                tid = wm.vocab.get(token)
+                if tid is not None and tid not in wm._ctx_activation:
+                    # Activation proportional to pivot score (0-1 range)
+                    wm._ctx_activation[tid] = min(score, 1.0) * 0.7
+                    activated_count += 1
+            if activated_count:
+                wm._ctx_emb_dirty = True
+            info["decompose_activated"] = activated_count
 
         self._decompose_count = getattr(self, '_decompose_count', 0) + 1
         # Positive reward for surfacing new tokens (first 3 uses)
@@ -820,6 +851,21 @@ class ControlEnv(Environment):
         info["review_confidence"] = conf
         info["review_candidates"] = len(remove_candidates)
         info["review_removed"] = removed_tokens
+
+        # Activation transform: suppress bottom 10% of weakly activated nodes
+        if self._wm and self._wm._ctx_activation:
+            activations = self._wm._ctx_activation
+            if len(activations) > 1:
+                sorted_acts = sorted(activations.items(), key=lambda x: x[1])
+                n_suppress = max(1, len(sorted_acts) // 10)  # bottom 10%
+                suppressed = 0
+                for nid, _val in sorted_acts[:n_suppress]:
+                    del activations[nid]
+                    suppressed += 1
+                if suppressed:
+                    self._wm._ctx_emb_dirty = True
+                info["review_suppressed"] = suppressed
+
         return 0.0
 
     def _do_evaluate(self, info: dict) -> float:
@@ -839,13 +885,14 @@ class ControlEnv(Environment):
             info["evaluate_too_few"] = True
             return -0.1
 
-        # Run AN forward pass: answer tokens as options, full live context
+        # Run scoring AN forward pass: answer tokens as options, full live context
         opt_tokens = [t.split() if ' ' in t else [t] for t in candidates]
         ctx_t, opt_t = self._get_scoring_state(
             opt_tokens, context_tokens=self.context_tokens)
 
+        scorer = self._scoring_an or self._an
         with torch.no_grad():
-            logits, value = self._an((ctx_t, opt_t))
+            logits, value = scorer((ctx_t, opt_t))
 
         # Remove the lowest-scored answer token
         worst_idx = logits.argmin().item()
@@ -882,6 +929,20 @@ class ControlEnv(Environment):
         info["evaluate_removed"] = removed_token
         info["evaluate_remaining"] = len(new_candidates)
         info["evaluate_logits"] = logits.tolist()
+
+        # Activation transform: suppress activation of removed answer token(s)
+        if self._wm and self._wm._ctx_activation:
+            wm = self._wm
+            suppressed = 0
+            for word in removed_token.split():
+                tid = wm.vocab.get(word)
+                if tid is not None and tid in wm._ctx_activation:
+                    del wm._ctx_activation[tid]
+                    suppressed += 1
+            if suppressed:
+                wm._ctx_emb_dirty = True
+            info["evaluate_suppressed"] = suppressed
+
         return 0.0
 
     # Base reward for attempting content selection (even if wrong).
@@ -916,31 +977,14 @@ class ControlEnv(Environment):
             ctx_t, opt_t = self._get_scoring_state(
                 opt_tokens, context_tokens=scoring_ctx)
 
-            # Select using AN-learned channel weights applied to WM signals.
-            # Normalize each channel across options to [0,1] first so all
-            # channels contribute on equal scale — the weight head learns
-            # WHICH channels matter, not how to compensate for scale.
+            # Select using scoring AN transformer forward pass on content options.
+            # Separate transformer trained via CE loss — self-attention compares
+            # options against each other and context for content discrimination.
+            scorer = self._scoring_an or self._an
             if opt_t is not None and opt_t.numel() > 0:
-                # All data channels (exclude last column = control token ID)
-                n_data_ch = opt_t.shape[1] - 1
-                wm_channels = opt_t[:, :n_data_ch]
-                # Per-channel min-max normalization across options
-                ch_min = wm_channels.min(dim=0, keepdim=True).values
-                ch_range = wm_channels.max(dim=0, keepdim=True).values - ch_min + 1e-8
-                norm_channels = (wm_channels - ch_min) / ch_range
-
-                # Pluggable scorer: if set, use it instead of default logic.
-                # Signature: scorer(norm_channels, opt_t, ctx_t) -> scores
-                if hasattr(self, '_submit_scorer') and self._submit_scorer is not None:
-                    with torch.no_grad():
-                        wm_signal = self._submit_scorer(norm_channels, opt_t, ctx_t)
-                elif (self._an is not None
-                        and hasattr(self._an, 'scoring_head')):
-                    # Scoring MLP: per-option nonlinear channel→score function
-                    with torch.no_grad():
-                        wm_signal = self._an.scoring_head(norm_channels).squeeze(-1)
-                else:
-                    wm_signal = norm_channels.sum(dim=-1)
+                with torch.no_grad():
+                    logits, _ = scorer.forward((ctx_t.unsqueeze(0), opt_t.unsqueeze(0)))
+                    wm_signal = logits.squeeze(0)
                 selected_idx = wm_signal.argmax().item()
             else:
                 selected_idx = 0
@@ -1061,6 +1105,35 @@ class ControlEnv(Environment):
         self._wm.observe_sequence(content, weight_multiplier=w, edge_sample_rate=0.25)
         info["absorbed"] = content
         info["absorb_weight"] = w
+
+        # Activation transform: activate absorbed tokens + strengthen edges
+        # for currently activated nodes weighted by confidence
+        wm = self._wm
+        # Pass absorbed content through activate_context
+        wm.activate_context(content)
+        info["absorb_activated"] = len(content)
+
+        # Strengthen edges between currently activated nodes, weighted by confidence
+        if wm._ctx_activation:
+            activated_ids = list(wm._ctx_activation.keys())
+            strengthened = 0
+            for i in range(len(activated_ids)):
+                for j in range(i + 1, min(i + 10, len(activated_ids))):
+                    a, b = activated_ids[i], activated_ids[j]
+                    if b in wm._neighbors.get(a, set()):
+                        # Boost edge weight directly — edges are [weight, dist, count, recency]
+                        boost = w * 0.1  # small boost proportional to confidence
+                        edge_ab = wm._edges.get((a, b))
+                        if edge_ab:
+                            edge_ab[0] += boost
+                            strengthened += 1
+                        edge_ba = wm._edges.get((b, a))
+                        if edge_ba:
+                            edge_ba[0] += boost
+                            strengthened += 1
+            info["absorb_strengthened"] = strengthened
+            wm._ctx_emb_dirty = True
+
         return self._on_absorb(content, w, info) + escalating_cost
 
     def _measure_novelty(self, tokens: list[str]) -> float:

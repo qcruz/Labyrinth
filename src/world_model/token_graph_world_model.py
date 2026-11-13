@@ -3040,114 +3040,144 @@ class TokenGraphWorldModel(nn.Module):
     def _compute_activation_summary(self) -> list[float]:
         """Compute 8 high-level features describing the current activation landscape.
 
-        These features are appended to every option's channel vector so the
-        scoring MLP can learn domain-adaptive channel weighting — the same
-        channel values mean different things depending on the activation shape.
+        Uses lightweight 1-hop spreading (local only, doesn't modify _ctx_activation)
+        to create activation variance even for short contexts. Features use log-scale
+        normalization to avoid saturation.
 
         Features:
-          0: n_activated_norm  — fraction of WM vocab that is activated
-          1: mean_activation   — mean activation value across activated nodes
-          2: activation_entropy — Shannon entropy of activation distribution (normalized)
-          3: mean_degree       — mean neighbor count of activated nodes (normalized)
-          4: edge_density      — fraction of possible edges present among activated nodes
-          5: n_sequences_norm  — fraction of WM sequences covered by activated nodes
-          6: mean_hub_score    — mean hub score (neighbor count) of activated nodes (normalized)
-          7: activation_spread — ratio of indirect (spread) to direct activations
+          0: n_activated_norm  — log-scaled fraction of WM vocab reached by spread
+          1: activation_std    — std of spread activation values (0=uniform, high=peaked)
+          2: activation_entropy — Shannon entropy of spread distribution (normalized)
+          3: mean_degree       — log-scaled mean neighbor count of activated nodes
+          4: edge_density      — fraction of possible edges among direct activated nodes
+          5: n_sequences_norm  — log-scaled fraction of sequences covered
+          6: mean_hub_score    — mean hub score relative to WM max hub
+          7: activation_spread — ratio of indirect to total activations after spread
         """
         import math
 
         if not self._ctx_activation:
             return [0.0] * 8
 
-        act_vals = list(self._ctx_activation.values())
-        n_activated = len(act_vals)
+        # ── 1-hop local spread (does NOT modify _ctx_activation) ──
+        # Direct nodes keep their activation. For each direct node, spread to
+        # top-8 neighbors by edge weight (capped to avoid flooding).
+        # Spread value = 0.3 * source * edge_weight_norm.
+        spread_map: dict[int, float] = {}
+        for nid, act_val in self._ctx_activation.items():
+            spread_map[nid] = max(spread_map.get(nid, 0.0), act_val)
+            nbs = self._neighbors.get(nid)
+            if nbs:
+                # Get top-8 neighbors by edge weight
+                nb_weights = []
+                for nb_id in nbs:
+                    if nb_id in self._ctx_activation:
+                        continue  # skip already-activated
+                    e = self._edges.get((nid, nb_id)) or self._edges.get((nb_id, nid))
+                    w = e[0] if e else 0.0
+                    nb_weights.append((nb_id, w))
+                nb_weights.sort(key=lambda x: -x[1])
+                max_w = nb_weights[0][1] if nb_weights else 1.0
+                for nb_id, w in nb_weights[:8]:
+                    w_norm = w / (max_w + 1e-8)
+                    spread_val = 0.3 * act_val * w_norm
+                    old = spread_map.get(nb_id, 0.0)
+                    if spread_val > old:
+                        spread_map[nb_id] = spread_val
+
+        spread_vals = list(spread_map.values())
+        n_spread = len(spread_vals)
+        n_direct = len(self._ctx_activation)
         total_vocab = max(len(self.vocab), 1)
 
-        # 0: fraction of vocab activated
-        n_activated_norm = min(n_activated / total_vocab, 1.0)
+        # 0: log-scaled count of spread nodes
+        # log(1 + n) / log(1 + 500) — 500 spread nodes → 1.0, 5 → 0.26, 50 → 0.61
+        n_activated_norm = math.log(1 + n_spread) / math.log(501)
 
-        # 1: mean activation value
-        mean_act = sum(act_vals) / n_activated
+        # 1: activation std (measures peakedness of spread)
+        mean_act = sum(spread_vals) / n_spread
+        var = sum((v - mean_act) ** 2 for v in spread_vals) / n_spread
+        activation_std = math.sqrt(var)
+        # Normalize: std of uniform on [0,1] is ~0.29, peaked is higher
+        # Use sigmoid-like: 2*std / (1 + 2*std) to map [0,inf) to [0,1)
+        activation_std_norm = 2 * activation_std / (1 + 2 * activation_std)
 
-        # 2: activation entropy (normalized by log(n_activated))
-        act_sum = sum(act_vals)
+        # 2: activation entropy (normalized by log(n_spread))
+        act_sum = sum(spread_vals)
         entropy = 0.0
-        if act_sum > 0 and n_activated > 1:
-            for v in act_vals:
+        if act_sum > 0 and n_spread > 1:
+            for v in spread_vals:
                 p = v / act_sum
                 if p > 1e-10:
                     entropy -= p * math.log(p)
-            max_entropy = math.log(n_activated)
+            max_entropy = math.log(n_spread)
             entropy = entropy / max_entropy if max_entropy > 0 else 0.0
 
-        # 3: mean degree of activated nodes (normalized)
+        # 3: mean degree of directly activated nodes (log-scaled)
         total_degree = 0
         for nid in self._ctx_activation:
             nbs = self._neighbors.get(nid)
             if nbs:
                 total_degree += len(nbs)
-        mean_degree = total_degree / n_activated
-        # Normalize: 100 neighbors is "high"
-        mean_degree_norm = min(mean_degree / 100.0, 1.0)
+        mean_degree = total_degree / n_direct if n_direct > 0 else 0.0
+        # log(1 + mean_degree) / log(1 + 1000) — soft cap, 1000 neighbors → 1.0
+        mean_degree_norm = math.log(1 + mean_degree) / math.log(1001)
 
-        # 4: edge density among activated nodes
-        # Sample-based for large activation sets to avoid O(n^2)
-        activated_ids = list(self._ctx_activation.keys())
-        if n_activated <= 50:
+        # 4: edge density among directly activated nodes
+        direct_ids = list(self._ctx_activation.keys())
+        if n_direct <= 50:
             edge_count = 0
-            possible = n_activated * (n_activated - 1)
-            for i, nid_a in enumerate(activated_ids):
-                for nid_b in activated_ids[i+1:]:
+            possible = n_direct * (n_direct - 1)
+            for i, nid_a in enumerate(direct_ids):
+                for nid_b in direct_ids[i + 1:]:
                     if (nid_a, nid_b) in self._edges or (nid_b, nid_a) in self._edges:
                         edge_count += 1
             edge_density = (2 * edge_count / possible) if possible > 0 else 0.0
-        elif n_activated <= 200:
-            # Sample 500 pairs
-            import random
-            sample_size = 500
-            hits = 0
-            for _ in range(sample_size):
-                a, b = random.sample(activated_ids, 2)
-                if (a, b) in self._edges or (b, a) in self._edges:
-                    hits += 1
-            edge_density = hits / sample_size
         else:
-            # Very large — sample 200 pairs
             import random
-            sample_size = 200
+            sample_size = min(500, n_direct * 10)
             hits = 0
             for _ in range(sample_size):
-                a, b = random.sample(activated_ids, 2)
+                a, b = random.sample(direct_ids, 2)
                 if (a, b) in self._edges or (b, a) in self._edges:
                     hits += 1
             edge_density = hits / sample_size
 
-        # 5: fraction of sequences covered by activated nodes
+        # 5: fraction of sequences covered, sqrt-compressed
+        # sqrt(frac) — 1% → 0.1, 10% → 0.32, 50% → 0.71, 100% → 1.0
         covered_seqs = set()
         for nid in self._ctx_activation:
             seqs = self._token_sequences.get(nid)
             if seqs:
                 covered_seqs.update(seqs)
         total_seqs = max(getattr(self, '_sequence_counter', 0), 1)
-        n_sequences_norm = min(len(covered_seqs) / total_seqs, 1.0)
+        n_sequences_norm = math.sqrt(min(len(covered_seqs) / total_seqs, 1.0))
 
-        # 6: mean hub score — same as mean_degree but using raw count
-        # (reuse total_degree, normalize differently: by max neighbor count)
-        max_nb = 1
+        # 6: mean hub score — relative to WM-global max hub
+        # Compute max hub across entire WM (cached per call since WM changes slowly)
+        global_max_hub = 1
         for nid in self._ctx_activation:
             nbs = self._neighbors.get(nid)
-            if nbs and len(nbs) > max_nb:
-                max_nb = len(nbs)
-        mean_hub_norm = (total_degree / n_activated) / max_nb if max_nb > 0 else 0.0
+            if nbs and len(nbs) > global_max_hub:
+                global_max_hub = len(nbs)
+        # Also sample a few non-activated hubs for reference
+        if len(self._neighbors) > n_direct:
+            import random
+            sample_nids = random.sample(list(self._neighbors.keys()),
+                                        min(50, len(self._neighbors)))
+            for snid in sample_nids:
+                nbs = self._neighbors.get(snid)
+                if nbs and len(nbs) > global_max_hub:
+                    global_max_hub = len(nbs)
+        mean_hub_norm = (mean_degree / global_max_hub) if global_max_hub > 0 else 0.0
 
-        # 7: activation spread — ratio of indirect activations to direct
-        n_direct = len(self._ctx_activation_count)
-        n_indirect = n_activated - n_direct
-        spread = n_indirect / n_activated if n_activated > 0 else 0.0
+        # 7: activation spread — ratio of indirect to total after 1-hop spread
+        n_indirect = n_spread - n_direct
+        spread = n_indirect / n_spread if n_spread > 0 else 0.0
 
         return [
             n_activated_norm,
-            mean_act,
+            activation_std_norm,
             entropy,
             mean_degree_norm,
             edge_density,
@@ -3194,8 +3224,13 @@ class TokenGraphWorldModel(nn.Module):
          26: peak_bwd                — seq position-1 from top-3 most activated (rel norm)
          27: signed_direction        — (fwd - bwd) * activation, sliding window analogue
          28: context_member          — 1.0 if token is directly activated, else 0.0
-        29-36: activation_summary    — 8 WM activation state features (same for all options)
-         37: ctrl_id                 — control token ID
+         29: inv_act_overlap         — 1.0 - act_overlap (inverted: low overlap = rare/specific)
+         30: inv_node_freq           — 1.0 - node_freq (inverted: low freq = rare token)
+         31: inv_familiarity         — 1.0 - familiarity (inverted: low familiarity = novel)
+         32: inv_nb_ratio            — 1.0 - nb_ratio (inverted: few neighbors = specific)
+         33: inv_wt_per_ct           — 1.0 - wt_per_ct (inverted: low weight/count = specific)
+        34-41: activation_summary    — 8 WM activation state features (same for all options)
+         42: ctrl_id                 — control token ID
         """
         plain_mean, weighted_mean, meta = self._build_embedding_parts()
 
@@ -3206,7 +3241,7 @@ class TokenGraphWorldModel(nn.Module):
 
         flat_options = [t[0] for t in option_tokens if t]
         num_options = len(flat_options)
-        NUM_CHANNELS = 38  # 29 data + 8 activation summary + ctrl_id
+        NUM_CHANNELS = 43  # 29 data + 5 inverted + 8 activation summary + ctrl_id
 
         # ── Pre-compute shared state ──
         _direct_activated = set(self._ctx_activation_count.keys())
@@ -3484,6 +3519,16 @@ class TokenGraphWorldModel(nn.Module):
                             break
                     edge_distance = 0.5 if found_2hop else 0.0
 
+            # ── Inverted channels for consistently-inverted signals ──
+            # These channels often rank the correct answer LOW (high values
+            # = common/connected tokens = distractors). The AN gets both
+            # polarities and learns which is useful per domain.
+            inv_overlap = 1.0 - activated_overlap         # 29: inv_act_overlap
+            inv_node_freq = 1.0 - min(node_freq / 1000.0, 1.0)  # 30: inv_node_freq
+            inv_familiarity = 1.0 - familiarity           # 31: inv_familiarity
+            inv_nb_ratio = 1.0 - batch_nb_ratio[oi]      # 32: inv_nb_ratio
+            inv_wt_per_ct = 1.0 - wt_per_ct              # 33: inv_wt_per_ct
+
             # ── Assemble full feature vector ──
             per_option_channels.append([
                 activated_edge_sum,           # 0
@@ -3515,8 +3560,13 @@ class TokenGraphWorldModel(nn.Module):
                 peak_bwd_raw,                 # 26: peak bwd (raw, rel norm below)
                 signed_raw,                   # 27: signed direction (raw, rescaled below)
                 context_member,               # 28: explicit context membership
-                *_act_summary,                # 29-36: activation summary (8 features)
-                0.0,                          # 37: ctrl_id (filled below)
+                inv_overlap,                  # 29: inv_act_overlap
+                inv_node_freq,                # 30: inv_node_freq
+                inv_familiarity,              # 31: inv_familiarity
+                inv_nb_ratio,                 # 32: inv_nb_ratio
+                inv_wt_per_ct,                # 33: inv_wt_per_ct
+                *_act_summary,                # 34-41: activation summary (8 features)
+                0.0,                          # 42: ctrl_id (filled below)
             ])
 
         option_tensor = torch.tensor(per_option_channels, dtype=torch.float32)
@@ -3563,7 +3613,7 @@ class TokenGraphWorldModel(nn.Module):
 
     def activated_num_signals(self) -> int:
         """Number of per-option channels in activation-based mode."""
-        return 38  # 29 option features + 8 activation summary + control token ID
+        return 43  # 29 option features + 5 inverted + 8 activation summary + control token ID
 
     def compact_context_size(self) -> int:
         """Size of the context portion of the compact state.
