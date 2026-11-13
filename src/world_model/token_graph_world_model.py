@@ -125,8 +125,6 @@ class TokenGraphWorldModel(nn.Module):
         self._sequence_counter: int = 0
 
         # ── Session (ephemeral sequences) ──
-        self._session_start_seq: int | None = None  # sequence counter at session start
-        self._session_sequences: set[int] = set()    # seq IDs added in current session
 
         # ── Compound tokens (created by sleepstate_recompose) ──
         self._compound_tokens: set[str] = set()
@@ -246,10 +244,6 @@ class TokenGraphWorldModel(nn.Module):
         self._sequence_counter += 1
         seq_id = self._sequence_counter
         token_ids = []
-
-        # Track session sequences for rollback
-        if self._session_start_seq is not None:
-            self._session_sequences.add(seq_id)
 
         for i, token in enumerate(tokens):
             node_id = self._get_or_create(token)
@@ -1230,55 +1224,6 @@ class TokenGraphWorldModel(nn.Module):
         neighbors.sort(key=lambda x: -x[1])
         return neighbors[:self.top_k_neighbors]
 
-    def output_size(self) -> int:
-        """Size of the fixed-format tensor exposed to the action network."""
-        # Per activated node: embedding + frequency + recency + stability + activation_score
-        per_node = self.node_dim + 4
-        # Pairwise edge weights between activated nodes
-        pairwise = self.max_window_nodes * self.max_window_nodes
-        return self.max_window_nodes * per_node + pairwise
-
-    def get_state_tensor(self) -> torch.Tensor:
-        """
-        Flatten the activated subgraph into a fixed-size tensor.
-        Always returns the same size regardless of total graph size.
-        """
-        K = self.max_window_nodes
-        per_node = self.node_dim + 4
-
-        # Initialize output tensor
-        node_data = torch.zeros(K * per_node)
-        edge_data = torch.zeros(K * K)
-
-        # Fill in activated nodes
-        for slot_idx, node_id in enumerate(self._activated_ids):
-            if slot_idx >= K:
-                break
-
-            offset = slot_idx * per_node
-
-            # Embedding
-            node_data[offset:offset + self.node_dim] = self._node_embedding[node_id]
-
-            # Metadata (normalized)
-            max_freq = max(max(self._node_frequency) if self._node_frequency else 1.0, 1.0)
-            node_data[offset + self.node_dim] = self._node_frequency[node_id] / max_freq
-            node_data[offset + self.node_dim + 1] = self._node_recency[node_id]
-            node_data[offset + self.node_dim + 2] = self._node_stability[node_id]
-            node_data[offset + self.node_dim + 3] = self._activation_scores.get(node_id, 0.0)
-
-        # Fill in pairwise edge weights between activated nodes
-        for i, nid_i in enumerate(self._activated_ids[:K]):
-            for j, nid_j in enumerate(self._activated_ids[:K]):
-                if i == j:
-                    continue
-                edge_key = (nid_i, nid_j)
-                if edge_key in self._edges:
-                    # Normalize edge weight
-                    raw = self._edges[edge_key][0]
-                    edge_data[i * K + j] = min(raw / 5.0, 1.0)
-
-        return torch.cat([node_data, edge_data])
 
     def _positional_intersect(self, context_tokens: list[str] | None
                               ) -> tuple[list[int], set[int] | None, int]:
@@ -2084,68 +2029,6 @@ class TokenGraphWorldModel(nn.Module):
 
         return fwd_scores, bwd_pos
 
-    def score_sequence_coherence(self, tokens: list[str]) -> dict:
-        """Score how well a token sequence's internal ordering matches WM patterns.
-
-        Returns dict with:
-          - bigram_score: fraction of adjacent token pairs that have WM edges
-          - order_score: fraction of adjacent pairs in the right positional order
-          - coverage: fraction of tokens that exist in WM vocab
-          - length: number of tokens (normalized)
-        """
-        if not tokens:
-            return {"bigram_score": 0.0, "order_score": 0.0,
-                    "coverage": 0.0, "length": 0.0}
-
-        # Coverage: how many tokens are in WM vocab
-        known = sum(1 for t in tokens if t in self.vocab)
-        coverage = known / len(tokens)
-
-        # Bigram co-occurrence: do adjacent pairs have edges?
-        bigram_hits = 0
-        order_hits = 0
-        bigram_total = max(len(tokens) - 1, 1)
-
-        for i in range(len(tokens) - 1):
-            t1, t2 = tokens[i], tokens[i + 1]
-            if t1 not in self.vocab or t2 not in self.vocab:
-                continue
-            id1, id2 = self.vocab[t1], self.vocab[t2]
-
-            # Check if these tokens co-occur
-            e_fwd = self._edges.get((id1, id2))
-            e_bwd = self._edges.get((id2, id1))
-            if e_fwd or e_bwd:
-                bigram_hits += 1
-
-            # Check positional order: do they appear at positions i, i+1
-            # in any taught sequence?
-            seqs_at_i = self._token_pos_sequences.get((id1, i), set())
-            seqs_at_i1 = self._token_pos_sequences.get((id2, i + 1), set())
-            if seqs_at_i & seqs_at_i1:
-                order_hits += 1
-
-        bigram_score = bigram_hits / bigram_total
-        order_score = order_hits / bigram_total
-
-        # Length signal (normalized, caps at 10 tokens)
-        length = min(len(tokens), 10) / 10.0
-
-        return {"bigram_score": bigram_score, "order_score": order_score,
-                "coverage": coverage, "length": length}
-
-    def score_options_coherence(self, option_sequences: list[list[str]]) -> list[list[float]]:
-        """Score coherence for multiple option sequences.
-
-        Returns list of [bigram, order, coverage, length] per option.
-        """
-        results = []
-        for tokens in option_sequences:
-            sc = self.score_sequence_coherence(tokens)
-            results.append([sc["bigram_score"], sc["order_score"],
-                            sc["coverage"], sc["length"]])
-        return results
-
     def find_pivot_candidates(self, context_tokens: list[str],
                               k: int = 5,
                               context_weights: dict[str, float] | None = None,
@@ -2255,153 +2138,6 @@ class TokenGraphWorldModel(nn.Module):
         ]
         scored.sort(key=lambda x: -x[1])
         return scored[:k]
-
-    def query_with_pivot(self, filter_tokens: list[str],
-                         option_tokens: list[list[str]]) -> list[float]:
-        """
-        Score options against sequences containing ALL filter tokens
-        (unpositioned intersection). Used for multi-hop reasoning where
-        positional context doesn't apply.
-
-        Args:
-            filter_tokens: tokens that must ALL appear in matching sequences
-                          (e.g., [operator, known_operand, pivot_value])
-            option_tokens: answer options to score
-
-        Returns a score per option (higher = more relevant).
-        """
-        # Build unpositioned intersection of all filter tokens
-        filter_seqs: set[int] | None = None
-        for token in filter_tokens:
-            if token not in self.vocab:
-                return [0.0] * len(option_tokens)
-            token_id = self.vocab[token]
-            seqs = self._token_sequences.get(token_id, set())
-            if filter_seqs is None:
-                filter_seqs = set(seqs)
-            else:
-                filter_seqs &= seqs
-
-        if not filter_seqs:
-            return [0.0] * len(option_tokens)
-
-        # Score each option by how often it appears in matching sequences
-        scores = []
-        for opt_toks in option_tokens:
-            if not opt_toks:
-                scores.append(0.0)
-                continue
-            token = opt_toks[0]
-            if token not in self.vocab:
-                scores.append(0.0)
-                continue
-
-            token_id = self.vocab[token]
-            token_seqs = self._token_sequences.get(token_id, set())
-            match_count = len(filter_seqs & token_seqs)
-            scores.append(match_count / len(filter_seqs))
-
-        return scores
-
-    def get_multi_hop_compact_state_tensor(
-        self,
-        option_tokens: list[list[str]],
-        hop_contexts: list[list[str]],
-        max_hops: int = 2,
-    ) -> torch.Tensor:
-        """
-        Multi-hop state with rich relevance signal at each hop.
-
-        Returns:
-            embeddings (node_dim*2) + meta (4)
-            + hop_0: blended(N) + outside(N) + match_conf(N) + edge_aff(N)
-            + hop_1: relevance(N)
-            + ...
-            + context_coverage(1) + hop_meta(2)
-        """
-        plain_mean, weighted_mean, meta = self._build_embedding_parts()
-        parts = [plain_mean, weighted_mean, meta]
-        num_options = len(option_tokens)
-        flat_options = [t[0] for t in option_tokens if t]
-
-        # Hop 0: rich positional triangulation
-        hop0_context = hop_contexts[0] if hop_contexts else None
-        if hop0_context:
-            rich = self.query_token_relevance_rich(
-                flat_options, context_tokens=hop0_context)
-
-            blended = torch.tensor(rich["blended"], dtype=torch.float32)
-            if blended.max() > 0:
-                blended = blended / (blended.max() + 1e-8)
-            parts.append(blended)
-
-            outside = torch.tensor(rich["outside"], dtype=torch.float32)
-            if outside.max() > 0:
-                outside = outside / (outside.max() + 1e-8)
-            parts.append(outside)
-
-            parts.append(torch.tensor(rich["match_count"], dtype=torch.float32))
-
-            affinity = self.compute_edge_affinity(hop0_context, option_tokens)
-            parts.append(torch.tensor(affinity, dtype=torch.float32))
-
-            coverage = rich["context_coverage"]
-        else:
-            for _ in range(4):
-                parts.append(torch.zeros(num_options))
-            coverage = 0.0
-
-        # Find pivot from WM's own knowledge
-        pivot_candidates = self.find_pivot_candidates(
-            hop0_context, k=5) if hop0_context else []
-        pivot_token = pivot_candidates[0][0] if pivot_candidates else ""
-        pivot_confidence = pivot_candidates[0][1] if pivot_candidates else 0.0
-
-        # Hop 1+: unpositioned filter queries with WM-derived pivot
-        for hop in range(1, max_hops):
-            if hop < len(hop_contexts) and hop_contexts[hop] and pivot_token:
-                filter_tokens = hop_contexts[hop] + [pivot_token]
-                hop_scores = self.query_with_pivot(filter_tokens, option_tokens)
-                hop_tensor = torch.tensor(hop_scores, dtype=torch.float32)
-                if hop_tensor.max() > 0:
-                    hop_tensor = hop_tensor / (hop_tensor.max() + 1e-8)
-
-                if hop_tensor.max() > 0:
-                    next_candidates = self.find_pivot_candidates(
-                        hop_contexts[hop] + [pivot_token], k=3)
-                    if next_candidates:
-                        pivot_token = next_candidates[0][0]
-                        pivot_confidence = next_candidates[0][1]
-            else:
-                hop_tensor = torch.zeros(num_options)
-            parts.append(hop_tensor)
-
-        # Coverage + hop metadata
-        parts.append(torch.tensor([coverage], dtype=torch.float32))
-        parts.append(torch.tensor([
-            float(len(hop_contexts)) / max_hops,
-            pivot_confidence,
-        ]))
-
-        return torch.cat(parts)
-
-    def multi_hop_compact_output_size(self, num_options: int = 5,
-                                       max_hops: int = 2) -> int:
-        """Size of the multi-hop compact state tensor."""
-        # embeddings(2*dim) + meta(4) + hop0_rich(4*N) + hop1..N(N each)
-        # + coverage(1) + hop_meta(2)
-        return (self.node_dim * 2 + 4
-                + num_options * 4  # hop 0 rich signal
-                + num_options * (max_hops - 1)  # hop 1+ simple relevance
-                + 1 + 2)  # coverage + hop_meta
-
-    def multi_hop_compact_component_splits(self, num_options: int = 5,
-                                            max_hops: int = 2) -> list[int]:
-        """Semantic component sizes for multi-hop compact state tensor."""
-        return ([self.node_dim, self.node_dim, 4]
-                + [num_options] * 4  # hop 0: blended, outside, match_conf, edge_aff
-                + [num_options] * (max_hops - 1)  # hop 1+
-                + [1, 2])
 
     def _build_embedding_parts(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Build the embedding components shared by compact and multi-hop states."""
@@ -2768,27 +2504,6 @@ class TokenGraphWorldModel(nn.Module):
         "J": "neighbor_count_ratio",
     }
 
-    # Active candidate channel: a combination formula being tested.
-    # Set via set_candidate_channel(). None = no candidate testing.
-    _candidate_channel_fn = None
-    _candidate_channel_label = None
-
-    def set_candidate_channel(self, label: str, fn):
-        """Set a candidate channel function for A/B testing.
-
-        Args:
-            label: Human-readable label like "A+B" or "avg(A,B)/C"
-            fn: Callable(wm, context_tokens, option_tokens, context_weights)
-                → list[float] (one value per option)
-        """
-        self._candidate_channel_fn = fn
-        self._candidate_channel_label = label
-
-    def clear_candidate_channel(self):
-        """Remove the candidate channel (baseline mode)."""
-        self._candidate_channel_fn = None
-        self._candidate_channel_label = None
-
     def get_compact_state_structured(self, option_tokens: list[list[str]] | None = None,
                                       context_tokens: list[str] | None = None,
                                       context_weights: dict[str, float] | None = None,
@@ -2920,17 +2635,6 @@ class TokenGraphWorldModel(nn.Module):
             for oi in range(num_options):
                 per_option_channels[oi][13] = sw_fwd[oi]
                 per_option_channels[oi][14] = sw_bwd[oi]
-
-        # Candidate channel slot (ch25): if a candidate is being tested,
-        # compute it and fill the slot.
-        if self._candidate_channel_fn is not None:
-            try:
-                cand_vals = self._candidate_channel_fn(
-                    self, full_ctx, option_tokens, cw)
-                for oi in range(min(num_options, len(cand_vals))):
-                    per_option_channels[oi][25] = cand_vals[oi]
-            except Exception:
-                pass  # candidate failure → slot stays 0
 
         option_tensor = torch.tensor(per_option_channels, dtype=torch.float32)
 
@@ -3637,33 +3341,6 @@ class TokenGraphWorldModel(nn.Module):
                 num_options, num_options, num_options, num_options,
                 num_options, num_options, num_options, num_options, 1]
 
-    # ── Environment-compatible API ──
-    # These methods match the WorldModel/GraphWorldModel interface
-    # so the trainer and dashboard can use this model interchangeably.
-
-    def observe(self, observation: torch.Tensor) -> None:
-        """
-        Convert a tensor observation into tokens and observe them.
-        For environments that produce tensor observations, we discretize.
-        """
-        if observation.dim() > 1:
-            observation = observation.squeeze(0)
-
-        # Tokenize the observation: each dimension becomes a token
-        # representing its binned value
-        tokens = []
-        for i, val in enumerate(observation.tolist()):
-            # Bin continuous values into discrete tokens
-            binned = round(val * 10) / 10  # 0.1 resolution
-            token = f"d{i}:{binned:.1f}"
-            tokens.append(token)
-
-        self.observe_sequence(tokens)
-
-        # Activate subgraph around the observed tokens
-        token_ids = [self.vocab[t] for t in tokens if t in self.vocab]
-        self.activate(token_ids)
-
     def observe_tokens(self, tokens: list[str], read_only: bool = False) -> None:
         """
         Observe a token sequence and activate the relevant subgraph.
@@ -3683,77 +3360,16 @@ class TokenGraphWorldModel(nn.Module):
             self._activation_cache_key = token_ids
             self.activate(list(token_ids))
 
-    def begin_session(self) -> None:
-        """Start an ephemeral session. Sequences added during a session
-        can be rolled back with end_session(). Used for episodic tasks
-        like context recall where within-episode observations should not
-        persist across episodes."""
-        self._session_start_seq = self._sequence_counter
-        self._session_sequences = set()
-
-    def end_session(self) -> None:
-        """Roll back all sequences added since begin_session().
-        Removes sequence IDs from the positional and token-sequence indexes
-        but preserves nodes and edges (those are permanent structure)."""
-        if self._session_start_seq is None:
-            return
-
-        for seq_id in self._session_sequences:
-            # Remove from positional index
-            keys_to_clean = []
-            for key, seq_set in self._token_pos_sequences.items():
-                if seq_id in seq_set:
-                    seq_set.discard(seq_id)
-                    if not seq_set:
-                        keys_to_clean.append(key)
-            for key in keys_to_clean:
-                del self._token_pos_sequences[key]
-
-            # Remove from token-sequence index
-            for token_id, seq_set in self._token_sequences.items():
-                seq_set.discard(seq_id)
-
-        self._session_start_seq = None
-        self._session_sequences = set()
-
     def reset_memory(self) -> None:
         """
         Soft reset between episodes.
         Clears activation state but preserves the graph.
-        Also ends any active session (rolling back ephemeral sequences).
         """
-        if self._session_start_seq is not None:
-            self.end_session()
         self._activated_ids = []
         self._activation_scores = {}
         self._activation_cache_key = None
         self._channel_overrides.clear()
         self.clear_context_activation()
-
-    def hard_reset(self) -> None:
-        """Full reset — wipe all learned knowledge."""
-        self.vocab.clear()
-        self.reverse_vocab.clear()
-        self.next_id = 0
-        self._node_embedding.clear()
-        self._node_frequency.clear()
-        self._node_recency.clear()
-        self._node_stability.clear()
-        self._edge_weight_ema.clear()
-        self._edges.clear()
-        self._neighbors.clear()
-        self._token_sequences.clear()
-        self._token_pos_sequences.clear()
-        self._sequence_counter = 0
-        self._activated_ids = []
-        self._activation_scores = {}
-        self._activation_cache_key = None
-        self._timestamp = 0
-        self._total_tokens_observed = 0
-
-    def concept_specialization_loss(self) -> torch.Tensor:
-        """No trainable params — returns zero for API compat."""
-        return torch.tensor(0.0)
 
     def get_diagnostics(self) -> dict:
         """Return metrics about world model state for logging."""
