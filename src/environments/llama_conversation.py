@@ -99,6 +99,18 @@ def _tokenize(text: str) -> list[str]:
             if re.sub(r'[^a-z0-9.]', '', t)]
 
 
+def _llama_available() -> bool:
+    """Quick check if ollama is reachable (1s timeout)."""
+    try:
+        req = urllib.request.Request(
+            "http://localhost:11434/api/tags",
+            headers={'Content-Type': 'application/json'})
+        urllib.request.urlopen(req, timeout=1)
+        return True
+    except Exception:
+        return False
+
+
 def _call_llama(prompt: str, max_tokens: int = 150, temperature: float = 0.7) -> str:
     try:
         data = json.dumps({
@@ -110,7 +122,7 @@ def _call_llama(prompt: str, max_tokens: int = 150, temperature: float = 0.7) ->
         req = urllib.request.Request(
             LLAMA_URL, data=data,
             headers={'Content-Type': 'application/json'})
-        resp = urllib.request.urlopen(req, timeout=60)
+        resp = urllib.request.urlopen(req, timeout=10)
         return json.loads(resp.read())['response'].strip()
     except Exception:
         return ""
@@ -194,8 +206,7 @@ class LlamaConversationEnv(ControlEnv):
     def _check_llama(self) -> bool:
         if self._llama_available is not None:
             return self._llama_available
-        test = _call_llama("Say ok", max_tokens=5)
-        self._llama_available = len(test) > 0
+        self._llama_available = _llama_available()
         return self._llama_available
 
     def _on_reset(self):
@@ -444,15 +455,19 @@ class LlamaConversationEnv(ControlEnv):
         reward = self._on_submit(info)
 
         # Hook into collect_episodes accuracy tracking
-        # Composite: each exchange scores up to 2 attempts worth of credit
-        # - 1 attempt + correct for non-empty submit (base workflow)
-        # - 1 attempt + correct if absorbed OR generated (deeper engagement)
+        # D1: any submit = correct (learn the workflow first)
+        # D2: non-empty submit = correct
+        # D3+: non-empty submit AND engaged (absorbed or generated)
         has_content = len(self.output_buffer) > 0 or info.get("buffer_len", 0) > 0
         engaged = self.absorbed_this_exchange or self._used_generate_this_exchange
 
-        # Base attempt: did you submit content?
         info["content_selected"] = True
-        info["correct"] = has_content and engaged if self.difficulty >= 2 else has_content
+        if self.difficulty <= 1:
+            info["correct"] = True  # D1: reward for submitting at all
+        elif self.difficulty == 2:
+            info["correct"] = has_content
+        else:
+            info["correct"] = has_content and engaged
 
         # Log workflow quality for diagnostics
         info["convo_generated"] = self._used_generate_this_exchange
@@ -581,7 +596,9 @@ class LlamaConversationEnv(ControlEnv):
 
         if not output_text:
             self.num_responses += 1
-            return -0.2  # penalty for empty submit
+            if self.difficulty <= 1:
+                return 0.1  # D1: small reward for submitting (learning workflow)
+            return -0.2  # D2+: penalty for empty submit
 
         if self.difficulty <= 1:
             # D1: base reward + length bonus (capped at 10 tokens)

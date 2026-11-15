@@ -2141,13 +2141,26 @@ class TokenGraphWorldModel(nn.Module):
 
     def _build_embedding_parts(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Build the embedding components shared by compact and multi-hop states."""
-        K = min(len(self._activated_ids), 16)
+        # Use _ctx_activation (new system) if available, fall back to _activated_ids (old)
+        if self._ctx_activation:
+            sorted_act = sorted(self._ctx_activation.items(),
+                                key=lambda x: x[1], reverse=True)
+            top_ids = [nid for nid, val in sorted_act[:16]
+                       if val > 0.01 and nid < len(self._node_embedding)]
+            act_map = dict(sorted_act)
+        elif self._activated_ids:
+            top_ids = self._activated_ids[:16]
+            act_map = self._activation_scores
+        else:
+            top_ids = []
+            act_map = {}
+
+        K = len(top_ids)
 
         if K > 0:
-            top_ids = self._activated_ids[:K]
             embs = torch.stack([self._node_embedding[nid] for nid in top_ids])
             act_weights = torch.tensor(
-                [self._activation_scores.get(nid, 0.0) for nid in top_ids])
+                [act_map.get(nid, 0.0) for nid in top_ids])
             act_weights = act_weights / (act_weights.sum() + 1e-8)
 
             weighted_mean = (embs * act_weights.unsqueeze(1)).sum(dim=0)
@@ -2907,13 +2920,8 @@ class TokenGraphWorldModel(nn.Module):
          26: peak_bwd                — seq position-1 from top-3 most activated (rel norm)
          27: signed_direction        — (fwd - bwd) * activation, sliding window analogue
          28: context_member          — 1.0 if token is directly activated, else 0.0
-         29: inv_act_overlap         — 1.0 - act_overlap (inverted: low overlap = rare/specific)
-         30: inv_node_freq           — 1.0 - node_freq (inverted: low freq = rare token)
-         31: inv_familiarity         — 1.0 - familiarity (inverted: low familiarity = novel)
-         32: inv_nb_ratio            — 1.0 - nb_ratio (inverted: few neighbors = specific)
-         33: inv_wt_per_ct           — 1.0 - wt_per_ct (inverted: low weight/count = specific)
-        34-41: activation_summary    — 8 WM activation state features (same for all options)
-         42: ctrl_id                 — control token ID
+        29-36: activation_summary    — 8 WM activation state features (same for all options)
+         37: ctrl_id                 — control token ID
         """
         plain_mean, weighted_mean, meta = self._build_embedding_parts()
 
@@ -2924,7 +2932,7 @@ class TokenGraphWorldModel(nn.Module):
 
         flat_options = [t[0] for t in option_tokens if t]
         num_options = len(flat_options)
-        NUM_CHANNELS = 43  # 29 data + 5 inverted + 8 activation summary + ctrl_id
+        NUM_CHANNELS = 38  # 29 data + 8 activation summary + ctrl_id
 
         # ── Pre-compute shared state ──
         _direct_activated = set(self._ctx_activation_count.keys())
@@ -3209,16 +3217,6 @@ class TokenGraphWorldModel(nn.Module):
                             break
                     edge_distance = 0.5 if found_2hop else 0.0
 
-            # ── Inverted channels for consistently-inverted signals ──
-            # These channels often rank the correct answer LOW (high values
-            # = common/connected tokens = distractors). The AN gets both
-            # polarities and learns which is useful per domain.
-            inv_overlap = 1.0 - activated_overlap         # 29: inv_act_overlap
-            inv_node_freq = 1.0 - min(node_freq / 1000.0, 1.0)  # 30: inv_node_freq
-            inv_familiarity = 1.0 - familiarity           # 31: inv_familiarity
-            inv_nb_ratio = 1.0 - batch_nb_ratio[oi]      # 32: inv_nb_ratio
-            inv_wt_per_ct = 1.0 - wt_per_ct              # 33: inv_wt_per_ct
-
             # ── Assemble full feature vector ──
             per_option_channels.append([
                 activated_edge_sum,           # 0
@@ -3250,13 +3248,8 @@ class TokenGraphWorldModel(nn.Module):
                 peak_bwd_raw,                 # 26: peak bwd (raw, rel norm below)
                 signed_raw,                   # 27: signed direction (raw, rescaled below)
                 context_member,               # 28: explicit context membership
-                inv_overlap,                  # 29: inv_act_overlap
-                inv_node_freq,                # 30: inv_node_freq
-                inv_familiarity,              # 31: inv_familiarity
-                inv_nb_ratio,                 # 32: inv_nb_ratio
-                inv_wt_per_ct,                # 33: inv_wt_per_ct
-                *_act_summary,                # 34-41: activation summary (8 features)
-                0.0,                          # 42: ctrl_id (filled below)
+                *_act_summary,                # 29-36: activation summary (8 features)
+                0.0,                          # 37: ctrl_id (filled below)
             ])
 
         option_tensor = torch.tensor(per_option_channels, dtype=torch.float32)
@@ -3303,7 +3296,7 @@ class TokenGraphWorldModel(nn.Module):
 
     def activated_num_signals(self) -> int:
         """Number of per-option channels in activation-based mode."""
-        return 43  # 29 option features + 5 inverted + 8 activation summary + control token ID
+        return 38  # 29 option features + 8 activation summary + control token ID
 
     def compact_context_size(self) -> int:
         """Size of the context portion of the compact state.

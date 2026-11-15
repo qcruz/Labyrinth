@@ -41,8 +41,8 @@ from src.environments.general_train import GeneralTrainEnv
 from src.environments.analogy import AnalogyEnv
 from src.tools.text_gen import TextGenTool
 
-CKPT_PATH = "checkpoints/incremental_v25_scaled_scoring.pt"
-MIGRATE_FROM = ""  # Fresh start for scaled scoring MLP (42→64→32→1)
+CKPT_PATH = "checkpoints/incremental_v32_fresh.pt"
+MIGRATE_FROM = ""  # Fresh start — all index fixes, correct baselines
 EPOCHS_PER_RUN = 10
 SAVE_EVERY = 5           # Save checkpoint every N epochs during long runs
 SLEEPSTATE_ENABLED = True
@@ -81,7 +81,7 @@ ALL_DOMAINS = [
 ]
 DOMAINS_PER_EPOCH = 3
 ALWAYS_INCLUDE_GROUPS = set()  # No fixed domains — all rotate equally
-ESCALATE_THRESHOLD = 0.30  # Base threshold: escalate D1→D2 at 30%, then +10% per level
+ESCALATE_THRESHOLD = 0.30  # Base threshold for D4+ (5 opts). D1-D3 use option-aware thresholds.
 DOMAIN_GROUPS = {
     "FactsQA": ["FactsQA_lv1"],
     "Category": ["Category_lv1"],
@@ -358,14 +358,19 @@ def main():
             if group in DOMAIN_GROUPS:
                 DOMAIN_GROUPS[group] = [restored_name]
 
-    # Auto-escalate: 30% for D1→D2, 40% for D2→D3, 50% for D3→D4, etc.
+    # Auto-escalate: threshold = random_baseline + 10pp, min 3 episodes
+    # D1(2opts)=50%+10%=60%, D2(3opts)=33%+10%=43%, D3(4opts)=25%+10%=35%, D4(5opts)=20%+10%=30%, D5+=30%
+    _OPTION_RANDOM = {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20}  # random baseline by difficulty (D1=2opts, D2=3opts, etc.)
+    MIN_EPISODES_TO_ESCALATE = 3
     escalated = []
     for i, (name, cls, diff) in enumerate(ALL_DOMAINS):
         group = name.rsplit("_", 1)[0]
         avg = running_avgs.get(group, 0)
+        eps = episode_counts.get(group, 0)
         max_d = MAX_DIFFICULTY.get(group, 8)
-        threshold = 0.20 + 0.10 * diff  # 30% at D1, 40% at D2, 50% at D3...
-        if avg >= threshold and diff < max_d:
+        rand_base = _OPTION_RANDOM.get(diff, 0.20)
+        threshold = rand_base + 0.10  # 10pp above random at each level
+        if avg >= threshold and diff < max_d and eps >= MIN_EPISODES_TO_ESCALATE:
             new_diff = diff + 1
             new_name = f"{group}_lv{new_diff}"
             ALL_DOMAINS[i] = (new_name, cls, new_diff)
@@ -432,7 +437,9 @@ def main():
             for di, (name, env) in enumerate(domains):
                 dt0 = time.time()
                 steps, acc, counts, combos, sub_samples = collect_episodes(wm, an, env, batch_size=8, use_activated=USE_ACTIVATED)
-                ppo_update(an, steps, optimizer, entropy_coeff=0.15,
+                # Entropy decay: high early (explore), low later (exploit)
+                ent_coeff = max(0.02, 0.15 - 0.005 * ep)
+                ppo_update(an, steps, optimizer, entropy_coeff=ent_coeff,
                            submit_samples=sub_samples,
                            scoring_an=scoring_an, scoring_optimizer=scoring_optimizer)
                 ep_raw[name] = acc
@@ -477,9 +484,11 @@ def main():
                 for i, (dname, dcls, ddiff) in enumerate(ALL_DOMAINS):
                     dgroup = dname.rsplit("_", 1)[0]
                     davg = running_avgs.get(dgroup, 0)
+                    deps = episode_counts.get(dgroup, 0)
                     max_d = MAX_DIFFICULTY.get(dgroup, 8)
-                    thresh = 0.20 + 0.10 * ddiff
-                    if davg >= thresh and ddiff < max_d:
+                    rand_base = {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20}.get(ddiff, 0.20)
+                    thresh = rand_base + 0.10
+                    if davg >= thresh and ddiff < max_d and deps >= MIN_EPISODES_TO_ESCALATE:
                         new_diff = ddiff + 1
                         new_name = f"{dgroup}_lv{new_diff}"
                         ALL_DOMAINS[i] = (new_name, dcls, new_diff)
@@ -594,12 +603,16 @@ def main():
         initial_rotate_idx=saved_rotate_idx,
         scoring_an=scoring_an, scoring_optimizer=scoring_optimizer)
 
-    # Random baselines per domain
-    RANDOM_BASELINES = {
-        "ConfCal": 0.50,  # 2 options
-        "SignalRec": 0.33,  # 3 options at D3
-    }
-    DEFAULT_RANDOM = 0.20  # 5 options
+    # Random baselines — dynamic based on option count at current difficulty
+    # D1=2opts(50%), D2=3opts(33%), D3=4opts(25%), D4+=5opts(20%)
+    def _random_for_diff(d):
+        return {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20}.get(d, 0.20)
+
+    RANDOM_BASELINES = {}  # populated dynamically below
+    for name, _, diff in ALL_DOMAINS:
+        group = name.rsplit("_", 1)[0]
+        RANDOM_BASELINES[group] = _random_for_diff(diff)
+    DEFAULT_RANDOM = 0.20  # fallback for 5+ options
 
     # Running averages are now updated incrementally per-epoch inside the training block.
     # Only update here for groups that weren't seen during this block (shouldn't happen).
@@ -631,9 +644,8 @@ def main():
         run_str = f"{run_avg:.0%}"
 
         if isinstance(d, int):
-            if d >= 10: thresh = 0.80
-            elif d >= 5: thresh = 0.60
-            else: thresh = ESCALATE_THRESHOLD
+            rand_base = _random_for_diff(d)
+            thresh = rand_base + 0.10
             at_cap = d >= max_d
             if at_cap: esc = "[CAP]"
             elif run_avg >= thresh: esc = "↑ESC"
@@ -644,25 +656,26 @@ def main():
         print(f"  {group:<12} D{d:<2} {avg_str:>5} {rand:>4.0%} {pp_str:>5} {run_str:>5} {eps:>4} {esc}")
 
     # ── Progress Index: average distance from random across all domains ──
-    # D1 domains: pp above random (capped at 0 floor, 100 ceiling)
-    # D2+ domains: count as 100% (already proven non-random progress)
+    # D1-D3 (reduced options): pp above random scaled to 100
+    # D4+ (full 5-way): count as 100% (proven non-random at full difficulty)
     pi_scores = []
     for group in all_groups:
         d = current_diff.get(group, 1)
         if not isinstance(d, int):
             d = 1
-        if d > 1:
+        if d >= 4:
             pi_scores.append(100.0)
         else:
             ra = running_avgs.get(group, 0)
-            rand = RANDOM_BASELINES.get(group, DEFAULT_RANDOM)
+            rand = _random_for_diff(d)
             pp = max(0, (ra - rand)) * 100  # floor at 0
             pi_scores.append(min(pp, 100.0))  # cap at 100
     pi = sum(pi_scores) / len(pi_scores) if pi_scores else 0
-    n_above_d1 = sum(1 for s in pi_scores if s == 100.0)
+    n_above_d4 = sum(1 for s in pi_scores if s == 100.0)
     n_above_random = sum(1 for g in all_groups
-                         if running_avgs.get(g, 0) > RANDOM_BASELINES.get(g, DEFAULT_RANDOM))
-    print(f"\n  Progress Index: {pi:.1f}  ({n_above_d1} at D2+, {n_above_random}/{len(all_groups)} above random)")
+                         if running_avgs.get(g, 0) > _random_for_diff(
+                             current_diff.get(g, 1) if isinstance(current_diff.get(g), int) else 1))
+    print(f"\n  Progress Index: {pi:.1f}  ({n_above_d4} at D4+, {n_above_random}/{len(all_groups)} above random)")
 
     # ── Per-domain control token breakout ──
     # Collect all control names used

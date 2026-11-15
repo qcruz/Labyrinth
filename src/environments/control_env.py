@@ -682,11 +682,7 @@ class ControlEnv(Environment):
             info["decompose_activated"] = activated_count
 
         self._decompose_count = getattr(self, '_decompose_count', 0) + 1
-        # Positive reward for surfacing new tokens (first 3 uses)
-        if new_tokens:
-            if self._decompose_count <= 3:
-                return 0.3
-            return 0.0
+        # No immediate reward — value comes from improved accuracy on submit
         return 0.0
 
     # ── Rephrase: combine 2+ context tokens, pivot-search combination ──
@@ -758,7 +754,7 @@ class ControlEnv(Environment):
             new_tokens = gen[len(prompt):]
             self.output_buffer = list(new_tokens)
             info["generated"] = new_tokens
-            return 0.1  # small positive for producing output
+            return 0.0  # no immediate reward — value comes from accuracy
         except Exception:
             return -0.1
 
@@ -957,7 +953,7 @@ class ControlEnv(Environment):
     #   0.2 * (1.0 + 2.0) + 0.8 * (1.0 - 1.0) = +0.6
     # This ensures the AN discovers optionState→submit before needing
     # to optimize accuracy. Correct answers still get a large bonus.
-    ATTEMPT_REWARD = 1.0
+    ATTEMPT_REWARD = 2.0
 
     def _do_submit(self, info: dict) -> float:
         """Submit: WM-scored answer selection using AN scoring head.
@@ -1188,6 +1184,25 @@ class ControlEnv(Environment):
             info["option_state_empty"] = True
             return -0.1
 
+        # Trim options based on difficulty: D1=2, D2=3, D3=4, D4=5, D5+=all
+        content_opts, correct_idx, old_to_new = self._trim_options_for_difficulty(
+            content_opts, correct_idx)
+
+        # Sync ALL env index attributes to trimmed positions.
+        # _answer_correct_idx: most envs use this for correctness check
+        if hasattr(self, '_answer_correct_idx'):
+            self._answer_correct_idx = correct_idx
+        # _answerable_indices: GapDetect uses a list of answerable positions
+        if hasattr(self, '_answerable_indices') and old_to_new is not None:
+            self._answerable_indices = [old_to_new[i] for i in self._answerable_indices
+                                        if i in old_to_new]
+        # _unknown_idx: ConfCal tracks the "unknown" option position
+        if hasattr(self, '_unknown_idx') and old_to_new is not None:
+            if self._unknown_idx in old_to_new:
+                self._unknown_idx = old_to_new[self._unknown_idx]
+            else:
+                self._unknown_idx = -1  # unknown option was trimmed out
+
         correct_answer = content_opts[correct_idx]
         candidates = list(content_opts)
 
@@ -1217,7 +1232,7 @@ class ControlEnv(Environment):
         info["num_candidates"] = len(candidates)
         info["candidates"] = candidates
         info["correct_answer"] = correct_answer
-        return 0.2
+        return 0.5
 
     # ── Phase 2: AN-directed query implementations ──
 
@@ -1473,6 +1488,41 @@ class ControlEnv(Environment):
         """Return (options_list, correct_idx) for content selection.
         Override in subclasses that use optionState."""
         return [], 0
+
+    def _trim_options_for_difficulty(self, options: list[str], correct_idx: int
+                                     ) -> tuple[list[str], int, dict | None]:
+        """Reduce option count at lower difficulties: D1=2, D2=3, D3=4, D4+=all.
+
+        Keeps the correct answer and randomly samples distractors to fill.
+        Returns (trimmed_options, new_correct_idx, old_to_new_index_map).
+        old_to_new is None when no trimming occurs, otherwise maps
+        original indices to their positions in the trimmed list.
+        """
+        import random
+        difficulty = getattr(self, 'difficulty', 4)
+        max_opts = {1: 2, 2: 3, 3: 4, 4: 5}.get(difficulty, len(options))
+        if len(options) <= max_opts:
+            return options, correct_idx, None
+
+        correct_answer = options[correct_idx]
+        distractor_indices = [i for i in range(len(options)) if i != correct_idx]
+        keep_indices = random.sample(distractor_indices, max_opts - 1)
+        # Place correct answer at random position
+        new_pos = random.randint(0, max_opts - 1)
+        kept_distractors = [options[i] for i in keep_indices]
+        trimmed = list(kept_distractors)
+        trimmed.insert(new_pos, correct_answer)
+
+        # Build old→new index mapping
+        old_to_new = {correct_idx: new_pos}
+        new_idx = 0
+        for old_idx in keep_indices:
+            if new_idx == new_pos:
+                new_idx += 1  # skip the slot where correct answer was inserted
+            old_to_new[old_idx] = new_idx
+            new_idx += 1
+
+        return trimmed, new_pos, old_to_new
 
     def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
         """Handle content option selection. Return reward.

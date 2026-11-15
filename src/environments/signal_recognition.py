@@ -6,16 +6,15 @@ the signal. This tests the AN's ability to process compact state features
 and find structure — no WM associations needed.
 
 Pattern types (incremental tiers):
-  d=1: 2 options, repetition only (50% baseline)
-  d=2: 2 options, repetition + outlier + parity
-  d=3: 3 options, repetition + outlier + parity (33% baseline)
-  d=4: 5 options, repetition + outlier + parity (20% baseline)
-  d=5: 5 options + arithmetic/alternating/mirror
-  d=6: 5 options + all patterns (geometric/embedded/anomaly)
+  d=1: repetition only
+  d=2: repetition + outlier + parity
+  d=3-4: repetition + outlier + parity
+  d=5: + arithmetic/alternating/mirror
+  d=6: + all patterns (geometric/embedded/anomaly)
 
+Always generates 5 options — base class trims for difficulty level.
 WM absorbs the context sequence. Channel signals from absorbed
-patterns should let the scoring MLP discriminate answers. Binary
-tiers at D1-D2 make the initial learning achievable.
+patterns should let the scoring MLP discriminate answers.
 """
 
 import random
@@ -46,13 +45,8 @@ class SignalRecognitionEnv(ControlEnv):
         self.max_rounds = max_rounds
         self.max_steps_per_round = max_steps_per_round
 
-        # Number of answer options varies by difficulty tier
-        if difficulty <= 2:
-            self.num_options = 2
-        elif difficulty <= 3:
-            self.num_options = 3
-        else:
-            self.num_options = 5
+        # Always generate 5 options — base class trims for difficulty
+        self.num_options = 5
 
         self._answer_options: list[str] = []
         self._answer_correct_idx: int = 0

@@ -56,6 +56,7 @@ class SequenceCompletionEnv(ControlEnv):
                  max_steps_per_round: int = 4):
         super().__init__(max_steps=max_rounds * max_steps_per_round,
                          max_steps_per_round=max_steps_per_round)
+        self.difficulty = difficulty
         self.max_rounds = max_rounds
         self.max_steps_per_round = max_steps_per_round
 
