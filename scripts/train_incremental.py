@@ -8,7 +8,7 @@ Usage: python3 -u scripts/train_incremental.py
        (run repeatedly to add 10 more epochs each time)
 """
 
-import sys, os, time, random, torch
+import sys, os, time, random, json, torch
 import torch.nn.functional as F
 from collections import Counter
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -41,8 +41,8 @@ from src.environments.general_train import GeneralTrainEnv
 from src.environments.analogy import AnalogyEnv
 from src.tools.text_gen import TextGenTool
 
-CKPT_PATH = "checkpoints/incremental_v32_fresh.pt"
-MIGRATE_FROM = ""  # Fresh start — all index fixes, correct baselines
+CKPT_PATH = "checkpoints/incremental_v34_ctrlsignal.pt"
+MIGRATE_FROM = ""  # Fresh start — unique ctrl IDs with full WM signals
 EPOCHS_PER_RUN = 10
 SAVE_EVERY = 5           # Save checkpoint every N epochs during long runs
 SLEEPSTATE_ENABLED = True
@@ -52,7 +52,7 @@ CORPUS_REPLENISH_INTERVAL = 15  # Feed corpus to WM every N epochs
 CORPUS_SEQS_PER_REPLENISH = 200  # Random sequences to feed
 
 # ── Configure these between runs ──
-ENABLED_CONTROLS = {"optionState", "submit", "decompose", "review", "evaluate", "absorb", "retrieve", "generate"}
+ENABLED_CONTROLS = {"«optionState»", "«submit»", "«decompose»", "«review»", "«evaluate»", "«absorb»", "«retrieve»", "«generate»"}
 # All domains — 3 random per epoch, no fixed
 ALL_DOMAINS = [
     ("FactsQA_lv1", FactsQAEnv, 1),
@@ -107,6 +107,52 @@ DOMAIN_GROUPS = {
     "GenTrain": ["GenTrain_lv1"],
     "Analogy": ["Analogy_lv1"],
 }
+
+
+HISTORY_PATH = "checkpoints/training_history.json"
+
+def _random_for_diff(d):
+    return {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20}.get(d, 0.20)
+
+def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_controls_snapshot=None):
+    """Append a snapshot to the training history JSON file."""
+    # Compute PI
+    pi_scores = []
+    for group, d in domain_levels.items():
+        if not isinstance(d, int):
+            d = 1
+        if d >= 4:
+            pi_scores.append(100.0)
+        else:
+            ra = running_avgs.get(group, 0)
+            rand = _random_for_diff(d)
+            pp = max(0, (ra - rand)) * 100
+            pi_scores.append(min(pp, 100.0))
+    pi = sum(pi_scores) / len(pi_scores) if pi_scores else 0
+
+    entry = {
+        "epoch": epoch,
+        "timestamp": time.time(),
+        "pi": round(pi, 2),
+        "running_avgs": {g: round(v, 4) for g, v in running_avgs.items()},
+        "domain_levels": dict(domain_levels),
+        "episode_counts": dict(episode_counts),
+    }
+    if domain_controls_snapshot:
+        entry["controls"] = {g: dict(c) for g, c in domain_controls_snapshot.items() if c}
+
+    # Load existing history or start fresh
+    history = []
+    if os.path.exists(HISTORY_PATH):
+        try:
+            with open(HISTORY_PATH) as f:
+                history = json.load(f)
+        except (json.JSONDecodeError, IOError):
+            history = []
+
+    history.append(entry)
+    with open(HISTORY_PATH, "w") as f:
+        json.dump(history, f)
 
 
 def replenish_wm(wm, n_seqs=200):
@@ -541,6 +587,7 @@ def main():
                 if scoring_optimizer is not None:
                     _save["scoring_opt_state"] = scoring_optimizer.state_dict()
                 torch.save(_save, CKPT_PATH)
+                append_history(epoch_num, running_avgs, episode_counts, _levels, domain_controls)
                 print(f"    [auto-save at epoch {epoch_num}]", flush=True)
 
         # Compute group averages
@@ -604,10 +651,6 @@ def main():
         scoring_an=scoring_an, scoring_optimizer=scoring_optimizer)
 
     # Random baselines — dynamic based on option count at current difficulty
-    # D1=2opts(50%), D2=3opts(33%), D3=4opts(25%), D4+=5opts(20%)
-    def _random_for_diff(d):
-        return {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20}.get(d, 0.20)
-
     RANDOM_BASELINES = {}  # populated dynamically below
     for name, _, diff in ALL_DOMAINS:
         group = name.rsplit("_", 1)[0]
@@ -683,9 +726,9 @@ def main():
         k for dc in domain_controls.values() for k in dc.keys()
     ))
     # Short names for compact display
-    short = {"optionState": "opt", "retrieve": "ret", "generate": "gen",
-             "review": "rev", "submit": "sub", "absorb": "abs",
-             "decompose": "dec", "evaluate": "eval", "skip": "skp"}
+    short = {"«optionState»": "opt", "«retrieve»": "ret", "«generate»": "gen",
+             "«review»": "rev", "«submit»": "sub", "«absorb»": "abs",
+             "«decompose»": "dec", "«evaluate»": "eval", "«skip»": "skp"}
 
     print(f"\n  Per-domain control usage:")
     hdr = f"  {'Domain':<12}"
@@ -728,6 +771,7 @@ def main():
         "episode_counts": episode_counts,
         "rotate_idx": final_rotate_idx,
     }, CKPT_PATH)
+    append_history(end_epoch, running_avgs, episode_counts, domain_levels, domain_controls)
     diag = wm.get_diagnostics()
     print(f"\nSaved checkpoint at epoch {end_epoch} "
           f"(WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges)")

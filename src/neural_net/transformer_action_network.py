@@ -211,6 +211,9 @@ class TransformerActionNetwork(nn.Module):
         ctx_token = self.context_proj(context).unsqueeze(1)
         opt_tokens = self.option_proj(options)
 
+        # Save pre-transformer option representations for residual connection
+        opt_tokens_residual = opt_tokens.clone()
+
         # Add type embeddings
         ctx_token = ctx_token + self.type_embedding(
             torch.zeros(batch_size, 1, dtype=torch.long, device=device))
@@ -228,7 +231,9 @@ class TransformerActionNetwork(nn.Module):
         output = self.transformer(sequence)
 
         # Policy: logit per option token
-        opt_output = output[:, 1:, :]
+        # Residual: add back pre-transformer option_proj output so the
+        # transformer can't erase per-option discriminating signal.
+        opt_output = output[:, 1:, :] + opt_tokens_residual
         option_logits = self.policy_head(opt_output).squeeze(-1)
 
         # Extra actions (e.g., focus): logit from context token

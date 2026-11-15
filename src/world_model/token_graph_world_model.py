@@ -129,22 +129,23 @@ class TokenGraphWorldModel(nn.Module):
         # ── Compound tokens (created by sleepstate_recompose) ──
         self._compound_tokens: set[str] = set()
 
-        # ── Control tokens (zero-signal in compact state) ──
+        # ── Control tokens ──
         self._control_tokens: set[str] = set()
-        # Fixed ID per control token — channel 14, always present
+        # Fixed ID per control token — appended as last channel, always present
         self._control_token_ids: dict[str, float] = {
-            "retrieve": 0.1,
-            "generate": 0.2,
-            "review": 0.3,
-            "submit": 0.4,
-            "absorb": 0.5,
-            "skip": 0.6,
-            "optionState": 0.7,
-            "query_direct": 0.8,
-            "query_compare": 0.9,
-            "query_sequence": 1.0,
-            "decompose": 0.15,
-            "rephrase": 0.25,
+            "«retrieve»": 0.1,
+            "«generate»": 0.2,
+            "«review»": 0.3,
+            "«submit»": 0.4,
+            "«absorb»": 0.5,
+            "«skip»": 0.6,
+            "«optionState»": 0.7,
+            "«query_direct»": 0.8,
+            "«query_compare»": 0.9,
+            "«query_sequence»": 1.0,
+            "«decompose»": 0.15,
+            "«rephrase»": 0.25,
+            "«evaluate»": 0.35,
         }
 
         # ── Channel overrides (Phase 2: AN-directed retrieval) ──
@@ -186,12 +187,11 @@ class TokenGraphWorldModel(nn.Module):
         return node_id
 
     def register_control_tokens(self, tokens: list[str]) -> None:
-        """Mark tokens as control tokens — their compact state signal is zeroed.
+        """Register control tokens for ctrl_id channel injection.
 
-        Control tokens are workflow primitives (retrieve, submit, etc.) that
-        may exist as common English words in the WM graph. Zeroing their
-        per-option signal prevents WM connectivity from biasing the AN's
-        control token selection.
+        Control tokens use «delimited» unique IDs that don't collide with
+        corpus vocabulary. Their WM signals reflect actual usage patterns
+        and context-dependent relationships — no zeroing needed.
         """
         self._control_tokens.update(tokens)
 
@@ -2679,9 +2679,8 @@ class TokenGraphWorldModel(nn.Module):
                 if ch_idx not in self._channel_overrides:
                     option_tensor[:, ch_idx] = 0.0
 
-        # Cache per-option novelty targets BEFORE control token zeroing.
-        # novelty = 1 - mean(familiarity channels). Control tokens get their
-        # real WM channel values here, not the zeroed version the AN sees.
+        # Cache per-option novelty targets.
+        # novelty = 1 - mean(familiarity channels).
         _nov_channels = [5, 6, 7, 11, 12]
         _valid = [c for c in _nov_channels if c < option_tensor.shape[-1]]
         if _valid:
@@ -2690,16 +2689,12 @@ class TokenGraphWorldModel(nn.Module):
         else:
             self._last_novelty_targets = None
 
-        # Zero out signal for control tokens — their WM connectivity as
-        # English words is noise, not signal for workflow decisions.
-        if self._control_tokens:
-            for i, opt in enumerate(flat_options):
-                if opt in self._control_tokens:
-                    option_tensor[i] = 0.0
+        # Control tokens use «delimited» unique IDs — their WM graph
+        # connections reflect actual control usage, not English word noise.
+        # No zeroing needed: the AN sees real context-dependent signals.
 
         # Control token ID — fixed value per control token. Appended as
-        # the LAST channel (after all data channels + candidate slot).
-        # Injected AFTER zeroing so control tokens always have a unique,
+        # the LAST channel (after all data channels). Additional signal on top
         # distinguishable signal regardless of attenuation or WM state.
         ctrl_id_channel = torch.zeros(num_options)
         for i, opt in enumerate(flat_options):
@@ -3009,12 +3004,8 @@ class TokenGraphWorldModel(nn.Module):
                 per_option_channels.append([0.0] * NUM_CHANNELS)
                 continue
 
-            # Skip expensive computation for control tokens (zeroed later anyway)
-            if opt_tok in self._control_tokens:
-                channels = [0.0] * NUM_CHANNELS
-                channels[-1] = self._control_token_ids.get(opt_tok, 0.0)
-                per_option_channels.append(channels)
-                continue
+            # Control tokens now use «delimited» unique IDs with full WM signals.
+            # No skip — compute all channels so the policy AN sees context-dependent data.
 
             # ── Direct node properties (O(1)) ──
             node_freq = self._node_frequency[opt_id]
@@ -3277,10 +3268,8 @@ class TokenGraphWorldModel(nn.Module):
         _fam = option_tensor[:, _nov_channels].mean(dim=-1)
         self._last_novelty_targets = (1.0 - _fam.clamp(0.0, 1.0)).detach()
 
-        # Zero out control tokens and inject control ID
+        # Inject control token ID as last channel (no zeroing — unique IDs have clean signals)
         for i, opt in enumerate(flat_options):
-            if opt in self._control_tokens:
-                option_tensor[i] = 0.0
             option_tensor[i, -1] = self._control_token_ids.get(opt, 0.0)
 
         # Context tensor (same format as structured)

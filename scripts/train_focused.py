@@ -125,7 +125,7 @@ def collect_episodes(wm, an, env, batch_size=5, use_activated=False):
                 ctrl = info["control"]
                 control_counts[ctrl] += 1
                 current_combo.append(ctrl)
-                if ctrl == "submit":
+                if ctrl == "«submit»":
                     combo_counts["→".join(current_combo)] += 1
                     current_combo = []
             if info.get("content_selected") is not None:
@@ -222,6 +222,9 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3,
     # Content scoring training: supervised cross-entropy on submit data.
     # Uses a separate scoring transformer — dedicated to content discrimination
     # without competing with PPO control-token training.
+    # Multiple passes (CE_PASSES) per batch — each domain only appears every
+    # ~7 epochs, so a single CE step is far too slow for convergence.
+    CE_PASSES = 5
     scorer = scoring_an or an
     scorer_opt = scoring_optimizer or optimizer
     if submit_samples:
@@ -232,26 +235,29 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3,
             n = opt_t.shape[0]
             by_width_s.setdefault(n, []).append((ctx_t, opt_t, cidx))
 
-        cs_loss = torch.tensor(0.0)
-        cs_n = 0
+        # Pre-stack tensors once (reused across passes)
+        width_batches = {}
         for width, samples in by_width_s.items():
-            ctx_b = torch.stack([s[0] for s in samples])
-            opt_b = torch.stack([s[1] for s in samples])
-            tgt_b = torch.tensor([s[2] for s in samples], dtype=torch.long)
+            width_batches[width] = (
+                torch.stack([s[0] for s in samples]),
+                torch.stack([s[1] for s in samples]),
+                torch.tensor([s[2] for s in samples], dtype=torch.long),
+            )
 
-            # Scoring AN forward pass: self-attention scores options against each other
-            logits, _ = scorer.forward((ctx_b, opt_b))
+        for _ce_pass in range(CE_PASSES):
+            cs_loss = torch.tensor(0.0)
+            cs_n = 0
+            for width, (ctx_b, opt_b, tgt_b) in width_batches.items():
+                logits, _ = scorer.forward((ctx_b, opt_b))
+                cs_loss = cs_loss + F.cross_entropy(logits, tgt_b) * len(tgt_b)
+                cs_n += len(tgt_b)
 
-            # Cross-entropy: correct answer should score highest
-            cs_loss = cs_loss + F.cross_entropy(logits, tgt_b) * len(samples)
-            cs_n += len(samples)
-
-        if cs_n > 0:
-            avg_cs_loss = cs_loss / cs_n
-            scorer_opt.zero_grad()
-            avg_cs_loss.backward()
-            torch.nn.utils.clip_grad_norm_(scorer.parameters(), 0.5)
-            scorer_opt.step()
+            if cs_n > 0:
+                avg_cs_loss = cs_loss / cs_n
+                scorer_opt.zero_grad()
+                avg_cs_loss.backward()
+                torch.nn.utils.clip_grad_norm_(scorer.parameters(), 0.5)
+                scorer_opt.step()
 
 
 def fmt_controls(counts):
@@ -329,7 +335,7 @@ def main():
     print(f"\n{'='*60}")
     print("PHASE 1: optionState + submit only, D1 (25 eps)")
     print(f"{'='*60}")
-    controls_p1 = ["optionState", "submit"]
+    controls_p1 = ["«optionState»", "«submit»"]
     domains = make_domains(wm, an, controls_p1, difficulties=(1,))
     t0 = time.time()
 
@@ -349,7 +355,7 @@ def main():
     print(f"\n{'='*60}")
     print("PHASE 2: + retrieve, D1+D2 (25 eps)")
     print(f"{'='*60}")
-    controls_p2 = ["optionState", "submit", "retrieve"]
+    controls_p2 = ["«optionState»", "«submit»", "«retrieve»"]
     domains = make_domains(wm, an, controls_p2, difficulties=(1, 2))
     t0 = time.time()
 
@@ -369,7 +375,7 @@ def main():
     print(f"\n{'='*60}")
     print("PHASE 3: + decompose, review, D1+D2+D3 (25 eps)")
     print(f"{'='*60}")
-    controls_p3 = ["optionState", "submit", "retrieve", "decompose", "review"]
+    controls_p3 = ["«optionState»", "«submit»", "«retrieve»", "«decompose»", "«review»"]
     domains = make_domains(wm, an, controls_p3, difficulties=(1, 2, 3))
     t0 = time.time()
 
@@ -389,8 +395,8 @@ def main():
     print(f"\n{'='*60}")
     print("PHASE 4: + queries, D1+D2+D3 (25 eps)")
     print(f"{'='*60}")
-    controls_p4 = ["optionState", "submit", "retrieve", "decompose", "review",
-                    "query_direct", "query_compare", "query_sequence"]
+    controls_p4 = ["«optionState»", "«submit»", "«retrieve»", "«decompose»", "«review»",
+                    "«query_direct»", "«query_compare»", "«query_sequence»"]
     domains = make_domains(wm, an, controls_p4, difficulties=(1, 2, 3))
     t0 = time.time()
 

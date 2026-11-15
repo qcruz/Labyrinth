@@ -33,25 +33,33 @@ from .base import Environment
 # ── Universal Control Tokens ──
 # These are registered in WM vocabulary by set_tools()
 
-CTRL_RETRIEVE = "retrieve"       # Pull WM neighbors into working buffer
-CTRL_GENERATE = "generate"       # Call TextGen with buffer as prompt
-CTRL_REVIEW = "review"           # Assess output quality via confidence
-CTRL_SUBMIT = "submit"           # Commit output to environment
-CTRL_ABSORB = "absorb"           # Take context into WM (confidence-weighted)
-CTRL_SKIP = "skip"               # Pass without acting
-CTRL_OPTION_STATE = "optionState"  # Present content options for selection
+CTRL_RETRIEVE = "«retrieve»"       # Pull WM neighbors into working buffer
+CTRL_GENERATE = "«generate»"       # Call TextGen with buffer as prompt
+CTRL_REVIEW = "«review»"           # Assess output quality via confidence
+CTRL_SUBMIT = "«submit»"           # Commit output to environment
+CTRL_ABSORB = "«absorb»"           # Take context into WM (confidence-weighted)
+CTRL_SKIP = "«skip»"               # Pass without acting
+CTRL_OPTION_STATE = "«optionState»"  # Present content options for selection
 
 # Phase 2: AN-directed retrieval — locally-scoped WM queries
-CTRL_QUERY_DIRECT = "query_direct"      # Pick token → WM returns top-K neighbors + weights
-CTRL_QUERY_COMPARE = "query_compare"    # Pick two tokens → WM returns 6-channel comparison
-CTRL_QUERY_SEQUENCE = "query_sequence"  # Pick token → WM returns positional co-occurrence hits
+CTRL_QUERY_DIRECT = "«query_direct»"      # Pick token → WM returns top-K neighbors + weights
+CTRL_QUERY_COMPARE = "«query_compare»"    # Pick two tokens → WM returns 6-channel comparison
+CTRL_QUERY_SEQUENCE = "«query_sequence»"  # Pick token → WM returns positional co-occurrence hits
 
 # Phase 3: Sub-expression operations
-CTRL_DECOMPOSE = "decompose"    # Split context into chunks, resolve selected chunk via pivots
-CTRL_REPHRASE = "rephrase"      # Pick 2+ tokens from context, pivot-search their combination
+CTRL_DECOMPOSE = "«decompose»"    # Split context into chunks, resolve selected chunk via pivots
+CTRL_REPHRASE = "«rephrase»"      # Pick 2+ tokens from context, pivot-search their combination
 
 # Phase 4: AN-driven evaluation
-CTRL_EVALUATE = "evaluate"      # AN forward pass on answer tokens, remove lowest-scored
+CTRL_EVALUATE = "«evaluate»"      # AN forward pass on answer tokens, remove lowest-scored
+
+# Display names for logging (strip delimiters)
+CTRL_DISPLAY_NAMES = {t: t.strip("«»") for t in [
+    CTRL_RETRIEVE, CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT,
+    CTRL_ABSORB, CTRL_SKIP, CTRL_OPTION_STATE,
+    CTRL_QUERY_DIRECT, CTRL_QUERY_COMPARE, CTRL_QUERY_SEQUENCE,
+    CTRL_DECOMPOSE, CTRL_REPHRASE, CTRL_EVALUATE,
+]}
 
 ALL_CONTROL_TOKENS = [
     CTRL_RETRIEVE, CTRL_GENERATE, CTRL_REVIEW,
@@ -154,26 +162,26 @@ class ControlEnv(Environment):
     # it to learn workflow orchestration (when to retrieve vs optionState etc.)
     # through reward signal alone — no zeroing, no special-case logic.
     _CONTROL_IDENTITY_SEQS = [
-        ["retrieve", "search", "find", "lookup", "query", "fetch"],
-        ["retrieve", "neighbors", "context", "pull", "gather"],
-        ["optionState", "choose", "pick", "select", "decide", "option"],
-        ["optionState", "answer", "content", "choice", "respond"],
-        ["generate", "write", "compose", "create", "produce", "output"],
-        ["generate", "text", "words", "sentence", "draft"],
-        ["review", "check", "assess", "evaluate", "quality", "confidence"],
-        ["review", "inspect", "verify", "proofread"],
-        ["submit", "commit", "send", "finalize", "done", "complete"],
-        ["submit", "deliver", "finish", "accept"],
-        ["absorb", "learn", "memorize", "store", "remember", "retain"],
-        ["absorb", "integrate", "knowledge", "encode"],
-        ["skip", "pass", "ignore", "next", "decline", "abstain"],
-        ["skip", "bypass", "omit", "continue"],
-        ["query_direct", "neighbors", "lookup", "direct", "adjacent", "nearby"],
-        ["query_direct", "explore", "expand", "inspect", "probe"],
-        ["query_compare", "compare", "match", "similarity", "relate", "versus"],
-        ["query_compare", "difference", "contrast", "overlap", "shared"],
-        ["query_sequence", "sequence", "pattern", "position", "order", "cooccur"],
-        ["query_sequence", "chain", "progression", "series", "follow"],
+        [CTRL_RETRIEVE, "search", "find", "lookup", "query", "fetch"],
+        [CTRL_RETRIEVE, "neighbors", "context", "pull", "gather"],
+        [CTRL_OPTION_STATE, "choose", "pick", "select", "decide", "option"],
+        [CTRL_OPTION_STATE, "answer", "content", "choice", "respond"],
+        [CTRL_GENERATE, "write", "compose", "create", "produce", "output"],
+        [CTRL_GENERATE, "text", "words", "sentence", "draft"],
+        [CTRL_REVIEW, "check", "assess", "quality", "confidence"],
+        [CTRL_REVIEW, "inspect", "verify", "proofread"],
+        [CTRL_SUBMIT, "commit", "send", "finalize", "done", "complete"],
+        [CTRL_SUBMIT, "deliver", "finish", "accept"],
+        [CTRL_ABSORB, "learn", "memorize", "store", "remember", "retain"],
+        [CTRL_ABSORB, "integrate", "knowledge", "encode"],
+        [CTRL_SKIP, "pass", "ignore", "next", "decline", "abstain"],
+        [CTRL_SKIP, "bypass", "omit", "continue"],
+        [CTRL_QUERY_DIRECT, "neighbors", "lookup", "direct", "adjacent", "nearby"],
+        [CTRL_QUERY_DIRECT, "explore", "expand", "inspect", "probe"],
+        [CTRL_QUERY_COMPARE, "compare", "match", "similarity", "relate", "versus"],
+        [CTRL_QUERY_COMPARE, "difference", "contrast", "overlap", "shared"],
+        [CTRL_QUERY_SEQUENCE, "sequence", "pattern", "position", "order", "cooccur"],
+        [CTRL_QUERY_SEQUENCE, "chain", "progression", "series", "follow"],
     ]
 
     def set_tools(self, wm, textgen=None, an=None):
@@ -181,9 +189,11 @@ class ControlEnv(Environment):
         self._textgen = textgen
         self._an = an
         if self._wm:
-            # Register control tokens so their WM signal is zeroed
+            # Register control tokens (for ctrl_id channel injection, no zeroing)
             self._wm.register_control_tokens(ALL_CONTROL_TOKENS)
-            # Give each control token a unique WM neighborhood
+            # Give each control token a unique WM neighborhood via identity seqs.
+            # «delimited» names won't collide with corpus English words, so
+            # their WM graph connections reflect actual control usage patterns.
             for seq in self._CONTROL_IDENTITY_SEQS * 5:
                 self._wm.observe_sequence(seq)
 
