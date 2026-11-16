@@ -53,12 +53,21 @@ CTRL_REPHRASE = "«rephrase»"      # Pick 2+ tokens from context, pivot-search 
 # Phase 4: AN-driven evaluation
 CTRL_EVALUATE = "«evaluate»"      # AN forward pass on answer tokens, remove lowest-scored
 
+# Phase 5: Activation manipulation
+CTRL_FOCUS = "«focus»"            # Narrow activation to top-K strongest nodes
+CTRL_SUPPRESS = "«suppress»"      # Remove answer option tokens from activation
+CTRL_BOOST = "«boost»"            # Spread activation one hop outward from current
+CTRL_DAMPEN = "«dampen»"          # Reduce all activation weights by decay factor
+CTRL_PRUNE = "«prune»"            # Decay weak edges around activated nodes
+CTRL_SCATTER = "«scatter»"        # Lightly activate random WM nodes
+
 # Display names for logging (strip delimiters)
 CTRL_DISPLAY_NAMES = {t: t.strip("«»") for t in [
     CTRL_RETRIEVE, CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT,
     CTRL_ABSORB, CTRL_SKIP, CTRL_OPTION_STATE,
     CTRL_QUERY_DIRECT, CTRL_QUERY_COMPARE, CTRL_QUERY_SEQUENCE,
     CTRL_DECOMPOSE, CTRL_REPHRASE, CTRL_EVALUATE,
+    CTRL_FOCUS, CTRL_SUPPRESS, CTRL_BOOST, CTRL_DAMPEN, CTRL_PRUNE, CTRL_SCATTER,
 ]}
 
 ALL_CONTROL_TOKENS = [
@@ -66,6 +75,7 @@ ALL_CONTROL_TOKENS = [
     CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP, CTRL_OPTION_STATE,
     CTRL_QUERY_DIRECT, CTRL_QUERY_COMPARE, CTRL_QUERY_SEQUENCE,
     CTRL_DECOMPOSE, CTRL_REPHRASE, CTRL_EVALUATE,
+    CTRL_FOCUS, CTRL_SUPPRESS, CTRL_BOOST, CTRL_DAMPEN, CTRL_PRUNE, CTRL_SCATTER,
 ]
 
 # Default step limit before forced end
@@ -182,6 +192,18 @@ class ControlEnv(Environment):
         [CTRL_QUERY_COMPARE, "difference", "contrast", "overlap", "shared"],
         [CTRL_QUERY_SEQUENCE, "sequence", "pattern", "position", "order", "cooccur"],
         [CTRL_QUERY_SEQUENCE, "chain", "progression", "series", "follow"],
+        [CTRL_FOCUS, "narrow", "concentrate", "sharpen", "prune", "top"],
+        [CTRL_FOCUS, "filter", "strongest", "relevant", "core"],
+        [CTRL_SUPPRESS, "remove", "exclude", "deactivate", "strip", "clean"],
+        [CTRL_SUPPRESS, "silence", "mask", "hide", "option"],
+        [CTRL_BOOST, "spread", "expand", "amplify", "radiate", "hop"],
+        [CTRL_BOOST, "grow", "widen", "propagate", "reach"],
+        [CTRL_DAMPEN, "reduce", "decay", "soften", "quiet", "fade"],
+        [CTRL_DAMPEN, "lower", "shrink", "diminish", "cool"],
+        [CTRL_PRUNE, "trim", "weak", "edges", "clean", "cut"],
+        [CTRL_PRUNE, "forget", "noise", "thin", "lighten"],
+        [CTRL_SCATTER, "random", "explore", "sample", "scatter", "seed"],
+        [CTRL_SCATTER, "wander", "diffuse", "stochastic", "noise"],
     ]
 
     def set_tools(self, wm, textgen=None, an=None):
@@ -454,6 +476,24 @@ class ControlEnv(Environment):
         elif chosen == CTRL_EVALUATE:
             reward = self._do_evaluate(info)
 
+        elif chosen == CTRL_FOCUS:
+            reward = self._do_focus(info)
+
+        elif chosen == CTRL_SUPPRESS:
+            reward = self._do_suppress(info)
+
+        elif chosen == CTRL_BOOST:
+            reward = self._do_boost(info)
+
+        elif chosen == CTRL_DAMPEN:
+            reward = self._do_dampen(info)
+
+        elif chosen == CTRL_PRUNE:
+            reward = self._do_prune(info)
+
+        elif chosen == CTRL_SCATTER:
+            reward = self._do_scatter(info)
+
         else:
             # Subclass-defined control token
             reward = self._on_control(chosen, info)
@@ -597,11 +637,17 @@ class ControlEnv(Environment):
         info["retrieved"] = new_tokens
 
         # Activation transform: activate top-N strongest unactivated neighbors
-        _RETRIEVE_TOP_N = 20
+        # Sample context to cap at 20 activated nodes for neighbor search
+        _RETRIEVE_MAX_NEW = 10
+        _RETRIEVE_CTX_SAMPLE = 20
         if self._wm and self._wm._ctx_activation:
+            import random as _rng
             wm = self._wm
+            act_items = list(wm._ctx_activation.items())
+            if len(act_items) > _RETRIEVE_CTX_SAMPLE:
+                act_items = sorted(act_items, key=lambda x: x[1], reverse=True)[:_RETRIEVE_CTX_SAMPLE]
             candidates = {}  # nb_id -> best spread_val
-            for nid, act_val in list(wm._ctx_activation.items()):
+            for nid, act_val in act_items:
                 for nb_id in wm._neighbors.get(nid, set()):
                     if nb_id not in wm._ctx_activation:
                         ew = wm._get_raw_edge_weight(nid, nb_id)
@@ -609,8 +655,8 @@ class ControlEnv(Environment):
                         if spread_val > candidates.get(nb_id, 0):
                             candidates[nb_id] = spread_val
             # Keep only top-N by activation strength
-            if len(candidates) > _RETRIEVE_TOP_N:
-                top = sorted(candidates.items(), key=lambda x: -x[1])[:_RETRIEVE_TOP_N]
+            if len(candidates) > _RETRIEVE_MAX_NEW:
+                top = sorted(candidates.items(), key=lambda x: -x[1])[:_RETRIEVE_MAX_NEW]
                 candidates = dict(top)
             for nb_id, val in candidates.items():
                 wm._ctx_activation[nb_id] = val
@@ -648,14 +694,16 @@ class ControlEnv(Environment):
         if len(content) >= 3:
             combos.extend(combinations(content, 3))
 
-        # Soft cap: sample if too many
-        if len(combos) > 60:
-            combos = _rng.sample(combos, 60)
+        # Stackable cap: sample 15 combos per call (stackable: multiple calls explore more)
+        if len(combos) > 15:
+            combos = _rng.sample(combos, 15)
 
         exclude = set(self.context_tokens) | set(self.working_buffer) | set(ALL_CONTROL_TOKENS)
         new_tokens = []
         all_pivots = []
 
+        # Cap at 5 new tokens per call (stackable)
+        _MAX_NEW = 5
         for combo in combos:
             try:
                 pivots = self._wm.find_pivot_candidates(list(combo), k=5)
@@ -666,7 +714,7 @@ class ControlEnv(Environment):
                 if token not in exclude:
                     new_tokens.append(token)
                     exclude.add(token)
-            if len(new_tokens) >= 10:
+            if len(new_tokens) >= _MAX_NEW:
                 break
 
         if new_tokens:
@@ -803,10 +851,13 @@ class ControlEnv(Environment):
             return 0.5 * min(edge_w, 2.0) + 0.5 * seq_ratio
 
         # Find content tokens (non-boundary, in WM vocab)
+        # Stackable cap: process max 10 tokens per call
         content_tokens = []
         for i in range(len(ctx)):
             if ctx[i] and ctx[i] not in _boundaries and ctx[i] in wm.vocab:
                 content_tokens.append((i, ctx[i]))
+                if len(content_tokens) >= 10:
+                    break
 
         if not content_tokens:
             info["review_filtered"] = 0
@@ -847,8 +898,8 @@ class ControlEnv(Environment):
             worst_idx = min(token_scores, key=token_scores.get)
             remove_candidates.add(worst_idx)
 
-        # Hard cap: max 3 removals per call
-        MAX_REMOVE_PER_CALL = 3
+        # Stackable cap: max 2 removals per call (multiple calls strip more)
+        MAX_REMOVE_PER_CALL = 2
         if len(remove_candidates) > MAX_REMOVE_PER_CALL:
             ranked = sorted(remove_candidates, key=lambda i: token_scores[i])
             remove_indices = set(ranked[:MAX_REMOVE_PER_CALL])
@@ -1109,6 +1160,11 @@ class ControlEnv(Environment):
         if not content:
             return escalating_cost
 
+        # Stackable cap: sample 15 tokens per absorb call
+        import random as _rng
+        if len(content) > 15:
+            content = _rng.sample(content, 15)
+
         # Measure novelty BEFORE absorption
         novelty = self._measure_novelty(content)
         info["novelty"] = novelty
@@ -1318,8 +1374,9 @@ class ControlEnv(Environment):
         combos = list(combinations(content, 2))
         if len(content) >= 3:
             combos.extend(combinations(content, 3))
-        if len(combos) > 40:
-            combos = _rng.sample(combos, 40)
+        # Stackable cap: 10 pairs per call
+        if len(combos) > 10:
+            combos = _rng.sample(combos, 10)
 
         threshold = 0.5
         equiv_pairs = []
@@ -1466,6 +1523,275 @@ class ControlEnv(Environment):
 
         self._queried_this_round = True
         return 0.0  # queries are free — value comes from accuracy improvement
+
+    # ── Activation manipulation controls ──
+
+    def _do_focus(self, info: dict) -> float:
+        """Remove bottom 50% of activated nodes each call.
+
+        Stackable: 1 call = 50% removed, 2 calls = 75%, 3 calls = 87.5%.
+        Removes weakly-activated corpus noise so that activation-dependent
+        channels compute tighter, more discriminative signals.
+        """
+        if not self._wm:
+            return -0.1
+
+        wm = self._wm
+        act = wm._ctx_activation
+        if len(act) <= 10:
+            info["focus_skip"] = "already_small"
+            return -0.05  # nothing to prune
+
+        before = len(act)
+        # Remove bottom 50% of activations (stackable: 2 calls = 75% removed)
+        sorted_act = sorted(act.items(), key=lambda x: x[1], reverse=True)
+        keep_count = max(len(sorted_act) // 2, 1)
+        keep = {nid for nid, _ in sorted_act[:keep_count]}
+        pruned = [nid for nid in list(act.keys()) if nid not in keep]
+        for nid in pruned:
+            del act[nid]
+            wm._ctx_activation_count.pop(nid, None)
+
+        wm._ctx_emb_dirty = True
+        wm._cached_activation_summary = None
+
+        info["focus_before"] = before
+        info["focus_after"] = len(act)
+        info["focus_pruned"] = len(pruned)
+        return -0.05  # small cost
+
+    def _do_suppress(self, info: dict) -> float:
+        """Remove answer option tokens from activation state.
+
+        When optionState loads answer options into context_tokens, those
+        tokens become activated. For domains where the correct answer is
+        NOT in the original context (e.g., Sequence: "Jan Feb Mar → April"),
+        this self-activation biases channels 6/12/20/28 toward wrong answers
+        that happen to appear in context. Suppress cleans this contamination.
+        """
+        if not self._wm:
+            return -0.1
+
+        wm = self._wm
+        ans = self._pending_answers
+        if not ans:
+            info["suppress_skip"] = "no_answers"
+            return -0.05
+
+        candidates = ans.get("candidates", [])
+        suppressed = 0
+        for token in candidates:
+            nid = wm.vocab.get(token)
+            if nid is not None and nid in wm._ctx_activation:
+                del wm._ctx_activation[nid]
+                wm._ctx_activation_count.pop(nid, None)
+                suppressed += 1
+
+        if suppressed:
+            wm._ctx_emb_dirty = True
+            wm._cached_activation_summary = None
+
+        info["suppress_count"] = suppressed
+        info["suppress_candidates"] = len(candidates)
+        return -0.05
+
+    def _do_boost(self, info: dict) -> float:
+        """Spread activation one hop outward, adding up to 20 nodes per call.
+
+        Stackable: each call adds 20 new neighbor nodes at decayed weight
+        (parent × 0.5). Multiple calls expand the frontier progressively.
+        """
+        if not self._wm:
+            return -0.1
+
+        wm = self._wm
+        act = wm._ctx_activation
+        if not act:
+            info["boost_skip"] = "no_activation"
+            return -0.05
+
+        # Collect neighbors of currently activated nodes
+        new_activations = {}
+        for nid, act_val in list(act.items()):
+            if act_val < 0.01:
+                continue
+            decayed = act_val * 0.5
+            for nb_id in wm._neighbors.get(nid, set()):
+                if nb_id not in act:
+                    # Keep the strongest propagation if multiple parents
+                    if nb_id not in new_activations or new_activations[nb_id] < decayed:
+                        new_activations[nb_id] = decayed
+
+        # Cap at 20 new nodes per call (stackable: multiple calls expand further)
+        max_add = 20
+        added = 0
+        if new_activations:
+            # Sort by activation strength, add strongest first
+            sorted_new = sorted(new_activations.items(), key=lambda x: x[1], reverse=True)
+            for nb_id, nb_act in sorted_new:
+                if added >= max_add:
+                    break
+                act[nb_id] = nb_act
+                added += 1
+
+        if added:
+            wm._ctx_emb_dirty = True
+            wm._cached_activation_summary = None
+
+        info["boost_added"] = added
+        info["boost_total"] = len(act)
+        return -0.05
+
+    def _do_dampen(self, info: dict) -> float:
+        """Reduce all activation weights by a decay factor (0.7).
+
+        Scales down every activation value without removing any nodes.
+        Stackable: 3 calls = 0.343x original. Creates headroom for
+        subsequent boost/retrieve to have more relative impact.
+
+        Prunes nodes that decay below 0.01 threshold.
+        """
+        if not self._wm:
+            return -0.1
+
+        wm = self._wm
+        act = wm._ctx_activation
+        if not act:
+            info["dampen_skip"] = "no_activation"
+            return -0.05
+
+        decay = 0.7
+        before = len(act)
+        to_remove = []
+        for nid in act:
+            act[nid] *= decay
+            if act[nid] < 0.01:
+                to_remove.append(nid)
+
+        for nid in to_remove:
+            del act[nid]
+            wm._ctx_activation_count.pop(nid, None)
+
+        wm._ctx_emb_dirty = True
+        wm._cached_activation_summary = None
+
+        info["dampen_decay"] = decay
+        info["dampen_pruned"] = len(to_remove)
+        info["dampen_remaining"] = len(act)
+        return -0.05
+
+    def _do_prune(self, info: dict) -> float:
+        """Decay weak edges around activated nodes.
+
+        For each activated node, find edges below median weight and
+        decay them by 0.5x. Stackable: 2 calls = 0.25x on weak edges,
+        3 calls = 0.125x. Edges that decay below 0.01 are removed.
+
+        Caps at 20 activated nodes sampled per call for fixed cost.
+        """
+        if not self._wm:
+            return -0.1
+
+        wm = self._wm
+        act = wm._ctx_activation
+        if not act:
+            info["prune_skip"] = "no_activation"
+            return -0.05
+
+        import random as _rng
+
+        # Sample up to 20 activated nodes
+        act_items = list(act.items())
+        if len(act_items) > 20:
+            act_items = sorted(act_items, key=lambda x: x[1], reverse=True)[:20]
+
+        decayed_count = 0
+        removed_count = 0
+
+        for nid, _ in act_items:
+            nbs = wm._neighbors.get(nid, set())
+            if not nbs:
+                continue
+
+            # Get edge weights for this node's neighbors
+            edge_weights = []
+            for nb_id in nbs:
+                edge = wm._edges.get((nid, nb_id))
+                if edge:
+                    edge_weights.append(edge[0])
+
+            if not edge_weights:
+                continue
+
+            # Median weight — edges below this are "weak"
+            edge_weights.sort()
+            median = edge_weights[len(edge_weights) // 2]
+
+            # Decay edges below median by 0.5x
+            for nb_id in list(nbs):
+                edge = wm._edges.get((nid, nb_id))
+                if edge and edge[0] < median:
+                    edge[0] *= 0.5
+                    decayed_count += 1
+                    # Remove if decayed below threshold
+                    if edge[0] < 0.01:
+                        del wm._edges[(nid, nb_id)]
+                        nbs.discard(nb_id)
+                        # Remove reverse edge too
+                        rev = wm._edges.get((nb_id, nid))
+                        if rev:
+                            del wm._edges[(nb_id, nid)]
+                            wm._neighbors.get(nb_id, set()).discard(nid)
+                        removed_count += 1
+
+        if decayed_count:
+            wm._ctx_emb_dirty = True
+            wm._cached_activation_summary = None
+
+        info["prune_decayed"] = decayed_count
+        info["prune_removed"] = removed_count
+        info["prune_nodes_checked"] = len(act_items)
+        return -0.05
+
+    def _do_scatter(self, info: dict) -> float:
+        """Lightly activate random WM nodes.
+
+        Adds 10 random nodes at 0.1 weight. Stackable: multiple calls
+        add more random nodes. Introduces exploratory signal that may
+        connect to answer tokens through unexpected paths, enriching
+        channels like activated_edge_sum and pivot_affinity.
+        """
+        if not self._wm:
+            return -0.1
+
+        import random as _rng
+
+        wm = self._wm
+        vocab_size = len(wm.vocab)
+        if vocab_size < 20:
+            info["scatter_skip"] = "vocab_too_small"
+            return -0.05
+
+        # Sample 10 random node IDs
+        _SCATTER_N = 10
+        _SCATTER_WEIGHT = 0.1
+        all_ids = list(wm.vocab.values())
+        added = 0
+        for _ in range(_SCATTER_N * 2):  # oversample to skip already-activated
+            nid = _rng.choice(all_ids)
+            if nid not in wm._ctx_activation:
+                wm._ctx_activation[nid] = _SCATTER_WEIGHT
+                added += 1
+            if added >= _SCATTER_N:
+                break
+
+        if added:
+            wm._ctx_emb_dirty = True
+            wm._cached_activation_summary = None
+
+        info["scatter_added"] = added
+        info["scatter_total_activated"] = len(wm._ctx_activation)
+        return -0.05
 
     # ── Subclass hooks ──
 

@@ -46,8 +46,9 @@ def log(msg, also_print=True):
 def run_training_cycle():
     """Run one training cycle (5 epochs + sleepstate). Returns success bool."""
     log("Starting training cycle...")
+    cmd = [sys.executable, "-u", TRAIN_SCRIPT]
     result = subprocess.run(
-        [sys.executable, "-u", TRAIN_SCRIPT],
+        cmd,
         cwd=PROJECT_ROOT,
         capture_output=False,  # Let output flow to terminal
         text=True,

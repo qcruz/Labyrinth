@@ -95,8 +95,10 @@ def collect_episodes(wm, an, env, batch_size=5, use_activated=False):
             tokens = env.get_problem_tokens()
             if tokens:
                 wm.observe_tokens(tokens, read_only=True)
-                if use_activated:
-                    wm.activate_context(tokens)
+
+            # Per-step activation decay — fades stale signal gradually
+            if use_activated:
+                wm.step_decay_activation()
 
             if use_activated:
                 ctx_t, opt_t = wm.get_compact_state_activated(

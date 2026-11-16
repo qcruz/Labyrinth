@@ -64,6 +64,7 @@ def _start_autotrain():
         cwd=ROOT,
         stdout=log_fh,
         stderr=subprocess.STDOUT,
+        start_new_session=True,  # own process group so stop doesn't kill serve.py
     )
     return {"ok": True, "pid": _autotrain_proc.pid}
 

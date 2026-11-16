@@ -146,6 +146,12 @@ class TokenGraphWorldModel(nn.Module):
             "«decompose»": 0.15,
             "«rephrase»": 0.25,
             "«evaluate»": 0.35,
+            "«focus»": 0.45,
+            "«suppress»": 0.55,
+            "«boost»": 0.65,
+            "«dampen»": 0.75,
+            "«prune»": 0.85,
+            "«scatter»": 0.95,
         }
 
         # ── Channel overrides (Phase 2: AN-directed retrieval) ──
@@ -2181,6 +2187,12 @@ class TokenGraphWorldModel(nn.Module):
             plain_mean = torch.zeros(self.node_dim)
             meta = torch.zeros(4)
 
+        # Sqrt compression: amplify weak signals, compress strong ones.
+        # sign(x) * sqrt(|x|) maps ±0.01 → ±0.1 and ±1.0 → ±1.0.
+        # Makes small embedding differences (domain identity) visible to attention.
+        plain_mean = torch.sign(plain_mean) * torch.sqrt(torch.abs(plain_mean))
+        weighted_mean = torch.sign(weighted_mean) * torch.sqrt(torch.abs(weighted_mean))
+
         return plain_mean, weighted_mean, meta
 
     def get_compact_state_tensor(self, option_tokens: list[list[str]] | None = None,
@@ -2719,9 +2731,10 @@ class TokenGraphWorldModel(nn.Module):
         order in the activation values: first token has lowest activation,
         most recent has highest.
 
-        Does NOT create edges or spread to neighbors. Spreading happens
-        via control tokens (retrieve). This keeps the activated set small
-        and scoring fast.
+        After literal activation, does a small automatic 1-hop spread:
+        top-3 strongest neighbors per activated node at 0.3 weight. This
+        gives the context embedding enough dimensionality to distinguish
+        domain types without requiring explicit retrieve calls.
         """
         for token in tokens:
             if token not in self.vocab:
@@ -2738,9 +2751,59 @@ class TokenGraphWorldModel(nn.Module):
             self._ctx_activation_count[node_id] = (
                 self._ctx_activation_count.get(node_id, 0) + 1)
 
+        # Mini auto-spread: top-3 strongest neighbors per directly-activated node
+        # at 0.3 weight. Fixed cost, domain-agnostic, enriches context embedding.
+        _AUTO_SPREAD_K = 3
+        _AUTO_SPREAD_WEIGHT = 0.3
+        spread_nodes = {}
+        for nid in list(self._ctx_activation_count.keys()):
+            nbs = self._neighbors.get(nid, set())
+            if not nbs:
+                continue
+            # Rank neighbors by edge weight, pick top-K
+            # Skip control tokens and structural tokens from spread
+            scored = []
+            for nb_id in nbs:
+                if nb_id in self._ctx_activation:
+                    continue  # skip already-activated
+                # Skip control/structural tokens
+                nb_name = self.reverse_vocab.get(nb_id, '')
+                if nb_name.startswith('«') or nb_name in ('?', '??', '???', '::', 'context:', 'options:'):
+                    continue
+                edge = self._edges.get((nid, nb_id))
+                if edge:
+                    scored.append((nb_id, edge[0]))
+            scored.sort(key=lambda x: x[1], reverse=True)
+            for nb_id, _ in scored[:_AUTO_SPREAD_K]:
+                if nb_id not in spread_nodes or spread_nodes[nb_id] < _AUTO_SPREAD_WEIGHT:
+                    spread_nodes[nb_id] = _AUTO_SPREAD_WEIGHT
+        for nb_id, weight in spread_nodes.items():
+            if nb_id not in self._ctx_activation:
+                self._ctx_activation[nb_id] = weight
+
         # Cache embedding centroid for scoring
         self._ctx_emb_centroid = None
         self._ctx_emb_dirty = True
+
+    def step_decay_activation(self, factor: float = 0.995) -> None:
+        """Apply small decay to all activations. Call once per step.
+
+        Gradually fades stale signal so recent activations dominate.
+        Nodes that decay below 0.005 are pruned to keep the set lean.
+        """
+        if not self._ctx_activation:
+            return
+        to_remove = []
+        for nid in self._ctx_activation:
+            self._ctx_activation[nid] *= factor
+            if self._ctx_activation[nid] < 0.005:
+                to_remove.append(nid)
+        for nid in to_remove:
+            del self._ctx_activation[nid]
+            self._ctx_activation_count.pop(nid, None)
+        if to_remove:
+            self._ctx_emb_dirty = True
+            self._cached_activation_summary = None
 
     def clear_context_activation(self) -> None:
         """Reset context activation state (call between episodes)."""
@@ -2889,7 +2952,7 @@ class TokenGraphWorldModel(nn.Module):
           0: activated_edge_sum      — IDF-weighted edges to activated neighbors
           1: activated_overlap       — fraction of neighbors activated
           2: activated_edge_recency  — edge recency to activated nodes
-          3: activated_multihop      — 2-hop activation paths
+          3: pairwise_cooc          — fraction of activated nodes sharing sequences
           4: emb_cosine              — embedding sim to activation centroid
           5: seq_cooc                — sequence co-occurrence (sum)
           6: opt_activation          — is option itself activated?
@@ -2904,13 +2967,13 @@ class TokenGraphWorldModel(nn.Module):
          15: activated_edge_count    — count of activated neighbors (normalized)
          16: seq_cooc_fwd            — directional fwd, relative normalized across options
          17: seq_cooc_bwd            — directional bwd, relative normalized across options
-         18: seq_cooc_count          — count of distinct shared sequences
-         19: seq_cooc_max            — max pairwise overlap fraction
+         18: seq_chain_match         — consecutive positional chain match (context→option)
+         19: harmonic_overlap        — fraction of option's top-K neighbors activated
          20: edge_distance           — graph distance to activated nodes
          21: pivot_affinity          — bridging through shared neighbors
          22: wt_per_ct               — weight per count for activated edges
-         23: rec_affinity            — recency-weighted affinity
-         24: dist_affinity           — distance-filtered affinity
+         23: pair_convergence        — triangulation: distinct pairs of activated nodes converging
+         24: activation_exclusion    — fraction of activated set this option neighbors
          25: peak_fwd                — seq position+1 from top-3 most activated (rel norm)
          26: peak_bwd                — seq position-1 from top-3 most activated (rel norm)
          27: signed_direction        — (fwd - bwd) * activation, sliding window analogue
@@ -2979,6 +3042,61 @@ class TokenGraphWorldModel(nn.Module):
             if positions:
                 _peak_positions[nid] = positions
 
+        # ── Consecutive chain match ──
+        # For each option, find the longest match where the context tokens
+        # appear in their original order at consecutive positions in a WM
+        # sequence, with the option immediately following.
+        #
+        # Example: context activates [3,+,7,=,?]. WM has sequence [3,+,7,=,10].
+        # Option "10" at pos 4: walk back finds =@3, 7@2, +@1, 3@0 in order → chain=4.
+        # Option "5" has no sequence where 3@p, +@p+1, 7@p+2, =@p+3, 5@p+4 → chain=0.
+        #
+        # The walk goes backward through context in REVERSE order, ensuring
+        # the matched chain reflects the actual context sequence, not arbitrary
+        # activated nodes.
+        _ctx_ordered_list = list(self._ctx_activation_count.keys())  # insertion order
+        _chain_scores = [0.0] * num_options
+        _chain_counts = [0] * num_options
+        if _ctx_ordered_list and max_pos > 0:
+            n_ctx = len(_ctx_ordered_list)
+            for oi in range(num_options):
+                opt_tok = flat_options[oi]
+                oid = self.vocab.get(opt_tok, -1)
+                if oid < 0:
+                    continue
+                best_len = 0
+                best_count = 0
+                # Check each position where this option appears
+                for opt_pos in range(max_pos + 1):
+                    opt_seqs = self._token_pos_sequences.get((oid, opt_pos))
+                    if not opt_seqs:
+                        continue
+                    # Walk backward through context in reverse order:
+                    # ctx[-1] at opt_pos-1, ctx[-2] at opt_pos-2, etc.
+                    running = set(opt_seqs)
+                    chain = 0
+                    for back in range(1, min(opt_pos + 1, n_ctx + 1)):
+                        ctx_idx = n_ctx - back  # reverse: last context token first
+                        if ctx_idx < 0:
+                            break
+                        ctx_nid = _ctx_ordered_list[ctx_idx]
+                        check_pos = opt_pos - back
+                        ctx_seqs = self._token_pos_sequences.get(
+                            (ctx_nid, check_pos))
+                        if not ctx_seqs:
+                            break
+                        overlap = running & ctx_seqs
+                        if not overlap:
+                            break
+                        running = overlap
+                        chain = back
+                    if chain > best_len or (chain == best_len
+                                            and len(running) > best_count):
+                        best_len = chain
+                        best_count = len(running)
+                _chain_scores[oi] = float(best_len)
+                _chain_counts[oi] = best_count
+
         # Compute activation summary once — shared across all options
         _act_summary = self._compute_activation_summary()
 
@@ -3023,12 +3141,9 @@ class TokenGraphWorldModel(nn.Module):
             activated_edge_sum = 0.0
             activated_edge_recency = 0.0
             activated_nb_count = 0
-            activated_multihop = 0.0
             max_nb_activation = 0.0
-            rec_affinity_sum = 0.0
             wt_per_ct_sum = 0.0
             wt_per_ct_count = 0
-            dist_aff_sum = 0.0
             pivot_shared = 0
 
             for nb_id in neighbors:
@@ -3060,35 +3175,29 @@ class TokenGraphWorldModel(nn.Module):
                 activated_nb_count += 1
                 max_nb_activation = max(max_nb_activation, nb_act)
 
-                # Recency-weighted affinity
-                rec_affinity_sum += idf_w * edge_rec * nb_act
-
                 # Weight per count
                 if edge_cnt > 0:
                     wt_per_ct_sum += (raw_w / edge_cnt) * nb_act
                     wt_per_ct_count += 1
 
-                # Distance-filtered affinity (high-recency edges only)
-                if edge_rec > 0.5:
-                    dist_aff_sum += idf_w * nb_act
-
-                # 2-hop: check neighbor's neighbors
-                for nb2_id in self._neighbors.get(nb_id, set()):
-                    nb2_act = self._ctx_activation.get(nb2_id, 0.0)
-                    if nb2_act > 0.0 and nb2_id != opt_id:
-                        activated_multihop += nb2_act * idf_w * 0.3
-
             # Normalize activation-native channels
             activated_overlap = activated_nb_count / total_nb
             activated_edge_sum = min(activated_edge_sum, 10.0) / 10.0
             activated_edge_recency = min(activated_edge_recency, 5.0) / 5.0
-            activated_multihop = min(activated_multihop, 5.0) / 5.0
-            rec_affinity = min(rec_affinity_sum, 5.0) / 5.0
             wt_per_ct = min(
                 (wt_per_ct_sum / max(wt_per_ct_count, 1)), 1.0
             ) if wt_per_ct_count > 0 else 0.0
-            dist_aff = min(dist_aff_sum, 5.0) / 5.0
             pivot_aff = pivot_shared / total_nb
+
+            # ── Activation exclusion ──
+            # What fraction of activated nodes is this option connected to?
+            # High = option is well-connected to the activation pattern.
+            # Low = option is an outsider (likely wrong).
+            n_activated = len(activated_set)
+            if n_activated > 0 and neighbors:
+                activation_exclusion = len(neighbors & activated_set) / n_activated
+            else:
+                activation_exclusion = 0.0
 
             # Embedding cosine
             emb_cos = 0.0
@@ -3103,7 +3212,7 @@ class TokenGraphWorldModel(nn.Module):
             seq_cooc = 0.0
             seq_cooc_fwd = 0.0
             seq_cooc_bwd = 0.0
-            seq_cooc_count = 0
+            pairwise_cooc_ct = 0   # count of activated nodes sharing ANY seq
             seq_cooc_max = 0.0
 
             opt_seqs = self._token_sequences.get(opt_id, set())
@@ -3114,18 +3223,57 @@ class TokenGraphWorldModel(nn.Module):
                     nb_seqs = self._token_sequences.get(nid, set())
                     overlap = len(opt_seqs & nb_seqs)
                     if overlap > 0:
+                        pairwise_cooc_ct += 1
                         act_val = self._ctx_activation.get(nid, 0.0)
                         # Sum (existing seq_cooc)
                         seq_cooc += act_val * min(overlap, 10) / 10.0
-                        # Count distinct shared sequences
-                        seq_cooc_count += overlap
                         # Max pairwise overlap fraction
                         frac = overlap / max(len(nb_seqs), 1)
                         if frac > seq_cooc_max:
                             seq_cooc_max = frac
 
                 seq_cooc = min(seq_cooc, 5.0) / 5.0
-                seq_cooc_count = min(seq_cooc_count, 50) / 50.0
+
+            # Pairwise co-occurrence count: fraction of activated nodes
+            # that share at least one sequence with this option.
+            # Recovers old "match confidence" / "unpositioned relevance" signals.
+            n_direct = len(_direct_activated)
+            pairwise_cooc = pairwise_cooc_ct / max(n_direct, 1)
+
+            # ── Pair convergence (triangulation) ──
+            # Count distinct PAIRS of activated nodes that both independently
+            # co-occur with this option in WM sequences. Multiple independent
+            # paths converging on the same option = strong geometric signal.
+            # Uses the pairwise hits already computed above.
+            # If 4 out of 5 context nodes each share sequences with option,
+            # that's C(4,2)=6 converging pairs out of C(5,2)=10 possible.
+            if n_direct >= 2:
+                total_pairs = n_direct * (n_direct - 1) / 2
+                converging_pairs = pairwise_cooc_ct * (pairwise_cooc_ct - 1) / 2
+                pair_convergence = converging_pairs / total_pairs
+            else:
+                pair_convergence = 0.0
+
+            # ── Harmonic overlap ──
+            # For option's top-K strongest neighbors, what fraction are
+            # activated? Tests if the option's core associations resonate
+            # with the current activation pattern — like checking if an
+            # option's harmonics overlap with the active chord.
+            _HARMONIC_K = 8
+            harmonic_overlap = 0.0
+            if neighbors and activated_set:
+                # Get top-K strongest neighbors by edge weight
+                scored_nbs = []
+                for nb_id in neighbors:
+                    e = self._edges.get((opt_id, nb_id)) or self._edges.get((nb_id, opt_id))
+                    if e:
+                        scored_nbs.append((nb_id, e[_E_W]))
+                if scored_nbs:
+                    scored_nbs.sort(key=lambda x: x[1], reverse=True)
+                    top_k = scored_nbs[:_HARMONIC_K]
+                    activated_in_top = sum(1 for nb_id, _ in top_k
+                                          if nb_id in activated_set)
+                    harmonic_overlap = activated_in_top / len(top_k)
 
             # Directional: check if option appears at position±1 relative
             # to activated tokens in shared sequences.
@@ -3213,7 +3361,7 @@ class TokenGraphWorldModel(nn.Module):
                 activated_edge_sum,           # 0
                 activated_overlap,            # 1
                 activated_edge_recency,       # 2
-                activated_multihop,           # 3
+                pairwise_cooc,                # 3: pairwise co-occurrence count
                 emb_cos,                      # 4
                 seq_cooc,                     # 5
                 opt_activation,               # 6
@@ -3228,13 +3376,13 @@ class TokenGraphWorldModel(nn.Module):
                 float(activated_nb_count),    # 15: edge_count (raw, normalized below)
                 seq_cooc_fwd,                 # 16: directional fwd (raw, rel norm below)
                 seq_cooc_bwd,                 # 17: directional bwd (raw, rel norm below)
-                seq_cooc_count,               # 18: shared sequence count
-                seq_cooc_max,                 # 19: max pairwise overlap
+                0.0,                          # 18: seq_chain_match (filled below)
+                harmonic_overlap,             # 19: harmonic overlap (top-K nb activation)
                 edge_distance,                # 20: graph distance to activated
                 pivot_aff,                    # 21: pivot affinity
                 wt_per_ct,                    # 22: weight per count
-                rec_affinity,                 # 23: recency-weighted affinity
-                dist_aff,                     # 24: distance-filtered affinity
+                pair_convergence,             # 23: pair convergence (triangulation)
+                activation_exclusion,         # 24: activation exclusion (connectedness)
                 peak_fwd_raw,                 # 25: peak fwd (raw, rel norm below)
                 peak_bwd_raw,                 # 26: peak bwd (raw, rel norm below)
                 signed_raw,                   # 27: signed direction (raw, rescaled below)
@@ -3244,6 +3392,18 @@ class TokenGraphWorldModel(nn.Module):
             ])
 
         option_tensor = torch.tensor(per_option_channels, dtype=torch.float32)
+
+        # ── Fill seq_chain_match (channel 18) ──
+        # Relative normalization: best chain = 1.0, others proportional.
+        max_chain = max(_chain_scores) if _chain_scores else 0.0
+        if max_chain > 0:
+            import math
+            for oi in range(num_options):
+                # Base: chain length relative to best
+                base = _chain_scores[oi] / max_chain
+                # Confidence boost from multiple matching sequences
+                conf = min(math.log1p(_chain_counts[oi]), 3.0) / 3.0
+                option_tensor[oi, 18] = base * (0.5 + 0.5 * conf)
 
         # ── Relative normalization across options ──
         # These channels get max-normalized so best option = 1.0, others proportional.

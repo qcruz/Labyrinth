@@ -41,7 +41,7 @@ from src.environments.general_train import GeneralTrainEnv
 from src.environments.analogy import AnalogyEnv
 from src.tools.text_gen import TextGenTool
 
-CKPT_PATH = "checkpoints/incremental_v34_ctrlsignal.pt"
+CKPT_PATH = "checkpoints/incremental_v37_signals.pt"
 MIGRATE_FROM = ""  # Fresh start — unique ctrl IDs with full WM signals
 EPOCHS_PER_RUN = 10
 SAVE_EVERY = 5           # Save checkpoint every N epochs during long runs
@@ -52,7 +52,7 @@ CORPUS_REPLENISH_INTERVAL = 15  # Feed corpus to WM every N epochs
 CORPUS_SEQS_PER_REPLENISH = 200  # Random sequences to feed
 
 # ── Configure these between runs ──
-ENABLED_CONTROLS = {"«optionState»", "«submit»", "«decompose»", "«review»", "«evaluate»", "«absorb»", "«retrieve»", "«generate»"}
+ENABLED_CONTROLS = {"«optionState»", "«submit»", "«decompose»", "«review»", "«evaluate»", "«absorb»", "«retrieve»", "«generate»", "«focus»", "«suppress»", "«boost»", "«dampen»", "«prune»", "«scatter»"}
 # All domains — 3 random per epoch, no fixed
 ALL_DOMAINS = [
     ("FactsQA_lv1", FactsQAEnv, 1),
@@ -150,7 +150,11 @@ def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_co
         except (json.JSONDecodeError, IOError):
             history = []
 
-    history.append(entry)
+    # Deduplicate: if last entry has same epoch, replace it instead of appending
+    if history and history[-1].get("epoch") == epoch:
+        history[-1] = entry
+    else:
+        history.append(entry)
     with open(HISTORY_PATH, "w") as f:
         json.dump(history, f)
 
@@ -728,7 +732,8 @@ def main():
     # Short names for compact display
     short = {"«optionState»": "opt", "«retrieve»": "ret", "«generate»": "gen",
              "«review»": "rev", "«submit»": "sub", "«absorb»": "abs",
-             "«decompose»": "dec", "«evaluate»": "eval", "«skip»": "skp"}
+             "«decompose»": "dec", "«evaluate»": "eval", "«skip»": "skp",
+             "«focus»": "foc", "«suppress»": "sup", "«boost»": "bst", "«dampen»": "dmp", "«prune»": "prn", "«scatter»": "sct"}
 
     print(f"\n  Per-domain control usage:")
     hdr = f"  {'Domain':<12}"
