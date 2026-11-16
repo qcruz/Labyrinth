@@ -1104,6 +1104,7 @@ class ControlEnv(Environment):
             self._controls_before_submit = 0
             self._steps_this_round = 0
             self._per_control_cost = {}
+            info["new_question"] = True
 
             return reward
 
@@ -1124,6 +1125,7 @@ class ControlEnv(Environment):
             self._steps_this_round = 0
             self._controls_before_submit = 0
             self._per_control_cost = {}
+            info["new_question"] = True
             return reward
 
         # Fallback: standard submit for non-content envs

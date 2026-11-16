@@ -25,6 +25,7 @@ GENTRAIN_REFRESH_INTERVAL = 5   # Refresh GenTrain DB every N cycles
 GENTRAIN_FETCH_COUNT = 30       # Passages to fetch each refresh
 PAUSE_BETWEEN_CYCLES = 5        # Seconds to pause between cycles (cool-down)
 
+_TRAIN_EXTRA_ARGS = []  # Set by main() from --only flag
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TRAIN_SCRIPT = os.path.join(PROJECT_ROOT, "scripts", "train_incremental.py")
 FETCH_SCRIPT = os.path.join(PROJECT_ROOT, "scripts", "fetch_general_train.py")
@@ -46,7 +47,7 @@ def log(msg, also_print=True):
 def run_training_cycle():
     """Run one training cycle (5 epochs + sleepstate). Returns success bool."""
     log("Starting training cycle...")
-    cmd = [sys.executable, "-u", TRAIN_SCRIPT]
+    cmd = [sys.executable, "-u", TRAIN_SCRIPT] + _TRAIN_EXTRA_ARGS
     result = subprocess.run(
         cmd,
         cwd=PROJECT_ROOT,
@@ -97,8 +98,12 @@ def main():
                         help=f"Refresh GenTrain DB every N cycles (default: {GENTRAIN_REFRESH_INTERVAL})")
     parser.add_argument("--no-gentrain", action="store_true",
                         help="Skip GenTrain DB refreshes")
+    parser.add_argument("--only", type=str, default="",
+                        help="Comma-separated domain groups to train (passed to train_incremental.py)")
     args = parser.parse_args()
 
+    global _TRAIN_EXTRA_ARGS
+    _TRAIN_EXTRA_ARGS = ["--only", args.only] if args.only else []
     gentrain_interval = args.gentrain_interval
 
     log(f"Auto-train starting — {'indefinite' if args.cycles == 0 else f'{args.cycles} cycles'}")

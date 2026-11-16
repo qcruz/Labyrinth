@@ -3071,25 +3071,29 @@ class TokenGraphWorldModel(nn.Module):
                     opt_seqs = self._token_pos_sequences.get((oid, opt_pos))
                     if not opt_seqs:
                         continue
-                    # Walk backward through context in reverse order:
-                    # ctx[-1] at opt_pos-1, ctx[-2] at opt_pos-2, etc.
+                    # Walk backward through sequence positions, scanning
+                    # context tokens (reverse order) for matches. Skip
+                    # context tokens that don't appear at the needed
+                    # position — they aren't part of the chain.
                     running = set(opt_seqs)
                     chain = 0
-                    for back in range(1, min(opt_pos + 1, n_ctx + 1)):
-                        ctx_idx = n_ctx - back  # reverse: last context token first
-                        if ctx_idx < 0:
-                            break
+                    seq_pos = opt_pos - 1  # next sequence position to match
+                    ctx_idx = n_ctx - 1    # scan context from end
+                    while seq_pos >= 0 and ctx_idx >= 0:
                         ctx_nid = _ctx_ordered_list[ctx_idx]
-                        check_pos = opt_pos - back
                         ctx_seqs = self._token_pos_sequences.get(
-                            (ctx_nid, check_pos))
-                        if not ctx_seqs:
-                            break
-                        overlap = running & ctx_seqs
-                        if not overlap:
-                            break
-                        running = overlap
-                        chain = back
+                            (ctx_nid, seq_pos))
+                        if ctx_seqs:
+                            overlap = running & ctx_seqs
+                            if overlap:
+                                running = overlap
+                                chain += 1
+                                seq_pos -= 1
+                                ctx_idx -= 1
+                                continue
+                        # This context token didn't match — skip it,
+                        # try the next context token at the same seq_pos
+                        ctx_idx -= 1
                     if chain > best_len or (chain == best_len
                                             and len(running) > best_count):
                         best_len = chain

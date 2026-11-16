@@ -63,18 +63,15 @@ ALL_DOMAINS = [
     ("Kinship_lv1", KinshipReasoningEnv, 1),
     ("GapDetect_lv1", GapDetectionEnv, 1),
     ("Memory_lv1", MemoryTestEnv, 1),
-    # ("SelfNoise_lv3", NoiseExplorationEnv, 3),  # Paused — times out at D5, needs investigation
     ("LlamaConvo_lv1", LlamaConversationEnv, 1),
     ("AdvMath_lv1", AdvancedMathEnv, 1),
     ("Logic_lv1", LogicPuzzleEnv, 1),
     ("WikiComp_lv1", WikiCompletionEnv, 1),
-    # ("SelfTrain_lv1", SelfTrainEnv, 1),  # Paused — too slow, causes WM bloat via absorb
     ("WordRel_lv1", WordRelationsEnv, 1),
     ("ReadComp_lv1", ReadingComprehensionEnv, 1),
     ("ConfCal_lv1", ConfidenceCalibrationEnv, 1),
     ("EpiRecall_lv1", EpisodicRecallEnv, 1),
     ("SignalRec_lv1", SignalRecognitionEnv, 1),
-    # ("SourceEval_lv1", SourceEvaluationEnv, 1),  # Disabled — uses control decisions not content selection, needs integration work
     ("Comedy_lv1", ComedyRelationEnv, 1),
     ("GenTrain_lv1", GeneralTrainEnv, 1),
     ("Analogy_lv1", AnalogyEnv, 1),
