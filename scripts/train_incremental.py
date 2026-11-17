@@ -41,7 +41,7 @@ from src.environments.general_train import GeneralTrainEnv
 from src.environments.analogy import AnalogyEnv
 from src.tools.text_gen import TextGenTool
 
-CKPT_PATH = "checkpoints/incremental_v38_fidelity.pt"
+CKPT_PATH = "checkpoints/incremental_v39_49ch.pt"
 MIGRATE_FROM = ""  # Fresh start
 EPOCHS_PER_RUN = 10
 SAVE_EVERY = 5           # Save checkpoint every N epochs during long runs
