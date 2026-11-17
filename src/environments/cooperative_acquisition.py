@@ -355,7 +355,7 @@ class CooperativeAcquisitionEnv(ControlEnv):
 
     def _handle_verify(self, chosen: str, idx: int, info: dict) -> float:
         """Score verification and advance to next task."""
-        correct = (idx == self._phase_correct_idx)
+        correct = info.get("correct", idx == self._phase_correct_idx)
         info["correct"] = correct
         info["selected"] = chosen
         info["expected"] = self.current_answer

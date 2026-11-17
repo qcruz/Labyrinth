@@ -78,7 +78,7 @@ class ExplorationEnv(ControlEnv):
 
     def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
         """Dummy content selection — small reward for correct pick."""
-        correct = (idx == self._dummy_correct)
+        correct = info.get("correct", idx == self._dummy_correct)
         info["correct"] = correct
         return 0.5 if correct else -0.2
 

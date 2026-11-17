@@ -206,10 +206,12 @@ class ConfidenceCalibrationEnv(ControlEnv):
 
     def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
         self.total_count += 1
-        chose_unknown = (idx == self._unknown_idx)
+        # Use option string, not index — idx is in trimmed space after
+        # _trim_options_for_difficulty, but _unknown_idx is in original space.
+        chose_unknown = (option == "unknown")
 
         if self._is_answerable:
-            if idx == self._answer_correct_idx:
+            if info.get("correct", idx == self._answer_correct_idx):
                 correct = True
                 self.correct_count += 1
                 self.streak += 1

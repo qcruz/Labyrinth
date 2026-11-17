@@ -174,7 +174,7 @@ class NoiseExplorationEnv(ControlEnv):
             correct = (option not in self._choices_used)
             info["choices_used"] = list(self._choices_used)
         else:  # level 4/5: pattern detection / sequence completion
-            correct = (idx == self._answer_correct_idx)
+            correct = info.get("correct", idx == self._answer_correct_idx)
             info["expected"] = self._answer_options[self._answer_correct_idx]
 
         info["correct"] = correct

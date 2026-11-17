@@ -250,6 +250,7 @@ class GapDetectionEnv(ControlEnv):
 
         self._answer_options: list[str] = []
         self._answerable_indices: list[int] = []
+        self._answerable_options: set[str] = set()
         # For D9-D10: expected answer for TextGen grading
         self._expected_answer: str = ""
 
@@ -293,10 +294,13 @@ class GapDetectionEnv(ControlEnv):
 
         self._answer_options = []
         self._answerable_indices = []
+        self._answerable_options = set()
         for i, (q_tokens, tag) in enumerate(items):
-            self._answer_options.append(" ".join(q_tokens))
+            opt_str = " ".join(q_tokens)
+            self._answer_options.append(opt_str)
             if tag == "answerable":
                 self._answerable_indices.append(i)
+                self._answerable_options.add(opt_str)
 
     def _new_question_nl(self):
         """D6-D8: natural language questions as options."""
@@ -322,10 +326,13 @@ class GapDetectionEnv(ControlEnv):
 
         self._answer_options = []
         self._answerable_indices = []
+        self._answerable_options = set()
         for i, (q_tokens, tag) in enumerate(items):
-            self._answer_options.append(" ".join(q_tokens))
+            opt_str = " ".join(q_tokens)
+            self._answer_options.append(opt_str)
             if tag == "answerable":
                 self._answerable_indices.append(i)
+                self._answerable_options.add(opt_str)
 
     def _new_question_textgen(self):
         """D9-D10: single NL question, must generate answer via TextGen."""
@@ -337,6 +344,7 @@ class GapDetectionEnv(ControlEnv):
         # No options — AN must generate+submit
         self._answer_options = []
         self._answerable_indices = []
+        self._answerable_options = set()
 
     def _get_content_options(self) -> tuple[list[str], int]:
         # First answerable index is the "correct" one for training signal
@@ -345,7 +353,9 @@ class GapDetectionEnv(ControlEnv):
 
     def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
         self.total_count += 1
-        correct = idx in self._answerable_indices
+        # Use option string, not index — idx is in trimmed space after
+        # _trim_options_for_difficulty, but _answerable_indices are in original space.
+        correct = option in self._answerable_options
         info["correct"] = correct
         info["num_answerable"] = len(self._answerable_indices)
 

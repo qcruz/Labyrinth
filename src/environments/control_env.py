@@ -1256,20 +1256,10 @@ class ControlEnv(Environment):
         content_opts, correct_idx, old_to_new = self._trim_options_for_difficulty(
             content_opts, correct_idx)
 
-        # Sync ALL env index attributes to trimmed positions.
-        # _answer_correct_idx: most envs use this for correctness check
-        if hasattr(self, '_answer_correct_idx'):
-            self._answer_correct_idx = correct_idx
-        # _answerable_indices: GapDetect uses a list of answerable positions
-        if hasattr(self, '_answerable_indices') and old_to_new is not None:
-            self._answerable_indices = [old_to_new[i] for i in self._answerable_indices
-                                        if i in old_to_new]
-        # _unknown_idx: ConfCal tracks the "unknown" option position
-        if hasattr(self, '_unknown_idx') and old_to_new is not None:
-            if self._unknown_idx in old_to_new:
-                self._unknown_idx = old_to_new[self._unknown_idx]
-            else:
-                self._unknown_idx = -1  # unknown option was trimmed out
+        # NOTE: Do NOT mutate env-level index attributes (_answer_correct_idx,
+        # _answerable_indices, _unknown_idx) here. The trimmed correct_idx lives
+        # in _pending_answers only. Mutating env state corrupts subsequent
+        # _get_content_options() calls if optionState is called twice in one round.
 
         correct_answer = content_opts[correct_idx]
         candidates = list(content_opts)

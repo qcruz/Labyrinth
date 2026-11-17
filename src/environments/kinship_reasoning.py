@@ -181,7 +181,7 @@ class KinshipReasoningEnv(ControlEnv):
 
     def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
         self.total_count += 1
-        correct = (idx == self._answer_correct_idx)
+        correct = info.get("correct", idx == self._answer_correct_idx)
         info["correct"] = correct
 
         if correct:
