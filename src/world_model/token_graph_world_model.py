@@ -2814,11 +2814,15 @@ class TokenGraphWorldModel(nn.Module):
 
     _cached_activation_summary: list[float] | None = None
 
-    def _compute_activation_summary(self) -> list[float]:
+    def _compute_activation_summary(self, node_filter: set | None = None) -> list[float]:
         """Compute 8 high-level features describing the current activation landscape.
 
-        Cached — only recomputed when _ctx_emb_dirty is True.
+        Cached — only recomputed when _ctx_emb_dirty is True (full view only).
         No internal spreading (retrieve handles that now).
+
+        Args:
+            node_filter: If provided, only include activated nodes whose IDs are
+                         in this set. Used for split-WM bagged views.
 
         Features:
           0: n_activated_norm  — log-scaled count of activated nodes
@@ -2830,17 +2834,35 @@ class TokenGraphWorldModel(nn.Module):
           6: mean_hub_score    — mean hub score relative to max activated hub
           7: activation_spread — fraction of activated nodes from spreading (act < 0.5)
         """
-        if not self._ctx_emb_dirty and self._cached_activation_summary is not None:
-            return self._cached_activation_summary
+        # Use cache only for unfiltered (full) view
+        if node_filter is None:
+            if not self._ctx_emb_dirty and self._cached_activation_summary is not None:
+                return self._cached_activation_summary
 
-        self._ctx_emb_dirty = False
         import math
 
         if not self._ctx_activation:
-            self._cached_activation_summary = [0.0] * 8
-            return self._cached_activation_summary
+            result = [0.0] * 8
+            if node_filter is None:
+                self._ctx_emb_dirty = False
+                self._cached_activation_summary = result
+            return result
 
-        act_vals = list(self._ctx_activation.values())
+        # Build filtered activation dict
+        if node_filter is not None:
+            filtered_act = {k: v for k, v in self._ctx_activation.items()
+                           if k in node_filter}
+        else:
+            filtered_act = self._ctx_activation
+
+        if not filtered_act:
+            result = [0.0] * 8
+            if node_filter is None:
+                self._ctx_emb_dirty = False
+                self._cached_activation_summary = result
+            return result
+
+        act_vals = list(filtered_act.values())
         n_direct = len(act_vals)
 
         # 0: log-scaled count
@@ -2866,7 +2888,7 @@ class TokenGraphWorldModel(nn.Module):
         # 3: mean degree (log-scaled)
         total_degree = 0
         max_hub = 1
-        for nid in self._ctx_activation:
+        for nid in filtered_act:
             nbs = self._neighbors.get(nid)
             if nbs:
                 n = len(nbs)
@@ -2880,7 +2902,7 @@ class TokenGraphWorldModel(nn.Module):
         if n_direct <= 1:
             edge_density = 0.0
         elif n_direct <= 15:
-            direct_ids = list(self._ctx_activation.keys())
+            direct_ids = list(filtered_act.keys())
             edge_count = 0
             possible = n_direct * (n_direct - 1)
             for i, a in enumerate(direct_ids):
@@ -2890,7 +2912,7 @@ class TokenGraphWorldModel(nn.Module):
             edge_density = (2 * edge_count / possible) if possible > 0 else 0.0
         else:
             import random
-            direct_ids = list(self._ctx_activation.keys())
+            direct_ids = list(filtered_act.keys())
             hits = 0
             samples = 100
             for _ in range(samples):
@@ -2902,7 +2924,7 @@ class TokenGraphWorldModel(nn.Module):
         # 5: sequence coverage (sample-based for large activations)
         if n_direct <= 50:
             covered_seqs = set()
-            for nid in self._ctx_activation:
+            for nid in filtered_act:
                 seqs = self._token_sequences.get(nid)
                 if seqs:
                     covered_seqs.update(seqs)
@@ -2911,7 +2933,7 @@ class TokenGraphWorldModel(nn.Module):
         else:
             # Sample 50 activated nodes
             import random
-            sample = random.sample(list(self._ctx_activation.keys()), 50)
+            sample = random.sample(list(filtered_act.keys()), 50)
             covered = set()
             for nid in sample:
                 seqs = self._token_sequences.get(nid)
@@ -2928,7 +2950,7 @@ class TokenGraphWorldModel(nn.Module):
         n_spread = sum(1 for v in act_vals if v < 0.5)
         spread = n_spread / n_direct if n_direct > 0 else 0.0
 
-        self._cached_activation_summary = [
+        result = [
             n_activated_norm,
             activation_std_norm,
             entropy,
@@ -2938,7 +2960,10 @@ class TokenGraphWorldModel(nn.Module):
             mean_hub_norm,
             spread,
         ]
-        return self._cached_activation_summary
+        if node_filter is None:
+            self._ctx_emb_dirty = False
+            self._cached_activation_summary = result
+        return result
 
     def get_compact_state_activated(self, option_tokens: list[list[str]] | None = None,
                                      ) -> tuple[torch.Tensor, torch.Tensor | None]:
@@ -2948,7 +2973,7 @@ class TokenGraphWorldModel(nn.Module):
         sequence co-occurrence. No calls to query_token_relevance_rich,
         query_token_relevance_unpositioned, or compute_sliding_window_signal.
 
-        Channel layout (29 data + 8 activation summary + 1 ctrl_id = 38 total):
+        Channel layout (32 data + 16 activation summary + 1 ctrl_id = 49 total):
           0: activated_edge_sum      — IDF-weighted edges to activated neighbors
           1: activated_overlap       — fraction of neighbors activated
           2: activated_edge_recency  — edge recency to activated nodes
@@ -2978,8 +3003,12 @@ class TokenGraphWorldModel(nn.Module):
          26: peak_bwd                — seq position-1 from top-3 most activated (rel norm)
          27: signed_direction        — (fwd - bwd) * activation, sliding window analogue
          28: context_member          — 1.0 if token is directly activated, else 0.0
-        29-36: activation_summary    — 8 WM activation state features (same for all options)
-         37: ctrl_id                 — control token ID
+         29: rank_pair_converge      — rank-normalized pair_converge (1.0=best, 0.0=worst)
+         30: context_exclusivity     — fraction of context tokens uniquely connected to this option
+         31: anti_familiarity        — 1.0 - familiarity (helps anti-correlated domains)
+        32-39: activation_summary    — 8 WM activation state features (full WM, same for all options)
+        40-47: half_wm_summary       — 8 WM activation features (even-indexed nodes only, bagged view)
+         48: ctrl_id                 — control token ID
         """
         plain_mean, weighted_mean, meta = self._build_embedding_parts()
 
@@ -2990,7 +3019,7 @@ class TokenGraphWorldModel(nn.Module):
 
         flat_options = [t[0] for t in option_tokens if t]
         num_options = len(flat_options)
-        NUM_CHANNELS = 38  # 29 data + 8 activation summary + ctrl_id
+        NUM_CHANNELS = 49  # 32 data + 16 activation summary + ctrl_id
 
         # ── Pre-compute shared state ──
         _direct_activated = set(self._ctx_activation_count.keys())
@@ -3104,6 +3133,10 @@ class TokenGraphWorldModel(nn.Module):
         # Compute activation summary once — shared across all options
         _act_summary = self._compute_activation_summary()
 
+        # Half-WM bagged view: even-indexed vocab nodes only
+        _even_nodes = set(nid for nid in self._ctx_activation if nid % 2 == 0)
+        _half_wm_summary = self._compute_activation_summary(node_filter=_even_nodes)
+
         # Option coverage and neighbor count ratio (cheap O(1) per option)
         batch_coverage = [0.0] * num_options
         batch_nb_ratio = [0.0] * num_options
@@ -3115,6 +3148,26 @@ class TokenGraphWorldModel(nn.Module):
             batch_nb_ratio = self.compute_neighbor_count_ratio(option_tokens)
         except Exception:
             pass
+
+        # ── Context exclusivity pre-computation ──
+        # For each context token, count how many options share sequences with it.
+        # A context token "exclusively" connected to one option = strong unique signal.
+        _ctx_option_connections = {}  # ctx_nid -> set of option indices connected
+        for nid in _direct_activated:
+            nid_seqs = self._token_sequences.get(nid, set())
+            if not nid_seqs:
+                continue
+            connected_opts = set()
+            for oi in range(num_options):
+                opt_tok = flat_options[oi]
+                oid = self.vocab.get(opt_tok, -1)
+                if oid < 0:
+                    continue
+                opt_seqs = self._token_sequences.get(oid, set())
+                if opt_seqs and (nid_seqs & opt_seqs):
+                    connected_opts.add(oi)
+            if connected_opts:
+                _ctx_option_connections[nid] = connected_opts
 
         # ── Per-option computation ──
         per_option_channels = []
@@ -3360,6 +3413,20 @@ class TokenGraphWorldModel(nn.Module):
                             break
                     edge_distance = 0.5 if found_2hop else 0.0
 
+            # ── Context exclusivity for this option ──
+            # Fraction of context tokens that connect ONLY to this option
+            n_exclusive = 0
+            n_connected_ctx = 0
+            for nid, conn_opts in _ctx_option_connections.items():
+                if oi in conn_opts:
+                    n_connected_ctx += 1
+                    if len(conn_opts) == 1:
+                        n_exclusive += 1
+            context_exclusivity = n_exclusive / max(n_connected_ctx, 1)
+
+            # Anti-familiarity: inverse of familiarity for anti-correlated domains
+            anti_familiarity = 1.0 - familiarity
+
             # ── Assemble full feature vector ──
             per_option_channels.append([
                 activated_edge_sum,           # 0
@@ -3391,8 +3458,12 @@ class TokenGraphWorldModel(nn.Module):
                 peak_bwd_raw,                 # 26: peak bwd (raw, rel norm below)
                 signed_raw,                   # 27: signed direction (raw, rescaled below)
                 context_member,               # 28: explicit context membership
-                *_act_summary,                # 29-36: activation summary (8 features)
-                0.0,                          # 37: ctrl_id (filled below)
+                0.0,                          # 29: rank_pair_converge (filled below)
+                context_exclusivity,          # 30: context exclusivity
+                anti_familiarity,             # 31: anti-familiarity
+                *_act_summary,                # 32-39: activation summary (8 features)
+                *_half_wm_summary,            # 40-47: half-WM bagged summary (8 features)
+                0.0,                          # 48: ctrl_id (filled below)
             ])
 
         option_tensor = torch.tensor(per_option_channels, dtype=torch.float32)
@@ -3408,6 +3479,17 @@ class TokenGraphWorldModel(nn.Module):
                 # Confidence boost from multiple matching sequences
                 conf = min(math.log1p(_chain_counts[oi]), 3.0) / 3.0
                 option_tensor[oi, 18] = base * (0.5 + 0.5 * conf)
+
+        # ── Fill rank_pair_converge (channel 29) ──
+        # Rank-normalized: best option = 1.0, worst = 0.0. Scale-immune.
+        if num_options > 1:
+            pc_vals = option_tensor[:, 23].clone()  # raw pair_convergence
+            # Argsort descending, assign ranks
+            sorted_idx = pc_vals.argsort(descending=True)
+            for rank, oi in enumerate(sorted_idx):
+                option_tensor[oi, 29] = 1.0 - rank / (num_options - 1)
+        elif num_options == 1:
+            option_tensor[0, 29] = 1.0
 
         # ── Relative normalization across options ──
         # These channels get max-normalized so best option = 1.0, others proportional.
@@ -3449,7 +3531,7 @@ class TokenGraphWorldModel(nn.Module):
 
     def activated_num_signals(self) -> int:
         """Number of per-option channels in activation-based mode."""
-        return 38  # 29 option features + 8 activation summary + control token ID
+        return 49  # 32 data + 16 activation summary + control token ID
 
     def compact_context_size(self) -> int:
         """Size of the context portion of the compact state.

@@ -16,7 +16,11 @@ from .control_env import ControlEnv
 
 
 def _single_step_problems() -> list[tuple[list[str], int, list[int]]]:
-    """Generate single-step add/sub problems (bridge from TokenMath)."""
+    """Generate single-step add/sub problems (bridge from TokenMath).
+
+    Distractors use numbers far from both operands to maximize WM signal
+    separation. Numbers adjacent to operands share too many WM sequences.
+    """
     problems = []
     for _ in range(50):
         a = random.randint(1, 15)
@@ -25,13 +29,21 @@ def _single_step_problems() -> list[tuple[list[str], int, list[int]]]:
         answer = a + b if op == "+" else a - b
 
         context = [str(a), op, str(b)]
+        # Avoid numbers close to operands — they share WM co-occurrence
+        nearby = {a - 1, a, a + 1, b - 1, b, b + 1, answer}
         distractors = set()
         attempts = 0
         while len(distractors) < 6 and attempts < 100:
-            d = answer + random.randint(-8, 8)
-            if d != answer:
+            d = answer + random.choice([-8, -7, -6, -5, 5, 6, 7, 8,
+                                         -4, -3, 3, 4])
+            if d != answer and d not in nearby:
                 distractors.add(d)
             attempts += 1
+        # Fall back to any different number if not enough
+        while len(distractors) < 4:
+            d = answer + random.randint(-10, 10)
+            if d != answer:
+                distractors.add(d)
         problems.append((context, answer, list(distractors)[:4]))
     return problems
 
@@ -57,13 +69,19 @@ def _two_step_problems() -> list[tuple[list[str], int, list[int]]]:
             answer = mid - c
 
         context = [str(a), op1, str(b), op2, str(c)]
+        nearby = {a - 1, a, a + 1, b - 1, b, b + 1, c - 1, c, c + 1, answer}
         distractors = set()
         attempts = 0
         while len(distractors) < 6 and attempts < 100:
-            d = answer + random.randint(-10, 10)
-            if d != answer:
+            d = answer + random.choice([-10, -8, -7, -6, 6, 7, 8, 10,
+                                         -5, -4, 4, 5])
+            if d != answer and d not in nearby:
                 distractors.add(d)
             attempts += 1
+        while len(distractors) < 4:
+            d = answer + random.randint(-12, 12)
+            if d != answer:
+                distractors.add(d)
         problems.append((context, answer, list(distractors)[:4]))
     return problems
 

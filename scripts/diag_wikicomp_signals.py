@@ -31,7 +31,7 @@ env = WikiCompletionEnv(difficulty=1, max_rounds=1)
 env.set_tools(wm)
 
 N_QUESTIONS = 30
-NUM_DATA_CH = 29  # channels 0-28
+NUM_DATA_CH = 32  # channels 0-31
 
 # Accumulators: per-channel correct vs wrong
 correct_sums = [0.0] * NUM_DATA_CH
@@ -101,6 +101,7 @@ CH_NAMES = [
     "seq_cooc_fwd", "seq_cooc_bwd", "seq_chain_match", "harmonic_ovlp",
     "edge_distance", "pivot_aff", "wt_per_ct", "pair_converge",
     "act_exclusion", "peak_fwd", "peak_bwd", "signed_dir", "ctx_member",
+    "rank_pair_conv", "ctx_exclusivity", "anti_familiar",
 ]
 
 print(f"\n{'='*70}")
