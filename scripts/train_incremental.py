@@ -25,7 +25,7 @@ from src.environments.gap_detection import GapDetectionEnv
 from src.environments.kinship_reasoning import KinshipReasoningEnv
 from src.environments.memory_test import MemoryTestEnv
 from src.environments.noise_exploration import NoiseExplorationEnv
-from src.environments.llama_conversation import LlamaConversationEnv
+from src.environments.text_fidelity import TextFidelityEnv
 from src.environments.advanced_math import AdvancedMathEnv
 from src.environments.logic_puzzles import LogicPuzzleEnv
 from src.environments.wiki_completion import WikiCompletionEnv
@@ -63,7 +63,7 @@ ALL_DOMAINS = [
     ("Kinship_lv1", KinshipReasoningEnv, 1),
     ("GapDetect_lv1", GapDetectionEnv, 1),
     ("Memory_lv1", MemoryTestEnv, 1),
-    ("LlamaConvo_lv1", LlamaConversationEnv, 1),
+    ("Fidelity_lv1", TextFidelityEnv, 1),
     ("AdvMath_lv1", AdvancedMathEnv, 1),
     ("Logic_lv1", LogicPuzzleEnv, 1),
     ("WikiComp_lv1", WikiCompletionEnv, 1),
@@ -89,7 +89,7 @@ DOMAIN_GROUPS = {
     "GapDetect": ["GapDetect_lv1"],
     "Memory": ["Memory_lv1"],
     # "SelfNoise": ["SelfNoise_lv3"],
-    "LlamaConvo": ["LlamaConvo_lv1"],
+    "Fidelity": ["Fidelity_lv1"],
     "AdvMath": ["AdvMath_lv1"],
     "Logic": ["Logic_lv1"],
     "WikiComp": ["WikiComp_lv1"],
@@ -434,10 +434,28 @@ def main():
 
     # Build all domains
     MAX_ROUNDS = 20  # Cap rounds to keep episodes fast
+
+    # Load corpus articles for TextFidelity
+    _fidelity_known, _fidelity_unknown = [], []
+    corpus_path = "data/text_corpus/corpus.json"
+    if os.path.exists(corpus_path):
+        with open(corpus_path) as f:
+            _corpus = json.load(f)
+        long_seqs = [s for s in _corpus["sequences"] if len(s) >= 25]
+        n_known = int(len(long_seqs) * 0.6)
+        _fidelity_known = long_seqs[:n_known]
+        _fidelity_unknown = long_seqs[n_known:]
+        print(f"  TextFidelity articles: {len(_fidelity_known)} known, {len(_fidelity_unknown)} unknown")
+
     all_domains = []
     for name, cls, diff in ALL_DOMAINS:
         try:
-            env = cls(difficulty=diff, max_rounds=MAX_ROUNDS)
+            if cls is TextFidelityEnv:
+                env = cls(difficulty=diff, max_rounds=MAX_ROUNDS,
+                          articles_known=_fidelity_known,
+                          articles_unknown=_fidelity_unknown)
+            else:
+                env = cls(difficulty=diff, max_rounds=MAX_ROUNDS)
         except TypeError:
             try:
                 env = cls(difficulty=diff)
@@ -499,12 +517,6 @@ def main():
                 if group in domain_controls:
                     domain_controls[group].update(counts)
 
-                if isinstance(env, LlamaConversationEnv) and hasattr(env, 'transcript') and env.transcript:
-                    print(f"    [Convo transcript — {env.topic}]")
-                    for entry in env.transcript:
-                        speaker = entry.get("speaker", "?")
-                        text = entry.get("text", "")[:80]
-                        print(f"      {speaker}: {text}")
 
             ep_combined = []
             alpha = 0.3
@@ -545,7 +557,12 @@ def main():
                         episode_counts[dgroup] = 0
                         # Rebuild env for escalated domain
                         try:
-                            new_env = dcls(difficulty=new_diff, max_rounds=MAX_ROUNDS)
+                            if dcls is TextFidelityEnv:
+                                new_env = dcls(difficulty=new_diff, max_rounds=MAX_ROUNDS,
+                                               articles_known=_fidelity_known,
+                                               articles_unknown=_fidelity_unknown)
+                            else:
+                                new_env = dcls(difficulty=new_diff, max_rounds=MAX_ROUNDS)
                         except TypeError:
                             try:
                                 new_env = dcls(difficulty=new_diff)

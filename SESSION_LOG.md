@@ -4,6 +4,154 @@ Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_
 
 ---
 
+## Session 70 — 2026-11-16 | Stale Activation Fix, Chain Match Fix, TextFidelity Rewrite, Signal Architecture Research
+
+**PI: 0.0** (v37 fresh start, training in progress)
+
+**Tasks accomplished:**
+
+- **Fixed `info["new_question"]` never emitted** — `control_env.py` never set `info["new_question"] = True` after round advances. ALL domains had stale WM activation across rounds — scoring AN trained on accumulated activation from previous questions rather than fresh context. Fixed by emitting the flag after both normal submit and bare submit round resets.
+
+- **Fixed `seq_chain_match` broken by placeholder tokens at scale** — On large WMs (38K+ nodes), `?` tokens enter vocab from corpus data. Chain walk broke on first non-matching context token (like `?` which doesn't appear in teaching sequences like `[4, +, 8, =, 12]`). Fix: skip non-matching context tokens instead of breaking — walk continues to next context token at the same sequence position. TokenMath D2 rank1: 3/30 → 25/30 on large WM.
+
+- **Fixed bidirectional edge lookup in auto-spread** — `activate_context` auto-spread only checked forward edge `(nid, nb_id)`. Now checks both directions: `self._edges.get((nid, nb_id)) or self._edges.get((nb_id, nid))`.
+
+- **Fixed first-step decay after re-activation** — `step_decay_activation()` was called before first state retrieval after fresh activation, reducing signal before it was ever read. Added `skip_decay` flag in `train_focused.py:collect_episodes` — first step after activation/re-activation skips decay.
+
+- **Replaced LlamaConversation with TextFidelity** — LlamaConvo had degenerate behavior: custom `_do_submit` bypassed base class (no submit_data, no new_question), AN learned to spam empty submits for 0.1 reward. Full rewrite of `text_fidelity.py` with 5 difficulty levels:
+  - D1: Any non-empty textgen submit = success (teaches generate→submit workflow)
+  - D2: Text continuation — predict next tokens, scored by exact + content + overlap match
+  - D3: Same as D2 but must retrieve first (retrieve→generate→submit)
+  - D4: Llama comparison — same prompt to model and Llama, reward = word overlap
+  - D5+: Stricter Llama match — 3+ word overlap required, longer responses
+
+- **Wired up TextFidelity corpus loading** in `train_incremental.py` — loads `data/text_corpus/corpus.json`, filters sequences ≥25 tokens, splits 60/40 known/unknown. Passed to TextFidelityEnv at construction and escalation.
+
+- **Removed dead LlamaConversationEnv reference** — leftover `isinstance` check in `train_incremental.py` caused NameError.
+
+- **Created `docs/SIGNAL_AUDIT.md`** — formal protocol for regular review of WM channel signal discrimination. Documents: when to run audits, per-domain channel discrimination analysis (delta, rank1 rate), scale invariance testing (fresh vs large WM), scoring AN learning verification, activation freshness checks. Includes 29-channel reference table and known issues found.
+
+- **Signal architecture brainstorm** — Explored learned activation embedding as alternative to hand-crafted channels. Analyzed three approaches: (A) raw interaction matrix — K activated nodes × F features per option, (B) learned activation embedding — small encoder module on activated subgraph, (C) WM state delta — option's impact on activation pattern as representation. Also explored "activation probes" — learned vectors that query graph structure. **Decision: continue with hand-crafted channels.** The manual design gives interpretable, auditable signals and the ability to reason about why specific domains succeed or fail. Future work: generalize channel signals to cover more WM data forms rather than learn them.
+
+**Signal architecture analysis — channel taxonomy:**
+
+| Category | Count | Channels | Notes |
+|----------|-------|----------|-------|
+| Proximity | 8 | act_edge_sum, act_overlap, act_edge_rec, max_nb_act, act_count, act_edge_cnt, edge_distance, act_exclusion | Heavy redundancy — all "how close to activated?" |
+| Co-occurrence | 2 | pairwise_cooc, seq_cooc | Unordered sequence sharing |
+| Directional | 5 | seq_cooc_fwd, seq_cooc_bwd, peak_fwd, peak_bwd, signed_dir | One-step position checks |
+| Structural | 5 | seq_chain_match, harmonic_ovlp, pivot_aff, wt_per_ct, pair_converge | Deepest patterns — chain match strongest |
+| Property | 8 | emb_cosine, node_freq, node_rec, node_stab, familiarity, opt_coverage, nb_ratio, ctx_member | Option intrinsics |
+| Summary | 8 | activation_summary[0-7] | Shared WM state |
+
+Key insight: **structural channels are underrepresented (5/29) but contain the strongest single discriminator (chain match)**. Proximity is overrepresented (8/29). Future channel design should prioritize structural patterns — multi-hop chains, convergence patterns, sequence position distributions.
+
+**Ideas for future channel generalization:**
+- Multi-step chain match (not just consecutive — allow gaps with penalty)
+- Sequence position distribution (where does option appear across all shared sequences?)
+- Activation cluster coherence (do activated nodes form a tight cluster or diffuse scatter relative to option?)
+- Cross-sequence convergence (do multiple different sequences independently predict the same option?)
+- Temporal pattern (does the option's relationship to activated nodes follow the temporal order of activation?)
+
+**Files changed:**
+- `src/environments/control_env.py` — `info["new_question"] = True` after round reset
+- `src/world_model/token_graph_world_model.py` — chain match skip fix, bidirectional edge fix
+- `scripts/train_focused.py` — skip-decay flag after activation/re-activation
+- `src/environments/text_fidelity.py` — full rewrite with 5 difficulty levels
+- `scripts/train_incremental.py` — TextFidelity article loading, LlamaConvo removal
+- `docs/SIGNAL_AUDIT.md` — new signal audit protocol document
+
+**Next session:** Investigate TextFidelity runtime issue. Monitor v37 training with fixes applied. Run signal audit on Sequence domain to verify new_question fix improved scoring. Consider adding structural channels from the brainstorm list (multi-step chain, sequence position distribution).
+
+---
+
+## Session 69 — 2026-11-16 | Signal Channel Overhaul — 5 New Channels, Activation Fixes, Architecture Audit
+
+**PI: 0.0** (v37 fresh start, training not yet run)
+
+**Tasks accomplished:**
+
+- **Diagnosed TokenMath D2 stagnation** — Created `scripts/diag_tokenmath_signals.py` to dump per-option WM channel values across 50 questions. Found: 11/29 channels FLAT (saturated at 1.0 for all options at 30K WM), top discriminating channels ANTI-correlated. Scoring AN was at 13% (below 20% random) because input signal was anti-correlated or flat.
+
+- **Implemented `seq_chain_match` (ch18)** — Consecutive positional chain match. For each option, walks backward through context tokens in reverse order, finding the longest chain where context tokens appear at consecutive positions in WM sequences with the option following. First version had bugs: (1) included `?` placeholder breaking chains, (2) matched ANY activated node instead of ordered context. Final version correctly enforces context order. Replaces `seq_cooc_count` (always 1.0).
+
+- **Implemented `pairwise_cooc` (ch3)** — Fraction of directly-activated context nodes that share at least one WM sequence with the option. Recovers lost "match confidence" and "unpositioned relevance" signals from old structured system. Replaces `activated_multihop` (always ~0.001).
+
+- **Implemented `harmonic_overlap` (ch19)** — For each option, gets its top-8 strongest WM neighbors and checks what fraction are in the activated set. Tests whether the option's core associations "resonate" with the current activation pattern — effectively an equivalence check. Replaces `seq_cooc_max`.
+
+- **Implemented `pair_convergence` (ch23)** — Triangulation: counts how many distinct pairs of activated context nodes both independently co-occur with the option. Multiple independent paths converging = geometric signal. Uses combinatorial formula on pairwise_cooc_ct. Replaces `rec_affinity` (always ~0.0004).
+
+- **Implemented `activation_exclusion` (ch24)** — Fraction of the activated node set that this option is directly connected to (neighbors ∩ activated / |activated|). Immediately became **#5 strongest signal** at +0.066 delta. Replaces `dist_affinity` (always ~0.0003).
+
+- **Auto-spread on `activate_context`** — Top-3 strongest content neighbors per directly-activated node at 0.3 weight. Enriches context embedding from 2→7+ nodes without explicit retrieve calls. Filters control tokens (`«...»`) and structural tokens.
+
+- **Sqrt compression on context embeddings** — `sign(x) * sqrt(|x|)` maps ±0.01→±0.10. Context differentiation improved 7x (mean 0.01→0.10).
+
+- **Per-step activation decay** — `step_decay_activation(0.995)` replaces per-step `activate_context` call which was causing activation bloat (7→250 nodes over an episode). Activation now set once per question, decays naturally each step.
+
+- **New control tokens: `«prune»` and `«scatter»`** — Prune: decays weak edges around activated nodes by 0.5x (stackable). Scatter: adds 10 random nodes at 0.1 weight. Both registered with unique control token IDs.
+
+- **Chart duplicate bug fix** — `append_history` deduplicates: if last entry has same epoch, replaces instead of appending.
+
+- **Full architecture audit** — Compared old structured (27ch) vs new activated (38ch) system. Found 4 high-value signals lost in the transition: outside-only relevance, match confidence, unpositioned relevance, and sliding window chain matching. Three of these recovered by new channels.
+
+- **Signal design brainstorm** — Developed geometric/musical metaphor for activation signals: activations as a "constellation" or "chord", options as candidate completions. Channels test different aspects of pattern fit: chain completion (seq_chain_match), resonance (harmonic_overlap), triangulation (pair_convergence), connectedness (activation_exclusion).
+
+**Diagnostic results (TokenMath D2, 50 questions, v35 WM):**
+
+| Channel | Delta | Dir | Notes |
+|---------|-------|-----|-------|
+| ctx_member | +0.130 | PRO | Option in context (only works when answer is literal) |
+| opt_activation | +0.115 | PRO | Option itself is activated |
+| act_edge_rec | +0.071 | PRO | Edge recency to activated nodes |
+| act_edge_cnt | +0.069 | PRO | Count of activated neighbors |
+| **act_exclusion** | **+0.066** | **PRO** | **NEW — #5 strongest signal** |
+| node_freq | +0.064 | PRO | Node frequency |
+| familiarity | +0.056 | PRO | Overall connectivity |
+| pair_converge | -0.053 | ANTI | Triangulation (inverted for math — learnable) |
+| nb_ratio | +0.051 | PRO | Neighbor count ratio |
+| **harmonic_ovlp** | **+0.038** | **PRO** | **NEW — equivalence resonance** |
+| max_nb_act | +0.036 | PRO | Max neighbor activation |
+| peak_bwd | +0.033 | PRO | Backward from top-3 |
+| seq_cooc_bwd | +0.031 | PRO | Backward directional |
+| pairwise_cooc | -0.026 | ANTI | Co-occurrence count (inverted for math — learnable) |
+| **seq_chain_match** | **+0.022** | **PRO** | **NEW — consecutive chain match** |
+
+24/29 channels PRO. Scoring AN at 24% (above 20% random) on untrained checkpoint.
+
+**Old vs new channel comparison:**
+
+| Lost Signal (Old) | New Recovery | Quality |
+|-------------------|-------------|---------|
+| Ch 2: Match confidence (#4 MLP weight) | ch3: pairwise_cooc | Direction inverted but discriminating |
+| Ch 4: Unpositioned relevance (#3 MLP weight) | ch3: pairwise_cooc | Partial recovery |
+| Ch 13-14: Sliding window fwd/bwd (#1 MLP weight) | ch18: seq_chain_match | Strong ordered chain match |
+| Ch 1: Outside-only relevance | ch24: activation_exclusion | Strong new signal |
+
+**Activation lifecycle (per episode):**
+
+| Phase | Activated Nodes | Source |
+|-------|----------------|--------|
+| Round start: `activate_context` | 5 direct (1.0) + ~8 spread (0.3) = ~13 | One-time per question |
+| Per step: `step_decay_activation(0.995)` | 13→12.9→12.8... | Natural decay |
+| Control: `retrieve` | +5 multi-hop at 0.2 | AN-directed |
+| Control: `focus` | Remove bottom 50% | AN-directed |
+| Control: `scatter` | +10 random at 0.1 | AN-directed |
+| New question: clear + re-activate | Reset to ~13 | Per round |
+
+**Files changed:**
+- `src/world_model/token_graph_world_model.py` — 5 new channels, auto-spread, sqrt compression, step_decay, prune/scatter ctrl IDs (+232 lines)
+- `src/environments/control_env.py` — prune and scatter control tokens, stackable limiters (+350 lines)
+- `scripts/train_incremental.py` — v37 checkpoint, prune/scatter enabled, chart dedup
+- `scripts/train_focused.py` — per-step decay replaces per-step activate_context
+- `scripts/auto_train.py` — reverted to all domains
+- `scripts/diag_tokenmath_signals.py` — new diagnostic script
+- `dashboard/index.html`, `dashboard/serve.py` — minor fixes
+
+**Next session:** Monitor v37 training results. Compare PI progression vs v35/v36. If TokenMath breaks past D2, the new signals are working. Continue architecture audit — check if any remaining weak channels can be improved.
+
+---
+
 ## Session 66 — 2026-11-13 | Control Token Activation Transforms + Escalation Fix
 
 **Tasks accomplished:**

@@ -2770,7 +2770,7 @@ class TokenGraphWorldModel(nn.Module):
                 nb_name = self.reverse_vocab.get(nb_id, '')
                 if nb_name.startswith('«') or nb_name in ('?', '??', '???', '::', 'context:', 'options:'):
                     continue
-                edge = self._edges.get((nid, nb_id))
+                edge = self._edges.get((nid, nb_id)) or self._edges.get((nb_id, nid))
                 if edge:
                     scored.append((nb_id, edge[0]))
             scored.sort(key=lambda x: x[1], reverse=True)

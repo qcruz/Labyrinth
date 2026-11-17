@@ -87,9 +87,11 @@ def collect_episodes(wm, an, env, batch_size=5, use_activated=False):
         current_combo = []  # track control sequence per submit cycle
         env.reset(); wm.reset_memory(); done = False
 
+        skip_decay = False
         if use_activated:
             ctx_tokens = env.get_context_tokens()
             wm.activate_context(ctx_tokens)
+            skip_decay = True  # don't decay the first step after activation
 
         while not done:
             tokens = env.get_problem_tokens()
@@ -97,8 +99,9 @@ def collect_episodes(wm, an, env, batch_size=5, use_activated=False):
                 wm.observe_tokens(tokens, read_only=True)
 
             # Per-step activation decay — fades stale signal gradually
-            if use_activated:
+            if use_activated and not skip_decay:
                 wm.step_decay_activation()
+            skip_decay = False
 
             if use_activated:
                 ctx_t, opt_t = wm.get_compact_state_activated(
@@ -144,6 +147,7 @@ def collect_episodes(wm, an, env, batch_size=5, use_activated=False):
                 new_ctx = env.get_context_tokens()
                 wm.clear_context_activation()
                 wm.activate_context(new_ctx)
+                skip_decay = True
 
         if not rews:
             continue
