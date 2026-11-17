@@ -2,9 +2,9 @@
 Text Fidelity — AN learns the generate-and-submit workflow.
 
 Difficulty levels:
-  D1: Any non-empty textgen submit = success. Teaches generate→submit.
-  D2: Text continuation — predict next tokens, scored by token overlap.
-  D3: Same as D2 but retrieve→generate→submit required (must retrieve first).
+  D1: Any successful generate call = round complete. Teaches that generate works.
+  D2: Generate → submit. Scored by token overlap with ground truth.
+  D3: Retrieve → generate → submit (must retrieve first).
   D4: Llama comparison — same prompt to model and Llama, reward = word overlap.
   D5: Stricter Llama match — higher overlap threshold, longer responses.
 
@@ -159,13 +159,19 @@ class TextFidelityEnv(ControlEnv):
         return [], 0
 
     def _get_correct_idx(self) -> int:
-        """Guide training: retrieve→generate→submit workflow."""
+        """Guide training toward the workflow needed at current difficulty.
+
+        D1: generate only (round completes on generate).
+        D2: generate → submit.
+        D3+: retrieve → generate → submit.
+        """
         for i, opt in enumerate(self.options):
             if self.difficulty >= 3 and self.n_retrieves == 0 and opt == CTRL_RETRIEVE:
                 return i
             if self.n_generates == 0 and opt == CTRL_GENERATE:
                 return i
-            if self.output_buffer and opt == CTRL_SUBMIT:
+            # D2+: submit after generating
+            if self.difficulty >= 2 and self.output_buffer and opt == CTRL_SUBMIT:
                 return i
         return 0
 
@@ -222,7 +228,13 @@ class TextFidelityEnv(ControlEnv):
         return 0.0
 
     def _do_generate(self, info: dict) -> float:
-        """Call TextGen with working buffer + context as prompt."""
+        """Call TextGen with working buffer + context as prompt.
+
+        D1: generate itself is the goal — any successful generation
+        completes the round with full reward. Teaches that generate
+        does something useful on this env.
+        D2+: generate fills output_buffer for later submit scoring.
+        """
         if not self._textgen or not self._textgen._trained:
             return -0.1
 
@@ -240,9 +252,63 @@ class TextFidelityEnv(ControlEnv):
             self.n_generates += 1
             info["generated"] = new_tokens
             info["n_generates"] = self.n_generates
-            return 0.1
         except Exception:
             return -0.1
+
+        # D1: generate = round complete. Any output = success.
+        if self.difficulty <= 1 and self.output_buffer:
+            info["correct"] = True
+            info["content_selected"] = " ".join(self.output_buffer)
+            self.correct_count += 1
+            self.total_count += 1
+            self.round_num += 1
+            # Reset round counters (normally done in _do_submit)
+            self._steps_this_round = 0
+            self._controls_before_submit = 0
+            self._per_control_cost = {}
+            if self.round_num < self.max_rounds:
+                self._new_question()
+                info["new_question"] = True
+            else:
+                self.submitted = True
+            return 1.0
+
+        return 0.1
+
+    def _do_submit(self, info: dict) -> float:
+        """Submit generated text for scoring.
+
+        TextFidelity doesn't use optionState/MC selection. Submit scores
+        the output_buffer filled by generate. No bare-submit penalty —
+        empty output is penalized by _score_response instead.
+        """
+        predicted = self.output_buffer
+        truth = self.ground_truth
+
+        info["output"] = " ".join(predicted)
+        info["ground_truth"] = " ".join(truth)
+        info["is_known"] = self.is_known
+        if predicted:
+            info["content_selected"] = " ".join(predicted)
+
+        reward = self._score_response(predicted, truth, info)
+
+        self.total_count += 1
+        if info.get("correct"):
+            self.correct_count += 1
+
+        self.round_num += 1
+        # Reset round counters
+        self._steps_this_round = 0
+        self._controls_before_submit = 0
+        self._per_control_cost = {}
+        if self.round_num < self.max_rounds:
+            self._new_question()
+            info["new_question"] = True
+        else:
+            self.submitted = True
+
+        return reward
 
     def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
         """Score the submitted text. Called by base ControlEnv on submit."""
@@ -278,8 +344,28 @@ class TextFidelityEnv(ControlEnv):
             info["correct"] = False
             return -0.5
 
-        # D2-D3: text continuation scoring
-        if self.difficulty <= 3:
+        # D2: generate→submit workflow. Non-empty output = correct (workflow learned).
+        # Text quality gives bonus but isn't required.
+        if self.difficulty == 2:
+            if not predicted:
+                info["correct"] = False
+                info["token_overlap"] = 0.0
+                return -0.5
+
+            # Workflow correct — generated and submitted
+            info["correct"] = True
+
+            # Text quality bonus
+            n_compare = min(len(predicted), len(truth))
+            truth_set = set(truth[:n_compare]) - STOPWORDS
+            pred_set = set(predicted[:n_compare]) - STOPWORDS
+            overlap = len(truth_set & pred_set) / max(len(truth_set), 1)
+            info["token_overlap"] = overlap
+
+            return 0.5 + overlap * 0.5  # 0.5 base + up to 0.5 bonus
+
+        # D3+: text continuation scoring — quality matters
+        if self.difficulty <= 5:
             if not predicted:
                 info["correct"] = False
                 info["token_overlap"] = 0.0

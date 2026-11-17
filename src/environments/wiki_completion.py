@@ -137,15 +137,29 @@ class WikiCompletionEnv(ControlEnv):
         distractors = set()
 
         if self.difficulty <= 1:
-            # D1: distractors from nearby sequences (same topic)
-            # Find tokens that appear in similar contexts
-            neighbors = set()
+            # D1: distractors from UNRELATED sequences (easy — no WM overlap)
+            # Pick tokens that do NOT appear in sequences containing the correct token
+            correct_seqs = set()
+            if self._wm:
+                cid = self._wm.vocab.get(correct)
+                if cid is not None:
+                    correct_seqs = self._wm._token_sequences.get(cid, set())
             for seq in random.sample(corpus, min(200, len(corpus))):
-                if correct in seq:
-                    neighbors.update(t for t in seq if _is_good_gap_token(t))
-            neighbors.discard(correct)
-            distractors.update(random.sample(
-                list(neighbors), min(8, len(neighbors))))
+                if correct not in seq:
+                    for t in seq:
+                        if _is_good_gap_token(t) and t != correct:
+                            # Skip tokens that share sequences with correct
+                            if self._wm and correct_seqs:
+                                tid = self._wm.vocab.get(t)
+                                if tid is not None:
+                                    t_seqs = self._wm._token_sequences.get(tid, set())
+                                    if t_seqs & correct_seqs:
+                                        continue  # shares sequences — too similar
+                            distractors.add(t)
+                        if len(distractors) >= 8:
+                            break
+                if len(distractors) >= 8:
+                    break
 
         if self.difficulty >= 2 or len(distractors) < 4:
             # D2+: add cross-domain distractors from random sequences

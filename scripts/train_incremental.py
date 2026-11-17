@@ -41,8 +41,8 @@ from src.environments.general_train import GeneralTrainEnv
 from src.environments.analogy import AnalogyEnv
 from src.tools.text_gen import TextGenTool
 
-CKPT_PATH = "checkpoints/incremental_v37_signals.pt"
-MIGRATE_FROM = ""  # Fresh start — unique ctrl IDs with full WM signals
+CKPT_PATH = "checkpoints/incremental_v38_fidelity.pt"
+MIGRATE_FROM = ""  # Fresh start
 EPOCHS_PER_RUN = 10
 SAVE_EVERY = 5           # Save checkpoint every N epochs during long runs
 SLEEPSTATE_ENABLED = True
