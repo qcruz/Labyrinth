@@ -2,6 +2,55 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 72 — 2026-11-17 | Priority: WikiComp investigation, WM signal expansion
+
+**Tasks accomplished:**
+- Diagnosed WikiComp D1 stuck at random: root cause was WM had no corpus data, so both correct and distractor tokens got near-zero signals
+- Fixed unknown-token summary zeroing bug: tokens not in WM vocab got all-zero vectors including context-level summary channels (ch32-47), making activation landscape inconsistent across options
+- Added corpus seed to `build_wm_enriched()`: 500 random corpus sequences fed at WM init
+- Added adaptive sleepstate pressure: lighter trim when accuracy improving (0.3), standard when flat (0.7), heavier when declining (1.2)
+- WikiComp escalated to D2 after fixes — confirmed working
+- Ran cross-domain signal audit identifying 5 dead channels (ch0, ch2, ch13, ch22, ch48)
+- Replaced 4 dead channels + added 1 new (49 to 50 total):
+  - ch0: activation_surprise — act_count vs frequency-based expected (6 domains)
+  - ch2: freq_recency_ratio — recency/frequency ratio (needs tuning, currently dead)
+  - ch13: context_concentration — fraction of total context activations (1 domain)
+  - ch22: nb_activation_std — std of neighbor activation values (3 domains)
+  - ch49: activation_rank — rank-normalized activation among options (11 domains, best new signal)
+
+**Training Results (v41 checkpoint, 7 cycles / 75 epochs):**
+
+| Domain | Level | RA | Status |
+|--------|-------|------|--------|
+| FactsQA | D5 | 0.000 | Just escalated |
+| Category | D5 | 0.000 | Just escalated |
+| SignalRec | D1 | 0.549 | Near threshold |
+| AdvMath | D1 | 0.512 | Climbing |
+| Equiv | D2 | 0.397 | Solid |
+| ConfCal | D4 | 0.377 | Solid |
+| GapDetect | D4 | 0.351 | Solid |
+| WikiComp | D2 | 0.126 | Fixed and escalated |
+| Fidelity | D3 | 0.000 | Stuck |
+
+PI: 46.15
+
+**Signal Audit Results (50-channel layout):**
+
+| Channel | Name | Domains | Avg Delta |
+|---------|------|---------|-----------|
+| ch18 | seq_chain_match | 12 | +0.221 |
+| ch29 | rank_pair_converge | 12 | +0.149 |
+| ch49 | activation_rank (NEW) | 11 | +0.076 |
+| ch5 | seq_cooc | 10 | +0.233 |
+| ch7 | max_nb_activation | 10 | +0.200 |
+| ch0 | activation_surprise (NEW) | 6 | +0.079 |
+| ch22 | nb_activation_std (NEW) | 3 | +0.136 |
+| ch2 | freq_recency_ratio (NEW) | 0 | dead |
+
+Dead channels (18): ch2, ch32-47 (summaries), ch48 (ctrl_id)
+
+**Next session:** Train on v42 50-channel checkpoint. Consider how to make all signals derivable from full WM context channels only. Tune ch2 (freq_recency_ratio). Investigate whether summary channels (ch32-47) serve the policy AN even if they don't help the scorer.
+
 ---
 
 ## Session 70 — 2026-11-16 | Stale Activation Fix, Chain Match Fix, TextFidelity Rewrite, Signal Architecture Research

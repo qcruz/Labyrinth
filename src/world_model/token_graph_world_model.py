@@ -2973,10 +2973,10 @@ class TokenGraphWorldModel(nn.Module):
         sequence co-occurrence. No calls to query_token_relevance_rich,
         query_token_relevance_unpositioned, or compute_sliding_window_signal.
 
-        Channel layout (32 data + 16 activation summary + 1 ctrl_id = 49 total):
-          0: activated_edge_sum      — IDF-weighted edges to activated neighbors
+        Channel layout (32 data + 16 activation summary + 1 ctrl_id + 1 rank = 50 total):
+          0: activation_surprise    — act_count vs frequency-based expected (repeated tokens spike)
           1: activated_overlap       — fraction of neighbors activated
-          2: activated_edge_recency  — edge recency to activated nodes
+          2: freq_recency_ratio     — recency/frequency: high=actively reinforced, low=dormant
           3: pairwise_cooc          — fraction of activated nodes sharing sequences
           4: emb_cosine              — embedding sim to activation centroid
           5: seq_cooc                — sequence co-occurrence (sum)
@@ -2987,7 +2987,7 @@ class TokenGraphWorldModel(nn.Module):
          10: node_stab               — node stability
          11: familiarity             — overall connectivity
          12: act_count               — times activated in context
-         13: opt_coverage            — is token in WM vocab?
+         13: context_concentration  — fraction of total context activations on this token
          14: nb_ratio                — neighbor count normalized
          15: activated_edge_count    — count of activated neighbors (normalized)
          16: seq_cooc_fwd            — directional fwd, relative normalized across options
@@ -2996,7 +2996,7 @@ class TokenGraphWorldModel(nn.Module):
          19: harmonic_overlap        — fraction of option's top-K neighbors activated
          20: edge_distance           — graph distance to activated nodes
          21: pivot_affinity          — bridging through shared neighbors
-         22: wt_per_ct               — weight per count for activated edges
+         22: nb_activation_std      — std of activation among neighbors (focused vs diffuse signal)
          23: pair_convergence        — triangulation: distinct pairs of activated nodes converging
          24: activation_exclusion    — fraction of activated set this option neighbors
          25: peak_fwd                — seq position+1 from top-3 most activated (rel norm)
@@ -3009,6 +3009,7 @@ class TokenGraphWorldModel(nn.Module):
         32-39: activation_summary    — 8 WM activation state features (full WM, same for all options)
         40-47: half_wm_summary       — 8 WM activation features (even-indexed nodes only, bagged view)
          48: ctrl_id                 — control token ID
+         49: activation_rank        — rank-normalized activation among options (1.0=highest)
         """
         plain_mean, weighted_mean, meta = self._build_embedding_parts()
 
@@ -3019,7 +3020,7 @@ class TokenGraphWorldModel(nn.Module):
 
         flat_options = [t[0] for t in option_tokens if t]
         num_options = len(flat_options)
-        NUM_CHANNELS = 49  # 32 data + 16 activation summary + ctrl_id
+        NUM_CHANNELS = 50  # 32 data + 16 activation summary + ctrl_id + activation_rank
 
         # ── Pre-compute shared state ──
         _direct_activated = set(self._ctx_activation_count.keys())
@@ -3137,17 +3138,17 @@ class TokenGraphWorldModel(nn.Module):
         _even_nodes = set(nid for nid in self._ctx_activation if nid % 2 == 0)
         _half_wm_summary = self._compute_activation_summary(node_filter=_even_nodes)
 
-        # Option coverage and neighbor count ratio (cheap O(1) per option)
-        batch_coverage = [0.0] * num_options
+        # Neighbor count ratio (cheap O(1) per option)
         batch_nb_ratio = [0.0] * num_options
-        try:
-            batch_coverage = self.compute_option_coverage(option_tokens)
-        except Exception:
-            pass
         try:
             batch_nb_ratio = self.compute_neighbor_count_ratio(option_tokens)
         except Exception:
             pass
+
+        # Total context activation count (for context_concentration channel)
+        _total_ctx_act_count = sum(self._ctx_activation_count.values()) if self._ctx_activation_count else 1
+        # Max node frequency (for activation_surprise normalization)
+        _max_node_freq = max(self._node_frequency) if self._node_frequency else 1.0
 
         # ── Context exclusivity pre-computation ──
         # For each context token, count how many options share sequences with it.
@@ -3203,13 +3204,10 @@ class TokenGraphWorldModel(nn.Module):
             opt_activation = self._ctx_activation.get(opt_id, 0.0)
             opt_act_count = self._ctx_activation_count.get(opt_id, 0)
 
-            activated_edge_sum = 0.0
-            activated_edge_recency = 0.0
             activated_nb_count = 0
             max_nb_activation = 0.0
-            wt_per_ct_sum = 0.0
-            wt_per_ct_count = 0
             pivot_shared = 0
+            nb_act_values = []  # for neighbor activation std
 
             for nb_id in neighbors:
                 nb_act = self._ctx_activation.get(nb_id, 0.0)
@@ -3224,35 +3222,48 @@ class TokenGraphWorldModel(nn.Module):
                 if nb_act <= 0.0:
                     continue
 
-                edge_key = (opt_id, nb_id)
-                rev_key = (nb_id, opt_id)
-                edge = self._edges.get(edge_key) or self._edges.get(rev_key)
-                if edge is None:
-                    continue
-
-                raw_w = edge[_E_W]
-                idf_w = self._idf_weight(opt_id, nb_id, raw_w)
-                edge_rec = edge[_E_R]
-                edge_cnt = edge[_E_C]
-
-                activated_edge_sum += idf_w * nb_act
-                activated_edge_recency += edge_rec * nb_act
                 activated_nb_count += 1
                 max_nb_activation = max(max_nb_activation, nb_act)
-
-                # Weight per count
-                if edge_cnt > 0:
-                    wt_per_ct_sum += (raw_w / edge_cnt) * nb_act
-                    wt_per_ct_count += 1
+                nb_act_values.append(nb_act)
 
             # Normalize activation-native channels
             activated_overlap = activated_nb_count / total_nb
-            activated_edge_sum = min(activated_edge_sum, 10.0) / 10.0
-            activated_edge_recency = min(activated_edge_recency, 5.0) / 5.0
-            wt_per_ct = min(
-                (wt_per_ct_sum / max(wt_per_ct_count, 1)), 1.0
-            ) if wt_per_ct_count > 0 else 0.0
             pivot_aff = pivot_shared / total_nb
+
+            # ── Neighbor activation std (ch22) ──
+            import math as _math
+            if len(nb_act_values) >= 2:
+                _nb_mean = sum(nb_act_values) / len(nb_act_values)
+                _nb_var = sum((v - _nb_mean) ** 2 for v in nb_act_values) / len(nb_act_values)
+                nb_activation_std = _math.sqrt(_nb_var)
+                nb_activation_std = 2 * nb_activation_std / (1 + 2 * nb_activation_std)
+            else:
+                nb_activation_std = 0.0
+
+            # ── Activation surprise (ch0) ──
+            # How surprising is this token's context activation count
+            # given its global frequency? Repeated tokens spike.
+            if node_freq > 0 and _total_ctx_act_count > 0:
+                expected = (node_freq / max(_max_node_freq, 1.0)) * (_total_ctx_act_count / 10.0)
+                expected = max(expected, 0.1)
+                activation_surprise = min(opt_act_count / expected, 5.0) / 5.0
+            elif opt_act_count > 0:
+                activation_surprise = 1.0  # any activation of unknown-freq token is surprising
+            else:
+                activation_surprise = 0.0
+
+            # ── Freq-recency ratio (ch2) ──
+            # High recency + low frequency = newly encountered, actively reinforced
+            # Low recency + high frequency = stale dormant knowledge
+            if node_freq > 0:
+                freq_recency_ratio = node_rec / min(node_freq / 100.0 + 0.01, 1.0)
+                freq_recency_ratio = min(freq_recency_ratio, 5.0) / 5.0
+            else:
+                freq_recency_ratio = 0.0
+
+            # ── Context concentration (ch13) ──
+            # What fraction of total context activations land on this token?
+            context_concentration = opt_act_count / max(_total_ctx_act_count, 1)
 
             # ── Activation exclusion ──
             # What fraction of activated nodes is this option connected to?
@@ -3437,9 +3448,9 @@ class TokenGraphWorldModel(nn.Module):
 
             # ── Assemble full feature vector ──
             per_option_channels.append([
-                activated_edge_sum,           # 0
+                activation_surprise,          # 0: act_count vs frequency-based expected
                 activated_overlap,            # 1
-                activated_edge_recency,       # 2
+                freq_recency_ratio,           # 2: recency/frequency ratio
                 pairwise_cooc,                # 3: pairwise co-occurrence count
                 emb_cos,                      # 4
                 seq_cooc,                     # 5
@@ -3450,7 +3461,7 @@ class TokenGraphWorldModel(nn.Module):
                 node_stab,                    # 10
                 familiarity,                  # 11
                 float(opt_act_count) / 10.0,  # 12
-                batch_coverage[oi],           # 13: opt_coverage
+                context_concentration,        # 13: fraction of total ctx activations
                 batch_nb_ratio[oi],           # 14: nb_ratio
                 float(activated_nb_count),    # 15: edge_count (raw, normalized below)
                 seq_cooc_fwd,                 # 16: directional fwd (raw, rel norm below)
@@ -3459,7 +3470,7 @@ class TokenGraphWorldModel(nn.Module):
                 harmonic_overlap,             # 19: harmonic overlap (top-K nb activation)
                 edge_distance,                # 20: graph distance to activated
                 pivot_aff,                    # 21: pivot affinity
-                wt_per_ct,                    # 22: weight per count
+                nb_activation_std,            # 22: std of neighbor activation values
                 pair_convergence,             # 23: pair convergence (triangulation)
                 activation_exclusion,         # 24: activation exclusion (connectedness)
                 peak_fwd_raw,                 # 25: peak fwd (raw, rel norm below)
@@ -3472,6 +3483,7 @@ class TokenGraphWorldModel(nn.Module):
                 *_act_summary,                # 32-39: activation summary (8 features)
                 *_half_wm_summary,            # 40-47: half-WM bagged summary (8 features)
                 0.0,                          # 48: ctrl_id (filled below)
+                0.0,                          # 49: activation_rank (filled below)
             ])
 
         option_tensor = torch.tensor(per_option_channels, dtype=torch.float32)
@@ -3499,6 +3511,16 @@ class TokenGraphWorldModel(nn.Module):
         elif num_options == 1:
             option_tensor[0, 29] = 1.0
 
+        # ── Fill activation_rank (channel 49) ──
+        # Rank-normalized by raw activation: highest = 1.0, lowest = 0.0.
+        if num_options > 1:
+            act_vals = option_tensor[:, 6].clone()  # raw opt_activation
+            sorted_idx = act_vals.argsort(descending=True)
+            for rank, oi in enumerate(sorted_idx):
+                option_tensor[oi, 49] = 1.0 - rank / (num_options - 1)
+        elif num_options == 1:
+            option_tensor[0, 49] = 1.0
+
         # ── Relative normalization across options ──
         # These channels get max-normalized so best option = 1.0, others proportional.
         # Prevents saturation when all options have high absolute values.
@@ -3518,13 +3540,13 @@ class TokenGraphWorldModel(nn.Module):
             option_tensor[:, 27] = 0.5
 
         # Novelty targets (before control zeroing)
-        _nov_channels = [1, 2, 3, 5, 11]  # overlap, edge_rec, multihop, seq_cooc, familiarity
+        _nov_channels = [1, 3, 5, 9, 11]  # overlap, pairwise_cooc, seq_cooc, node_rec, familiarity
         _fam = option_tensor[:, _nov_channels].mean(dim=-1)
         self._last_novelty_targets = (1.0 - _fam.clamp(0.0, 1.0)).detach()
 
-        # Inject control token ID as last channel (no zeroing — unique IDs have clean signals)
+        # Inject control token ID at ch48 (no zeroing — unique IDs have clean signals)
         for i, opt in enumerate(flat_options):
-            option_tensor[i, -1] = self._control_token_ids.get(opt, 0.0)
+            option_tensor[i, 48] = self._control_token_ids.get(opt, 0.0)
 
         # Context tensor (same format as structured)
         coverage = 0.0
@@ -3539,7 +3561,7 @@ class TokenGraphWorldModel(nn.Module):
 
     def activated_num_signals(self) -> int:
         """Number of per-option channels in activation-based mode."""
-        return 49  # 32 data + 16 activation summary + control token ID
+        return 50  # 32 data + 16 activation summary + ctrl_id + activation_rank
 
     def compact_context_size(self) -> int:
         """Size of the context portion of the compact state.
