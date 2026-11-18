@@ -353,6 +353,7 @@ class ControlEnv(Environment):
         self._steps_this_round = 0
         self._per_control_cost = {}
         self._on_reset()
+        self._setup_generate_round()  # D6+: pre-load buffers if applicable
         self._refresh_options()
         return torch.zeros(self.OBS_SIZE)
 
@@ -1105,11 +1106,31 @@ class ControlEnv(Environment):
             self._steps_this_round = 0
             self._per_control_cost = {}
             info["new_question"] = True
+            self._setup_generate_round()  # D6+: pre-load buffers for next round
 
             return reward
 
-        # No pending answers — submitted without optionState
-        # Treat as wrong answer and advance the round
+        # No pending answers — submitted without optionState.
+        # D6+ generate mode: grade output_buffer against correct answer.
+        if self._is_generate_mode():
+            reward = self._grade_generate_submit(info)
+            # Reset round counters
+            self._pending_answers = None
+            self._pending_selection = None
+            self._pending_content = []
+            self._pending_correct_idx = -1
+            self._pending_confidences = []
+            self._has_retrieved = False
+            self._queried_this_round = False
+            self._enrichment_count = 0
+            self._controls_before_submit = 0
+            self._steps_this_round = 0
+            self._per_control_cost = {}
+            info["new_question"] = True
+            self._setup_generate_round()  # D6+: pre-load buffers for next round
+            return reward
+
+        # D1-D5: submitted without optionState — treat as wrong answer
         if hasattr(self, '_on_content_selected'):
             info["correct"] = False
             info["content_selected"] = None
@@ -1246,7 +1267,18 @@ class ControlEnv(Environment):
         (decompose, review, retrieve) to refine the context before
         submitting. Submit reads the highest-activated answer token
         from the WM signal to determine the selection.
+
+        At D9+: optionState is disabled (no MC options). The AN must
+        generate answers autonomously. Returns small penalty to teach
+        the AN not to call optionState at high difficulties.
         """
+        # D9+: no MC options — AN must generate, not select
+        d = getattr(self, 'difficulty', 1)
+        if d >= 9:
+            info["option_state_blocked"] = True
+            info["generate_mode"] = True
+            return -0.2  # teach AN to skip optionState at D9+
+
         content_opts, correct_idx = self._get_content_options()
         if not content_opts:
             info["option_state_empty"] = True
@@ -1816,6 +1848,119 @@ class ControlEnv(Environment):
         """Return (options_list, correct_idx) for content selection.
         Override in subclasses that use optionState."""
         return [], 0
+
+    # ── D6+ Generate-Mode Bridge ──
+    # Universal progression from MC selection to free generation.
+    # Subclasses only need to override _get_generate_answer() to opt in.
+    #
+    # D6: Assisted generate — correct answer pre-loaded into output_buffer.
+    #     AN just calls submit. Teaches: "submit after generate works."
+    # D7: Generate + verify — correct answer seeded into working_buffer.
+    #     AN must call generate, then submit. TextGen sees the answer in
+    #     its prompt, so output likely contains it.
+    # D8: Free generate — no seeding. AN calls generate with natural
+    #     context, submit graded by contained match.
+    # D9: No MC options ever shown. AN must retrieve → generate → submit.
+    #     Correct answer must appear in output. Full autonomy.
+    # D10: Exact match required. Highest precision.
+
+    def _get_generate_answer(self) -> str | None:
+        """Return the correct answer string for generate-mode grading.
+
+        Default: derive from _get_content_options(). Subclasses with a
+        stored correct_answer attribute can override for efficiency.
+        Returns None if no answer is available (disables generate mode).
+        """
+        opts, ci = self._get_content_options()
+        if opts and 0 <= ci < len(opts):
+            return opts[ci]
+        return None
+
+    def _is_generate_mode(self) -> bool:
+        """True when current difficulty uses generate-mode submit grading."""
+        d = getattr(self, 'difficulty', 1)
+        return d >= 6 and self._get_generate_answer() is not None
+
+    def _setup_generate_round(self):
+        """Pre-load buffers for D6+ generate mode after a new question.
+
+        Called automatically by subclasses that opt into generate mode.
+        D6: answer → output_buffer (AN just submits)
+        D7: answer → working_buffer (AN must generate, answer in prompt)
+        D8+: nothing pre-loaded (AN generates from scratch)
+        """
+        d = getattr(self, 'difficulty', 1)
+        if d < 6:
+            return
+
+        answer = self._get_generate_answer()
+        if answer is None:
+            return
+
+        answer_tokens = answer.split() if ' ' in answer else [answer]
+
+        if d == 6:
+            # D6: pre-load answer into output buffer — AN just submits
+            self.output_buffer = list(answer_tokens)
+        elif d == 7:
+            # D7: seed answer into working buffer — TextGen sees it in prompt
+            self.working_buffer = self.working_buffer + ["answer:"] + answer_tokens
+            self.output_buffer = []
+        else:
+            # D8+: nothing pre-loaded — AN generates from scratch
+            self.output_buffer = []
+
+    def _grade_generate_submit(self, info: dict) -> float:
+        """Grade a generate-mode submit. Called by _do_submit when D6+.
+
+        Returns reward. Sets info["correct"], info["generated"], etc.
+        Advances the round via _on_content_selected(-1, ...).
+        """
+        d = getattr(self, 'difficulty', 1)
+        answer = self._get_generate_answer()
+        if answer is None:
+            info["correct"] = False
+            return self._on_content_selected(-1, "", info)
+
+        generated = self.output_buffer
+        gen_lower = " ".join(t.lower() for t in generated)
+        answer_lower = answer.lower()
+
+        if d >= 10:
+            # D10: exact match
+            correct = gen_lower.strip() == answer_lower.strip()
+        elif d >= 9:
+            # D9: contained match, no options ever shown
+            correct = answer_lower in gen_lower
+        else:
+            # D6-D8: contained match (lenient)
+            correct = answer_lower in gen_lower
+
+        info["correct"] = correct
+        info["generated"] = list(generated)
+        info["expected"] = answer
+        info["generate_difficulty"] = d
+
+        # Route through _on_content_selected to advance round + track stats.
+        # Pass "" as option since there's no MC selection.
+        base_reward = self._on_content_selected(-1, answer if correct else "", info)
+
+        # Bonus scaling for higher generate tiers
+        if correct:
+            if d >= 10:
+                reward = base_reward * 1.5  # precision bonus
+            elif d >= 9:
+                reward = base_reward * 1.2  # autonomy bonus
+            else:
+                reward = base_reward
+        else:
+            # Softer penalty at D6-D7 (learning bridge)
+            if d <= 7:
+                reward = max(base_reward, -0.3)
+            else:
+                reward = base_reward
+
+        return reward
 
     def _trim_options_for_difficulty(self, options: list[str], correct_idx: int
                                      ) -> tuple[list[str], int, dict | None]:

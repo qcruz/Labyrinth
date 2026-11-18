@@ -5,9 +5,11 @@ Presents a passage from the corpus with a gap (1-3 tokens removed).
 The AN must use retrieve/generate/optionState/submit to fill the gap.
 
 Difficulty levels:
-  D1: Single token gap, 5 options from corpus neighborhood
-  D2: Single token gap, options include cross-domain distractors
-  D3: Multi-token gap (2-3 tokens), harder distractors
+  D1: Short context (~8-15 tokens), 1-word gap, 2 options (correct + 1 unrelated)
+  D2: Medium context (~15-25 tokens), 1-word gap, 3 options, unrelated distractors
+  D3: Medium context, 1-word gap, 4 options, some same-domain distractors
+  D4: Full passage, 5 options, passage-token distractors
+  D5: Full passage, 5 options, harder same-sequence distractors
 
 The passage comes from the text corpus (already absorbed into WM),
 so the WM should have signal for the missing tokens via co-occurrence
@@ -77,19 +79,54 @@ def _is_good_gap_token(token: str) -> bool:
     return True
 
 
-def _find_passage_with_gap(
-    corpus: list[list[str]], min_context: int = 8
+def _find_short_passage(
+    corpus: list[list[str]], target_len: int = 12
 ) -> tuple[list[str], int, str] | None:
-    """Find a corpus sequence and pick a good gap position.
+    """Find a short passage window and pick a good gap position.
 
-    Returns (sequence, gap_index, removed_token) or None.
+    Extracts a window of ~target_len tokens centered on a gap candidate,
+    keeping the context short and focused.
     """
-    for _ in range(50):  # try up to 50 sequences
+    for _ in range(80):
         seq = random.choice(corpus)
-        if len(seq) < min_context:
+        if len(seq) < 8:
             continue
 
         # Find eligible gap positions (not at edges)
+        candidates = []
+        for i in range(2, len(seq) - 2):
+            if _is_good_gap_token(seq[i]):
+                candidates.append(i)
+
+        if not candidates:
+            continue
+
+        gap_idx = random.choice(candidates)
+
+        # Extract a window around the gap
+        half = target_len // 2
+        start = max(0, gap_idx - half)
+        end = min(len(seq), start + target_len)
+        start = max(0, end - target_len)  # adjust if near end
+
+        window = list(seq[start:end])
+        new_gap = gap_idx - start
+        correct = window[new_gap]
+
+        return window, new_gap, correct
+
+    return None
+
+
+def _find_full_passage(
+    corpus: list[list[str]]
+) -> tuple[list[str], int, str] | None:
+    """Find a full corpus sequence and pick a good gap position."""
+    for _ in range(50):
+        seq = random.choice(corpus)
+        if len(seq) < 8:
+            continue
+
         candidates = []
         for i in range(2, len(seq) - 2):
             if _is_good_gap_token(seq[i]):
@@ -113,8 +150,9 @@ class WikiCompletionEnv(ControlEnv):
 
     def __init__(self, difficulty: int = 1, max_rounds: int = 20,
                  max_steps_per_round: int = 4):
-        super().__init__(max_steps=max_rounds * max_steps_per_round)
-        self.difficulty = max(1, min(3, difficulty))
+        super().__init__(max_steps=max_rounds * max_steps_per_round,
+                         max_steps_per_round=max_steps_per_round)
+        self.difficulty = max(1, min(10, difficulty))
         self.max_rounds = max_rounds
 
         self._answer_options: list[str] = []
@@ -130,50 +168,54 @@ class WikiCompletionEnv(ControlEnv):
         self.total_count = 0
         self._new_question()
 
+    def _num_options(self) -> int:
+        """Number of answer options based on difficulty."""
+        if self.difficulty <= 1:
+            return 2
+        elif self.difficulty <= 2:
+            return 3
+        elif self.difficulty <= 3:
+            return 4
+        return 5
+
     def _get_distractors(self, correct: str, passage: list[str],
-                         gap_idx: int) -> list[str]:
-        """Generate distractors based on difficulty."""
+                         num_needed: int) -> list[str]:
+        """Generate distractors — unrelated tokens that don't share WM sequences."""
         corpus = _get_corpus()
         distractors = set()
 
-        if self.difficulty <= 1:
-            # D1: distractors from UNRELATED sequences (easy — no WM overlap)
-            # Pick tokens that do NOT appear in sequences containing the correct token
-            correct_seqs = set()
-            if self._wm:
-                cid = self._wm.vocab.get(correct)
-                if cid is not None:
-                    correct_seqs = self._wm._token_sequences.get(cid, set())
-            for seq in random.sample(corpus, min(200, len(corpus))):
-                if correct not in seq:
-                    for t in seq:
-                        if _is_good_gap_token(t) and t != correct:
-                            # Skip tokens that share sequences with correct
-                            if self._wm and correct_seqs:
-                                tid = self._wm.vocab.get(t)
-                                if tid is not None:
-                                    t_seqs = self._wm._token_sequences.get(tid, set())
-                                    if t_seqs & correct_seqs:
-                                        continue  # shares sequences — too similar
-                            distractors.add(t)
-                        if len(distractors) >= 8:
-                            break
-                if len(distractors) >= 8:
-                    break
+        # Find sequences containing the correct token (to avoid overlap)
+        correct_seqs = set()
+        if self._wm:
+            cid = self._wm.vocab.get(correct)
+            if cid is not None:
+                correct_seqs = self._wm._token_sequences.get(cid, set())
 
-        if self.difficulty >= 2 or len(distractors) < 4:
-            # D2+: add cross-domain distractors from random sequences
-            for seq in random.sample(corpus, min(100, len(corpus))):
-                for t in seq:
-                    if _is_good_gap_token(t) and t != correct:
-                        distractors.add(t)
-                    if len(distractors) >= 12:
-                        break
-                if len(distractors) >= 12:
-                    break
+        # D1-D3: unrelated distractors only
+        # D4+: also add passage and same-domain distractors
+        target = num_needed * 2  # gather extra for shuffling
 
-        # Also add passage tokens as hard distractors (D2+)
-        if self.difficulty >= 2:
+        for seq in random.sample(corpus, min(300, len(corpus))):
+            if correct in seq:
+                continue
+            for t in seq:
+                if not _is_good_gap_token(t) or t == correct:
+                    continue
+                # At D1-D3: skip tokens sharing WM sequences with correct
+                if self.difficulty <= 3 and self._wm and correct_seqs:
+                    tid = self._wm.vocab.get(t)
+                    if tid is not None:
+                        t_seqs = self._wm._token_sequences.get(tid, set())
+                        if t_seqs & correct_seqs:
+                            continue
+                distractors.add(t)
+                if len(distractors) >= target:
+                    break
+            if len(distractors) >= target:
+                break
+
+        # D4+: add passage tokens as harder distractors
+        if self.difficulty >= 4:
             for t in passage:
                 if _is_good_gap_token(t) and t != correct:
                     distractors.add(t)
@@ -181,28 +223,30 @@ class WikiCompletionEnv(ControlEnv):
         distractors.discard(correct)
         result = list(distractors)
         random.shuffle(result)
-        return result[:8]
+        return result[:num_needed]
 
     def _new_question(self):
         corpus = _get_corpus()
         if not corpus:
-            # Fallback: trivial question if no corpus
             self.context_tokens = ["no", "corpus", "available", "?"]
-            self._answer_options = ["error"] * 5
+            self._answer_options = ["error", "none"]
             self._answer_correct_idx = 0
             return
 
-        if self.difficulty >= 3:
-            # D3: multi-token gap (2-3 tokens)
-            result = self._make_multi_gap_question(corpus)
-            if result:
-                return
+        # Context length scales with difficulty
+        if self.difficulty <= 1:
+            found = _find_short_passage(corpus, target_len=12)
+        elif self.difficulty <= 2:
+            found = _find_short_passage(corpus, target_len=18)
+        elif self.difficulty <= 3:
+            found = _find_short_passage(corpus, target_len=25)
+        else:
+            found = _find_full_passage(corpus)
 
-        # D1/D2: single token gap
-        found = _find_passage_with_gap(corpus)
         if not found:
             self.context_tokens = ["passage", "not", "found", "?"]
-            self._answer_options = ["error"] * 5
+            n = self._num_options()
+            self._answer_options = ["error"] * n
             self._answer_correct_idx = 0
             return
 
@@ -214,67 +258,22 @@ class WikiCompletionEnv(ControlEnv):
         self.context_tokens = context
         self.working_buffer = list(context)
 
-        # Build options
-        distractors = self._get_distractors(correct, passage, gap_idx)
-        self._answer_correct_idx = random.randint(0, 4)
+        # Build options — number scales with difficulty
+        num_opts = self._num_options()
+        num_distractors = num_opts - 1
+        distractors = self._get_distractors(correct, passage, num_distractors)
+
+        self._answer_correct_idx = random.randint(0, num_opts - 1)
         self._answer_options = []
         pool = list(distractors)
 
-        for i in range(5):
+        for i in range(num_opts):
             if i == self._answer_correct_idx:
                 self._answer_options.append(correct)
             elif pool:
                 self._answer_options.append(pool.pop())
             else:
                 self._answer_options.append(f"unknown_{i}")
-
-    def _make_multi_gap_question(self, corpus) -> bool:
-        """D3: remove 2-3 consecutive tokens, answer is the full phrase."""
-        gap_len = random.choice([2, 2, 3])  # bias toward 2
-
-        for _ in range(50):
-            seq = random.choice(corpus)
-            if len(seq) < 10:
-                continue
-
-            # Find a stretch of good tokens
-            for start in range(2, len(seq) - gap_len - 2):
-                chunk = seq[start:start + gap_len]
-                if all(_is_good_gap_token(t) for t in chunk):
-                    correct = " ".join(chunk)
-
-                    # Build context with gap
-                    context = list(seq[:start]) + ["___"] + list(seq[start + gap_len:])
-                    self.context_tokens = context
-                    self.working_buffer = list(context)
-
-                    # Build distractors: other multi-token chunks
-                    distractors = set()
-                    for s2 in random.sample(corpus, min(100, len(corpus))):
-                        if len(s2) >= gap_len + 4:
-                            idx = random.randint(2, len(s2) - gap_len - 2)
-                            d = " ".join(s2[idx:idx + gap_len])
-                            if d != correct:
-                                distractors.add(d)
-                            if len(distractors) >= 8:
-                                break
-
-                    self._answer_correct_idx = random.randint(0, 4)
-                    self._answer_options = []
-                    pool = list(distractors)
-                    random.shuffle(pool)
-
-                    for i in range(5):
-                        if i == self._answer_correct_idx:
-                            self._answer_options.append(correct)
-                        elif pool:
-                            self._answer_options.append(pool.pop())
-                        else:
-                            self._answer_options.append(f"unknown_{i}")
-
-                    return True
-
-        return False
 
     def _get_content_options(self) -> tuple[list[str], int]:
         return list(self._answer_options), self._answer_correct_idx

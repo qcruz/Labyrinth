@@ -41,7 +41,7 @@ from src.environments.general_train import GeneralTrainEnv
 from src.environments.analogy import AnalogyEnv
 from src.tools.text_gen import TextGenTool
 
-CKPT_PATH = "checkpoints/incremental_v39_49ch.pt"
+CKPT_PATH = "checkpoints/incremental_v41_wikifix.pt"
 MIGRATE_FROM = ""  # Fresh start
 EPOCHS_PER_RUN = 10
 SAVE_EVERY = 5           # Save checkpoint every N epochs during long runs
@@ -385,7 +385,7 @@ def main():
     MAX_DIFFICULTY = {
         "WordRel": 10, "GenTrain": 8, "SignalRec": 6, "Equiv": 4,
         "Comedy": 3, "Memory": 3, "SelfNoise": 5, "SelfTrain": 3,
-        "WikiComp": 3, "GapDetect": 10, "Logic": 6,
+        "WikiComp": 10, "GapDetect": 10, "Logic": 6,
         "FactsQA": 10, "Category": 10,
     }
 
