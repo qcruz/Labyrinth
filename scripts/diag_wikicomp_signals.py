@@ -1,133 +1,107 @@
 #!/usr/bin/env python3
-"""Diagnose WikiComp signal discrimination.
+"""Diagnostic: Inspect WM signals for WikiComp vs FactsQA questions.
 
-Generates 30 WikiComp questions, activates WM context, computes
-per-channel values for correct vs wrong options. Reports which
-channels discriminate and which are flat/anti-correlated.
+Shows per-channel values for correct vs incorrect options to identify
+which channels discriminate and which don't.
 """
 
-import sys, os, random
+import sys, os, random, torch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import torch
-from src.world_model.token_graph_world_model import TokenGraphWorldModel
+from scripts.train_incremental import build_wm_enriched
+from scripts.train_focused import build_wm, build_an
 from src.environments.wiki_completion import WikiCompletionEnv
+from src.environments.facts_qa import FactsQAEnv
 
-# Load leading WM
-wm_path = "checkpoints/leading_wm.pt"
-if not os.path.exists(wm_path):
-    print(f"No WM at {wm_path}")
-    sys.exit(1)
+USE_ACTIVATED = True
 
-wm = TokenGraphWorldModel()
-state = torch.load(wm_path, weights_only=False)
-if "world_model" in state:
-    wm.load_state_dict(state["world_model"])
-else:
-    wm.load_state_dict(state)
-print(f"WM loaded: {len(wm.vocab)} nodes, {len(wm._edges)} edges")
+def inspect_env(name, env, wm, n_questions=30):
+    print(f"\n{'='*70}")
+    print(f"Signal Inspection: {name}")
+    print(f"{'='*70}")
 
-env = WikiCompletionEnv(difficulty=1, max_rounds=1)
-env.set_tools(wm)
+    correct_sums = None
+    wrong_sums = None
+    n_correct = 0
+    n_wrong = 0
+    correct_rank1 = 0
 
-N_QUESTIONS = 30
-NUM_DATA_CH = 32  # channels 0-31
+    for q in range(n_questions):
+        env.reset()
+        wm.reset_memory()
 
-# Accumulators: per-channel correct vs wrong
-correct_sums = [0.0] * NUM_DATA_CH
-wrong_sums = [0.0] * NUM_DATA_CH
-correct_counts = 0
-wrong_counts = 0
-rank1_hits = [0] * NUM_DATA_CH  # how often correct has highest value
+        ctx_tokens = env.get_context_tokens()
+        wm.activate_context(ctx_tokens)
 
-for q in range(N_QUESTIONS):
-    env._on_reset()
-    context = env.context_tokens
-    options, correct_idx = env._get_content_options()
+        opts, cidx = env._get_content_options()
+        if not opts or cidx < 0:
+            continue
 
-    if not options or all(o == "error" for o in options):
-        print(f"  Q{q}: skipped (no valid question)")
-        continue
+        opt_tokens = [t.split() if ' ' in t else [t] for t in opts]
+        ctx_t, opt_t = wm.get_compact_state_activated(opt_tokens)
 
-    # Activate WM with context (excluding the gap token)
-    ctx_tokens = [t for t in context if t != "___"]
-    wm.clear_context_activation()
-    wm.activate_context(ctx_tokens)
+        if opt_t is None or opt_t.numel() == 0:
+            continue
 
-    # Get WM signals for options
-    opt_tokens = [[t] for t in options]
-    ctx_t, opt_t = wm.get_compact_state_activated(opt_tokens)
+        n_opts = opt_t.shape[0]
+        n_ch = opt_t.shape[1]
 
-    if opt_t is None or opt_t.numel() == 0:
-        print(f"  Q{q}: skipped (no opt_t)")
-        continue
+        if correct_sums is None:
+            correct_sums = torch.zeros(n_ch)
+            wrong_sums = torch.zeros(n_ch)
 
-    correct_answer = options[correct_idx]
-    n_opts = len(options)
+        for i in range(n_opts):
+            vals = opt_t[i]
+            if i == cidx:
+                correct_sums[:len(vals)] += vals
+                n_correct += 1
+            else:
+                wrong_sums[:len(vals)] += vals
+                n_wrong += 1
 
-    # Print sample
-    if q < 3:
-        gap_pos = context.index("___") if "___" in context else -1
-        ctx_around = context[max(0,gap_pos-3):gap_pos+4] if gap_pos >= 0 else context[:8]
-        print(f"\n  Q{q}: ...{' '.join(ctx_around)}...")
-        print(f"    Options: {options}")
-        print(f"    Correct: [{correct_idx}] {correct_answer}")
+        opt_scores = opt_t.sum(dim=-1)
+        if opt_scores.argmax().item() == cidx:
+            correct_rank1 += 1
 
-    for ch in range(NUM_DATA_CH):
-        vals = opt_t[:, ch].tolist()
-        correct_val = vals[correct_idx]
-        wrong_vals = [vals[i] for i in range(n_opts) if i != correct_idx]
+        if q < 5:
+            print(f"\nQ{q+1}: context={' '.join(ctx_tokens[:12])}{'...' if len(ctx_tokens)>12 else ''}")
+            print(f"     options={opts}, correct={cidx} ({opts[cidx]})")
+            for i, opt in enumerate(opts):
+                marker = " <-- CORRECT" if i == cidx else ""
+                vals = opt_t[i]
+                top_chs = torch.argsort(vals, descending=True)[:5]
+                top_str = ", ".join(f"ch{c.item()}={vals[c].item():.3f}" for c in top_chs)
+                print(f"     opt{i} '{opt}': sum={vals.sum():.3f} top=[{top_str}]{marker}")
 
-        correct_sums[ch] += correct_val
-        wrong_sums[ch] += sum(wrong_vals)
+    if n_correct > 0 and n_wrong > 0:
+        correct_avg = correct_sums / n_correct
+        wrong_avg = wrong_sums / n_wrong
+        delta = correct_avg - wrong_avg
 
-        # Rank1: does correct have highest value?
-        if correct_val >= max(vals):
-            rank1_hits[ch] += 1
+        print(f"\n--- Per-channel averages (n_correct={n_correct}, n_wrong={n_wrong}) ---")
+        print(f"{'Ch':>4} {'Correct':>8} {'Wrong':>8} {'Delta':>8} {'Discriminative':>14}")
+        for ch in range(len(correct_avg)):
+            c = correct_avg[ch].item()
+            w = wrong_avg[ch].item()
+            d = delta[ch].item()
+            disc = "YES" if abs(d) > 0.05 else "weak" if abs(d) > 0.01 else "no"
+            print(f"{ch:4d} {c:8.4f} {w:8.4f} {d:+8.4f} {disc:>14}")
 
-    correct_counts += 1
-    wrong_counts += (n_opts - 1)
+        print(f"\nRank-1 accuracy (correct has highest sum): {correct_rank1}/{n_questions} = {correct_rank1/n_questions:.0%}")
 
-if correct_counts == 0:
-    print("No valid questions generated!")
-    sys.exit(1)
 
-# Channel names
-CH_NAMES = [
-    "act_edge_sum", "act_overlap", "act_edge_rec", "pairwise_cooc",
-    "emb_cosine", "seq_cooc", "opt_activation", "max_nb_act",
-    "node_freq", "node_rec", "node_stab", "familiarity",
-    "act_count", "opt_coverage", "nb_ratio", "act_edge_cnt",
-    "seq_cooc_fwd", "seq_cooc_bwd", "seq_chain_match", "harmonic_ovlp",
-    "edge_distance", "pivot_aff", "wt_per_ct", "pair_converge",
-    "act_exclusion", "peak_fwd", "peak_bwd", "signed_dir", "ctx_member",
-    "rank_pair_conv", "ctx_exclusivity", "anti_familiar",
-]
+def main():
+    wm = build_wm_enriched()
+    print(f"WM: {len(wm.vocab)} nodes, {len(wm._edges)} edges")
 
-print(f"\n{'='*70}")
-print(f"WikiComp D1 Signal Audit — {correct_counts} questions, {len(env._get_content_options()[0])} options each")
-print(f"{'='*70}")
-print(f"{'Channel':<20} {'Correct':>8} {'Wrong':>8} {'Delta':>8} {'Dir':>5} {'Rank1':>7}")
-print(f"{'-'*20} {'-'*8} {'-'*8} {'-'*8} {'-'*5} {'-'*7}")
+    wiki_env = WikiCompletionEnv(difficulty=1, max_rounds=20)
+    wiki_env.set_tools(wm)
 
-results = []
-for ch in range(NUM_DATA_CH):
-    c_mean = correct_sums[ch] / correct_counts
-    w_mean = wrong_sums[ch] / wrong_counts if wrong_counts > 0 else 0
-    delta = c_mean - w_mean
-    direction = "PRO" if delta > 0.005 else ("ANTI" if delta < -0.005 else "FLAT")
-    rank1 = rank1_hits[ch]
-    results.append((ch, CH_NAMES[ch], c_mean, w_mean, delta, direction, rank1))
+    facts_env = FactsQAEnv(difficulty=1, max_rounds=20)
+    facts_env.set_tools(wm)
 
-# Sort by absolute delta
-results.sort(key=lambda x: abs(x[4]), reverse=True)
-for ch, name, c_mean, w_mean, delta, direction, rank1 in results:
-    marker = "***" if rank1 >= 20 else ("**" if rank1 >= 15 else ("*" if rank1 >= 10 else ""))
-    print(f"{name:<20} {c_mean:>8.4f} {w_mean:>8.4f} {delta:>+8.4f} {direction:>5} {rank1:>3}/{correct_counts} {marker}")
+    inspect_env("WikiComp D1", wiki_env, wm, n_questions=30)
+    inspect_env("FactsQA D1", facts_env, wm, n_questions=30)
 
-# Summary
-pro = sum(1 for r in results if r[5] == "PRO")
-anti = sum(1 for r in results if r[5] == "ANTI")
-flat = sum(1 for r in results if r[5] == "FLAT")
-strong = sum(1 for r in results if r[6] >= 15)
-print(f"\nSummary: {pro} PRO, {anti} ANTI, {flat} FLAT. {strong} channels with rank1 >= 15/{correct_counts}")
+if __name__ == "__main__":
+    main()

@@ -247,6 +247,20 @@ def build_wm_enriched():
         causal_seqs.append([cause, "leads_to", effect])
 
     wm.pre_teach(kinship_seqs + equiv_seqs + word_seqs + causal_seqs, verbose=False)
+
+    # Feed corpus sample so corpus-based domains (WikiComp, GenTrain,
+    # ReadComp) have WM signal from the start
+    corpus_path = "data/text_corpus/corpus.json"
+    if os.path.exists(corpus_path):
+        import json as _json
+        with open(corpus_path) as f:
+            corpus = _json.load(f)
+        seqs = corpus.get("sequences", [])
+        sample = random.sample(seqs, min(500, len(seqs)))
+        for seq in sample:
+            wm.observe_sequence(seq)
+        print(f"  Corpus seed: fed {len(sample)} sequences")
+
     diag = wm.get_diagnostics()
     print(f"  Enriched WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
     return wm
@@ -599,6 +613,7 @@ def main():
                     "domain_levels": _levels,
                     "episode_counts": episode_counts,
                     "rotate_idx": rotate_idx,
+                    "overall_accuracy": sum(v for v in running_avgs.values() if v > 0) / max(1, sum(1 for v in running_avgs.values() if v > 0)),
                 }
                 if scoring_an is not None:
                     _save["scoring_an_state"] = scoring_an.state_dict()
@@ -619,8 +634,28 @@ def main():
 
     # ── Sleepstate: consolidation + forgetting ──
     if SLEEPSTATE_ENABLED:
-        # Training uses aggressive forgetting to keep WM fast
-        wm.forget_pressure = 1.0
+        # Adaptive pressure: lighter trim when accuracy is improving,
+        # standard/heavier when flat or declining.
+        prev_overall = ckpt.get("overall_accuracy", 0.0) if ckpt else 0.0
+        curr_vals = [v for v in running_avgs.values() if v > 0]
+        curr_overall = sum(curr_vals) / len(curr_vals) if curr_vals else 0.0
+        acc_delta = curr_overall - prev_overall
+
+        if acc_delta > 0.02:
+            # Improving — light trim, preserve what's working
+            wm.forget_pressure = 0.3
+            pressure_reason = f"LIGHT (improving {acc_delta:+.3f})"
+        elif acc_delta > -0.01:
+            # Flat — standard trim
+            wm.forget_pressure = 0.7
+            pressure_reason = f"STANDARD (flat {acc_delta:+.3f})"
+        else:
+            # Declining — heavier trim, clear noise
+            wm.forget_pressure = 1.2
+            pressure_reason = f"HEAVY (declining {acc_delta:+.3f})"
+        print(f"  Sleepstate pressure: {wm.forget_pressure} — {pressure_reason} "
+              f"(prev={prev_overall:.3f} curr={curr_overall:.3f})")
+
         wm.forget_target_edges = 100000
         wm.forget_target_nodes = 20000
         edges_before = len(wm._edges)
@@ -789,6 +824,7 @@ def main():
         "domain_levels": domain_levels,
         "episode_counts": episode_counts,
         "rotate_idx": final_rotate_idx,
+        "overall_accuracy": sum(v for v in running_avgs.values() if v > 0) / max(1, sum(1 for v in running_avgs.values() if v > 0)),
     }, CKPT_PATH)
     append_history(end_epoch, running_avgs, episode_counts, domain_levels, domain_controls)
     diag = wm.get_diagnostics()

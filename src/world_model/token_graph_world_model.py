@@ -3176,7 +3176,15 @@ class TokenGraphWorldModel(nn.Module):
             opt_id = self.vocab.get(opt_tok, -1)
 
             if opt_id < 0 or opt_id >= len(self._node_frequency):
-                per_option_channels.append([0.0] * NUM_CHANNELS)
+                # Unknown token: zero per-option channels but preserve
+                # context-level summaries (ch32-47) so all options see
+                # the same activation landscape regardless of vocab membership.
+                unknown_vec = [0.0] * NUM_CHANNELS
+                for si, sv in enumerate(_act_summary):
+                    unknown_vec[32 + si] = sv
+                for si, sv in enumerate(_half_wm_summary):
+                    unknown_vec[40 + si] = sv
+                per_option_channels.append(unknown_vec)
                 continue
 
             # Control tokens now use «delimited» unique IDs with full WM signals.
