@@ -2965,51 +2965,380 @@ class TokenGraphWorldModel(nn.Module):
             self._cached_activation_summary = result
         return result
 
+    # ── Percentile Diff Encoding ──────────────────────────────────
+
+    _FINGERPRINT_P = 8   # number of bands (fixed partition of ALL WM nodes by ID)
+    _FINGERPRINT_K = 38  # stats per band (see docstring)
+
+    def _compute_band_stats(self, band_node_ids: list[range] | list[list[int]],
+                            act: dict[int, float],
+                            act_set: set[int],
+                            act_threshold: float = 0.0,
+                            ) -> list[float]:
+        """Compute K stats for each band. Returns flat list of len(bands)*K floats.
+
+        Each band is an iterable of node IDs. Stats aggregate over the
+        activated subset within each band.
+        act_threshold: minimum activation for a neighbor to be included in
+        edge stats and chain computation. Filters weakly-activated nodes
+        from the expensive neighbor traversal.
+
+        Stats per band (K=36):
+        Activation shape:
+          0:     activated_fraction
+          1:     mean_activated_index (avg position 0..1 of activated nodes in band)
+          2-5:   activation          {mean, min, max, sum}
+        Node properties (of activated nodes):
+          6-9:   frequency           {mean, min, max, sum}  (log-normalized)
+          10-13: recency             {mean, min, max, sum}
+          14-16: stability           {mean, min, max}
+          17-19: familiarity         {mean, min, max}       (total nb weight, log-norm)
+          20-22: seq_count           {mean, min, max}       (sequences per node, log-norm)
+        Edge properties (activated→activated edges within band):
+          23-26: edge_weight         {mean, min, max, sum}
+          27-29: edge_distance       {mean, min, max}
+          30:    edge_recency_mean
+        Counts:
+          31:    activated_nb_count   (activated neighbors across all bands, log-norm)
+        Within-band chain structure (connected components of activated nodes):
+          32:    max_chain_len       (log-norm relative to band)
+          33:    chain_count         (log-norm)
+          34:    interior_fraction   (nodes with 2+ within-band activated neighbors)
+        Activation-weighted:
+          35:    act_weighted_edge_sum   (sum of edge_weight * act_a * act_b, log-norm)
+          36:    act_weighted_proximity  (sum of act_a * act_b / (edge_dist + 0.1), log-norm)
+          37:    act_weighted_freq_mean  (sum(freq * act) / sum(act) — activation-weighted mean freq)
+        """
+        import math as _math
+
+        K = self._FINGERPRINT_K
+        _inf = float('inf')
+        result = []
+
+        for band_nodes in band_node_ids:
+            bl = len(band_nodes) if not isinstance(band_nodes, range) else (band_nodes.stop - band_nodes.start)
+
+            if bl == 0:
+                result.extend([0.0] * K)
+                continue
+
+            # Collect activated nodes in this band
+            activated_in_band = []
+            for nid in band_nodes:
+                av = act.get(nid, 0.0)
+                if av > 0.0:
+                    activated_in_band.append((nid, av))
+
+            n_act = len(activated_in_band)
+
+            if n_act == 0:
+                result.extend([0.0] * K)
+                continue
+
+            # Activation shape
+            activated_frac = n_act / bl
+            # Mean activated index: position within band's node list (0..1)
+            # For contiguous bands: (nid - band_start) / (bl - 1)
+            # For strided bands: index within the band's node list
+            if isinstance(band_nodes, range):
+                band_start = band_nodes.start
+                s_idx = sum((nid - band_start) for nid, _ in activated_in_band)
+            else:
+                # Build position lookup for non-contiguous bands
+                _pos = {nid: i for i, nid in enumerate(band_nodes)}
+                s_idx = sum(_pos[nid] for nid, _ in activated_in_band)
+            mean_act_idx = (s_idx / n_act) / max(bl - 1, 1)
+
+            # Accumulators over activated nodes — single pass
+            s_act = 0.0;  mn_act = _inf;  mx_act = -_inf
+            s_freq = 0.0; mn_freq = _inf; mx_freq = -_inf
+            s_rec = 0.0;  mn_rec = _inf;  mx_rec = -_inf
+            s_stab = 0.0; mn_stab = _inf; mx_stab = -_inf
+            s_fam = 0.0;  mn_fam = _inf;  mx_fam = -_inf
+            s_seq = 0.0;  mn_seq = _inf;  mx_seq = -_inf
+            s_ew = 0.0;   mn_ew = _inf;   mx_ew = -_inf;  ew_ct = 0
+            s_ed = 0.0;   mn_ed = _inf;   mx_ed = -_inf;  ed_ct = 0
+            s_er = 0.0;   er_ct = 0
+            s_act_nb = 0
+            s_awe = 0.0   # activation-weighted edge sum
+            s_awp = 0.0   # activation-weighted proximity (act*act / (dist+0.1))
+            s_awf = 0.0   # activation-weighted frequency sum
+            s_awf_w = 0.0 # activation weight sum (for weighted mean)
+
+            # Within-band activated adjacency for chains
+            band_act_set = set(nid for nid, _ in activated_in_band)
+            band_adj: dict[int, set[int]] = {nid: set() for nid in band_act_set}
+
+            for nid, av in activated_in_band:
+                s_act += av
+                if av < mn_act: mn_act = av
+                if av > mx_act: mx_act = av
+
+                # Node properties
+                if nid < len(self._node_frequency):
+                    f = self._node_frequency[nid]
+                    r = self._node_recency[nid]
+                    st = self._node_stability[nid]
+                    fm = self._nb_total_weight[nid]
+                else:
+                    f = r = st = fm = 0.0
+                s_freq += f; s_rec += r; s_stab += st; s_fam += fm
+                s_awf += f * av; s_awf_w += av
+                if f < mn_freq: mn_freq = f
+                if f > mx_freq: mx_freq = f
+                if r < mn_rec: mn_rec = r
+                if r > mx_rec: mx_rec = r
+                if st < mn_stab: mn_stab = st
+                if st > mx_stab: mx_stab = st
+                if fm < mn_fam: mn_fam = fm
+                if fm > mx_fam: mx_fam = fm
+
+                sc = len(self._token_sequences.get(nid, ()))
+                s_seq += sc
+                if sc < mn_seq: mn_seq = sc
+                if sc > mx_seq: mx_seq = sc
+
+                # Neighbor pass — only check activated neighbors (intersection)
+                # Instead of iterating all neighbors (can be thousands) and
+                # filtering to activated ones, intersect the small activation
+                # set with the neighbor set directly.
+                if av < act_threshold:
+                    active_nbs = ()
+                else:
+                    nbs = self._neighbors.get(nid, set())
+                    active_nbs = act_set & nbs if len(nbs) > len(act_set) else [n for n in nbs if n in act_set]
+                for nb_id in active_nbs:
+                    nb_av = act.get(nb_id, 0.0)
+                    if nb_av <= 0.0:
+                        continue
+                    s_act_nb += 1
+                    # Within-band activated edge
+                    if nb_id in band_act_set:
+                        band_adj[nid].add(nb_id)
+                    edge = self._edges.get((nid, nb_id)) or self._edges.get((nb_id, nid))
+                    if edge:
+                        w = edge[_E_W]
+                        s_ew += w; ew_ct += 1
+                        # Activation-weighted edge: weight * act_a * act_b
+                        s_awe += w * av * nb_av
+                        s_awp += av * nb_av / (edge[_E_D] + 0.1)
+                        if w < mn_ew: mn_ew = w
+                        if w > mx_ew: mx_ew = w
+                        d = edge[_E_D]
+                        s_ed += d; ed_ct += 1
+                        if d < mn_ed: mn_ed = d
+                        if d > mx_ed: mx_ed = d
+                        s_er += edge[_E_R]; er_ct += 1
+
+            # Within-band connected components of activated nodes
+            visited = set()
+            components: list[list[int]] = []
+            for nid in band_act_set:
+                if nid in visited or not band_adj[nid]:
+                    visited.add(nid)
+                    continue
+                comp = []
+                stack = [nid]
+                while stack:
+                    cur = stack.pop()
+                    if cur in visited:
+                        continue
+                    visited.add(cur)
+                    comp.append(cur)
+                    for nb in band_adj[cur]:
+                        if nb not in visited:
+                            stack.append(nb)
+                if len(comp) >= 2:
+                    components.append(comp)
+
+            if components:
+                max_chain = max(len(c) for c in components)
+                chain_ct = len(components)
+                interior_ct = sum(1 for nid in band_act_set if len(band_adj[nid]) >= 2)
+                interior_frac = interior_ct / n_act
+            else:
+                max_chain = 0; chain_ct = 0; interior_frac = 0.0
+
+            # Fix sentinels
+            def _fix(mn, mx): return (0.0, 0.0) if mn == _inf else (mn, mx)
+            mn_act, mx_act = _fix(mn_act, mx_act)
+            mn_freq, mx_freq = _fix(mn_freq, mx_freq)
+            mn_rec, mx_rec = _fix(mn_rec, mx_rec)
+            mn_stab, mx_stab = _fix(mn_stab, mx_stab)
+            mn_fam, mx_fam = _fix(mn_fam, mx_fam)
+            mn_seq, mx_seq = _fix(mn_seq, mx_seq)
+            mn_ew, mx_ew = _fix(mn_ew, mx_ew)
+            mn_ed, mx_ed = _fix(mn_ed, mx_ed)
+
+            _l = _math.log1p
+            _L10K = _l(10000); _L500 = _l(500); _L1K = _l(1000)
+
+            result.extend([
+                # Activation shape
+                activated_frac,                            # 0
+                mean_act_idx,                              # 1
+                s_act / n_act,                             # 2
+                mn_act,                                    # 3
+                mx_act,                                    # 4
+                min(s_act / 10.0, 1.0),                    # 5
+                # Frequency {mean, min, max, sum} (log-norm)
+                _l(s_freq / n_act) / _L10K,                # 6
+                _l(mn_freq) / _L10K,                       # 7
+                _l(mx_freq) / _L10K,                       # 8
+                _l(s_freq + 1) / _l(10000 * n_act + 1),   # 9
+                # Recency {mean, min, max, sum}
+                s_rec / n_act,                             # 10
+                mn_rec,                                    # 11
+                mx_rec,                                    # 12
+                min(s_rec / 10.0, 1.0),                    # 13
+                # Stability {mean, min, max}
+                s_stab / n_act,                            # 14
+                mn_stab,                                   # 15
+                mx_stab,                                   # 16
+                # Familiarity {mean, min, max} (log-norm)
+                _l(s_fam / n_act) / _L1K,                  # 17
+                _l(mn_fam) / _L1K,                         # 18
+                _l(mx_fam) / _L1K,                         # 19
+                # Seq count {mean, min, max} (log-norm)
+                _l(s_seq / n_act) / _L500,                 # 20
+                _l(mn_seq) / _L500,                        # 21
+                _l(mx_seq) / _L500,                        # 22
+                # Edge weight {mean, min, max, sum}
+                min((s_ew / ew_ct) if ew_ct else 0.0, 10.0) / 10.0,  # 23
+                min(mn_ew / 10.0, 1.0),                                # 24
+                min(mx_ew / 10.0, 1.0),                                # 25
+                min(s_ew / 100.0, 1.0),                                # 26
+                # Edge distance {mean, min, max}
+                min((s_ed / ed_ct) if ed_ct else 0.0, 10.0) / 10.0,   # 27
+                min(mn_ed / 10.0, 1.0),                                # 28
+                min(mx_ed / 10.0, 1.0),                                # 29
+                # Edge recency mean
+                min((s_er / er_ct) if er_ct else 0.0, 1.0),           # 30
+                # Counts
+                _l(s_act_nb) / _l(500 * n_act + 1),       # 31
+                # Within-band chains
+                _l(max_chain) / _l(bl + 1),                # 32
+                _l(chain_ct) / _l(bl + 1),                 # 33
+                interior_frac,                              # 34
+                # Activation-weighted
+                _l(s_awe) / _l(100 * n_act + 1),           # 35: edge sum (log-norm)
+                _l(s_awp + 1) / _l(100 * n_act + 1),       # 36: proximity
+                _l((s_awf / s_awf_w) if s_awf_w > 0 else 0.0) / _L10K,  # 37: freq mean
+            ])
+
+        return result
+
+    def _build_band_partitions(self) -> list[range]:
+        """Build P contiguous band partitions over all WM nodes.
+
+        Returns P bands. Band b = node_ids [b*sz .. (b+1)*sz).
+        """
+        P = self._FINGERPRINT_P
+        total_nodes = self.next_id
+        band_size = max(total_nodes // P, 1)
+
+        bands = []
+        for b in range(P):
+            start = b * band_size
+            end = total_nodes if b == P - 1 else (b + 1) * band_size
+            bands.append(range(start, end))
+
+        return bands
+
+    def _compute_activation_fingerprint(self,
+                                         activation: dict[int, float] | None = None,
+                                         ) -> list[float]:
+        """Compute a fixed-band fingerprint of the current activation state.
+
+        ALL WM nodes partitioned into P equal bands by node_id. Stats
+        aggregate over the activated subset within each band.
+
+        Returns flat list of P*K floats (default 280).
+        """
+        P = self._FINGERPRINT_P
+        K = self._FINGERPRINT_K
+        total_nodes = self.next_id
+        if total_nodes == 0:
+            return [0.0] * (P * K)
+
+        act = activation if activation is not None else self._ctx_activation
+        act_set = set(act.keys()) if act else set()
+
+        # Activation threshold: nodes below this skip neighbor traversal.
+        # Set below spread value (0.3) so spread neighbors still contribute
+        # to edge stats, but above noise floor to filter irrelevant nodes.
+        act_threshold = 0.1
+
+        bands = self._build_band_partitions()
+        return self._compute_band_stats(bands, act, act_set, act_threshold=act_threshold)
+
+    def _simulate_option_fingerprint(self, opt_id: int,
+                                      baseline_fp: list[float],
+                                      ) -> list[float]:
+        """Simulate activating an option and return the fingerprint diff.
+
+        Temporarily adds the option to the activation state with 1-hop
+        spread at 0.3, computes the new fingerprint, then returns
+        (new - baseline) for each element.
+
+        Does NOT modify self._ctx_activation — builds a local copy.
+        """
+        P = self._FINGERPRINT_P
+        K = self._FINGERPRINT_K
+        n_signals = P * K  # contiguous bands
+
+        if opt_id < 0:
+            return [0.0] * n_signals
+
+        # Build simulated activation: copy current + activate option + 1-hop spread
+        sim_act = dict(self._ctx_activation)
+        sim_act[opt_id] = 1.0  # activate option at full strength
+
+        # 1-hop spread at 0.3 — cap to top-K neighbors by edge weight
+        # to prevent explosion on high-degree nodes (e.g., "the" has 1000+ nbs)
+        _MAX_SPREAD = 50
+        nbs = self._neighbors.get(opt_id, set())
+        if len(nbs) > _MAX_SPREAD:
+            # Pick top-K by edge weight
+            scored = []
+            for nb_id in nbs:
+                edge = self._edges.get((opt_id, nb_id)) or self._edges.get((nb_id, opt_id))
+                if edge:
+                    scored.append((edge[_E_W], nb_id, edge))
+            scored.sort(reverse=True)
+            for _, nb_id, edge in scored[:_MAX_SPREAD]:
+                if nb_id not in sim_act:
+                    spread_val = min(edge[_E_W] * 0.3, 0.3)
+                    sim_act[nb_id] = max(sim_act.get(nb_id, 0.0), spread_val)
+        else:
+            for nb_id in nbs:
+                if nb_id not in sim_act:
+                    edge = self._edges.get((opt_id, nb_id)) or self._edges.get((nb_id, opt_id))
+                    if edge:
+                        spread_val = min(edge[_E_W] * 0.3, 0.3)
+                        sim_act[nb_id] = max(sim_act.get(nb_id, 0.0), spread_val)
+
+        # Compute fingerprint on simulated state
+        sim_fp = self._compute_activation_fingerprint(activation=sim_act)
+
+        # Return diff
+        return [sim_fp[i] - baseline_fp[i] for i in range(n_signals)]
+
     def get_compact_state_activated(self, option_tokens: list[list[str]] | None = None,
                                      ) -> tuple[torch.Tensor, torch.Tensor | None]:
         """Activation-based compact state — full channel set, no method calls.
 
-        All channels computed activation-natively: neighbor loop + directional
-        sequence co-occurrence. No calls to query_token_relevance_rich,
-        query_token_relevance_unpositioned, or compute_sliding_window_signal.
+        Two modes:
 
-        Channel layout (32 data + 16 activation summary + 1 ctrl_id + 1 rank = 50 total):
-          0: activation_surprise    — act_count vs frequency-based expected (repeated tokens spike)
-          1: activated_overlap       — fraction of neighbors activated
-          2: freq_recency_ratio     — recency/frequency: high=actively reinforced, low=dormant
-          3: pairwise_cooc          — fraction of activated nodes sharing sequences
-          4: emb_cosine              — embedding sim to activation centroid
-          5: seq_cooc                — sequence co-occurrence (sum)
-          6: opt_activation          — is option itself activated?
-          7: max_nb_activation       — max activation among neighbors
-          8: node_freq               — node frequency
-          9: node_rec                — node recency
-         10: node_stab               — node stability
-         11: familiarity             — overall connectivity
-         12: act_count               — times activated in context
-         13: context_concentration  — fraction of total context activations on this token
-         14: nb_ratio                — neighbor count normalized
-         15: activated_edge_count    — count of activated neighbors (normalized)
-         16: seq_cooc_fwd            — directional fwd, relative normalized across options
-         17: seq_cooc_bwd            — directional bwd, relative normalized across options
-         18: seq_chain_match         — consecutive positional chain match (context→option)
-         19: harmonic_overlap        — fraction of option's top-K neighbors activated
-         20: edge_distance           — graph distance to activated nodes
-         21: pivot_affinity          — bridging through shared neighbors
-         22: nb_activation_std      — std of activation among neighbors (focused vs diffuse signal)
-         23: pair_convergence        — triangulation: distinct pairs of activated nodes converging
-         24: activation_exclusion    — fraction of activated set this option neighbors
-         25: peak_fwd                — seq position+1 from top-3 most activated (rel norm)
-         26: peak_bwd                — seq position-1 from top-3 most activated (rel norm)
-         27: signed_direction        — (fwd - bwd) * activation, sliding window analogue
-         28: context_member          — 1.0 if token is directly activated, else 0.0
-         29: rank_pair_converge      — rank-normalized pair_converge (1.0=best, 0.0=worst)
-         30: context_exclusivity     — fraction of context tokens uniquely connected to this option
-         31: anti_familiarity        — 1.0 - familiarity (helps anti-correlated domains)
-        32-39: activation_summary    — 8 WM activation state features (full WM, same for all options)
-        40-47: half_wm_summary       — 8 WM activation features (even-indexed nodes only, bagged view)
-         48: ctrl_id                 — control token ID
-         49: activation_rank        — rank-normalized activation among options (1.0=highest)
+        pct_diff_only mode (306 channels):
+          0-303: band diffs (P=8 × K=38 = 304)
+                 Fixed contiguous partitions of ALL WM nodes by node_id.
+                 Per band K=38: activation shape (6) + node properties (17) +
+                 edge properties (8) + counts (1) + chains (3) + act_weighted (3)
+           304: ctrl_id
+           305: activation_rank
+
+        Full mode (70 channels): legacy layout with hand-crafted + old pct_diff + summaries
         """
         plain_mean, weighted_mean, meta = self._build_embedding_parts()
 
@@ -3020,7 +3349,49 @@ class TokenGraphWorldModel(nn.Module):
 
         flat_options = [t[0] for t in option_tokens if t]
         num_options = len(flat_options)
-        NUM_CHANNELS = 50  # 32 data + 16 activation summary + ctrl_id + activation_rank
+
+        # ── pct_diff_only mode: dual-band fast path ──
+        if getattr(self, 'pct_diff_only_mode', False):
+            PCT_CHANNELS = self._FINGERPRINT_P * self._FINGERPRINT_K + 2  # band diffs + ctrl_id + activation_rank
+
+            # Compute baseline fingerprint once, then per-option diffs
+            _baseline_fp = self._compute_activation_fingerprint()
+            per_option_channels = []
+            for oi in range(num_options):
+                opt_tok = flat_options[oi]
+                oid = self.vocab.get(opt_tok, -1)
+                diff = self._simulate_option_fingerprint(oid, _baseline_fp)
+                # Append ctrl_id and activation_rank placeholders
+                ctrl_id = self._control_token_ids.get(opt_tok, 0.0)
+                per_option_channels.append(diff + [ctrl_id, 0.0])
+
+            option_tensor = torch.tensor(per_option_channels, dtype=torch.float32)
+
+            # Fill activation_rank (last channel)
+            rank_ch = PCT_CHANNELS - 1  # ch97
+            if num_options > 1:
+                # Use raw activation for ranking
+                act_vals = torch.tensor([
+                    self._ctx_activation.get(self.vocab.get(flat_options[oi], -1), 0.0)
+                    for oi in range(num_options)
+                ])
+                sorted_idx = act_vals.argsort(descending=True)
+                for rank, oi in enumerate(sorted_idx):
+                    option_tensor[oi, rank_ch] = 1.0 - rank / (num_options - 1)
+            elif num_options == 1:
+                option_tensor[0, rank_ch] = 1.0
+
+            # Novelty targets (use band 7 mean_activation diff as proxy)
+            # Band 7 = highest activation band, K=0 = mean_activation
+            _top_band_act = option_tensor[:, 7 * self._FINGERPRINT_K]  # band 7, stat 0
+            self._last_novelty_targets = (1.0 - _top_band_act.clamp(0.0, 1.0)).detach()
+
+            context = torch.cat([plain_mean, weighted_mean, meta,
+                                 torch.tensor([len(self._ctx_activation) / max(len(self.vocab), 1)]),
+                                 torch.zeros(1)])
+            return context, option_tensor
+
+        NUM_CHANNELS = 70  # 32 data + 20 pct_diff(old) + 16 act summary + ctrl_id + activation_rank
 
         # ── Pre-compute shared state ──
         _direct_activated = set(self._ctx_activation_count.keys())
@@ -3138,6 +3509,15 @@ class TokenGraphWorldModel(nn.Module):
         _even_nodes = set(nid for nid in self._ctx_activation if nid % 2 == 0)
         _half_wm_summary = self._compute_activation_summary(node_filter=_even_nodes)
 
+        # ── Percentile diff encoding ──
+        # Compute baseline fingerprint once, then per-option diffs
+        _baseline_fp = self._compute_activation_fingerprint()
+        _pct_diffs = []
+        for oi in range(num_options):
+            opt_tok = flat_options[oi]
+            oid = self.vocab.get(opt_tok, -1)
+            _pct_diffs.append(self._simulate_option_fingerprint(oid, _baseline_fp))
+
         # Neighbor count ratio (cheap O(1) per option)
         batch_nb_ratio = [0.0] * num_options
         try:
@@ -3178,13 +3558,13 @@ class TokenGraphWorldModel(nn.Module):
 
             if opt_id < 0 or opt_id >= len(self._node_frequency):
                 # Unknown token: zero per-option channels but preserve
-                # context-level summaries (ch32-47) so all options see
+                # context-level summaries (ch52-67) so all options see
                 # the same activation landscape regardless of vocab membership.
                 unknown_vec = [0.0] * NUM_CHANNELS
                 for si, sv in enumerate(_act_summary):
-                    unknown_vec[32 + si] = sv
+                    unknown_vec[52 + si] = sv
                 for si, sv in enumerate(_half_wm_summary):
-                    unknown_vec[40 + si] = sv
+                    unknown_vec[60 + si] = sv
                 per_option_channels.append(unknown_vec)
                 continue
 
@@ -3480,10 +3860,11 @@ class TokenGraphWorldModel(nn.Module):
                 0.0,                          # 29: rank_pair_converge (filled below)
                 context_exclusivity,          # 30: context exclusivity
                 anti_familiarity,             # 31: anti-familiarity
-                *_act_summary,                # 32-39: activation summary (8 features)
-                *_half_wm_summary,            # 40-47: half-WM bagged summary (8 features)
-                0.0,                          # 48: ctrl_id (filled below)
-                0.0,                          # 49: activation_rank (filled below)
+                *_pct_diffs[oi],              # 32-51: percentile diff (20 channels)
+                *_act_summary,                # 52-59: activation summary (8 features)
+                *_half_wm_summary,            # 60-67: half-WM bagged summary (8 features)
+                0.0,                          # 68: ctrl_id (filled below)
+                0.0,                          # 69: activation_rank (filled below)
             ])
 
         option_tensor = torch.tensor(per_option_channels, dtype=torch.float32)
@@ -3511,15 +3892,15 @@ class TokenGraphWorldModel(nn.Module):
         elif num_options == 1:
             option_tensor[0, 29] = 1.0
 
-        # ── Fill activation_rank (channel 49) ──
+        # ── Fill activation_rank (channel 69) ──
         # Rank-normalized by raw activation: highest = 1.0, lowest = 0.0.
         if num_options > 1:
             act_vals = option_tensor[:, 6].clone()  # raw opt_activation
             sorted_idx = act_vals.argsort(descending=True)
             for rank, oi in enumerate(sorted_idx):
-                option_tensor[oi, 49] = 1.0 - rank / (num_options - 1)
+                option_tensor[oi, 69] = 1.0 - rank / (num_options - 1)
         elif num_options == 1:
-            option_tensor[0, 49] = 1.0
+            option_tensor[0, 69] = 1.0
 
         # ── Relative normalization across options ──
         # These channels get max-normalized so best option = 1.0, others proportional.
@@ -3544,9 +3925,20 @@ class TokenGraphWorldModel(nn.Module):
         _fam = option_tensor[:, _nov_channels].mean(dim=-1)
         self._last_novelty_targets = (1.0 - _fam.clamp(0.0, 1.0)).detach()
 
-        # Inject control token ID at ch48 (no zeroing — unique IDs have clean signals)
+        # pct_diff_only mode: ONLY percentile diff (ch32-51) + ctrl_id + activation_rank.
+        # Zeros everything else. Tests whether the universal encoding alone is sufficient.
+        if getattr(self, 'pct_diff_only_mode', False):
+            option_tensor[:, :32] = 0.0    # zero hand-crafted data
+            option_tensor[:, 52:68] = 0.0  # zero context summaries
+        # context_only mode: zero hand-crafted per-option data channels (ch0-31),
+        # keep percentile diff (ch32-51), context summaries (ch52-67),
+        # ctrl_id (ch68), activation_rank (ch69).
+        elif getattr(self, 'context_only_mode', False):
+            option_tensor[:, :32] = 0.0
+
+        # Inject control token ID at ch68 (no zeroing — unique IDs have clean signals)
         for i, opt in enumerate(flat_options):
-            option_tensor[i, 48] = self._control_token_ids.get(opt, 0.0)
+            option_tensor[i, 68] = self._control_token_ids.get(opt, 0.0)
 
         # Context tensor (same format as structured)
         coverage = 0.0
@@ -3561,7 +3953,9 @@ class TokenGraphWorldModel(nn.Module):
 
     def activated_num_signals(self) -> int:
         """Number of per-option channels in activation-based mode."""
-        return 50  # 32 data + 16 activation summary + ctrl_id + activation_rank
+        if getattr(self, 'pct_diff_only_mode', False):
+            return self._FINGERPRINT_P * self._FINGERPRINT_K + 2  # band diffs + ctrl_id + activation_rank
+        return 70  # 32 data + 20 pct_diff(old) + 16 act summary + ctrl_id + activation_rank
 
     def compact_context_size(self) -> int:
         """Size of the context portion of the compact state.

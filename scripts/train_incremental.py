@@ -41,7 +41,7 @@ from src.environments.general_train import GeneralTrainEnv
 from src.environments.analogy import AnalogyEnv
 from src.tools.text_gen import TextGenTool
 
-CKPT_PATH = "checkpoints/incremental_v42_50ch.pt"
+CKPT_PATH = "checkpoints/incremental_v43_ctx_only.pt"
 MIGRATE_FROM = ""  # Fresh start
 EPOCHS_PER_RUN = 10
 SAVE_EVERY = 5           # Save checkpoint every N epochs during long runs
@@ -111,7 +111,7 @@ HISTORY_PATH = "checkpoints/training_history.json"
 def _random_for_diff(d):
     return {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20}.get(d, 0.20)
 
-def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_controls_snapshot=None):
+def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_controls_snapshot=None, epoch_time_s=None):
     """Append a snapshot to the training history JSON file."""
     # Compute PI
     pi_scores = []
@@ -137,6 +137,8 @@ def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_co
     }
     if domain_controls_snapshot:
         entry["controls"] = {g: dict(c) for g, c in domain_controls_snapshot.items() if c}
+    if epoch_time_s is not None:
+        entry["epoch_time_s"] = round(epoch_time_s, 1)
 
     # Load existing history or start fresh
     history = []
@@ -312,6 +314,10 @@ def main():
         wm_version = "sparse enriched" if USE_SPARSE_WM else "fresh enriched"
         print(f"  WM: {wm_version} — {diag['total_nodes']} nodes, {diag['total_edges']} edges")
 
+    # Band-diff mode: 282 channels = P=8 × K=35 + ctrl_id + activation_rank.
+    # Fixed contiguous partitions of ALL WM nodes by node_id.
+    wm.pct_diff_only_mode = True
+
     an = build_an(wm, use_activated=USE_ACTIVATED)
     scoring_an = build_an(wm, use_activated=USE_ACTIVATED)  # Separate transformer for content scoring
     # Separate optimizers: PPO for policy AN, CE for scoring AN
@@ -328,7 +334,7 @@ def main():
         if op_key in state and state[op_key].shape[1] != expected_signals:
             print(f"  Migrating option_proj: {state[op_key].shape[1]}→{expected_signals} ch")
             for k in list(state):
-                if k.startswith("option_proj"):
+                if k.startswith("option_proj") or k.startswith("scoring_head"):
                     del state[k]
             needs_migrate = True
         if needs_migrate:
@@ -346,7 +352,7 @@ def main():
             s_op_key = "option_proj.weight"
             if s_op_key in scoring_state and scoring_state[s_op_key].shape[1] != expected_signals:
                 for k in list(scoring_state):
-                    if k.startswith("option_proj"):
+                    if k.startswith("option_proj") or k.startswith("scoring_head"):
                         del scoring_state[k]
                 scoring_an.load_state_dict(scoring_state, strict=False)
             else:
@@ -364,7 +370,7 @@ def main():
         expected_signals = wm.activated_num_signals() if USE_ACTIVATED else wm.compact_num_signals()
         skip_prefixes = []
         if op_key in state and state[op_key].shape[1] != expected_signals:
-            skip_prefixes.append("option_proj")
+            skip_prefixes.extend(["option_proj", "scoring_head"])
         for k in list(state):
             if any(k.startswith(p) for p in skip_prefixes):
                 del state[k]
@@ -510,7 +516,9 @@ def main():
                 picked.append(rotate_list[rotate_idx % len(rotate_list)])
                 rotate_idx += 1
             domains = always + picked
+            random.shuffle(domains)
 
+            ep_t0 = time.time()
             ep_raw = {}
             ep_controls = Counter()
             for di, (name, env) in enumerate(domains):
@@ -547,7 +555,7 @@ def main():
 
             session_controls.update(ep_controls)
             ctrl_str = " ".join(f"{k}={v}" for k, v in sorted(ep_controls.items()))
-            print(f"  ep {ep+1:3d}: {' '.join(ep_combined)}  | {ctrl_str} [{time.time()-t0:.0f}s]", flush=True)
+            print(f"  ep {ep+1:3d}: {' '.join(ep_combined)}  | {ctrl_str} [{time.time()-ep_t0:.0f}s]", flush=True)
 
             # Periodic auto-escalation + checkpoint save during long runs
             epoch_num = ep + 1
@@ -620,7 +628,7 @@ def main():
                 if scoring_optimizer is not None:
                     _save["scoring_opt_state"] = scoring_optimizer.state_dict()
                 torch.save(_save, CKPT_PATH)
-                append_history(epoch_num, running_avgs, episode_counts, _levels, domain_controls)
+                append_history(epoch_num, running_avgs, episode_counts, _levels, domain_controls, epoch_time_s=time.time()-ep_t0)
                 print(f"    [auto-save at epoch {epoch_num}]", flush=True)
 
         # Compute group averages

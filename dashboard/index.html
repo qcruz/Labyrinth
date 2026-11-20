@@ -45,6 +45,13 @@
   .pp-pos { color: var(--green); }
   .pp-neg { color: var(--red); }
   .pp-zero { color: var(--muted); }
+  .domain-row { cursor: pointer; }
+  .domain-row td:first-child::before { content: '▸ '; color: var(--muted); }
+  .domain-row.expanded td:first-child::before { content: '▾ '; color: var(--accent); }
+  .domain-detail { display: none; }
+  .domain-detail.visible { display: table-row; }
+  .domain-detail td { padding: 8px 10px; background: var(--bg); }
+  .domain-detail .detail-chart { height: 150px; width: 100%; }
   .refresh-btn { background: var(--surface); border: 1px solid var(--border); color: var(--accent); padding: 6px 12px; border-radius: 6px; cursor: pointer; font-family: inherit; font-size: 12px; }
   .refresh-btn:hover { background: var(--border); }
   .train-btn { padding: 6px 14px; border-radius: 6px; cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 600; border: none; }
@@ -76,6 +83,7 @@
   <div class="controls-row">
     <span class="train-status stopped" id="trainStatus">● Stopped</span>
     <button class="train-btn start" id="trainBtn" onclick="toggleTrain()">Start Train</button>
+    <button class="refresh-btn" id="newCkptBtn" onclick="newCheckpoint()" title="Clear history, build fresh WM + AN checkpoint">New Checkpoint</button>
     <span style="color:var(--border)">│</span>
     <label style="color:var(--muted);font-size:12px"><input type="checkbox" id="autoRefresh" checked> Auto-reload 30s</label>
     <button class="refresh-btn" onclick="loadData()">Reload</button>
@@ -91,11 +99,11 @@
 
 <div class="charts">
   <div class="chart-box full">
-    <h3>Progress Index Over Time</h3>
+    <h3>Average Composite Score Over Time</h3>
     <div class="chart-wrap"><canvas id="piChart"></canvas></div>
   </div>
   <div class="chart-box full">
-    <h3>Domain Running Averages Over Time</h3>
+    <h3>Domain Composite Scores Over Time (D level × 100 + accuracy%)</h3>
     <div class="chart-wrap tall"><canvas id="domainChart"></canvas></div>
   </div>
   <div class="chart-box">
@@ -105,6 +113,10 @@
   <div class="chart-box">
     <h3>Current Accuracy vs Random Baseline</h3>
     <div class="chart-wrap"><canvas id="barChart"></canvas></div>
+  </div>
+  <div class="chart-box full">
+    <h3>Epoch Time (seconds)</h3>
+    <div class="chart-wrap"><canvas id="epochTimeChart"></canvas></div>
   </div>
 </div>
 
@@ -134,6 +146,7 @@ const COLORS = [
 ];
 
 let piChartInst = null, domainChartInst = null, levelChartInst = null, barChartInst = null;
+const domainDetailCharts = {};  // track per-domain inline chart instances
 let refreshTimer = null;
 let cachedHistory = null;
 
@@ -154,6 +167,7 @@ function render(history) {
   renderDomainChart(history);
   renderLevelChart(history);
   renderBarChart(history);
+  renderEpochTimeChart(history);
   renderTable(history);
   const latest = history[history.length - 1];
   const ago = Math.round((Date.now()/1000 - latest.timestamp));
@@ -170,11 +184,21 @@ function renderKPIs(history) {
   const nAboveRandom = Object.keys(levels).filter(g => (avgs[g] || 0) > randomForDiff(levels[g] || 1)).length;
   const nEscalated = Object.values(levels).filter(d => d > 1).length;
   const maxLevel = Math.max(...Object.values(levels), 1);
-  const piDelta = prev ? (latest.pi - prev.pi).toFixed(1) : '';
-  const piClass = latest.pi > 20 ? 'green' : latest.pi > 5 ? 'yellow' : 'red';
+  const latestAvgs = latest.running_avgs || {};
+  const latestLevels = latest.domain_levels || {};
+  const latestDomains = Object.keys(latestAvgs);
+  const avgComposite = latestDomains.length ? latestDomains.reduce((s, d) => s + compositeScore(latestAvgs[d] || 0, latestLevels[d] || 1), 0) / latestDomains.length : 0;
+  let prevComposite = 0;
+  if (prev) {
+    const pa = prev.running_avgs || {}; const pl = prev.domain_levels || {};
+    const pd = Object.keys(pa);
+    prevComposite = pd.length ? pd.reduce((s, d) => s + compositeScore(pa[d] || 0, pl[d] || 1), 0) / pd.length : 0;
+  }
+  const piDelta = prev ? (avgComposite - prevComposite).toFixed(1) : '';
+  const piClass = avgComposite > 100 ? 'green' : avgComposite > 30 ? 'yellow' : 'red';
   document.getElementById('kpiRow').innerHTML = `
     <div class="kpi"><div class="label">Epoch</div><div class="value">${latest.epoch}</div></div>
-    <div class="kpi"><div class="label">Progress Index</div><div class="value ${piClass}">${latest.pi.toFixed(1)}</div><div class="sub">${piDelta ? (piDelta > 0 ? '+' : '') + piDelta + ' from prev' : ''}</div></div>
+    <div class="kpi"><div class="label">Avg Composite Score</div><div class="value ${piClass}">${avgComposite.toFixed(1)}</div><div class="sub">${piDelta ? (piDelta > 0 ? '+' : '') + piDelta + ' from prev' : ''}</div></div>
     <div class="kpi"><div class="label">Above Random</div><div class="value">${nAboveRandom}/${nDomains}</div></div>
     <div class="kpi"><div class="label">Escalated (>D1)</div><div class="value">${nEscalated}/${nDomains}</div></div>
     <div class="kpi"><div class="label">Max Difficulty</div><div class="value">D${maxLevel}</div></div>
@@ -184,35 +208,116 @@ function renderKPIs(history) {
 
 function renderPIChart(history) {
   const labels = history.map(h => h.epoch);
-  const data = history.map(h => h.pi);
+  const data = history.map(h => {
+    const avgs = h.running_avgs || {};
+    const levels = h.domain_levels || {};
+    const domains = Object.keys(avgs);
+    if (!domains.length) return h.pi || 0;
+    let sum = 0;
+    domains.forEach(d => { sum += compositeScore(avgs[d] || 0, levels[d] || 1); });
+    return sum / domains.length;
+  });
+  let maxVal = 100;
+  data.forEach(v => { if (v > maxVal) maxVal = v; });
+  const yMax = Math.ceil(maxVal / 50) * 50;
   const ctx = document.getElementById('piChart').getContext('2d');
   if (piChartInst) piChartInst.destroy();
   piChartInst = new Chart(ctx, {
     type: 'line',
-    data: { labels, datasets: [{ label: 'PI', data, borderColor: '#58a6ff', backgroundColor: 'rgba(88,166,255,0.1)', fill: true, tension: 0.3, pointRadius: 2 }] },
+    data: { labels, datasets: [{ label: 'Avg Composite', data, borderColor: '#58a6ff', backgroundColor: 'rgba(88,166,255,0.1)', fill: true, tension: 0.3, pointRadius: 2 }] },
     options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
-      plugins: { legend: { display: false }, tooltip: { backgroundColor: '#1c2128', titleColor: '#e6edf3', bodyColor: '#e6edf3', borderColor: '#30363d', borderWidth: 1, callbacks: { label: ctx => `PI: ${ctx.parsed.y.toFixed(1)}` } } },
-      scales: { x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } }, y: { min: 0, grid: { color: '#21262d' }, ticks: { color: '#8b949e' } } } }
+      plugins: { legend: { display: false }, tooltip: { backgroundColor: '#1c2128', titleColor: '#e6edf3', bodyColor: '#e6edf3', borderColor: '#30363d', borderWidth: 1, callbacks: { label: ctx => `Avg: ${ctx.parsed.y.toFixed(1)}` } } },
+      scales: { x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } }, y: { min: 0, max: yMax, grid: { color: '#21262d' }, ticks: { color: '#8b949e' } } } }
   });
+}
+
+function compositeScore(ra, level) {
+  if (ra == null) return null;
+  return (level - 1) * 100 + ra * 100;
+}
+
+// Persistent legend visibility via localStorage
+const HIDDEN_KEY = 'labyrinth_hidden_domains';
+function getHiddenDomains() {
+  try { return JSON.parse(localStorage.getItem(HIDDEN_KEY) || '[]'); } catch { return []; }
+}
+function setHiddenDomains(arr) {
+  localStorage.setItem(HIDDEN_KEY, JSON.stringify(arr));
 }
 
 function renderDomainChart(history) {
   const allDomains = Object.keys(history[history.length - 1].running_avgs || {}).sort();
   const labels = history.map(h => h.epoch);
+  const hidden = getHiddenDomains();
   const datasets = allDomains.map((dom, i) => ({
     label: dom,
-    data: history.map(h => ((h.running_avgs || {})[dom] ?? null)),
+    data: history.map(h => {
+      const ra = (h.running_avgs || {})[dom];
+      const lv = ((h.domain_levels || {})[dom] || 1);
+      return compositeScore(ra, lv);
+    }),
     borderColor: COLORS[i % COLORS.length],
     borderWidth: 1.5, pointRadius: 0, tension: 0.3, spanGaps: true,
+    hidden: hidden.includes(dom),
   }));
+  // Find max composite for y-axis
+  let maxVal = 100;
+  datasets.forEach(ds => { if (!ds.hidden) ds.data.forEach(v => { if (v != null && v > maxVal) maxVal = v; }); });
+  const yMax = Math.ceil(maxVal / 100) * 100;
   const ctx = document.getElementById('domainChart').getContext('2d');
   if (domainChartInst) domainChartInst.destroy();
   domainChartInst = new Chart(ctx, {
     type: 'line', data: { labels, datasets },
     options: { responsive: true, maintainAspectRatio: false,
-      plugins: { legend: { labels: { color: '#8b949e', font: { size: 10 }, boxWidth: 12 } } },
+      interaction: { mode: 'nearest', axis: 'x', intersect: false },
+      plugins: {
+        legend: {
+          labels: { color: '#8b949e', font: { size: 10 }, boxWidth: 12 },
+          onClick: function(e, legendItem, legend) {
+            // Toggle visibility and persist
+            Chart.defaults.plugins.legend.onClick.call(this, e, legendItem, legend);
+            const chart = legend.chart;
+            const hidden = [];
+            chart.data.datasets.forEach((ds, i) => {
+              if (!chart.isDatasetVisible(i)) hidden.push(ds.label);
+            });
+            setHiddenDomains(hidden);
+          }
+        },
+        tooltip: {
+          backgroundColor: '#1c2128', titleColor: '#e6edf3', bodyColor: '#e6edf3',
+          borderColor: '#30363d', borderWidth: 1, mode: 'nearest', intersect: false,
+          callbacks: {
+            title: items => items.length ? `Epoch ${items[0].label}` : '',
+            label: item => {
+              const v = item.parsed.y;
+              if (v == null) return '';
+              const dLevel = Math.floor(v / 100) + 1;
+              const pct = (v % 100).toFixed(0);
+              return `${item.dataset.label}: ${v.toFixed(0)} (D${dLevel} @ ${pct}%)`;
+            }
+          }
+        }
+      },
+      hover: {
+        mode: 'dataset', intersect: false,
+        onHover: (event, elements, chart) => {
+          chart.data.datasets.forEach((ds, i) => {
+            const meta = chart.getDatasetMeta(i);
+            if (!meta.hidden) {
+              const isHovered = elements.length > 0 && elements[0].datasetIndex === i;
+              const noHover = elements.length === 0;
+              ds.borderWidth = noHover ? 1.5 : (isHovered ? 3 : 0.5);
+              ds.borderColor = noHover ? COLORS[i % COLORS.length] :
+                (isHovered ? COLORS[i % COLORS.length] :
+                  COLORS[i % COLORS.length] + '40');
+            }
+          });
+          chart.update('none');
+        }
+      },
       scales: { x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
-                y: { min: 0, max: 1, grid: { color: '#21262d' }, ticks: { color: '#8b949e', callback: v => (v*100)+'%' } } } }
+                y: { min: 0, max: yMax, grid: { color: v => v.tick.value % 100 === 0 ? '#30363d' : '#21262d' }, ticks: { color: '#8b949e', stepSize: 50, callback: v => v % 100 === 0 ? 'D' + (v/100+1) : v } } } }
   });
 }
 
@@ -240,7 +345,11 @@ function renderBarChart(history) {
   const latest = history[history.length - 1];
   const levels = latest.domain_levels || {};
   const avgs = latest.running_avgs || {};
-  const sorted = Object.keys(levels).sort((a,b) => (avgs[b]||0) - (avgs[a]||0));
+  const sorted = Object.keys(levels).sort((a,b) => {
+    const ra = randomForDiff(levels[a] || 1), rb = randomForDiff(levels[b] || 1);
+    if (ra !== rb) return rb - ra;  // group by random baseline (highest first)
+    return (avgs[b]||0) - (avgs[a]||0);  // within same level, by accuracy
+  });
   const randoms = sorted.map(g => randomForDiff(levels[g] || 1));
   const vals = sorted.map(g => avgs[g] || 0);
   const ctx = document.getElementById('barChart').getContext('2d');
@@ -259,18 +368,58 @@ function renderBarChart(history) {
   });
 }
 
+let epochTimeChartInst = null;
+function renderEpochTimeChart(history) {
+  const times = history.filter(h => h.epoch_time_s != null);
+  if (!times.length) return;
+  const labels = times.map(h => h.epoch);
+  const data = times.map(h => h.epoch_time_s);
+  const ctx = document.getElementById('epochTimeChart').getContext('2d');
+  if (epochTimeChartInst) epochTimeChartInst.destroy();
+  epochTimeChartInst = new Chart(ctx, {
+    type: 'line',
+    data: { labels, datasets: [{
+      label: 'Epoch Time (s)', data, borderColor: '#d29922', backgroundColor: 'rgba(210,153,34,0.1)',
+      fill: true, tension: 0.3, pointRadius: 2,
+    }]},
+    options: { responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { labels: { color: '#8b949e', font: { size: 10 } } },
+        tooltip: { backgroundColor: '#1c2128', titleColor: '#e6edf3', bodyColor: '#e6edf3', borderColor: '#30363d', borderWidth: 1,
+          callbacks: { label: ctx => `${ctx.parsed.y.toFixed(1)}s` } } },
+      scales: { x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
+                y: { min: 0, grid: { color: '#21262d' }, ticks: { color: '#8b949e', callback: v => v+'s' } } } }
+  });
+}
+
 function renderTable(history) {
   const latest = history[history.length - 1];
   const levels = latest.domain_levels || {};
   const avgs = latest.running_avgs || {};
   const eps = latest.episode_counts || {};
-  const MAX_DIFF = {WordRel:10,GenTrain:8,SignalRec:6,Equiv:4,Comedy:3,Memory:3,WikiComp:3,GapDetect:10,Logic:6,FactsQA:10,Category:10};
+  const MAX_DIFF = {WordRel:10,GenTrain:8,SignalRec:6,Equiv:10,Comedy:10,Memory:10,WikiComp:10,GapDetect:10,Logic:6,FactsQA:10,Category:10,Sequence:10,Kinship:10,ConfCal:10,EpiRecall:10,Analogy:10,ReadComp:10,AdvMath:10,TokenMath:10,Fidelity:10};
   const rows = Object.keys(levels).sort((a,b) => {
     const da = levels[a] || 1, db = levels[b] || 1;
     if (db !== da) return db - da;
     return (avgs[b]||0) - (avgs[a]||0);
   });
   const tbody = document.querySelector('#breakoutTable tbody');
+  // Build per-domain history from all entries
+  const domainHistory = {};
+  history.forEach(entry => {
+    const ra = entry.running_avgs || {};
+    const ep = entry.epoch || 0;
+    for (const [domain, val] of Object.entries(ra)) {
+      if (!domainHistory[domain]) domainHistory[domain] = [];
+      domainHistory[domain].push({ epoch: ep, avg: val });
+    }
+  });
+
+  // Destroy old detail charts
+  for (const key of Object.keys(domainDetailCharts)) {
+    domainDetailCharts[key].destroy();
+    delete domainDetailCharts[key];
+  }
+
   tbody.innerHTML = rows.map(g => {
     const d = levels[g] || 1;
     const ra = avgs[g] || 0;
@@ -284,13 +433,76 @@ function renderTable(history) {
     else if (ra >= thresh) status = '<span class="tag esc">ESC</span>';
     else if (e > 20 && ra <= rand + 0.02) status = '<span class="tag stuck">STUCK</span>';
     const ppClass = pp > 0 ? 'pp-pos' : pp < 0 ? 'pp-neg' : 'pp-zero';
-    return `<tr>
+    return `<tr class="domain-row" data-domain="${g}">
       <td><strong>${g}</strong></td><td>D${d}</td>
       <td>${(ra*100).toFixed(0)}%</td><td>${(rand*100).toFixed(0)}%</td>
       <td class="${ppClass}">${pp > 0 ? '+' : ''}${pp}</td>
       <td>${e}</td><td>${status}</td>
+    </tr>
+    <tr class="domain-detail" data-detail="${g}">
+      <td colspan="7"><div class="detail-chart"><canvas id="detail-${g}"></canvas></div></td>
     </tr>`;
   }).join('');
+
+  // Click handlers for expand/collapse
+  tbody.querySelectorAll('.domain-row').forEach(row => {
+    row.addEventListener('click', () => {
+      const g = row.dataset.domain;
+      const detail = tbody.querySelector(`[data-detail="${g}"]`);
+      const wasExpanded = row.classList.contains('expanded');
+      row.classList.toggle('expanded');
+      detail.classList.toggle('visible');
+      if (!wasExpanded && !domainDetailCharts[g]) {
+        renderDomainDetail(g, domainHistory[g] || [], levels[g] || 1);
+      }
+    });
+  });
+}
+
+function renderDomainDetail(domain, history, currentDiff) {
+  const canvas = document.getElementById(`detail-${domain}`);
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const epochs = history.map(h => h.epoch);
+  const vals = history.map(h => (h.avg * 100));
+  const rand = randomForDiff(currentDiff) * 100;
+  domainDetailCharts[domain] = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: epochs,
+      datasets: [
+        {
+          label: 'RunAvg %',
+          data: vals,
+          borderColor: '#58a6ff',
+          backgroundColor: 'rgba(88,166,255,0.1)',
+          fill: true,
+          tension: 0.3,
+          pointRadius: 2,
+          borderWidth: 2,
+        },
+        {
+          label: 'Random',
+          data: epochs.map(() => rand),
+          borderColor: '#8b949e',
+          borderDash: [4, 4],
+          borderWidth: 1,
+          pointRadius: 0,
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: true, labels: { color: '#8b949e', font: { size: 10 } } },
+      },
+      scales: {
+        x: { title: { display: true, text: 'Epoch', color: '#8b949e' }, ticks: { color: '#8b949e', font: { size: 9 } }, grid: { color: 'rgba(48,54,61,0.5)' } },
+        y: { title: { display: true, text: '%', color: '#8b949e' }, ticks: { color: '#8b949e', font: { size: 9 } }, grid: { color: 'rgba(48,54,61,0.5)' }, min: 0, max: 100 }
+      }
+    }
+  });
 }
 
 // ── Load data: fetch from /data if served, or use file input ──
@@ -422,6 +634,26 @@ async function toggleTrain() {
     alert('Failed: ' + e.message);
   }
   setTimeout(() => { checkTrainStatus(); }, 500);
+}
+
+async function newCheckpoint() {
+  if (trainRunning) { alert('Stop training first'); return; }
+  if (!confirm('Create fresh checkpoint? This clears all training history and resets the model.')) return;
+  const btn = document.getElementById('newCkptBtn');
+  btn.disabled = true; btn.textContent = 'Building...';
+  try {
+    const resp = await fetch('/new-checkpoint?t=' + Date.now());
+    const data = await resp.json();
+    if (data.ok) {
+      alert('Fresh checkpoint created. History cleared.');
+      loadData();
+    } else {
+      alert('Error: ' + (data.error || 'Unknown'));
+    }
+  } catch(e) {
+    alert('Failed: ' + e.message);
+  }
+  btn.disabled = false; btn.textContent = 'New Checkpoint';
 }
 
 // Auto-refresh: data every 30s, status every 5s when training

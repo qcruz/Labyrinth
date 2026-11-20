@@ -171,7 +171,7 @@ class MemoryTestEnv(ControlEnv):
                  max_steps_per_round: int = 4):
         super().__init__(max_steps=max_rounds * max_steps_per_round,
                          max_steps_per_round=max_steps_per_round)
-        self.difficulty = max(1, min(3, difficulty))
+        self.difficulty = max(1, difficulty)
         self.max_rounds = max_rounds
         self.max_steps_per_round = max_steps_per_round
 
@@ -211,8 +211,6 @@ class MemoryTestEnv(ControlEnv):
 
         elif self.difficulty == 2:
             # D2: random sequence recall — AN must absorb first
-            # Without absorb, sliding window has no chain → random accuracy.
-            # With absorb, sequence enters WM → sliding window discriminates.
             seq_len = random.randint(self.min_len, self.max_len)
             pool = list(WORD_POOL)
             random.shuffle(pool)
@@ -221,10 +219,59 @@ class MemoryTestEnv(ControlEnv):
                 _make_d1_query(self.sequence)
             self.context_tokens = list(self.sequence) + query_tokens
 
-        else:
-            # D3: stub — falls back to D2 (general knowledge)
+        elif self.difficulty == 3:
+            # D3: all ordered domains (including seasons, numbers, alphabet)
             self.context_tokens, self.correct_answer, self._distractor_pool = \
-                _make_d3_question()
+                _make_ordered_question(wm_only=False)
+            self.sequence = []
+
+        elif self.difficulty <= 5:
+            # D4-D5: longer random sequences (5-6 items) + harder queries
+            seq_len = random.randint(5, 6)
+            pool = list(WORD_POOL)
+            random.shuffle(pool)
+            self.sequence = pool[:seq_len]
+            query_tokens, self.correct_answer, self._distractor_pool = \
+                _make_d1_query(self.sequence)
+            self.context_tokens = list(self.sequence) + query_tokens
+
+        elif self.difficulty <= 8:
+            # D6-D8: NL phrasing on all question types
+            if random.random() < 0.5:
+                # Ordered domain with NL
+                domains = ORDERED_DOMAINS_ALL
+                domain_seq, domain_label, pool = random.choice(domains)
+                idx = random.randint(0, len(domain_seq) - 2)
+                ref = domain_seq[idx]
+                self.correct_answer = domain_seq[idx + 1]
+                self._distractor_pool = pool
+                self.context_tokens = ["what", domain_label, "comes",
+                                       "right", "after", ref, "?"]
+            else:
+                # Sequence recall with NL
+                seq_len = random.randint(4, 6)
+                pool = list(WORD_POOL)
+                random.shuffle(pool)
+                self.sequence = pool[:seq_len]
+                idx = random.randint(0, len(self.sequence) - 2)
+                self.correct_answer = self.sequence[idx + 1]
+                self._distractor_pool = WORD_POOL
+                self.context_tokens = (["given", "the", "sequence"] +
+                                       list(self.sequence) +
+                                       ["what", "follows", self.sequence[idx], "?"])
+            self.sequence = []
+
+        else:
+            # D9-D10: hardest NL MC — all domains, long sequences
+            seq_len = random.randint(5, 7)
+            pool = list(WORD_POOL)
+            random.shuffle(pool)
+            self.sequence = pool[:seq_len]
+            query_tokens, self.correct_answer, self._distractor_pool = \
+                _make_d1_query(self.sequence)
+            self.context_tokens = (["remember", "the", "following", "items"] +
+                                   list(self.sequence) +
+                                   ["now", "answer"] + query_tokens)
             self.sequence = []
 
         # Build answer options (5 choices)

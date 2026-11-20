@@ -75,6 +75,7 @@ class SequenceCompletionEnv(ControlEnv):
         self.total_count = 0
 
     def _build_questions(self, difficulty: int) -> None:
+        # D1: days + months only
         for i in range(len(DAYS)):
             context = [DAYS[(i + j) % len(DAYS)] for j in range(3)]
             correct = DAYS[(i + 3) % len(DAYS)]
@@ -87,10 +88,47 @@ class SequenceCompletionEnv(ControlEnv):
             distractors = [m for m in MONTHS if m != correct]
             self.questions.append((context, correct, distractors))
 
+        # D2: + small arithmetic sequences
         if difficulty >= 2:
             self.questions.extend(_number_sequences(max_val=20))
+        # D3: + larger arithmetic sequences
         if difficulty >= 3:
             self.questions.extend(_number_sequences(max_val=40))
+        # D4: + geometric and skip-count sequences
+        if difficulty >= 4:
+            for start in [2, 3, 5]:
+                for ratio in [2, 3]:
+                    seq = [start * (ratio ** i) for i in range(5)]
+                    context = [str(x) for x in seq[:-1]]
+                    correct = str(seq[-1])
+                    distractors = [str(seq[-1] + d) for d in [-3, -1, 1, 2, 5, -5]
+                                   if seq[-1] + d != seq[-1]]
+                    self.questions.append((context, correct, distractors))
+        # D5: + fibonacci-like and decreasing sequences
+        if difficulty >= 5:
+            for a, b in [(1, 1), (2, 1), (1, 3)]:
+                seq = [a, b]
+                for _ in range(4):
+                    seq.append(seq[-1] + seq[-2])
+                context = [str(x) for x in seq[:5]]
+                correct = str(seq[5])
+                distractors = [str(seq[5] + d) for d in [-2, -1, 1, 2, 3, -3]
+                               if seq[5] + d != seq[5]]
+                self.questions.append((context, correct, distractors))
+            for start in range(50, 10, -5):
+                seq = list(range(start, start - 20, -5))[:5]
+                context = [str(x) for x in seq[:-1]]
+                correct = str(seq[-1])
+                distractors = [str(seq[-1] + d) for d in [-3, -1, 1, 2, 5, -5]
+                               if seq[-1] + d != seq[-1]]
+                self.questions.append((context, correct, distractors))
+
+        # D6-D8: natural language phrasing
+        if difficulty >= 6:
+            self._nl_mode = True
+        # D9-D10: hardest NL MC (all types, most distractors)
+        if difficulty >= 9:
+            self.questions.extend(_number_sequences(max_val=80))
 
     def set_tools(self, wm, textgen=None, an=None):
         super().set_tools(wm, textgen, an)
@@ -121,7 +159,12 @@ class SequenceCompletionEnv(ControlEnv):
             else:
                 self._answer_options.append(f"unknown{i}")
 
-        self.context_tokens = ["sequence:"] + self.current_question + ["next:"]
+        if getattr(self, '_nl_mode', False):
+            seq_str = ", ".join(self.current_question)
+            self.context_tokens = ["what", "comes", "next", "in", "the",
+                                   "sequence", seq_str, "?"]
+        else:
+            self.context_tokens = ["sequence:"] + self.current_question + ["next:"]
         self.working_buffer = list(self.current_question)
         self.output_buffer = []
 

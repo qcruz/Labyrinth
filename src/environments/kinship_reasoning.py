@@ -147,9 +147,18 @@ class KinshipReasoningEnv(ControlEnv):
             self.problems = _generate_1hop()
         elif self.difficulty <= 2:
             self.problems = _generate_1hop() + _generate_2hop()
-        else:
+        elif self.difficulty <= 3:
             self.problems = (_generate_1hop() + _generate_2hop()
                              + _generate_3hop())
+        elif self.difficulty <= 5:
+            # D4-D5: heavier mix of 2-hop and 3-hop, fewer 1-hop
+            self.problems = (_generate_1hop()[:10] + _generate_2hop() * 2
+                             + _generate_3hop() * 2)
+        else:
+            # D6+: NL phrasing + all hop levels
+            self.problems = (_generate_1hop() + _generate_2hop() * 2
+                             + _generate_3hop() * 2)
+            self._nl_mode = True
 
     def _on_reset(self):
         self.round_num = 0
@@ -160,7 +169,22 @@ class KinshipReasoningEnv(ControlEnv):
 
     def _new_question(self):
         context, correct, distractors = random.choice(self.problems)
-        self.context_tokens = list(context) + ["?"]
+        if getattr(self, '_nl_mode', False):
+            # Convert structured to NL: "A is B's parent" stays readable,
+            # but wrap question part in natural phrasing
+            nl_ctx = []
+            i = 0
+            while i < len(context):
+                if i + 3 < len(context) and context[i + 1] == "is" and "'s" in context[i + 2]:
+                    nl_ctx.extend([context[i], "is", "the", context[i + 3],
+                                   "of", context[i + 2].replace("'s", "")])
+                    i += 4
+                else:
+                    nl_ctx.append(context[i])
+                    i += 1
+            self.context_tokens = nl_ctx + ["?"]
+        else:
+            self.context_tokens = list(context) + ["?"]
         self.working_buffer = list(context)
 
         self._answer_correct_idx = random.randint(0, 4)

@@ -126,7 +126,7 @@ class ComedyRelationEnv(ControlEnv):
     def __init__(self, difficulty: int = 1, max_rounds: int = 20,
                  max_steps_per_round: int = 4):
         super().__init__(max_steps=max_rounds * max_steps_per_round)
-        self.difficulty = max(1, min(3, difficulty))
+        self.difficulty = max(1, difficulty)
         self.max_rounds = max_rounds
 
         self._answer_options: list[str] = []
@@ -148,6 +148,9 @@ class ComedyRelationEnv(ControlEnv):
             question_types.append("irony")
         if self.difficulty >= 3:
             question_types.append("absurd")
+        # D4+: all types equally weighted
+        # D6+: NL phrasing applied in question builders
+        self._nl_mode = self.difficulty >= 6
 
         qtype = random.choice(question_types)
 
@@ -161,7 +164,11 @@ class ComedyRelationEnv(ControlEnv):
     def _make_pun_question(self):
         """Pick the word that completes the pun."""
         setup, answer, distractors = random.choice(PUNS)
-        self.context_tokens = list(setup) + ["?"]
+        if getattr(self, '_nl_mode', False):
+            self.context_tokens = (["which", "word", "completes", "the", "pun"] +
+                                   list(setup) + ["?"])
+        else:
+            self.context_tokens = list(setup) + ["?"]
         self.working_buffer = list(setup[-4:])
 
         self._answer_correct_idx = random.randint(0, 4)
@@ -193,7 +200,10 @@ class ComedyRelationEnv(ControlEnv):
                 if extra:
                     distractors.append(random.choice(extra))
 
-        self.context_tokens = ["which", "is", "ironic", "?"]
+        if getattr(self, '_nl_mode', False):
+            self.context_tokens = ["which", "of", "these", "statements", "is", "ironic", "?"]
+        else:
+            self.context_tokens = ["which", "is", "ironic", "?"]
         self.working_buffer = ["ironic"]
 
         self._answer_correct_idx = random.randint(0, 4)
@@ -210,7 +220,11 @@ class ComedyRelationEnv(ControlEnv):
     def _make_absurd_question(self):
         """Pick the unexpectedly funny ending."""
         setup, answer, normal_endings = random.choice(ABSURD)
-        self.context_tokens = list(setup) + ["?"]
+        if getattr(self, '_nl_mode', False):
+            self.context_tokens = (["what", "is", "the", "funny", "ending"] +
+                                   list(setup) + ["?"])
+        else:
+            self.context_tokens = list(setup) + ["?"]
         self.working_buffer = list(setup[-3:])
 
         self._answer_correct_idx = random.randint(0, 4)

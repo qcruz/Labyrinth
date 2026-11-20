@@ -86,6 +86,11 @@ class ReadingComprehensionEnv(ControlEnv):
                  max_steps_per_round: int = 4, passage_len: int = 40):
         super().__init__(max_steps=max_rounds * max_steps_per_round)
         self.difficulty = difficulty
+        # Scale passage length with difficulty
+        if difficulty >= 6:
+            passage_len = 80
+        elif difficulty >= 4:
+            passage_len = 60
         self.max_rounds = max_rounds
         self.max_steps_per_round = max_steps_per_round
         self.passage_len = passage_len
@@ -166,23 +171,36 @@ class ReadingComprehensionEnv(ControlEnv):
             self._question_type = "word_presence"
         elif self.difficulty <= 2:
             self._question_type = random.choice(["word_presence", "cooccurrence"])
-        else:
+        elif self.difficulty <= 5:
+            # D3-D5: all structured question types
             self._question_type = random.choice(
                 ["word_presence", "cooccurrence", "next_word"])
+        elif self.difficulty <= 8:
+            # D6-D8: NL phrasing + all types
+            self._question_type = random.choice(
+                ["word_presence_nl", "cooccurrence_nl", "next_word_nl"])
+        else:
+            # D9-D10: hardest NL MC
+            self._question_type = random.choice(
+                ["word_presence_nl", "cooccurrence_nl", "next_word_nl"])
 
         self._build_question()
         self.steps_this_round = 0
 
     def _build_question(self):
         """Build MC options for the current question type."""
-        if self._question_type == "word_presence":
+        base_type = self._question_type.replace("_nl", "")
+        if base_type == "word_presence":
             self._build_word_presence()
-        elif self._question_type == "cooccurrence":
+        elif base_type == "cooccurrence":
             self._build_cooccurrence()
-        elif self._question_type == "next_word":
+        elif base_type == "next_word":
             self._build_next_word()
         else:
             self._build_word_presence()
+        # Apply NL wrapping for D6+ question types
+        if self._question_type.endswith("_nl"):
+            self._apply_nl_context()
 
     def _build_word_presence(self):
         """Which word appeared in this passage?"""
@@ -292,6 +310,26 @@ class ReadingComprehensionEnv(ControlEnv):
         title = self._current_book["title"].lower().split()[:3]
         self.context_tokens = title + ["next:"] + context_window + ["?"]
         self.working_buffer = list(context_window)
+
+    def _apply_nl_context(self):
+        """Wrap structured context in natural language for D6+."""
+        base_type = self._question_type.replace("_nl", "")
+        title = self._current_book["title"].lower().split()[:3] if self._current_book else []
+        preview = self._passage_tokens[:15]
+        if base_type == "word_presence":
+            self.context_tokens = (["from", "the", "passage"] + title +
+                                   preview + ["which", "of", "these", "words",
+                                   "appeared", "in", "the", "text", "?"])
+        elif base_type == "cooccurrence":
+            anchor = self.working_buffer[0] if self.working_buffer else "?"
+            self.context_tokens = (["in", "the", "passage"] + title +
+                                   ["which", "word", "appeared", "near",
+                                   anchor, "in", "the", "text", "?"])
+        elif base_type == "next_word":
+            ctx_words = self.working_buffer[-4:] if self.working_buffer else []
+            self.context_tokens = (["in", "the", "passage"] + title +
+                                   ["what", "word", "comes", "after"] +
+                                   ctx_words + ["?"])
 
     def _get_correct_idx(self) -> int:
         for i, opt in enumerate(self.options):

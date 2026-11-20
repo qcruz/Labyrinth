@@ -90,6 +90,31 @@ def _stop_autotrain():
     return {"ok": True, "pid": pid, "msg": "Stopped"}
 
 
+def _new_checkpoint():
+    """Clear dashboard history and create a fresh checkpoint with preloaded WM."""
+    if _is_running():
+        return {"ok": False, "error": "Stop training first"}
+
+    # Clear history
+    if os.path.exists(HISTORY_PATH):
+        with open(HISTORY_PATH, "w") as f:
+            f.write("[]")
+
+    # Build fresh checkpoint via subprocess
+    # Uses build_wm_enriched() from train_incremental to get the standard WM
+    script = os.path.join(ROOT, "scripts", "new_checkpoint.py")
+    result = subprocess.run(
+        [sys.executable, "-u", script],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if result.returncode != 0:
+        return {"ok": False, "error": result.stderr[-500:] if result.stderr else "Unknown error"}
+    return {"ok": True, "msg": "Fresh checkpoint created, history cleared"}
+
+
 class DashboardHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=DASHBOARD_DIR, **kwargs)
@@ -104,6 +129,8 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             self._json_response(_start_autotrain())
         elif self.path.startswith("/stop"):
             self._json_response(_stop_autotrain())
+        elif self.path.startswith("/new-checkpoint"):
+            self._json_response(_new_checkpoint())
         elif self.path.startswith("/log"):
             self._json_response(self._read_log())
         else:

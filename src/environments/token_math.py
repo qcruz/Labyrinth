@@ -10,6 +10,8 @@ Difficulty levels:
   d3: Add + subtract (max 15)
   d4: Add + subtract (max 20)
   d5: Add + sub + multiply (max 30)
+  d6-d8: NL phrasing ("what is X plus Y?") + all ops (max 40-60)
+  d9-d10: NL phrasing + all ops + larger operands (max 80-100)
 
 Actions: Control tokens only. Content selection via optionState.
 """
@@ -70,7 +72,9 @@ class TokenMathEnv(ControlEnv):
         self.difficulty = difficulty
         self.max_rounds = max_rounds
 
-        # Difficulty settings (5 tiers for incremental escalation)
+        self._nl_mode = difficulty >= 6
+
+        # Difficulty settings (10 tiers for incremental escalation)
         if difficulty <= 1:
             self.max_operand = 5
             self.allowed_ops = [0]  # addition only, tiny numbers
@@ -83,9 +87,18 @@ class TokenMathEnv(ControlEnv):
         elif difficulty <= 4:
             self.max_operand = 20
             self.allowed_ops = [0, 1]  # add + subtract
-        else:
+        elif difficulty <= 5:
             self.max_operand = 30
             self.allowed_ops = [0, 1, 2]  # add + subtract + multiply
+        elif difficulty <= 6:
+            self.max_operand = 40
+            self.allowed_ops = [0, 1, 2]  # NL + all ops
+        elif difficulty <= 8:
+            self.max_operand = 60
+            self.allowed_ops = [0, 1, 2]  # NL + all ops + bigger numbers
+        else:
+            self.max_operand = 100
+            self.allowed_ops = [0, 1, 2]  # NL + all ops + largest numbers
 
         self._answer_options: list[str] = []
         self._answer_correct_idx: int = 0
@@ -137,7 +150,11 @@ class TokenMathEnv(ControlEnv):
 
         # Context is the problem
         op_sym = ["+", "-", "*"][op_type]
-        self.context_tokens = [str(op1), op_sym, str(op2), "=", "?"]
+        if self._nl_mode:
+            op_word = ["plus", "minus", "times"][op_type]
+            self.context_tokens = ["what", "is", str(op1), op_word, str(op2), "?"]
+        else:
+            self.context_tokens = [str(op1), op_sym, str(op2), "=", "?"]
         self.working_buffer = [str(op1), op_sym, str(op2)]
 
     def _get_content_options(self) -> tuple[list[str], int]:

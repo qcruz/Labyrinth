@@ -102,6 +102,7 @@ class EpisodicRecallEnv(ControlEnv):
         self.max_steps_per_round = max_steps_per_round
 
         # Encoding config by difficulty
+        self._nl_mode = difficulty >= 6
         if difficulty <= 1:
             self.num_sequences = 2
             self.seq_length = 3
@@ -112,10 +113,28 @@ class EpisodicRecallEnv(ControlEnv):
             self.seq_length = 4
             self.num_fillers = 2
             self.question_types = ["replay", "ordering"]
-        else:
+        elif difficulty <= 3:
             self.num_sequences = 5
             self.seq_length = 4
             self.num_fillers = 4
+            self.question_types = ["replay", "ordering"]
+        elif difficulty <= 5:
+            # D4-D5: more sequences, longer, heavier interference
+            self.num_sequences = 6
+            self.seq_length = 5
+            self.num_fillers = 6
+            self.question_types = ["replay", "ordering"]
+        elif difficulty <= 8:
+            # D6-D8: NL phrasing + heavy interference
+            self.num_sequences = 7
+            self.seq_length = 5
+            self.num_fillers = 8
+            self.question_types = ["replay", "ordering"]
+        else:
+            # D9-D10: maximum difficulty
+            self.num_sequences = 8
+            self.seq_length = 6
+            self.num_fillers = 10
             self.question_types = ["replay", "ordering"]
 
         # Episode state
@@ -239,7 +258,11 @@ class EpisodicRecallEnv(ControlEnv):
                     self._answer_options.append(f"unknown_{i}")
 
         # Context: cue tokens + question marker
-        self.context_tokens = ["recall:"] + self._replay_cue + ["->", "?"]
+        if self._nl_mode:
+            self.context_tokens = (["what", "token", "came", "after"] +
+                                   self._replay_cue + ["in", "the", "sequence", "?"])
+        else:
+            self.context_tokens = ["recall:"] + self._replay_cue + ["->", "?"]
         self.working_buffer = list(self._replay_cue)
         self.output_buffer = []
 
@@ -305,7 +328,11 @@ class EpisodicRecallEnv(ControlEnv):
                     self._answer_options.append(f"unknown_{i}")
 
         # Context: which was more recent?
-        self.context_tokens = ["order:", tok_a, "vs", tok_b, "recent?"]
+        if self._nl_mode:
+            self.context_tokens = ["which", "of", "these", "was", "observed",
+                                   "more", "recently", tok_a, "or", tok_b, "?"]
+        else:
+            self.context_tokens = ["order:", tok_a, "vs", tok_b, "recent?"]
         self.working_buffer = [tok_a, tok_b]
         self.output_buffer = []
 

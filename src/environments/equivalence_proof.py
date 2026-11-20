@@ -7,13 +7,12 @@ Given the WM knows chains like "10 = 7 + 3 = 2 * 5 = 15 - 5",
 the AN must complete partial equivalences:
 
   Difficulty 1: Direct — "7 + 3 = ?" -> 10
-                (Same as TokenMath, but using equivalence-aware WM)
   Difficulty 2: One-hop — "7 + 3 = 2 * ?" -> 5
-                (Must traverse: 7+3 -> 10 -> 2*5 -> answer 5)
   Difficulty 3: Cross-operation — "7 + 3 = ? - 5" -> 15
-                (Must find what minus 5 equals 10)
   Difficulty 4: Multi-hop — "7 + 3 = ? ^ 2 - 6" -> 4
-                (Must evaluate: 7+3=10, ?^2 - 6 = 10, ?^2 = 16, ? = 4)
+  Difficulty 5: Harder multi-hop — larger values, all ops
+  Difficulty 6-8: NL phrasing ("if X plus Y equals Z, what times W gives the same?")
+  Difficulty 9-10: NL + hardest multi-hop with larger operands
 
 Actions: Control tokens only. Content selection via optionState -> submit.
 """
@@ -94,8 +93,14 @@ class EquivalenceProofEnv(ControlEnv):
         2: ["+", "-", "*"],
         3: ["+", "-", "*", "/"],
         4: ["+", "-", "*", "/", "^"],
+        5: ["+", "-", "*", "/", "^"],
+        6: ["+", "-", "*", "/", "^"],
+        7: ["+", "-", "*", "/", "^"],
+        8: ["+", "-", "*", "/", "^"],
+        9: ["+", "-", "*", "/", "^"],
+        10: ["+", "-", "*", "/", "^"],
     }
-    DIFF_MAX = {1: 15, 2: 20, 3: 25, 4: 30}
+    DIFF_MAX = {1: 15, 2: 20, 3: 25, 4: 30, 5: 40, 6: 40, 7: 50, 8: 50, 9: 60, 10: 80}
 
     def __init__(self, difficulty: int = 1, max_rounds: int = 20,
                  max_steps_per_round: int = 4,
@@ -103,9 +108,10 @@ class EquivalenceProofEnv(ControlEnv):
         super().__init__(max_steps=max_rounds * max_steps_per_round,
                          enabled_controls=enabled_controls,
                          max_steps_per_round=max_steps_per_round)
-        self.difficulty = min(difficulty, 4)
-        self.max_val = self.DIFF_MAX.get(self.difficulty, 20)
-        self.ops = self.DIFF_OPS.get(self.difficulty, ["+", "-"])
+        self.difficulty = difficulty
+        self._nl_mode = difficulty >= 6
+        self.max_val = self.DIFF_MAX.get(min(self.difficulty, 10), 20)
+        self.ops = self.DIFF_OPS.get(min(self.difficulty, 10), ["+", "-"])
         self.max_rounds = max_rounds
         self.max_steps_per_round = max_steps_per_round
 
@@ -151,7 +157,12 @@ class EquivalenceProofEnv(ControlEnv):
         elif self.difficulty <= 3:
             self._generate_cross_op()
         else:
+            # D4+: multi-hop (all difficulties use same generator, scaling via max_val/ops)
             self._generate_multi_hop()
+
+        # D6+: apply NL wrapping to context
+        if self._nl_mode:
+            self._apply_nl_context()
 
     def _generate_direct(self) -> None:
         op = random.choice(self.ops)
@@ -326,6 +337,30 @@ class EquivalenceProofEnv(ControlEnv):
                     attempts += 1
                 used.add(wrong)
                 self._answer_options.append(str(wrong))
+
+    def _apply_nl_context(self):
+        """Convert structured context to natural language for D6+."""
+        tokens = self.context_tokens
+        if self._is_true_false:
+            # "is it true that A op B = C op D?"
+            self.context_tokens = (["is", "it", "true", "that"] +
+                                   tokens[:-1] + ["?"])
+        elif "?" in tokens:
+            # "A op B = ? op C" → "if A op B, what op C gives the same result?"
+            # Find the structured parts
+            eq_idx = tokens.index("=") if "=" in tokens else -1
+            if eq_idx > 0:
+                lhs = tokens[:eq_idx]
+                rhs = tokens[eq_idx + 1:]
+                op_words = {"+": "plus", "-": "minus", "*": "times",
+                            "/": "divided by", "^": "to the power of"}
+                # Convert LHS
+                nl_lhs = []
+                for t in lhs:
+                    nl_lhs.append(op_words.get(t, t))
+                self.context_tokens = (["if"] + nl_lhs +
+                                       ["what", "value", "makes"] +
+                                       rhs[:-1] + ["equal", "?"])
 
     def _execute_targeted_retrieve(self, query_token: str, info: dict) -> float:
         """Override: shaped intermediate reward on top of base pivot retrieval."""

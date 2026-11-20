@@ -120,8 +120,16 @@ class ConfidenceCalibrationEnv(ControlEnv):
             self.answerable_ratio = 0.5
         elif difficulty <= 2:
             self.answerable_ratio = 0.7
-        else:
+        elif difficulty <= 3:
             self.answerable_ratio = 0.6
+        elif difficulty <= 5:
+            self.answerable_ratio = 0.55  # D4-D5: near 50/50, harder to guess
+        elif difficulty <= 8:
+            self.answerable_ratio = 0.5   # D6-D8: NL + balanced
+            self._nl_mode = True
+        else:
+            self.answerable_ratio = 0.45  # D9-D10: more unanswerable, NL
+            self._nl_mode = True
 
         self._answerable = _answerable_questions()
         self._unanswerable = _unanswerable_questions()
@@ -189,7 +197,17 @@ class ConfidenceCalibrationEnv(ControlEnv):
             else:
                 self._answer_options.append(f"filler{i}")
 
-        self.context_tokens = self.current_question + ["?"]
+        if getattr(self, '_nl_mode', False):
+            # Convert "France has_capital" → "What is the capital of France"
+            if len(self.current_question) >= 2:
+                entity = self.current_question[0]
+                rel = self.current_question[1] if len(self.current_question) > 1 else ""
+                self.context_tokens = ["what", "is", "the", rel.replace("_", " "),
+                                       "of", entity, "?"]
+            else:
+                self.context_tokens = self.current_question + ["?"]
+        else:
+            self.context_tokens = self.current_question + ["?"]
         self.working_buffer = list(self.current_question)
         self.output_buffer = []
 

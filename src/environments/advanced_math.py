@@ -6,6 +6,9 @@ Extends beyond TokenMath with incremental difficulty:
   d2: Two-step arithmetic (a + b - c, a * b + c)
   d3: Two-step + word problems
   d4: Two-step + word problems + algebra/fractions/percentages
+  d5: Three-step arithmetic + harder algebra
+  d6-d8: NL phrasing on all problem types
+  d9-d10: NL + hardest multi-step + larger operands
 
 Actions: Control tokens only. Content selection via optionState.
 """
@@ -180,6 +183,42 @@ def _algebra_problems() -> list[tuple[list[str], int, list[int]]]:
     return problems
 
 
+def _three_step_problems() -> list[tuple[list[str], int, list[int]]]:
+    """Generate three-step arithmetic problems."""
+    problems = []
+    for _ in range(50):
+        a = random.randint(1, 20)
+        b = random.randint(1, 15)
+        c = random.randint(1, 10)
+        d = random.randint(1, 10)
+        ops = [random.choice(["+", "-", "*"]) for _ in range(3)]
+
+        result = a
+        for op, val in zip(ops, [b, c, d]):
+            if op == "+":
+                result = result + val
+            elif op == "-":
+                result = result - val
+            else:
+                result = result * val
+
+        context = [str(a), ops[0], str(b), ops[1], str(c), ops[2], str(d)]
+        distractors = set()
+        attempts = 0
+        while len(distractors) < 6 and attempts < 100:
+            offset = random.choice([-15, -10, -8, -5, 5, 8, 10, 15])
+            d_val = result + offset
+            if d_val != result:
+                distractors.add(d_val)
+            attempts += 1
+        while len(distractors) < 4:
+            d_val = result + random.randint(-20, 20)
+            if d_val != result:
+                distractors.add(d_val)
+        problems.append((context, result, list(distractors)[:4]))
+    return problems
+
+
 class AdvancedMathEnv(ControlEnv):
     """
     Multi-step math, word problems, and simple algebra via control tokens.
@@ -190,6 +229,7 @@ class AdvancedMathEnv(ControlEnv):
         super().__init__(max_steps=max_rounds * max_steps_per_round,
                          max_steps_per_round=max_steps_per_round)
         self.difficulty = difficulty
+        self._nl_mode = difficulty >= 6
         self.max_rounds = max_rounds
 
         self._answer_options: list[str] = []
@@ -206,8 +246,12 @@ class AdvancedMathEnv(ControlEnv):
             self.problems = _two_step_problems()
         elif self.difficulty <= 3:
             self.problems = _two_step_problems() + _word_problems()
-        else:
+        elif self.difficulty <= 4:
             self.problems = (_two_step_problems() + _word_problems()
+                             + _algebra_problems())
+        else:
+            # D5+: three-step + word + algebra
+            self.problems = (_three_step_problems() + _word_problems()
                              + _algebra_problems())
 
     def _on_reset(self):
@@ -219,7 +263,10 @@ class AdvancedMathEnv(ControlEnv):
 
     def _new_question(self):
         context, answer, distractors = random.choice(self.problems)
-        self.context_tokens = list(context) + ["?"]
+        if self._nl_mode:
+            self.context_tokens = self._nl_wrap(context)
+        else:
+            self.context_tokens = list(context) + ["?"]
         self.working_buffer = list(context)
 
         self._answer_correct_idx = random.randint(0, 4)
@@ -234,6 +281,22 @@ class AdvancedMathEnv(ControlEnv):
                 self._answer_options.append(pool.pop())
             else:
                 self._answer_options.append(str(answer + random.randint(1, 10)))
+
+    def _nl_wrap(self, context: list[str]) -> list[str]:
+        """Convert structured context to natural language for D6+."""
+        op_words = {"+": "plus", "-": "minus", "*": "times",
+                    "/": "divided by", "=": "equals"}
+        # Check if it's a word problem (contains non-numeric non-operator words)
+        has_words = any(t.isalpha() and t not in op_words for t in context)
+        if has_words:
+            # Word problems are already NL-ish, just add "what is the answer"
+            return list(context) + ["what", "is", "the", "answer", "?"]
+        # Arithmetic: "what is A plus B minus C?"
+        nl = ["what", "is"]
+        for t in context:
+            nl.append(op_words.get(t, t))
+        nl.append("?")
+        return nl
 
     def _get_content_options(self) -> tuple[list[str], int]:
         return list(self._answer_options), self._answer_correct_idx

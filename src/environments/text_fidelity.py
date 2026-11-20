@@ -7,6 +7,8 @@ Difficulty levels:
   D3: Retrieve → generate → submit (must retrieve first).
   D4: Llama comparison — same prompt to model and Llama, reward = word overlap.
   D5: Stricter Llama match — higher overlap threshold, longer responses.
+  D6-D8: NL prompting + longer context/prediction windows + stricter scoring.
+  D9-D10: Longest predictions + strictest positional match requirements.
 
 Multi-round: each episode has max_rounds questions. Each round is a fresh
 context/prompt. The AN uses control tokens to retrieve, generate, and submit.
@@ -71,6 +73,16 @@ class TextFidelityEnv(ControlEnv):
                  max_rounds: int = 20, max_steps: int = 120):
         super().__init__(max_steps=max_steps, max_steps_per_round=6)
         self.difficulty = difficulty
+        self._nl_mode = difficulty >= 6
+
+        # Scale context and prediction length with difficulty
+        if difficulty >= 9:
+            context_len = max(context_len, 20)
+            predict_len = max(predict_len, 12)
+        elif difficulty >= 6:
+            context_len = max(context_len, 15)
+            predict_len = max(predict_len, 8)
+
         self.articles_known = articles_known or []
         self.articles_unknown = articles_unknown or []
         self.all_articles = self.articles_known + self.articles_unknown
@@ -147,12 +159,17 @@ class TextFidelityEnv(ControlEnv):
             self.ground_truth = article[start + self.context_len:
                                         start + self.context_len + self.predict_len]
 
-        # D4+: get Llama response for comparison
-        if self.difficulty >= 4 and self._check_llama():
+        # D4-D5: get Llama response for comparison
+        if 4 <= self.difficulty <= 5 and self._check_llama():
             prompt = " ".join(self.context_tokens)
             self._llama_response = _call_llama(
                 f"Continue this text with {self.predict_len} words: {prompt}",
                 max_tokens=self.predict_len * 3)
+
+        # D6+: NL wrapping on context
+        if self._nl_mode:
+            self.context_tokens = (["continue", "this", "text"] +
+                                   list(self.context_tokens))
 
     def _get_content_options(self) -> tuple[list[str], int]:
         """Not used — this env uses generate→submit, not MC selection."""
@@ -364,7 +381,7 @@ class TextFidelityEnv(ControlEnv):
 
             return 0.5 + overlap * 0.5  # 0.5 base + up to 0.5 bonus
 
-        # D3+: text continuation scoring — quality matters
+        # D3-D5: text continuation scoring — quality matters
         if self.difficulty <= 5:
             if not predicted:
                 info["correct"] = False
@@ -399,8 +416,8 @@ class TextFidelityEnv(ControlEnv):
             info["correct"] = reward > 0.15
             return reward * 2.0 - 0.5  # scale to [-0.5, 1.5]
 
-        # D4: Llama comparison — word overlap
-        if self.difficulty == 4:
+        # D4-D5: Llama comparison — word overlap
+        if self.difficulty <= 5:
             if not predicted:
                 info["correct"] = False
                 return -0.5
@@ -412,7 +429,6 @@ class TextFidelityEnv(ControlEnv):
                     for w in self._llama_response.split()
                     if w.lower().strip(".,!?;:") not in STOPWORDS)
             else:
-                # Llama unavailable — fall back to ground truth
                 llama_words = set(w.lower() for w in truth if w not in STOPWORDS)
 
             if not llama_words:
@@ -423,33 +439,54 @@ class TextFidelityEnv(ControlEnv):
             overlap_rate = overlap / max(len(llama_words), 1)
             info["llama_overlap"] = overlap_rate
             info["llama_words_matched"] = overlap
-            info["correct"] = overlap >= 1  # at least one content word match
-            return overlap_rate * 2.0 - 0.3
+            if self.difficulty == 4:
+                info["correct"] = overlap >= 1
+                return overlap_rate * 2.0 - 0.3
+            else:
+                info["correct"] = overlap >= 3
+                return overlap_rate * 2.5 - 0.5
 
-        # D5+: stricter Llama match — need 3+ word overlap
+        # D6-D10: Strict text continuation — positional + content match
         if not predicted:
             info["correct"] = False
+            info["token_overlap"] = 0.0
             return -0.5
 
-        pred_words = set(w.lower() for w in predicted if w not in STOPWORDS)
-        if self._llama_response:
-            llama_words = set(
-                w.lower().strip(".,!?;:")
-                for w in self._llama_response.split()
-                if w.lower().strip(".,!?;:") not in STOPWORDS)
+        n_compare = min(len(predicted), len(truth))
+        # Exact positional match
+        exact = sum(1 for i in range(n_compare)
+                    if predicted[i] == truth[i])
+        exact_rate = exact / max(n_compare, 1)
+
+        # Content word match
+        content_exact, content_total = 0, 0
+        for i in range(n_compare):
+            if truth[i] not in STOPWORDS:
+                content_total += 1
+                if predicted[i] == truth[i]:
+                    content_exact += 1
+        content_rate = content_exact / max(content_total, 1)
+
+        # Token overlap (unordered)
+        truth_set = set(truth[:n_compare]) - STOPWORDS
+        pred_set = set(predicted[:n_compare]) - STOPWORDS
+        overlap = len(truth_set & pred_set) / max(len(truth_set), 1)
+
+        info["exact_match"] = exact_rate
+        info["content_match"] = content_rate
+        info["token_overlap"] = overlap
+
+        # Stricter thresholds for higher difficulties
+        if self.difficulty >= 9:
+            # D9-D10: need significant exact match
+            reward = exact_rate * 0.7 + content_rate * 0.2 + overlap * 0.1
+            info["correct"] = exact_rate > 0.25
+            return reward * 3.0 - 1.0  # scale to [-1.0, 2.0]
         else:
-            llama_words = set(w.lower() for w in truth if w not in STOPWORDS)
-
-        if not llama_words:
-            info["correct"] = bool(predicted)
-            return 0.5 if predicted else -0.5
-
-        overlap = len(pred_words & llama_words)
-        overlap_rate = overlap / max(len(llama_words), 1)
-        info["llama_overlap"] = overlap_rate
-        info["llama_words_matched"] = overlap
-        info["correct"] = overlap >= 3
-        return overlap_rate * 2.5 - 0.5
+            # D6-D8: moderate strictness
+            reward = exact_rate * 0.5 + content_rate * 0.3 + overlap * 0.2
+            info["correct"] = reward > 0.2
+            return reward * 2.5 - 0.5  # scale to [-0.5, 2.0]
 
     def _on_absorb(self, content, weight, info):
         info["is_known"] = self.is_known

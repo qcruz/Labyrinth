@@ -90,6 +90,7 @@ class AnalogyEnv(ControlEnv):
         self.total_count = 0
 
         all_groups = _build_analogy_pairs()
+        self._nl_mode = difficulty >= 6
 
         if difficulty <= 1:
             self.groups = [g for g in all_groups
@@ -98,7 +99,11 @@ class AnalogyEnv(ControlEnv):
             self.groups = [g for g in all_groups
                            if g[0] in ("has_capital", "is_a", "is_in",
                                        "has_symbol", "followed_by")]
+        elif difficulty <= 5:
+            # D3-D5: all relation types
+            self.groups = all_groups
         else:
+            # D6+: all types with NL phrasing
             self.groups = all_groups
 
     def _on_reset(self):
@@ -117,10 +122,16 @@ class AnalogyEnv(ControlEnv):
             remaining = [(e, v) for e, v in pairs if e != a_entity]
         c_entity, correct = random.choice(remaining)
 
-        self.context_tokens = [a_entity, relation, a_value, "::",
-                               c_entity, relation, "?"]
-        self.working_buffer = [a_entity, relation, a_value, "::",
-                               c_entity, relation]
+        if self._nl_mode:
+            rel_nl = relation.replace("_", " ")
+            self.context_tokens = [a_value, "is", "to", a_entity, "as",
+                                   "what", "is", "to", c_entity, "?"]
+            self.working_buffer = [a_entity, a_value, c_entity]
+        else:
+            self.context_tokens = [a_entity, relation, a_value, "::",
+                                   c_entity, relation, "?"]
+            self.working_buffer = [a_entity, relation, a_value, "::",
+                                   c_entity, relation]
 
         # Build 5 options
         all_values = list(set(v for _, v in pairs))
