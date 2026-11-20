@@ -16,7 +16,6 @@ from src.environments.gap_detection import GapDetectionEnv
 from src.environments.category_membership import CategoryMembershipEnv
 
 CKPT_PATH = "checkpoints/incremental_v29_3opt_d1.pt"
-USE_ACTIVATED = True
 
 def main():
     ckpt = torch.load(CKPT_PATH, weights_only=False)
@@ -29,8 +28,8 @@ def main():
     print(f"WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
 
     # Build policy AN and scoring AN
-    an = build_an(wm, use_activated=USE_ACTIVATED)
-    scoring_an = build_an(wm, use_activated=USE_ACTIVATED)
+    an = build_an(wm)
+    scoring_an = build_an(wm)
 
     an.load_state_dict(ckpt["an_state"], strict=False)
     if "scoring_an_state" in ckpt:
@@ -54,7 +53,7 @@ def main():
 
         env.set_tools(wm, an=an)
         env._scoring_an = scoring_an
-        env._use_activated = USE_ACTIVATED
+
         env._enabled_controls = set(ENABLED_CONTROLS)
 
         correct_count = 0

@@ -114,12 +114,15 @@ def eval_benchmark(wm, an, env, eval_eps):
     correct = total = 0
     for _ in range(eval_eps):
         env.reset(); wm.reset_memory(); done = False
+        ctx_tokens = env.get_context_tokens()
+        wm.activate_context(ctx_tokens)
         while not done:
             tokens = env.get_problem_tokens()
             if tokens:
                 wm.observe_tokens(tokens, read_only=True)
-            ctx_t, opt_t = wm.get_compact_state_structured(
-                env.get_option_tokens(), context_tokens=env.get_context_tokens())
+            wm.step_decay_activation()
+            ctx_t, opt_t = wm.get_compact_state_activated(
+                env.get_option_tokens())
             with torch.no_grad():
                 logits, _ = an((ctx_t, opt_t))
                 action = F.softmax(logits, dim=-1).argmax().item()
@@ -130,6 +133,10 @@ def eval_benchmark(wm, an, env, eval_eps):
             total += 1
             if info.get("correct"):
                 correct += 1
+            if info.get("new_question"):
+                new_ctx = env.get_context_tokens()
+                wm.clear_context_activation()
+                wm.activate_context(new_ctx)
     return correct / max(total, 1)
 
 

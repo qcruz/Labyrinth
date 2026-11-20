@@ -47,7 +47,6 @@ EPOCHS_PER_RUN = 10
 SAVE_EVERY = 5           # Save checkpoint every N epochs during long runs
 SLEEPSTATE_ENABLED = True
 USE_SPARSE_WM = False           # Persistent WM — saves/loads from checkpoint
-USE_ACTIVATED = True            # Use activation-based WM scoring
 CORPUS_REPLENISH_INTERVAL = 15  # Feed corpus to WM every N epochs
 CORPUS_SEQS_PER_REPLENISH = 200  # Random sequences to feed
 
@@ -111,7 +110,7 @@ HISTORY_PATH = "checkpoints/training_history.json"
 def _random_for_diff(d):
     return {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20}.get(d, 0.20)
 
-def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_controls_snapshot=None, epoch_time_s=None):
+def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_controls_snapshot=None, epoch_time_s=None, epoch_accs=None):
     """Append a snapshot to the training history JSON file."""
     # Compute PI
     pi_scores = []
@@ -139,6 +138,8 @@ def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_co
         entry["controls"] = {g: dict(c) for g, c in domain_controls_snapshot.items() if c}
     if epoch_time_s is not None:
         entry["epoch_time_s"] = round(epoch_time_s, 1)
+    if epoch_accs:
+        entry["epoch_accs"] = {g: round(v, 4) for g, v in epoch_accs.items()}
 
     # Load existing history or start fresh
     history = []
@@ -314,12 +315,8 @@ def main():
         wm_version = "sparse enriched" if USE_SPARSE_WM else "fresh enriched"
         print(f"  WM: {wm_version} — {diag['total_nodes']} nodes, {diag['total_edges']} edges")
 
-    # Band-diff mode: 282 channels = P=8 × K=35 + ctrl_id + activation_rank.
-    # Fixed contiguous partitions of ALL WM nodes by node_id.
-    wm.pct_diff_only_mode = True
-
-    an = build_an(wm, use_activated=USE_ACTIVATED)
-    scoring_an = build_an(wm, use_activated=USE_ACTIVATED)  # Separate transformer for content scoring
+    an = build_an(wm)
+    scoring_an = build_an(wm)  # Separate transformer for content scoring
     # Separate optimizers: PPO for policy AN, CE for scoring AN
     optimizer = torch.optim.Adam(an.parameters(), lr=5e-4)
     scoring_optimizer = torch.optim.Adam(scoring_an.parameters(), lr=1e-3)
@@ -330,11 +327,20 @@ def main():
         # Migrate option_proj if input size changed
         op_key = "option_proj.weight"
         needs_migrate = False
-        expected_signals = wm.activated_num_signals() if USE_ACTIVATED else wm.compact_num_signals()
+        expected_signals = wm.activated_num_signals()
         if op_key in state and state[op_key].shape[1] != expected_signals:
             print(f"  Migrating option_proj: {state[op_key].shape[1]}→{expected_signals} ch")
             for k in list(state):
                 if k.startswith("option_proj") or k.startswith("scoring_head"):
+                    del state[k]
+            needs_migrate = True
+        # Migrate context_proj if input size changed (e.g., 70→304 for band context)
+        cp_key = "context_proj.weight"
+        expected_ctx = wm.compact_context_size()
+        if cp_key in state and state[cp_key].shape[1] != expected_ctx:
+            print(f"  Migrating context_proj: {state[cp_key].shape[1]}→{expected_ctx} ch")
+            for k in list(state):
+                if k.startswith("context_proj"):
                     del state[k]
             needs_migrate = True
         if needs_migrate:
@@ -350,10 +356,19 @@ def main():
         if "scoring_an_state" in ckpt:
             scoring_state = ckpt["scoring_an_state"]
             s_op_key = "option_proj.weight"
+            s_needs_migrate = False
             if s_op_key in scoring_state and scoring_state[s_op_key].shape[1] != expected_signals:
                 for k in list(scoring_state):
                     if k.startswith("option_proj") or k.startswith("scoring_head"):
                         del scoring_state[k]
+                s_needs_migrate = True
+            s_cp_key = "context_proj.weight"
+            if s_cp_key in scoring_state and scoring_state[s_cp_key].shape[1] != expected_ctx:
+                for k in list(scoring_state):
+                    if k.startswith("context_proj"):
+                        del scoring_state[k]
+                s_needs_migrate = True
+            if s_needs_migrate:
                 scoring_an.load_state_dict(scoring_state, strict=False)
             else:
                 scoring_an.load_state_dict(scoring_state, strict=False)
@@ -367,7 +382,7 @@ def main():
         ckpt = torch.load(MIGRATE_FROM, weights_only=False)
         state = ckpt["an_state"]
         op_key = "option_proj.weight"
-        expected_signals = wm.activated_num_signals() if USE_ACTIVATED else wm.compact_num_signals()
+        expected_signals = wm.activated_num_signals()
         skip_prefixes = []
         if op_key in state and state[op_key].shape[1] != expected_signals:
             skip_prefixes.extend(["option_proj", "scoring_head"])
@@ -485,7 +500,7 @@ def main():
             env.max_rounds = MAX_ROUNDS
         env.set_tools(wm, an=an, textgen=textgen)
         env._scoring_an = scoring_an
-        env._use_activated = USE_ACTIVATED
+
         env._enabled_controls = set(ENABLED_CONTROLS)
         all_domains.append((name, env))
 
@@ -523,7 +538,7 @@ def main():
             ep_controls = Counter()
             for di, (name, env) in enumerate(domains):
                 dt0 = time.time()
-                steps, acc, counts, combos, sub_samples = collect_episodes(wm, an, env, batch_size=8, use_activated=USE_ACTIVATED)
+                steps, acc, counts, combos, sub_samples = collect_episodes(wm, an, env, batch_size=8, )
                 # Entropy decay: high early (explore), low later (exploit)
                 ent_coeff = max(0.02, 0.15 - 0.005 * ep)
                 ppo_update(an, steps, optimizer, entropy_coeff=ent_coeff,
@@ -541,11 +556,13 @@ def main():
 
 
             ep_combined = []
+            ep_group_accs = {}  # this epoch's accuracies (3 domains)
             alpha = 0.3
             for group, members in DOMAIN_GROUPS.items():
                 vals = [ep_raw[m] for m in members if m in ep_raw]
                 if vals:
                     avg = sum(vals) / len(vals)
+                    ep_group_accs[group] = avg
                     session_accs[group].append(avg)
                     episode_counts[group] = episode_counts.get(group, 0) + 1
                     # Update running average incrementally
@@ -557,8 +574,16 @@ def main():
             ctrl_str = " ".join(f"{k}={v}" for k, v in sorted(ep_controls.items()))
             print(f"  ep {ep+1:3d}: {' '.join(ep_combined)}  | {ctrl_str} [{time.time()-ep_t0:.0f}s]", flush=True)
 
-            # Periodic auto-escalation + checkpoint save during long runs
+            # Append history every epoch so dashboard has per-epoch accuracy
             epoch_num = ep + 1
+            _ep_levels = {}
+            for _n, _c, _d in ALL_DOMAINS:
+                _ep_levels[_n.rsplit("_", 1)[0]] = _d
+            append_history(epoch_num, running_avgs, episode_counts, _ep_levels,
+                           domain_controls, epoch_time_s=time.time()-ep_t0,
+                           epoch_accs=ep_group_accs)
+
+            # Periodic auto-escalation + checkpoint save during long runs
             if SAVE_EVERY > 0 and n_epochs > SAVE_EVERY and epoch_num % SAVE_EVERY == 0:
                 # Auto-escalate domains that hit threshold
                 esc_msgs = []
@@ -594,7 +619,7 @@ def main():
                             new_env.max_rounds = MAX_ROUNDS
                         new_env.set_tools(wm, an=an, textgen=textgen)
                         new_env._scoring_an = scoring_an
-                        new_env._use_activated = USE_ACTIVATED
+
                         new_env._enabled_controls = set(ENABLED_CONTROLS)
                         # Update all_domains list and rotate_list
                         for ai, (an_name, _) in enumerate(all_domains):
@@ -628,7 +653,6 @@ def main():
                 if scoring_optimizer is not None:
                     _save["scoring_opt_state"] = scoring_optimizer.state_dict()
                 torch.save(_save, CKPT_PATH)
-                append_history(epoch_num, running_avgs, episode_counts, _levels, domain_controls, epoch_time_s=time.time()-ep_t0)
                 print(f"    [auto-save at epoch {epoch_num}]", flush=True)
 
         # Compute group averages
@@ -834,7 +858,6 @@ def main():
         "rotate_idx": final_rotate_idx,
         "overall_accuracy": sum(v for v in running_avgs.values() if v > 0) / max(1, sum(1 for v in running_avgs.values() if v > 0)),
     }, CKPT_PATH)
-    append_history(end_epoch, running_avgs, episode_counts, domain_levels, domain_controls)
     diag = wm.get_diagnostics()
     print(f"\nSaved checkpoint at epoch {end_epoch} "
           f"(WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges)")

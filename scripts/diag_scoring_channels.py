@@ -111,8 +111,9 @@ def diagnose_domain(env, wm, an, domain_name, num_rounds=5):
         opt_tokens = [t.split() if ' ' in t else [t] for t in candidates]
         scoring_ctx = list(ctx)
 
-        ctx_t, opt_t = wm.get_compact_state_structured(
-            opt_tokens, context_tokens=scoring_ctx)
+        wm.clear_context_activation()
+        wm.activate_context(scoring_ctx)
+        ctx_t, opt_t = wm.get_compact_state_activated(opt_tokens)
 
         if opt_t is None or opt_t.numel() == 0:
             print(f"\n  Round {r+1}: NO WM signal (opt_t empty)")

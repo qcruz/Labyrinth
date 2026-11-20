@@ -75,25 +75,26 @@ class SequenceCompletionEnv(ControlEnv):
         self.total_count = 0
 
     def _build_questions(self, difficulty: int) -> None:
-        # D1: days + months only
-        for i in range(len(DAYS)):
-            context = [DAYS[(i + j) % len(DAYS)] for j in range(3)]
-            correct = DAYS[(i + 3) % len(DAYS)]
-            distractors = [d for d in DAYS if d != correct]
-            self.questions.append((context, correct, distractors))
+        # D1: small arithmetic sequences
+        self.questions.extend(_number_sequences(max_val=20))
 
-        for i in range(len(MONTHS)):
-            context = [MONTHS[(i + j) % len(MONTHS)] for j in range(3)]
-            correct = MONTHS[(i + 3) % len(MONTHS)]
-            distractors = [m for m in MONTHS if m != correct]
-            self.questions.append((context, correct, distractors))
-
-        # D2: + small arithmetic sequences
+        # D2: + larger arithmetic sequences
         if difficulty >= 2:
-            self.questions.extend(_number_sequences(max_val=20))
-        # D3: + larger arithmetic sequences
-        if difficulty >= 3:
             self.questions.extend(_number_sequences(max_val=40))
+
+        # D3: + cyclical sequences (days + months)
+        if difficulty >= 3:
+            for i in range(len(DAYS)):
+                context = [DAYS[(i + j) % len(DAYS)] for j in range(3)]
+                correct = DAYS[(i + 3) % len(DAYS)]
+                distractors = [d for d in DAYS if d != correct]
+                self.questions.append((context, correct, distractors))
+
+            for i in range(len(MONTHS)):
+                context = [MONTHS[(i + j) % len(MONTHS)] for j in range(3)]
+                correct = MONTHS[(i + 3) % len(MONTHS)]
+                distractors = [m for m in MONTHS if m != correct]
+                self.questions.append((context, correct, distractors))
         # D4: + geometric and skip-count sequences
         if difficulty >= 4:
             for start in [2, 3, 5]:

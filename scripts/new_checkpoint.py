@@ -14,9 +14,6 @@ from scripts.train_incremental import (
 )
 from scripts.train_focused import build_an
 
-USE_ACTIVATED = True
-
-
 def main():
     random.seed(42)
     torch.manual_seed(42)
@@ -24,12 +21,9 @@ def main():
     print("Building enriched WM...")
     wm = build_wm_enriched()
 
-    # Enable pct_diff_only_mode — only percentile diff channels + ctrl_id + activation_rank
-    wm.pct_diff_only_mode = True
-
     print("Building fresh AN + scoring AN...")
-    an = build_an(wm, use_activated=USE_ACTIVATED)
-    scoring_an = build_an(wm, use_activated=USE_ACTIVATED)
+    an = build_an(wm)
+    scoring_an = build_an(wm)
 
     os.makedirs("checkpoints", exist_ok=True)
 

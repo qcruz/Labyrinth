@@ -60,14 +60,19 @@ def run_sandbox(wm, an, steps=200, time_limit=60, textgen=None, greedy=False):
     sandbox.reset(); wm.reset_memory()
     done = False; start = time.time()
 
+    ctx_tokens = sandbox.get_context_tokens()
+    if ctx_tokens:
+        wm.activate_context(ctx_tokens)
+
     while not done:
         if time.time() - start > time_limit:
             print(f"  (time limit {time_limit}s reached)", flush=True)
             break
         tokens = sandbox.get_problem_tokens()
         wm.observe_tokens(tokens, read_only=True)
-        ctx_t, opt_t = wm.get_compact_state_structured(
-            sandbox.get_option_tokens(), context_tokens=sandbox.get_context_tokens())
+        wm.step_decay_activation()
+        ctx_t, opt_t = wm.get_compact_state_activated(
+            sandbox.get_option_tokens())
         with torch.no_grad():
             logits, _ = an((ctx_t, opt_t))
             probs = F.softmax(logits, dim=-1)

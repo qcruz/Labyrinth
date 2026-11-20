@@ -43,7 +43,6 @@ def diagnose_domain(name, env_cls, difficulty=1):
 
     env = env_cls(difficulty=difficulty)
     ControlEnv.set_tools(env, wm)
-    env._use_activated = True
     env.reset()
 
     # Get the question

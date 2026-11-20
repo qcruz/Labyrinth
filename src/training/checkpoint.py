@@ -3,8 +3,6 @@ Save/load checkpoints for WM + AN pairs.
 
 Bundles world model state, action network weights, optimizer state,
 and training metadata into a single file for multi-session training.
-
-Supports both legacy ActionNetwork and TransformerActionNetwork.
 """
 
 import os

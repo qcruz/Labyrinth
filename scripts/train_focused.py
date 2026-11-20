@@ -39,14 +39,12 @@ def build_wm():
     return wm
 
 
-def build_an(wm, use_activated=False):
-    num_signals = wm.activated_num_signals() if use_activated else wm.compact_num_signals()
+def build_an(wm):
     return TransformerActionNetwork(
-        input_size=wm.compact_output_size(5), num_actions=5,
+        input_size=0, num_actions=5,
         hidden_size=64, num_layers=2, num_heads=4,
         context_size=wm.compact_context_size(),
-        num_signals=num_signals,
-        component_splits=wm.compact_component_splits())
+        num_signals=wm.activated_num_signals())
 
 
 def make_domains(wm, an, enabled_controls, difficulties=(1,)):
@@ -72,7 +70,7 @@ def _get_novelty_target(wm):
     return getattr(wm, '_last_novelty_targets', None)
 
 
-def collect_episodes(wm, an, env, batch_size=5, use_activated=False):
+def collect_episodes(wm, an, env, batch_size=5):
     """Collect episodes with novelty targets and submit training data."""
     all_steps = []
     submit_samples = []  # (ctx_t, opt_t, correct_idx) for channel weight training
@@ -87,11 +85,9 @@ def collect_episodes(wm, an, env, batch_size=5, use_activated=False):
         current_combo = []  # track control sequence per submit cycle
         env.reset(); wm.reset_memory(); done = False
 
-        skip_decay = False
-        if use_activated:
-            ctx_tokens = env.get_context_tokens()
-            wm.activate_context(ctx_tokens)
-            skip_decay = True  # don't decay the first step after activation
+        ctx_tokens = env.get_context_tokens()
+        wm.activate_context(ctx_tokens)
+        skip_decay = True  # don't decay the first step after activation
 
         while not done:
             tokens = env.get_problem_tokens()
@@ -99,19 +95,12 @@ def collect_episodes(wm, an, env, batch_size=5, use_activated=False):
                 wm.observe_tokens(tokens, read_only=True)
 
             # Per-step activation decay — fades stale signal gradually
-            if use_activated and not skip_decay:
+            if not skip_decay:
                 wm.step_decay_activation()
             skip_decay = False
 
-            if use_activated:
-                ctx_t, opt_t = wm.get_compact_state_activated(
-                    env.get_option_tokens())
-            else:
-                ctx_t, opt_t = wm.get_compact_state_structured(
-                    env.get_option_tokens(), context_tokens=env.get_context_tokens())
-            # Set answers_ready flag (last dim) so AN knows submit has content
-            if hasattr(env, '_pending_answers') and env._pending_answers:
-                ctx_t[-1] = 1.0
+            ctx_t, opt_t = wm.get_compact_state_activated(
+                env.get_option_tokens())
             with torch.no_grad():
                 logits, value = an((ctx_t, opt_t))
                 dist = torch.distributions.Categorical(F.softmax(logits, dim=-1))
@@ -143,7 +132,7 @@ def collect_episodes(wm, an, env, batch_size=5, use_activated=False):
                 submit_samples.append((sd["ctx_t"], sd["opt_t"], sd["correct_idx"]))
 
             # Re-activate on new question (context changes per round)
-            if use_activated and info.get("new_question"):
+            if info.get("new_question"):
                 new_ctx = env.get_context_tokens()
                 wm.clear_context_activation()
                 wm.activate_context(new_ctx)
@@ -275,7 +264,7 @@ def fmt_controls(counts):
 
 
 def evaluate(wm, an, domains, num_eps=3, verbose=True):
-    """Greedy evaluation."""
+    """Greedy evaluation using activation-based WM state."""
     results = {}
     for name, env in domains:
         if verbose:
@@ -288,12 +277,15 @@ def evaluate(wm, an, domains, num_eps=3, verbose=True):
 
         for _ in range(num_eps):
             env.reset(); wm.reset_memory(); done = False
+            ctx_tokens = env.get_context_tokens()
+            wm.activate_context(ctx_tokens)
             while not done:
                 tokens = env.get_problem_tokens()
                 if tokens:
                     wm.observe_tokens(tokens, read_only=True)
-                ctx_t, opt_t = wm.get_compact_state_structured(
-                    env.get_option_tokens(), context_tokens=env.get_context_tokens())
+                wm.step_decay_activation()
+                ctx_t, opt_t = wm.get_compact_state_activated(
+                    env.get_option_tokens())
                 target = _get_novelty_target(wm)
                 with torch.no_grad():
                     logits, _ = an((ctx_t, opt_t))
@@ -309,6 +301,10 @@ def evaluate(wm, an, domains, num_eps=3, verbose=True):
                     total_attempts += 1
                     if info.get("correct"):
                         total_correct += 1
+                if info.get("new_question"):
+                    new_ctx = env.get_context_tokens()
+                    wm.clear_context_activation()
+                    wm.activate_context(new_ctx)
 
         acc = total_correct / max(total_attempts, 1)
         mse = nov_mse / max(nov_n, 1)

@@ -65,15 +65,16 @@ def run_episode_trace(env, wm, an):
     max_steps = 30
     steps = 0
 
+    ctx_tokens = env.get_context_tokens()
+    wm.activate_context(ctx_tokens)
+
     while not done and steps < max_steps:
-        # Build structured state (same as collect_episodes)
         tokens = env.get_problem_tokens()
         if tokens:
             wm.observe_tokens(tokens, read_only=True)
-        ctx_t, opt_t = wm.get_compact_state_structured(
-            env.get_option_tokens(), context_tokens=env.get_context_tokens())
-        if hasattr(env, '_pending_answers') and env._pending_answers:
-            ctx_t[-1] = 1.0
+        wm.step_decay_activation()
+        ctx_t, opt_t = wm.get_compact_state_activated(
+            env.get_option_tokens())
 
         with torch.no_grad():
             logits, value = an((ctx_t, opt_t))

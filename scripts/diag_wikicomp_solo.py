@@ -20,7 +20,6 @@ from src.environments.facts_qa import FactsQAEnv
 
 EPOCHS = 30
 BATCH_SIZE = 8
-USE_ACTIVATED = True
 
 def main():
     print("=" * 70)
@@ -32,8 +31,8 @@ def main():
     print(f"WM: {len(wm.vocab)} nodes, {len(wm._edges)} edges")
 
     # Build fresh AN + scoring AN
-    an = build_an(wm, use_activated=USE_ACTIVATED)
-    scoring_an = build_an(wm, use_activated=USE_ACTIVATED)
+    an = build_an(wm)
+    scoring_an = build_an(wm)
     optimizer = torch.optim.Adam(an.parameters(), lr=5e-4)
     scoring_optimizer = torch.optim.Adam(scoring_an.parameters(), lr=1e-3)
 
@@ -41,7 +40,7 @@ def main():
     wiki_env = WikiCompletionEnv(difficulty=1, max_rounds=20)
     wiki_env.set_tools(wm, an=an)
     wiki_env._scoring_an = scoring_an
-    wiki_env._use_activated = USE_ACTIVATED
+
     wiki_env._enabled_controls = {
         "«optionState»", "«submit»", "«retrieve»", "«generate»",
         "«review»", "«absorb»", "«skip»",
@@ -50,7 +49,7 @@ def main():
     facts_env = FactsQAEnv(difficulty=1, max_rounds=20)
     facts_env.set_tools(wm, an=an)
     facts_env._scoring_an = scoring_an
-    facts_env._use_activated = USE_ACTIVATED
+
     facts_env._enabled_controls = wiki_env._enabled_controls
 
     wiki_running = 0.0
@@ -64,7 +63,7 @@ def main():
         # Train on WikiComp
         t0 = time.time()
         wiki_steps, wiki_acc, wiki_ctrl, wiki_combos, wiki_subs = collect_episodes(
-            wm, an, wiki_env, batch_size=BATCH_SIZE, use_activated=USE_ACTIVATED)
+            wm, an, wiki_env, batch_size=BATCH_SIZE, )
         ppo_update(an, wiki_steps, optimizer, entropy_coeff=0.08,
                    submit_samples=wiki_subs,
                    scoring_an=scoring_an, scoring_optimizer=scoring_optimizer)
@@ -79,7 +78,7 @@ def main():
         # Eval on FactsQA (no training, just measure)
         t1 = time.time()
         facts_steps, facts_acc, facts_ctrl, _, facts_subs = collect_episodes(
-            wm, an, facts_env, batch_size=BATCH_SIZE, use_activated=USE_ACTIVATED)
+            wm, an, facts_env, batch_size=BATCH_SIZE, )
         # Also train scoring AN on facts submit samples (fair comparison)
         ppo_update(an, facts_steps, optimizer, entropy_coeff=0.08,
                    submit_samples=facts_subs,

@@ -407,11 +407,18 @@ function renderTable(history) {
   const domainHistory = {};
   history.forEach(entry => {
     const ra = entry.running_avgs || {};
+    const ea = entry.epoch_accs || {};
     const ep = entry.epoch || 0;
     for (const [domain, val] of Object.entries(ra)) {
       if (!domainHistory[domain]) domainHistory[domain] = [];
-      domainHistory[domain].push({ epoch: ep, avg: val });
+      domainHistory[domain].push({ epoch: ep, avg: val, acc: ea[domain] });
     }
+  });
+
+  // Track which domains were expanded before refresh
+  const wasExpanded = new Set();
+  tbody.querySelectorAll('.domain-row.expanded').forEach(row => {
+    wasExpanded.add(row.dataset.domain);
   });
 
   // Destroy old detail charts
@@ -449,13 +456,23 @@ function renderTable(history) {
     row.addEventListener('click', () => {
       const g = row.dataset.domain;
       const detail = tbody.querySelector(`[data-detail="${g}"]`);
-      const wasExpanded = row.classList.contains('expanded');
       row.classList.toggle('expanded');
       detail.classList.toggle('visible');
-      if (!wasExpanded && !domainDetailCharts[g]) {
+      if (row.classList.contains('expanded') && !domainDetailCharts[g]) {
         renderDomainDetail(g, domainHistory[g] || [], levels[g] || 1);
       }
     });
+  });
+
+  // Re-expand previously expanded rows
+  wasExpanded.forEach(g => {
+    const row = tbody.querySelector(`[data-domain="${g}"]`);
+    const detail = tbody.querySelector(`[data-detail="${g}"]`);
+    if (row && detail) {
+      row.classList.add('expanded');
+      detail.classList.add('visible');
+      renderDomainDetail(g, domainHistory[g] || [], levels[g] || 1);
+    }
   });
 }
 
@@ -463,43 +480,43 @@ function renderDomainDetail(domain, history, currentDiff) {
   const canvas = document.getElementById(`detail-${domain}`);
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
-  const epochs = history.map(h => h.epoch);
-  const vals = history.map(h => (h.avg * 100));
-  const rand = randomForDiff(currentDiff) * 100;
+  const points = history.filter(h => h.acc != null);
+  const epochs = points.map(h => h.epoch);
+  const accs = points.map(h => h.acc * 100);
   domainDetailCharts[domain] = new Chart(ctx, {
     type: 'line',
     data: {
       labels: epochs,
-      datasets: [
-        {
-          label: 'RunAvg %',
-          data: vals,
-          borderColor: '#58a6ff',
-          backgroundColor: 'rgba(88,166,255,0.1)',
-          fill: true,
-          tension: 0.3,
-          pointRadius: 2,
-          borderWidth: 2,
-        },
-        {
-          label: 'Random',
-          data: epochs.map(() => rand),
-          borderColor: '#8b949e',
-          borderDash: [4, 4],
-          borderWidth: 1,
-          pointRadius: 0,
-        }
-      ]
+      datasets: [{
+        label: 'Accuracy',
+        data: accs,
+        borderColor: '#58a6ff',
+        pointRadius: 3,
+        borderWidth: 2,
+        tension: 0.1,
+      }]
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
       plugins: {
-        legend: { display: true, labels: { color: '#8b949e', font: { size: 10 } } },
+        legend: { display: false },
+        tooltip: {
+          enabled: true,
+          backgroundColor: '#161b22',
+          borderColor: '#30363d',
+          borderWidth: 1,
+          titleColor: '#e6edf3',
+          bodyColor: '#e6edf3',
+          callbacks: {
+            title: items => `Epoch ${items[0].label}`,
+            label: item => `${item.raw.toFixed(0)}%`,
+          }
+        },
       },
       scales: {
-        x: { title: { display: true, text: 'Epoch', color: '#8b949e' }, ticks: { color: '#8b949e', font: { size: 9 } }, grid: { color: 'rgba(48,54,61,0.5)' } },
-        y: { title: { display: true, text: '%', color: '#8b949e' }, ticks: { color: '#8b949e', font: { size: 9 } }, grid: { color: 'rgba(48,54,61,0.5)' }, min: 0, max: 100 }
+        x: { ticks: { color: '#8b949e', font: { size: 9 } }, grid: { color: 'rgba(48,54,61,0.5)' } },
+        y: { ticks: { color: '#8b949e', font: { size: 9 } }, grid: { color: 'rgba(48,54,61,0.5)' }, min: 0, max: 100 }
       }
     }
   });

@@ -13,8 +13,6 @@ from scripts.train_focused import build_wm, build_an
 from src.environments.wiki_completion import WikiCompletionEnv
 from src.environments.facts_qa import FactsQAEnv
 
-USE_ACTIVATED = True
-
 def inspect_env(name, env, wm, n_questions=30):
     print(f"\n{'='*70}")
     print(f"Signal Inspection: {name}")

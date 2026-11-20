@@ -140,7 +140,9 @@ class TransformerActionNetwork(nn.Module):
         # channel→score function. Trained via CE loss with separate optimizer.
         self.num_wm_channels = self._num_signals - 1  # exclude ctrl_id channel
         self.scoring_head = nn.Sequential(
-            nn.Linear(self.num_wm_channels, 64),
+            nn.Linear(self.num_wm_channels, 128),
+            nn.ReLU(),
+            nn.Linear(128, 64),
             nn.ReLU(),
             nn.Linear(64, 32),
             nn.ReLU(),

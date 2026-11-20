@@ -119,7 +119,6 @@ class ControlEnv(Environment):
         self._textgen = None
         self._an = None
         self._scoring_an = None  # Separate transformer for content scoring (set externally)
-        self._use_activated = False
 
         # State
         self.step_count = 0
@@ -220,11 +219,8 @@ class ControlEnv(Environment):
                 self._wm.observe_sequence(seq)
 
     def _get_scoring_state(self, opt_tokens, context_tokens=None):
-        """Get WM state using activated or structured scoring."""
-        if self._use_activated and hasattr(self._wm, 'get_compact_state_activated'):
-            return self._wm.get_compact_state_activated(opt_tokens)
-        return self._wm.get_compact_state_structured(
-            opt_tokens, context_tokens=context_tokens)
+        """Get WM state for scoring using activation-based band fingerprint."""
+        return self._wm.get_compact_state_activated(opt_tokens)
 
     def _get_absorb_weight(self) -> float:
         """AN confidence as absorption weight."""

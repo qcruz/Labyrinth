@@ -146,8 +146,9 @@ def run_chat(wm, an, textgen=None, max_tokens=20, greedy=False):
             wm.observe_tokens(full_context, read_only=True)
 
             opt_tokens = [[opt] for opt in options]
-            ctx_t, opt_t = wm.get_compact_state_structured(
-                opt_tokens, context_tokens=full_context)
+            wm.clear_context_activation()
+            wm.activate_context(full_context)
+            ctx_t, opt_t = wm.get_compact_state_activated(opt_tokens)
 
             with torch.no_grad():
                 logits, _ = an((ctx_t, opt_t))
