@@ -300,11 +300,45 @@
 <!-- ═══════════════════ WORLD MODEL TAB ═══════════════════ -->
 <div class="tab-panel" id="tab-wm">
   <div class="an-section">
-    <h2>World Model</h2>
+    <h2>World Model — Graph State</h2>
     <div class="kpi-row" id="wmKpiRow">
-      <div class="kpi"><div class="label">Status</div><div class="value" style="font-size:14px;color:var(--muted);">Load checkpoint to view</div></div>
+      <div class="kpi"><div class="label">Nodes</div><div class="value" id="wmNodes">—</div></div>
+      <div class="kpi"><div class="label">Edges</div><div class="value" id="wmEdges">—</div></div>
+      <div class="kpi"><div class="label">Sequences</div><div class="value" id="wmSequences">—</div></div>
+      <div class="kpi"><div class="label">Tokens Observed</div><div class="value" id="wmTokensObs">—</div></div>
+      <div class="kpi"><div class="label">Vocab Size</div><div class="value" id="wmVocab">—</div></div>
+      <div class="kpi"><div class="label">Epoch</div><div class="value" id="wmEpoch">—</div></div>
     </div>
-    <p style="color:var(--muted);padding:24px;">World Model tab coming next — corpus selection, sleepstate params, diagnostics.</p>
+    <button onclick="loadWMData()" style="margin:8px 0 16px 0;padding:6px 18px;background:var(--accent);color:#000;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Refresh WM Data</button>
+  </div>
+
+  <div style="display:flex;gap:24px;flex-wrap:wrap;">
+    <div class="an-section" style="flex:1;min-width:320px;">
+      <h3>Node Statistics</h3>
+      <table class="an-weight-table">
+        <thead><tr><th>Metric</th><th>Value</th></tr></thead>
+        <tbody id="wmNodeStats"></tbody>
+      </table>
+    </div>
+    <div class="an-section" style="flex:1;min-width:320px;">
+      <h3>Edge Statistics</h3>
+      <table class="an-weight-table">
+        <thead><tr><th>Metric</th><th>Value</th></tr></thead>
+        <tbody id="wmEdgeStats"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="an-section">
+    <h3>Top 30 Tokens by Frequency</h3>
+    <div style="display:flex;flex-wrap:wrap;gap:6px;padding:8px 0;" id="wmTopTokens">
+      <span style="color:var(--muted);">Load data to view</span>
+    </div>
+  </div>
+
+  <div class="an-section">
+    <h3>Neighbor Distribution</h3>
+    <canvas id="wmNeighborChart" height="180"></canvas>
   </div>
 </div><!-- /tab-wm -->
 
@@ -965,6 +999,66 @@ async function saveANConfig() {
     setTimeout(() => statusEl.textContent = '', 3000);
   } catch(e) {
     alert('Failed to save: ' + e.message);
+  }
+}
+
+// ═══════════════════ WORLD MODEL TAB ═══════════════════
+
+let wmNeighborChartInst = null;
+
+async function loadWMData() {
+  try {
+    const resp = await fetch('/wm-state');
+    const d = await resp.json();
+    if (!d.loaded) {
+      document.getElementById('wmNodes').textContent = d.error || 'Not loaded';
+      return;
+    }
+
+    // KPIs
+    document.getElementById('wmNodes').textContent = d.nodes.toLocaleString();
+    document.getElementById('wmEdges').textContent = d.edges.toLocaleString();
+    document.getElementById('wmSequences').textContent = d.sequences.toLocaleString();
+    document.getElementById('wmTokensObs').textContent = d.tokens_observed.toLocaleString();
+    document.getElementById('wmVocab').textContent = d.vocab_size.toLocaleString();
+    document.getElementById('wmEpoch').textContent = d.epoch != null ? d.epoch : '—';
+
+    // Node stats table
+    document.getElementById('wmNodeStats').innerHTML = [
+      ['Avg Frequency', d.avg_frequency],
+      ['Max Frequency', d.max_frequency],
+      ['Min Frequency', d.min_frequency],
+      ['Avg Stability', d.avg_stability],
+      ['Avg Neighbors', d.avg_neighbors],
+      ['Max Neighbors', d.max_neighbors],
+      ['Edges / Node', d.nodes > 0 ? (d.edges / d.nodes).toFixed(1) : '—'],
+    ].map(([k,v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
+
+    // Edge stats table
+    const density = d.nodes > 1 ? (d.edges / (d.nodes * (d.nodes - 1)) * 100).toFixed(4) : '—';
+    document.getElementById('wmEdgeStats').innerHTML = [
+      ['Avg Edge Weight', d.avg_edge_weight],
+      ['Max Edge Weight', d.max_edge_weight],
+      ['Edge Density', density + '%'],
+      ['Total Edges', d.edges.toLocaleString()],
+    ].map(([k,v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
+
+    // Top tokens
+    const topEl = document.getElementById('wmTopTokens');
+    if (d.top_tokens && d.top_tokens.length) {
+      const maxF = d.top_tokens[0].freq;
+      topEl.innerHTML = d.top_tokens.map(t => {
+        const pct = (t.freq / maxF * 100).toFixed(0);
+        const bg = `rgba(99,180,255,${t.freq / maxF * 0.5 + 0.1})`;
+        return `<span style="display:inline-block;padding:3px 8px;border-radius:3px;background:${bg};font-size:12px;white-space:nowrap;" title="freq: ${t.freq}">${t.token} <small style="opacity:0.6">${t.freq}</small></span>`;
+      }).join('');
+    } else {
+      topEl.innerHTML = '<span style="color:var(--muted);">No data</span>';
+    }
+
+  } catch(e) {
+    document.getElementById('wmNodes').textContent = 'Error';
+    console.error('WM load error:', e);
   }
 }
 

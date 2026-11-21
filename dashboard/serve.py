@@ -144,6 +144,8 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             self._json_response(_new_checkpoint())
         elif self.path.startswith("/log"):
             self._json_response(self._read_log())
+        elif self.path.startswith("/wm-state"):
+            self._json_response(self._read_wm_state())
         elif self.path.startswith("/an-state"):
             self._json_response(self._read_an_state())
         else:
@@ -189,6 +191,69 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             return {"lines": lines[-200:], "size": size}
         except Exception as e:
             return {"lines": [f"Error reading log: {e}"], "size": 0}
+
+    def _read_wm_state(self):
+        """Read WM diagnostics from checkpoint."""
+        import torch
+        ckpt_path = os.path.join(ROOT, "checkpoints", "incremental_v43_ctx_only.pt")
+        if not os.path.exists(ckpt_path):
+            return {"loaded": False, "error": "No checkpoint found"}
+        try:
+            ckpt = torch.load(ckpt_path, weights_only=False, map_location="cpu")
+        except Exception as e:
+            return {"loaded": False, "error": str(e)}
+
+        if "wm_state" not in ckpt:
+            return {"loaded": False, "error": "No WM state in checkpoint"}
+
+        wm_state = ckpt["wm_state"]
+        # Extract stats directly from state dict without instantiating full WM
+        nodes = len(wm_state.get("_node_embedding", []))
+        edges = len(wm_state.get("_edges", {}))
+        tokens_observed = wm_state.get("_total_tokens_observed", 0)
+        vocab = wm_state.get("vocab", {})
+        frequencies = wm_state.get("_node_frequency", [])
+        stabilities = wm_state.get("_node_stability", [])
+        sequences = wm_state.get("_sequences", [])
+
+        avg_freq = sum(frequencies) / max(nodes, 1) if frequencies else 0
+        avg_stab = sum(stabilities) / max(nodes, 1) if stabilities else 0
+        max_freq = max(frequencies) if frequencies else 0
+        min_freq = min(frequencies) if frequencies else 0
+
+        # Edge weight stats
+        edge_weights = [w for w in wm_state.get("_edges", {}).values()]
+        avg_edge_w = sum(edge_weights) / max(len(edge_weights), 1) if edge_weights else 0
+        max_edge_w = max(edge_weights) if edge_weights else 0
+
+        # Top tokens by frequency
+        freq_pairs = sorted(zip(frequencies, vocab.keys()), reverse=True)[:30]
+        top_tokens = [{"token": t, "freq": int(f)} for f, t in freq_pairs] if freq_pairs else []
+
+        # Neighbor count distribution (how many neighbors per node)
+        neighbors = wm_state.get("_neighbors", {})
+        nb_counts = [len(nbs) for nbs in neighbors.values()] if neighbors else []
+        avg_neighbors = sum(nb_counts) / max(len(nb_counts), 1) if nb_counts else 0
+        max_neighbors = max(nb_counts) if nb_counts else 0
+
+        return {
+            "loaded": True,
+            "nodes": nodes,
+            "edges": edges,
+            "sequences": len(sequences),
+            "tokens_observed": tokens_observed,
+            "vocab_size": len(vocab),
+            "avg_frequency": round(avg_freq, 1),
+            "max_frequency": max_freq,
+            "min_frequency": min_freq,
+            "avg_stability": round(avg_stab, 3),
+            "avg_edge_weight": round(avg_edge_w, 3),
+            "max_edge_weight": round(max_edge_w, 3),
+            "avg_neighbors": round(avg_neighbors, 1),
+            "max_neighbors": max_neighbors,
+            "top_tokens": top_tokens,
+            "epoch": ckpt.get("epoch"),
+        }
 
     def _read_an_state(self):
         """Read AN weight stats from checkpoint."""
