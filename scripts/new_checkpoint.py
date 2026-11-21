@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Create a fresh checkpoint with the standard preloaded WM.
+"""Rebuild the World Model in the current checkpoint.
 
-Called by the dashboard 'New Checkpoint' button via serve.py.
-Clears training history, builds enriched WM, saves fresh AN + scoring AN
-to the configured CKPT_PATH so the next training run starts clean.
+Called by the dashboard 'Build WM Checkpoint' button via serve.py.
+Builds a fresh enriched WM and replaces ONLY the wm_state in the
+existing checkpoint — AN weights, optimizer state, epoch, training
+progress are all preserved.
+
+If no checkpoint exists, creates one with fresh ANs.
 """
 
 import sys, os, json, random, torch
@@ -21,33 +24,37 @@ def main():
     print("Building enriched WM...")
     wm = build_wm_enriched()
 
-    print("Building fresh AN + scoring AN...")
-    an = build_an(wm)
-    scoring_an = build_an(wm)
-
     os.makedirs("checkpoints", exist_ok=True)
 
-    # Save fresh checkpoint
-    torch.save({
-        "an_state": an.state_dict(),
-        "opt_state": torch.optim.Adam(an.parameters(), lr=5e-4).state_dict(),
-        "scoring_an_state": scoring_an.state_dict(),
-        "scoring_opt_state": torch.optim.Adam(scoring_an.parameters(), lr=1e-3).state_dict(),
-        "wm_state": wm.state_dict(),
-        "epoch": 0,
-        "running_avgs": {},
-        "domain_levels": {},
-        "episode_counts": {},
-        "rotate_idx": 0,
-        "overall_accuracy": 0.0,
-    }, CKPT_PATH)
-    print(f"Saved fresh checkpoint to {CKPT_PATH}")
+    # Load existing checkpoint if present — preserve AN state
+    if os.path.exists(CKPT_PATH):
+        print(f"Loading existing checkpoint from {CKPT_PATH}...")
+        ckpt = torch.load(CKPT_PATH, weights_only=False, map_location="cpu")
+        ckpt["wm_state"] = wm.state_dict()
+        torch.save(ckpt, CKPT_PATH)
+        print(f"Replaced WM in checkpoint (preserved AN epoch {ckpt.get('epoch', '?')})")
+    else:
+        # No checkpoint — create fresh with new ANs
+        print("No existing checkpoint — building fresh AN + scoring AN...")
+        an = build_an(wm)
+        scoring_an = build_an(wm)
+        torch.save({
+            "an_state": an.state_dict(),
+            "opt_state": torch.optim.Adam(an.parameters(), lr=5e-4).state_dict(),
+            "scoring_an_state": scoring_an.state_dict(),
+            "scoring_opt_state": torch.optim.Adam(scoring_an.parameters(), lr=3e-4).state_dict(),
+            "wm_state": wm.state_dict(),
+            "epoch": 0,
+            "running_avgs": {},
+            "domain_levels": {},
+            "episode_counts": {},
+            "rotate_idx": 0,
+            "overall_accuracy": 0.0,
+        }, CKPT_PATH)
+        print(f"Saved fresh checkpoint to {CKPT_PATH}")
 
-    # Clear history
-    with open(HISTORY_PATH, "w") as f:
-        json.dump([], f)
-    print(f"Cleared {HISTORY_PATH}")
-
+    diag = wm.get_diagnostics()
+    print(f"WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
     print("Done.")
 
 
