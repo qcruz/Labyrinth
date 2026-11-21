@@ -45,7 +45,9 @@ def log(msg, also_print=True):
 
 
 def run_training_cycle():
-    """Run one training cycle (5 epochs + sleepstate). Returns success bool."""
+    """Run one training cycle (5 epochs + sleepstate).
+    Returns: 'ok', 'failed', or 'max_epoch_reached'.
+    """
     log("Starting training cycle...")
     cmd = [sys.executable, "-u", TRAIN_SCRIPT] + _TRAIN_EXTRA_ARGS
     result = subprocess.run(
@@ -54,7 +56,12 @@ def run_training_cycle():
         capture_output=False,  # Let output flow to terminal
         text=True,
     )
-    return result.returncode == 0
+    if result.returncode == 0:
+        return "ok"
+    elif result.returncode == 2:
+        return "max_epoch_reached"
+    else:
+        return "failed"
 
 
 def run_gentrain_refresh():
@@ -100,10 +107,16 @@ def main():
                         help="Skip GenTrain DB refreshes")
     parser.add_argument("--only", type=str, default="",
                         help="Comma-separated domain groups to train (passed to train_incremental.py)")
+    parser.add_argument("--max-epoch", type=int, default=0,
+                        help="Stop training at this absolute epoch (passed to train_incremental.py)")
     args = parser.parse_args()
 
     global _TRAIN_EXTRA_ARGS
-    _TRAIN_EXTRA_ARGS = ["--only", args.only] if args.only else []
+    _TRAIN_EXTRA_ARGS = []
+    if args.only:
+        _TRAIN_EXTRA_ARGS += ["--only", args.only]
+    if args.max_epoch > 0:
+        _TRAIN_EXTRA_ARGS += ["--max-epoch", str(args.max_epoch)]
     gentrain_interval = args.gentrain_interval
 
     log(f"Auto-train starting — {'indefinite' if args.cycles == 0 else f'{args.cycles} cycles'}")
@@ -139,11 +152,14 @@ def main():
                 run_gentrain_refresh()
 
             # Training cycle
-            success = run_training_cycle()
+            result = run_training_cycle()
             cycle_time = time.time() - cycle_start
             cycle_times.append(cycle_time)
 
-            if not success:
+            if result == "max_epoch_reached":
+                log(f"Max epoch reached — stopping auto-train.")
+                break
+            if result == "failed":
                 log(f"Training cycle {cycle_num} FAILED — stopping auto-train.")
                 break
 

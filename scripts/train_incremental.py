@@ -110,7 +110,7 @@ HISTORY_PATH = "checkpoints/training_history.json"
 def _random_for_diff(d):
     return {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20}.get(d, 0.20)
 
-def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_controls_snapshot=None, epoch_time_s=None, epoch_accs=None):
+def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_controls_snapshot=None, epoch_time_s=None, epoch_accs=None, max_epoch=0):
     """Append a snapshot to the training history JSON file."""
     # Compute PI
     pi_scores = []
@@ -140,6 +140,8 @@ def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_co
         entry["epoch_time_s"] = round(epoch_time_s, 1)
     if epoch_accs:
         entry["epoch_accs"] = {g: round(v, 4) for g, v in epoch_accs.items()}
+    if max_epoch > 0:
+        entry["max_epoch"] = max_epoch
 
     # Load existing history or start fresh
     history = []
@@ -316,6 +318,8 @@ def main():
                         help="Comma-separated domain groups to train (e.g. AdvMath,Memory)")
     parser.add_argument("--epochs", type=int, default=0,
                         help="Override epochs per run (0 = use EPOCHS_PER_RUN)")
+    parser.add_argument("--max-epoch", type=int, default=0,
+                        help="Stop training at this absolute epoch number (0 = no limit)")
     parser.add_argument("--eval", action="store_true")
     cli_args = parser.parse_args()
 
@@ -331,6 +335,8 @@ def main():
     if cli_args.epochs > 0:
         global EPOCHS_PER_RUN
         EPOCHS_PER_RUN = cli_args.epochs
+
+    max_epoch_limit = cli_args.max_epoch  # 0 = no limit
 
     random.seed(42); torch.manual_seed(42)
 
@@ -456,12 +462,15 @@ def main():
     saved_levels = ckpt.get("domain_levels", {}) if ckpt else {}
     episode_counts = ckpt.get("episode_counts", {}) if ckpt else {}
 
-    # Per-env max difficulty (default 8 if not listed)
+    # Per-env max difficulty (default 10 if not listed)
     MAX_DIFFICULTY = {
-        "WordRel": 10, "GenTrain": 8, "SignalRec": 6, "Equiv": 4,
+        "WordRel": 10, "GenTrain": 8, "SignalRec": 6, "Equiv": 10,
         "Comedy": 3, "Memory": 3, "SelfNoise": 5, "SelfTrain": 3,
         "WikiComp": 10, "GapDetect": 10, "Logic": 6,
-        "FactsQA": 10, "Category": 10,
+        "FactsQA": 10, "Category": 10, "Sequence": 10,
+        "ConfCal": 10, "ReadComp": 10, "Kinship": 10,
+        "EpiRecall": 10, "Fidelity": 10, "Analogy": 10,
+        "TokenMath": 10, "AdvMath": 10,
     }
 
     # Restore previously escalated levels (clamped to current max)
@@ -469,7 +478,7 @@ def main():
         group = name.rsplit("_", 1)[0]
         if group in saved_levels and saved_levels[group] > diff:
             restored_diff = saved_levels[group]
-            max_d = MAX_DIFFICULTY.get(group, 8)
+            max_d = MAX_DIFFICULTY.get(group, 10)
             clamped_diff = min(restored_diff, max_d)
             # If clamped down, reset running avg and episode count
             if clamped_diff < restored_diff:
@@ -489,7 +498,7 @@ def main():
         group = name.rsplit("_", 1)[0]
         avg = running_avgs.get(group, 0)
         eps = episode_counts.get(group, 0)
-        max_d = MAX_DIFFICULTY.get(group, 8)
+        max_d = MAX_DIFFICULTY.get(group, 10)
         rand_base = _OPTION_RANDOM.get(diff, 0.20)
         threshold = rand_base + 0.10  # 10pp above random at each level
         if avg >= threshold and diff < max_d and eps >= MIN_EPISODES_TO_ESCALATE:
@@ -550,7 +559,8 @@ def main():
 
     def run_training_block(wm, an, optimizer, all_domains,
                            start_ep, n_epochs, initial_rotate_idx=0,
-                           scoring_an=None, scoring_optimizer=None):
+                           scoring_an=None, scoring_optimizer=None,
+                           max_epoch=0):
         """Run N training epochs, return per-group averages."""
         t0 = time.time()
         session_accs = {g: [] for g in DOMAIN_GROUPS}
@@ -621,7 +631,7 @@ def main():
                 _ep_levels[_n.rsplit("_", 1)[0]] = _d
             append_history(epoch_num, running_avgs, episode_counts, _ep_levels,
                            domain_controls, epoch_time_s=time.time()-ep_t0,
-                           epoch_accs=ep_group_accs)
+                           epoch_accs=ep_group_accs, max_epoch=max_epoch)
 
             # Periodic auto-escalation + checkpoint save during long runs
             if SAVE_EVERY > 0 and n_epochs > SAVE_EVERY and epoch_num % SAVE_EVERY == 0:
@@ -631,7 +641,7 @@ def main():
                     dgroup = dname.rsplit("_", 1)[0]
                     davg = running_avgs.get(dgroup, 0)
                     deps = episode_counts.get(dgroup, 0)
-                    max_d = MAX_DIFFICULTY.get(dgroup, 8)
+                    max_d = MAX_DIFFICULTY.get(dgroup, 10)
                     rand_base = {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20}.get(ddiff, 0.20)
                     thresh = rand_base + 0.10
                     if davg >= thresh and ddiff < max_d and deps >= MIN_EPISODES_TO_ESCALATE:
@@ -765,6 +775,14 @@ def main():
     if start_epoch > 0 and start_epoch % CORPUS_REPLENISH_INTERVAL == 0:
         replenish_wm(wm, n_seqs=CORPUS_SEQS_PER_REPLENISH)
 
+    # Apply max-epoch limit
+    if max_epoch_limit > 0 and start_epoch >= max_epoch_limit:
+        print(f"  Already at epoch {start_epoch} (limit {max_epoch_limit}) — nothing to train.")
+        sys.exit(2)  # Signal to auto_train.py that max-epoch was reached
+    if max_epoch_limit > 0:
+        remaining = max_epoch_limit - start_epoch
+        EPOCHS_PER_RUN = min(EPOCHS_PER_RUN, remaining)
+
     end_epoch = start_epoch + EPOCHS_PER_RUN
     print(f"  Starting training block ep {start_epoch+1}-{end_epoch}...", flush=True)
 
@@ -773,7 +791,8 @@ def main():
     avgs, ctrl_avg, combos, domain_controls, final_rotate_idx = run_training_block(
         wm, an, optimizer, all_domains, start_epoch, EPOCHS_PER_RUN,
         initial_rotate_idx=saved_rotate_idx,
-        scoring_an=scoring_an, scoring_optimizer=scoring_optimizer)
+        scoring_an=scoring_an, scoring_optimizer=scoring_optimizer,
+        max_epoch=max_epoch_limit)
 
     # Random baselines — dynamic based on option count at current difficulty
     RANDOM_BASELINES = {}  # populated dynamically below
@@ -804,7 +823,7 @@ def main():
         run_avg = running_avgs.get(group, 0)
         eps = episode_counts.get(group, 0)
         rand = RANDOM_BASELINES.get(group, DEFAULT_RANDOM)
-        max_d = MAX_DIFFICULTY.get(group, 8)
+        max_d = MAX_DIFFICULTY.get(group, 10)
 
         avg_str = f"{sess_avg:.0%}" if sess_avg is not None else "—"
         pp = (sess_avg - rand) * 100 if sess_avg is not None else 0

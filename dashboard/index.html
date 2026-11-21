@@ -13,11 +13,24 @@
   }
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body { background: var(--bg); color: var(--text); font-family: 'SF Mono', 'Cascadia Code', 'Fira Code', monospace; font-size: 13px; }
-  .header { padding: 16px 24px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+
+  /* ── Header ── */
+  .header { padding: 12px 24px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
   .header h1 { font-size: 18px; font-weight: 600; }
   .header h1 span { color: var(--accent); }
   .status { color: var(--muted); font-size: 12px; }
   .status .live { color: var(--green); }
+  .controls-row { display: flex; gap: 8px; align-items: center; }
+
+  /* ── Tabs ── */
+  .tab-bar { display: flex; gap: 0; border-bottom: 1px solid var(--border); padding: 0 24px; background: var(--surface); }
+  .tab-btn { padding: 10px 20px; font-family: inherit; font-size: 13px; font-weight: 500; color: var(--muted); background: none; border: none; border-bottom: 2px solid transparent; cursor: pointer; transition: color 0.15s, border-color 0.15s; }
+  .tab-btn:hover { color: var(--text); }
+  .tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+
+  /* ── Shared ── */
   .kpi-row { display: flex; gap: 12px; padding: 16px 24px; flex-wrap: wrap; }
   .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; min-width: 140px; flex: 1; }
   .kpi .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
@@ -63,7 +76,6 @@
   .train-status { font-size: 11px; padding: 3px 8px; border-radius: 4px; }
   .train-status.running { background: rgba(63,185,80,0.15); color: var(--green); }
   .train-status.stopped { background: rgba(248,81,73,0.15); color: var(--red); }
-  .controls-row { display: flex; gap: 8px; align-items: center; }
   .log-box { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; margin: 0 24px 16px; overflow: hidden; }
   .log-box h3 { font-size: 13px; font-weight: 600; padding: 12px 16px 0; color: var(--muted); display: flex; justify-content: space-between; align-items: center; }
   .log-box h3 .log-size { font-weight: 400; font-size: 11px; }
@@ -74,22 +86,81 @@
   #autoRefresh { accent-color: var(--accent); }
   .drop-zone { border: 2px dashed var(--border); border-radius: 8px; padding: 40px; text-align: center; margin: 24px; color: var(--muted); display: none; }
   .drop-zone.active { border-color: var(--accent); color: var(--accent); }
+  .domain-picker { position: relative; display: inline-block; }
+  .domain-picker-btn { background: var(--surface); border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 5px 10px; font-family: inherit; font-size: 12px; cursor: pointer; min-width: 120px; text-align: left; }
+  .domain-picker-btn::after { content: ' ▾'; color: var(--muted); }
+  .domain-picker-btn.active { border-color: var(--accent); }
+  .domain-dropdown { display: none; position: absolute; top: 100%; left: 0; z-index: 100; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 0; min-width: 200px; max-height: 400px; overflow-y: auto; box-shadow: 0 8px 24px rgba(0,0,0,0.4); margin-top: 4px; }
+  .domain-dropdown.open { display: block; }
+  .domain-dropdown .dd-actions { display: flex; gap: 6px; padding: 4px 12px 8px; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+  .domain-dropdown .dd-actions button { background: none; border: 1px solid var(--border); color: var(--accent); font-family: inherit; font-size: 10px; padding: 2px 8px; border-radius: 4px; cursor: pointer; }
+  .domain-dropdown .dd-actions button:hover { background: var(--border); }
+  .domain-dropdown label { display: flex; align-items: center; gap: 8px; padding: 4px 12px; cursor: pointer; font-size: 12px; }
+  .domain-dropdown label:hover { background: rgba(88,166,255,0.08); }
+  .domain-dropdown label .dd-lvl { color: var(--muted); font-size: 10px; margin-left: auto; }
+  .domain-dropdown input[type=checkbox] { accent-color: var(--accent); }
+
+  /* ── AN Tab ── */
+  .an-section { padding: 16px 24px; }
+  .an-section h2 { font-size: 15px; font-weight: 600; margin-bottom: 16px; color: var(--accent); border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+  .param-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin-bottom: 24px; }
+  .param-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; }
+  .param-card .param-label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; }
+  .param-card .param-value { font-size: 18px; font-weight: 700; }
+  .param-card .param-detail { color: var(--muted); font-size: 11px; margin-top: 4px; }
+  .param-input { background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 4px; padding: 4px 8px; font-family: inherit; font-size: 13px; width: 100px; }
+  .param-input:focus { border-color: var(--accent); outline: none; }
+  .save-btn { background: var(--accent); color: #0d1117; border: none; border-radius: 6px; padding: 6px 16px; font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer; margin-top: 12px; }
+  .save-btn:hover { opacity: 0.9; }
+  .save-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .ctrl-bar { display: flex; align-items: flex-end; gap: 4px; height: 100px; padding: 8px 0; }
+  .ctrl-bar-item { display: flex; flex-direction: column; align-items: center; flex: 1; min-width: 0; }
+  .ctrl-bar-fill { width: 100%; border-radius: 3px 3px 0 0; min-height: 2px; transition: height 0.3s; }
+  .ctrl-bar-label { font-size: 8px; color: var(--muted); margin-top: 4px; writing-mode: vertical-rl; text-orientation: mixed; max-height: 60px; overflow: hidden; }
+  .ctrl-bar-pct { font-size: 9px; color: var(--text); font-weight: 600; }
+  .weight-table { width: 100%; }
+  .weight-table td { font-size: 11px; padding: 4px 8px; }
+  .weight-table .w-name { color: var(--muted); }
+  .weight-table .w-shape { color: var(--muted); font-size: 10px; }
+  .weight-table .w-stats { font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
 
 <div class="header">
-  <h1><span>Labyrinth</span> Training Dashboard</h1>
+  <h1><span>Labyrinth</span> Dashboard</h1>
   <div class="controls-row">
     <span class="train-status stopped" id="trainStatus">● Stopped</span>
+    <div class="domain-picker" id="domainPicker">
+      <button class="domain-picker-btn" id="domainPickerBtn" onclick="toggleDomainPicker()">All Domains</button>
+      <div class="domain-dropdown" id="domainDropdown">
+        <div class="dd-actions">
+          <button onclick="ddSelectAll()">All</button>
+          <button onclick="ddSelectNone()">None</button>
+          <button onclick="ddSelectStuck()">Stuck</button>
+        </div>
+        <div id="domainCheckboxes"></div>
+      </div>
+    </div>
+    <input type="number" id="maxEpochInput" placeholder="∞" min="1" style="width:52px;background:var(--surface);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:5px 6px;font-family:inherit;font-size:12px;text-align:center;" title="Max epoch limit (blank = no limit)">
     <button class="train-btn start" id="trainBtn" onclick="toggleTrain()">Start Train</button>
     <button class="refresh-btn" id="newCkptBtn" onclick="newCheckpoint()" title="Clear history, build fresh WM + AN checkpoint">New Checkpoint</button>
-    <span style="color:var(--border)">│</span>
-    <label style="color:var(--muted);font-size:12px"><input type="checkbox" id="autoRefresh" checked> Auto-reload 30s</label>
+    <span style="color:var(--border)">|</span>
+    <label style="color:var(--muted);font-size:12px"><input type="checkbox" id="autoRefresh" checked> Auto 30s</label>
     <button class="refresh-btn" onclick="loadData()">Reload</button>
     <div class="status" id="statusText">Loading...</div>
   </div>
 </div>
+
+<!-- ── Tab Bar ── -->
+<div class="tab-bar">
+  <button class="tab-btn active" data-tab="training" onclick="switchTab('training')">Training</button>
+  <button class="tab-btn" data-tab="an" onclick="switchTab('an')">Action Network</button>
+  <button class="tab-btn" data-tab="wm" onclick="switchTab('wm')">World Model</button>
+</div>
+
+<!-- ═══════════════════ TRAINING TAB ═══════════════════ -->
+<div class="tab-panel active" id="tab-training">
 
 <div class="drop-zone" id="dropZone">
   Drop training_history.json here, or click Reload after placing it in checkpoints/
@@ -103,7 +174,7 @@
     <div class="chart-wrap"><canvas id="piChart"></canvas></div>
   </div>
   <div class="chart-box full">
-    <h3>Domain Composite Scores Over Time (D level × 100 + accuracy%)</h3>
+    <h3>Domain Composite Scores Over Time (D level x 100 + accuracy%)</h3>
     <div class="chart-wrap tall"><canvas id="domainChart"></canvas></div>
   </div>
   <div class="chart-box">
@@ -135,9 +206,118 @@
   <div class="log-viewer" id="logViewer"></div>
 </div>
 
+</div><!-- /tab-training -->
+
+<!-- ═══════════════════ ACTION NETWORK TAB ═══════════════════ -->
+<div class="tab-panel" id="tab-an">
+
+<!-- Policy Head -->
+<div class="an-section">
+  <h2>Policy Head (PPO)</h2>
+  <div class="param-grid" id="policyParams">
+    <div class="param-card">
+      <div class="param-label">Learning Rate</div>
+      <div><input class="param-input" id="an-policy-lr" type="number" step="0.0001" value="0.0005"></div>
+      <div class="param-detail">Current optimizer lr for policy AN</div>
+    </div>
+    <div class="param-card">
+      <div class="param-label">PPO Clip Epsilon</div>
+      <div><input class="param-input" id="an-clip-eps" type="number" step="0.01" value="0.2"></div>
+      <div class="param-detail">Clipping range for PPO ratio</div>
+    </div>
+    <div class="param-card">
+      <div class="param-label">Step Penalty</div>
+      <div><input class="param-input" id="an-step-penalty" type="number" step="0.01" value="-0.02"></div>
+      <div class="param-detail">Per-step reward penalty</div>
+    </div>
+    <div class="param-card">
+      <div class="param-label">Attempt Reward</div>
+      <div><input class="param-input" id="an-attempt-reward" type="number" step="0.05" value="0.2"></div>
+      <div class="param-detail">Reward for any content selection</div>
+    </div>
+    <div class="param-card">
+      <div class="param-label">Entropy Coeff</div>
+      <div><input class="param-input" id="an-entropy-coeff" type="number" step="0.001" value="0.01"></div>
+      <div class="param-detail">Entropy bonus for exploration</div>
+    </div>
+    <div class="param-card">
+      <div class="param-label">Max Steps/Round</div>
+      <div><input class="param-input" id="an-max-steps" type="number" step="1" value="6"></div>
+      <div class="param-detail">Force submit after N steps per round</div>
+    </div>
+  </div>
+
+  <div class="charts">
+    <div class="chart-box full">
+      <h3>Control Token Usage (Latest Epoch)</h3>
+      <div id="ctrlTokenCharts"></div>
+    </div>
+  </div>
+
+  <div class="table-box">
+    <h3>Policy AN Architecture</h3>
+    <table class="weight-table" id="policyWeightTable">
+      <thead><tr><th>Layer</th><th>Shape</th><th>Params</th><th>Mean</th><th>Std</th><th>|Max|</th></tr></thead>
+      <tbody id="policyWeightBody"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Scoring Head -->
+<div class="an-section">
+  <h2>Scoring Head (CE)</h2>
+  <div class="param-grid" id="scoringParams">
+    <div class="param-card">
+      <div class="param-label">Learning Rate</div>
+      <div><input class="param-input" id="an-scoring-lr" type="number" step="0.0001" value="0.001"></div>
+      <div class="param-detail">Current optimizer lr for scoring AN</div>
+    </div>
+  </div>
+
+  <div class="charts">
+    <div class="chart-box full">
+      <h3>Per-Domain Scoring Accuracy (from training history)</h3>
+      <div class="chart-wrap tall"><canvas id="scoringAccChart"></canvas></div>
+    </div>
+  </div>
+
+  <div class="table-box">
+    <h3>Scoring AN Architecture</h3>
+    <table class="weight-table" id="scoringWeightTable">
+      <thead><tr><th>Layer</th><th>Shape</th><th>Params</th><th>Mean</th><th>Std</th><th>|Max|</th></tr></thead>
+      <tbody id="scoringWeightBody"></tbody>
+    </table>
+  </div>
+</div>
+
+<div style="padding: 0 24px 24px;">
+  <button class="save-btn" id="anSaveBtn" onclick="saveANConfig()">Save AN Config</button>
+  <span id="anSaveStatus" style="color:var(--green);font-size:12px;margin-left:12px;"></span>
+</div>
+
+</div><!-- /tab-an -->
+
+<!-- ═══════════════════ WORLD MODEL TAB ═══════════════════ -->
+<div class="tab-panel" id="tab-wm">
+  <div class="an-section">
+    <h2>World Model</h2>
+    <div class="kpi-row" id="wmKpiRow">
+      <div class="kpi"><div class="label">Status</div><div class="value" style="font-size:14px;color:var(--muted);">Load checkpoint to view</div></div>
+    </div>
+    <p style="color:var(--muted);padding:24px;">World Model tab coming next — corpus selection, sleepstate params, diagnostics.</p>
+  </div>
+</div><!-- /tab-wm -->
+
 <script>
-// ── Data loading: try fetch (works with serve.py or any local server),
-//    fall back to FileReader for file:// protocol ──
+// ═══════════════════ TAB SWITCHING ═══════════════════
+
+function switchTab(tabId) {
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabId));
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + tabId));
+  if (tabId === 'an') loadANData();
+}
+
+// ═══════════════════ SHARED STATE ═══════════════════
 
 const COLORS = [
   '#58a6ff','#3fb950','#f85149','#d29922','#bc8cff','#f778ba','#79c0ff',
@@ -146,13 +326,26 @@ const COLORS = [
 ];
 
 let piChartInst = null, domainChartInst = null, levelChartInst = null, barChartInst = null;
-const domainDetailCharts = {};  // track per-domain inline chart instances
+const domainDetailCharts = {};
 let refreshTimer = null;
 let cachedHistory = null;
+let cachedANState = null;
+let scoringAccChartInst = null;
 
 function randomForDiff(d) {
   return {1:0.50, 2:0.33, 3:0.25, 4:0.20}[d] || 0.20;
 }
+
+function compositeScore(ra, level) {
+  if (ra == null) return null;
+  return (level - 1) * 100 + ra * 100;
+}
+
+function esc(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// ═══════════════════ TRAINING TAB ═══════════════════
 
 function render(history) {
   if (!history || !history.length) {
@@ -184,10 +377,8 @@ function renderKPIs(history) {
   const nAboveRandom = Object.keys(levels).filter(g => (avgs[g] || 0) > randomForDiff(levels[g] || 1)).length;
   const nEscalated = Object.values(levels).filter(d => d > 1).length;
   const maxLevel = Math.max(...Object.values(levels), 1);
-  const latestAvgs = latest.running_avgs || {};
-  const latestLevels = latest.domain_levels || {};
-  const latestDomains = Object.keys(latestAvgs);
-  const avgComposite = latestDomains.length ? latestDomains.reduce((s, d) => s + compositeScore(latestAvgs[d] || 0, latestLevels[d] || 1), 0) / latestDomains.length : 0;
+  const latestDomains = Object.keys(avgs);
+  const avgComposite = latestDomains.length ? latestDomains.reduce((s, d) => s + compositeScore(avgs[d] || 0, levels[d] || 1), 0) / latestDomains.length : 0;
   let prevComposite = 0;
   if (prev) {
     const pa = prev.running_avgs || {}; const pl = prev.domain_levels || {};
@@ -197,7 +388,7 @@ function renderKPIs(history) {
   const piDelta = prev ? (avgComposite - prevComposite).toFixed(1) : '';
   const piClass = avgComposite > 100 ? 'green' : avgComposite > 30 ? 'yellow' : 'red';
   document.getElementById('kpiRow').innerHTML = `
-    <div class="kpi"><div class="label">Epoch</div><div class="value">${latest.epoch}</div></div>
+    <div class="kpi"><div class="label">Epoch</div><div class="value">${latest.epoch}</div>${latest.max_epoch ? `<div class="sub">/ ${latest.max_epoch}</div>` : ''}</div>
     <div class="kpi"><div class="label">Avg Composite Score</div><div class="value ${piClass}">${avgComposite.toFixed(1)}</div><div class="sub">${piDelta ? (piDelta > 0 ? '+' : '') + piDelta + ' from prev' : ''}</div></div>
     <div class="kpi"><div class="label">Above Random</div><div class="value">${nAboveRandom}/${nDomains}</div></div>
     <div class="kpi"><div class="label">Escalated (>D1)</div><div class="value">${nEscalated}/${nDomains}</div></div>
@@ -231,19 +422,9 @@ function renderPIChart(history) {
   });
 }
 
-function compositeScore(ra, level) {
-  if (ra == null) return null;
-  return (level - 1) * 100 + ra * 100;
-}
-
-// Persistent legend visibility via localStorage
 const HIDDEN_KEY = 'labyrinth_hidden_domains';
-function getHiddenDomains() {
-  try { return JSON.parse(localStorage.getItem(HIDDEN_KEY) || '[]'); } catch { return []; }
-}
-function setHiddenDomains(arr) {
-  localStorage.setItem(HIDDEN_KEY, JSON.stringify(arr));
-}
+function getHiddenDomains() { try { return JSON.parse(localStorage.getItem(HIDDEN_KEY) || '[]'); } catch { return []; } }
+function setHiddenDomains(arr) { localStorage.setItem(HIDDEN_KEY, JSON.stringify(arr)); }
 
 function renderDomainChart(history) {
   const allDomains = Object.keys(history[history.length - 1].running_avgs || {}).sort();
@@ -251,16 +432,11 @@ function renderDomainChart(history) {
   const hidden = getHiddenDomains();
   const datasets = allDomains.map((dom, i) => ({
     label: dom,
-    data: history.map(h => {
-      const ra = (h.running_avgs || {})[dom];
-      const lv = ((h.domain_levels || {})[dom] || 1);
-      return compositeScore(ra, lv);
-    }),
+    data: history.map(h => compositeScore((h.running_avgs || {})[dom], (h.domain_levels || {})[dom] || 1)),
     borderColor: COLORS[i % COLORS.length],
     borderWidth: 1.5, pointRadius: 0, tension: 0.3, spanGaps: true,
     hidden: hidden.includes(dom),
   }));
-  // Find max composite for y-axis
   let maxVal = 100;
   datasets.forEach(ds => { if (!ds.hidden) ds.data.forEach(v => { if (v != null && v > maxVal) maxVal = v; }); });
   const yMax = Math.ceil(maxVal / 100) * 100;
@@ -274,13 +450,10 @@ function renderDomainChart(history) {
         legend: {
           labels: { color: '#8b949e', font: { size: 10 }, boxWidth: 12 },
           onClick: function(e, legendItem, legend) {
-            // Toggle visibility and persist
             Chart.defaults.plugins.legend.onClick.call(this, e, legendItem, legend);
             const chart = legend.chart;
             const hidden = [];
-            chart.data.datasets.forEach((ds, i) => {
-              if (!chart.isDatasetVisible(i)) hidden.push(ds.label);
-            });
+            chart.data.datasets.forEach((ds, i) => { if (!chart.isDatasetVisible(i)) hidden.push(ds.label); });
             setHiddenDomains(hidden);
           }
         },
@@ -292,9 +465,7 @@ function renderDomainChart(history) {
             label: item => {
               const v = item.parsed.y;
               if (v == null) return '';
-              const dLevel = Math.floor(v / 100) + 1;
-              const pct = (v % 100).toFixed(0);
-              return `${item.dataset.label}: ${v.toFixed(0)} (D${dLevel} @ ${pct}%)`;
+              return `${item.dataset.label}: ${v.toFixed(0)} (D${Math.floor(v/100)+1} @ ${(v%100).toFixed(0)}%)`;
             }
           }
         }
@@ -309,8 +480,7 @@ function renderDomainChart(history) {
               const noHover = elements.length === 0;
               ds.borderWidth = noHover ? 1.5 : (isHovered ? 3 : 0.5);
               ds.borderColor = noHover ? COLORS[i % COLORS.length] :
-                (isHovered ? COLORS[i % COLORS.length] :
-                  COLORS[i % COLORS.length] + '40');
+                (isHovered ? COLORS[i % COLORS.length] : COLORS[i % COLORS.length] + '40');
             }
           });
           chart.update('none');
@@ -347,8 +517,8 @@ function renderBarChart(history) {
   const avgs = latest.running_avgs || {};
   const sorted = Object.keys(levels).sort((a,b) => {
     const ra = randomForDiff(levels[a] || 1), rb = randomForDiff(levels[b] || 1);
-    if (ra !== rb) return rb - ra;  // group by random baseline (highest first)
-    return (avgs[b]||0) - (avgs[a]||0);  // within same level, by accuracy
+    if (ra !== rb) return rb - ra;
+    return (avgs[b]||0) - (avgs[a]||0);
   });
   const randoms = sorted.map(g => randomForDiff(levels[g] || 1));
   const vals = sorted.map(g => avgs[g] || 0);
@@ -378,14 +548,10 @@ function renderEpochTimeChart(history) {
   if (epochTimeChartInst) epochTimeChartInst.destroy();
   epochTimeChartInst = new Chart(ctx, {
     type: 'line',
-    data: { labels, datasets: [{
-      label: 'Epoch Time (s)', data, borderColor: '#d29922', backgroundColor: 'rgba(210,153,34,0.1)',
-      fill: true, tension: 0.3, pointRadius: 2,
-    }]},
+    data: { labels, datasets: [{ label: 'Epoch Time (s)', data, borderColor: '#d29922', backgroundColor: 'rgba(210,153,34,0.1)', fill: true, tension: 0.3, pointRadius: 2 }]},
     options: { responsive: true, maintainAspectRatio: false,
       plugins: { legend: { labels: { color: '#8b949e', font: { size: 10 } } },
-        tooltip: { backgroundColor: '#1c2128', titleColor: '#e6edf3', bodyColor: '#e6edf3', borderColor: '#30363d', borderWidth: 1,
-          callbacks: { label: ctx => `${ctx.parsed.y.toFixed(1)}s` } } },
+        tooltip: { backgroundColor: '#1c2128', titleColor: '#e6edf3', bodyColor: '#e6edf3', borderColor: '#30363d', borderWidth: 1, callbacks: { label: ctx => `${ctx.parsed.y.toFixed(1)}s` } } },
       scales: { x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
                 y: { min: 0, grid: { color: '#21262d' }, ticks: { color: '#8b949e', callback: v => v+'s' } } } }
   });
@@ -396,14 +562,13 @@ function renderTable(history) {
   const levels = latest.domain_levels || {};
   const avgs = latest.running_avgs || {};
   const eps = latest.episode_counts || {};
-  const MAX_DIFF = {WordRel:10,GenTrain:8,SignalRec:6,Equiv:10,Comedy:10,Memory:10,WikiComp:10,GapDetect:10,Logic:6,FactsQA:10,Category:10,Sequence:10,Kinship:10,ConfCal:10,EpiRecall:10,Analogy:10,ReadComp:10,AdvMath:10,TokenMath:10,Fidelity:10};
+  const MAX_DIFF = {WordRel:10,GenTrain:8,SignalRec:6,Equiv:10,Comedy:3,Memory:3,WikiComp:10,GapDetect:10,Logic:6,FactsQA:10,Category:10,Sequence:10,Kinship:10,ConfCal:10,EpiRecall:10,Analogy:10,ReadComp:10,AdvMath:10,TokenMath:10,Fidelity:10};
   const rows = Object.keys(levels).sort((a,b) => {
     const da = levels[a] || 1, db = levels[b] || 1;
     if (db !== da) return db - da;
     return (avgs[b]||0) - (avgs[a]||0);
   });
   const tbody = document.querySelector('#breakoutTable tbody');
-  // Build per-domain history from all entries
   const domainHistory = {};
   history.forEach(entry => {
     const ra = entry.running_avgs || {};
@@ -414,30 +579,15 @@ function renderTable(history) {
       domainHistory[domain].push({ epoch: ep, avg: val, acc: ea[domain] });
     }
   });
-
-  // Track which domains were expanded before refresh
   const wasExpanded = new Set();
-  tbody.querySelectorAll('.domain-row.expanded').forEach(row => {
-    wasExpanded.add(row.dataset.domain);
-  });
-
-  // Destroy old detail charts
-  for (const key of Object.keys(domainDetailCharts)) {
-    domainDetailCharts[key].destroy();
-    delete domainDetailCharts[key];
-  }
-
+  tbody.querySelectorAll('.domain-row.expanded').forEach(row => wasExpanded.add(row.dataset.domain));
+  for (const key of Object.keys(domainDetailCharts)) { domainDetailCharts[key].destroy(); delete domainDetailCharts[key]; }
   tbody.innerHTML = rows.map(g => {
-    const d = levels[g] || 1;
-    const ra = avgs[g] || 0;
-    const rand = randomForDiff(d);
-    const pp = ((ra - rand) * 100).toFixed(0);
-    const e = eps[g] || 0;
-    const maxD = MAX_DIFF[g] || 8;
-    const thresh = rand + 0.10;
+    const d = levels[g] || 1, ra = avgs[g] || 0, rand = randomForDiff(d);
+    const pp = ((ra - rand) * 100).toFixed(0), e = eps[g] || 0, maxD = MAX_DIFF[g] || 10;
     let status = '';
     if (d >= maxD) status = '<span class="tag cap">CAP</span>';
-    else if (ra >= thresh) status = '<span class="tag esc">ESC</span>';
+    else if (ra >= rand + 0.10) status = '<span class="tag esc">ESC</span>';
     else if (e > 20 && ra <= rand + 0.02) status = '<span class="tag stuck">STUCK</span>';
     const ppClass = pp > 0 ? 'pp-pos' : pp < 0 ? 'pp-neg' : 'pp-zero';
     return `<tr class="domain-row" data-domain="${g}">
@@ -450,29 +600,20 @@ function renderTable(history) {
       <td colspan="7"><div class="detail-chart"><canvas id="detail-${g}"></canvas></div></td>
     </tr>`;
   }).join('');
-
-  // Click handlers for expand/collapse
   tbody.querySelectorAll('.domain-row').forEach(row => {
     row.addEventListener('click', () => {
       const g = row.dataset.domain;
       const detail = tbody.querySelector(`[data-detail="${g}"]`);
       row.classList.toggle('expanded');
       detail.classList.toggle('visible');
-      if (row.classList.contains('expanded') && !domainDetailCharts[g]) {
+      if (row.classList.contains('expanded') && !domainDetailCharts[g])
         renderDomainDetail(g, domainHistory[g] || [], levels[g] || 1);
-      }
     });
   });
-
-  // Re-expand previously expanded rows
   wasExpanded.forEach(g => {
     const row = tbody.querySelector(`[data-domain="${g}"]`);
     const detail = tbody.querySelector(`[data-detail="${g}"]`);
-    if (row && detail) {
-      row.classList.add('expanded');
-      detail.classList.add('visible');
-      renderDomainDetail(g, domainHistory[g] || [], levels[g] || 1);
-    }
+    if (row && detail) { row.classList.add('expanded'); detail.classList.add('visible'); renderDomainDetail(g, domainHistory[g] || [], levels[g] || 1); }
   });
 }
 
@@ -481,80 +622,37 @@ function renderDomainDetail(domain, history, currentDiff) {
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
   const points = history.filter(h => h.acc != null);
-  const epochs = points.map(h => h.epoch);
-  const accs = points.map(h => h.acc * 100);
   domainDetailCharts[domain] = new Chart(ctx, {
     type: 'line',
-    data: {
-      labels: epochs,
-      datasets: [{
-        label: 'Accuracy',
-        data: accs,
-        borderColor: '#58a6ff',
-        pointRadius: 3,
-        borderWidth: 2,
-        tension: 0.1,
-      }]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      plugins: {
-        legend: { display: false },
-        tooltip: {
-          enabled: true,
-          backgroundColor: '#161b22',
-          borderColor: '#30363d',
-          borderWidth: 1,
-          titleColor: '#e6edf3',
-          bodyColor: '#e6edf3',
-          callbacks: {
-            title: items => `Epoch ${items[0].label}`,
-            label: item => `${item.raw.toFixed(0)}%`,
-          }
-        },
-      },
-      scales: {
-        x: { ticks: { color: '#8b949e', font: { size: 9 } }, grid: { color: 'rgba(48,54,61,0.5)' } },
-        y: { ticks: { color: '#8b949e', font: { size: 9 } }, grid: { color: 'rgba(48,54,61,0.5)' }, min: 0, max: 100 }
-      }
-    }
+    data: { labels: points.map(h => h.epoch), datasets: [{ label: 'Accuracy', data: points.map(h => h.acc * 100), borderColor: '#58a6ff', pointRadius: 3, borderWidth: 2, tension: 0.1 }] },
+    options: { responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false }, tooltip: { enabled: true, backgroundColor: '#161b22', borderColor: '#30363d', borderWidth: 1, titleColor: '#e6edf3', bodyColor: '#e6edf3', callbacks: { title: items => `Epoch ${items[0].label}`, label: item => `${item.raw.toFixed(0)}%` } } },
+      scales: { x: { ticks: { color: '#8b949e', font: { size: 9 } }, grid: { color: 'rgba(48,54,61,0.5)' } }, y: { ticks: { color: '#8b949e', font: { size: 9 } }, grid: { color: 'rgba(48,54,61,0.5)' }, min: 0, max: 100 } } }
   });
 }
 
-// ── Load data: fetch from /data if served, or use file input ──
+// ═══════════════════ DATA LOADING ═══════════════════
 
 async function loadData() {
-  // Try fetch first (works when served via python3 -m http.server or serve.py)
   try {
     const resp = await fetch('/data?t=' + Date.now());
     if (resp.ok) { render(await resp.json()); return; }
   } catch(e) {}
-
-  // Try relative path (works with some local servers)
   try {
     const resp = await fetch('../checkpoints/training_history.json?t=' + Date.now());
     if (resp.ok) { render(await resp.json()); return; }
   } catch(e) {}
-
-  // If we have cached data, keep showing it
-  if (cachedHistory) {
-    document.getElementById('statusText').textContent = 'Using cached data (drop JSON to update)';
-    return;
-  }
-
-  // Show drop zone for file:// protocol
+  if (cachedHistory) { document.getElementById('statusText').textContent = 'Using cached data'; return; }
   document.getElementById('dropZone').style.display = 'block';
   document.getElementById('statusText').textContent = 'Drop training_history.json or use: python3 dashboard/serve.py';
 }
 
-// Drag & drop support for file:// usage
+// Drag & drop
 const dropZone = document.getElementById('dropZone');
 document.body.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('active'); dropZone.style.display = 'block'; });
 document.body.addEventListener('dragleave', e => { dropZone.classList.remove('active'); });
 document.body.addEventListener('drop', e => {
-  e.preventDefault();
-  dropZone.classList.remove('active');
+  e.preventDefault(); dropZone.classList.remove('active');
   const file = e.dataTransfer.files[0];
   if (file) {
     const reader = new FileReader();
@@ -563,7 +661,7 @@ document.body.addEventListener('drop', e => {
   }
 });
 
-// ── Autotrain start/stop ──
+// ═══════════════════ TRAIN CONTROLS ═══════════════════
 
 let trainRunning = false;
 let logTimer = null;
@@ -575,22 +673,16 @@ async function checkTrainStatus() {
     const data = await resp.json();
     const btn = document.getElementById('trainBtn');
     const status = document.getElementById('trainStatus');
-    const logBox = document.getElementById('logBox');
     trainRunning = data.running;
     if (data.running) {
-      btn.className = 'train-btn stop';
-      btn.textContent = 'Stop Train';
-      status.className = 'train-status running';
-      status.textContent = '● Running (PID ' + data.pid + ')';
-      logBox.style.display = 'block';
+      btn.className = 'train-btn stop'; btn.textContent = 'Stop Train';
+      status.className = 'train-status running'; status.textContent = '\u25CF Running (PID ' + data.pid + ')';
+      document.getElementById('logBox').style.display = 'block';
       startLogPolling();
     } else {
-      btn.className = 'train-btn start';
-      btn.textContent = 'Start Train';
-      status.className = 'train-status stopped';
-      status.textContent = '● Stopped';
+      btn.className = 'train-btn start'; btn.textContent = 'Start Train';
+      status.className = 'train-status stopped'; status.textContent = '\u25CF Stopped';
       stopLogPolling();
-      // Keep log visible if it has content
     }
     btn.disabled = false;
   } catch(e) {
@@ -614,43 +706,33 @@ async function fetchLog() {
       return esc(line);
     });
     viewer.innerHTML = lines.join('\n');
-    if (data.size) {
-      const kb = (data.size / 1024).toFixed(0);
-      sizeEl.textContent = `(${kb} KB)`;
-    }
+    if (data.size) sizeEl.textContent = `(${(data.size / 1024).toFixed(0)} KB)`;
     if (wasAtBottom) viewer.scrollTop = viewer.scrollHeight;
   } catch(e) {}
 }
 
-function esc(s) {
-  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-}
-
-function startLogPolling() {
-  if (logTimer) return;
-  fetchLog();
-  logTimer = setInterval(fetchLog, 5000);
-}
-
-function stopLogPolling() {
-  if (logTimer) { clearInterval(logTimer); logTimer = null; }
-}
+function startLogPolling() { if (logTimer) return; fetchLog(); logTimer = setInterval(fetchLog, 5000); }
+function stopLogPolling() { if (logTimer) { clearInterval(logTimer); logTimer = null; } }
 
 async function toggleTrain() {
   const btn = document.getElementById('trainBtn');
   btn.disabled = true;
   const isRunning = btn.classList.contains('stop');
-  const endpoint = isRunning ? '/stop' : '/start';
-  try {
-    const resp = await fetch(endpoint + '?t=' + Date.now());
-    const data = await resp.json();
-    if (!data.ok && data.error) {
-      alert(data.error);
-    }
-  } catch(e) {
-    alert('Failed: ' + e.message);
+  let endpoint = isRunning ? '/stop' : '/start';
+  if (!isRunning) {
+    const params = [];
+    const me = parseInt(document.getElementById('maxEpochInput').value);
+    if (me > 0) params.push('max_epoch=' + me);
+    const only = getSelectedDomains();
+    if (only) params.push('only=' + encodeURIComponent(only));
+    if (params.length) endpoint += '?' + params.join('&');
   }
-  setTimeout(() => { checkTrainStatus(); }, 500);
+  try {
+    const resp = await fetch(endpoint + (endpoint.includes('?') ? '&' : '?') + 't=' + Date.now());
+    const data = await resp.json();
+    if (!data.ok && data.error) alert(data.error);
+  } catch(e) { alert('Failed: ' + e.message); }
+  setTimeout(() => checkTrainStatus(), 500);
 }
 
 async function newCheckpoint() {
@@ -661,19 +743,233 @@ async function newCheckpoint() {
   try {
     const resp = await fetch('/new-checkpoint?t=' + Date.now());
     const data = await resp.json();
-    if (data.ok) {
-      alert('Fresh checkpoint created. History cleared.');
-      loadData();
-    } else {
-      alert('Error: ' + (data.error || 'Unknown'));
-    }
-  } catch(e) {
-    alert('Failed: ' + e.message);
-  }
+    if (data.ok) { alert('Fresh checkpoint created.'); loadData(); }
+    else alert('Error: ' + (data.error || 'Unknown'));
+  } catch(e) { alert('Failed: ' + e.message); }
   btn.disabled = false; btn.textContent = 'New Checkpoint';
 }
 
-// Auto-refresh: data every 30s, status every 5s when training
+// ═══════════════════ DOMAIN PICKER ═══════════════════
+
+const ALL_DOMAIN_NAMES = [
+  'FactsQA','Category','Sequence','TokenMath','Equiv','Kinship','GapDetect',
+  'Memory','Fidelity','AdvMath','Logic','WikiComp','WordRel','ReadComp',
+  'ConfCal','EpiRecall','SignalRec','Comedy','GenTrain','Analogy'
+];
+let domainPickerBuilt = false;
+
+function buildDomainCheckboxes() {
+  if (domainPickerBuilt) { updateDomainLabels(); return; }
+  domainPickerBuilt = true;
+  const container = document.getElementById('domainCheckboxes');
+  const levels = cachedHistory ? (cachedHistory[cachedHistory.length - 1].domain_levels || {}) : {};
+  const avgs = cachedHistory ? (cachedHistory[cachedHistory.length - 1].running_avgs || {}) : {};
+  container.innerHTML = ALL_DOMAIN_NAMES.map(d => {
+    const lvl = levels[d] || 1;
+    const avg = avgs[d];
+    const avgStr = avg != null ? `${(avg*100).toFixed(0)}%` : '';
+    return `<label><input type="checkbox" data-domain="${d}" checked onchange="onDomainCheck()"> ${d} <span class="dd-lvl">D${lvl} ${avgStr}</span></label>`;
+  }).join('');
+}
+
+function updateDomainLabels() {
+  if (!cachedHistory) return;
+  const levels = cachedHistory[cachedHistory.length - 1].domain_levels || {};
+  const avgs = cachedHistory[cachedHistory.length - 1].running_avgs || {};
+  document.querySelectorAll('#domainCheckboxes .dd-lvl').forEach(span => {
+    const d = span.parentElement.querySelector('input').dataset.domain;
+    const lvl = levels[d] || 1;
+    const avg = avgs[d];
+    span.textContent = `D${lvl} ${avg != null ? (avg*100).toFixed(0) + '%' : ''}`;
+  });
+}
+
+function toggleDomainPicker() {
+  const dd = document.getElementById('domainDropdown');
+  const btn = document.getElementById('domainPickerBtn');
+  if (!dd.classList.contains('open')) buildDomainCheckboxes();
+  dd.classList.toggle('open');
+  btn.classList.toggle('active');
+}
+
+document.addEventListener('click', e => {
+  const picker = document.getElementById('domainPicker');
+  if (!picker.contains(e.target)) {
+    document.getElementById('domainDropdown').classList.remove('open');
+    document.getElementById('domainPickerBtn').classList.remove('active');
+  }
+});
+
+function onDomainCheck() {
+  const boxes = document.querySelectorAll('#domainCheckboxes input[type=checkbox]');
+  const checked = [...boxes].filter(b => b.checked);
+  const btn = document.getElementById('domainPickerBtn');
+  btn.textContent = (checked.length === 0 || checked.length === boxes.length) ? 'All Domains' : checked.length + ' Domain' + (checked.length > 1 ? 's' : '');
+}
+
+function getSelectedDomains() {
+  const boxes = document.querySelectorAll('#domainCheckboxes input[type=checkbox]');
+  if (!boxes.length) return '';
+  const checked = [...boxes].filter(b => b.checked).map(b => b.dataset.domain);
+  return (checked.length === 0 || checked.length === boxes.length) ? '' : checked.join(',');
+}
+
+function ddSelectAll() { document.querySelectorAll('#domainCheckboxes input[type=checkbox]').forEach(b => b.checked = true); onDomainCheck(); }
+function ddSelectNone() { document.querySelectorAll('#domainCheckboxes input[type=checkbox]').forEach(b => b.checked = false); onDomainCheck(); }
+function ddSelectStuck() {
+  const levels = cachedHistory ? (cachedHistory[cachedHistory.length - 1].domain_levels || {}) : {};
+  const avgs = cachedHistory ? (cachedHistory[cachedHistory.length - 1].running_avgs || {}) : {};
+  const randomMap = {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20};
+  document.querySelectorAll('#domainCheckboxes input[type=checkbox]').forEach(b => {
+    const d = b.dataset.domain, lvl = levels[d] || 1, avg = avgs[d] || 0;
+    b.checked = (avg <= (randomMap[lvl] || 0.20) + 0.05);
+  });
+  onDomainCheck();
+}
+
+// ═══════════════════ ACTION NETWORK TAB ═══════════════════
+
+async function loadANData() {
+  // Load AN state from server
+  try {
+    const resp = await fetch('/an-state?t=' + Date.now());
+    if (resp.ok) {
+      cachedANState = await resp.json();
+      renderANState(cachedANState);
+    }
+  } catch(e) {}
+
+  // Render control token charts from training history
+  if (cachedHistory) renderControlTokenCharts(cachedHistory);
+
+  // Render scoring accuracy over time
+  if (cachedHistory) renderScoringAccChart(cachedHistory);
+}
+
+function renderANState(state) {
+  // Populate weight tables
+  renderWeightTable('policyWeightBody', state.policy_weights || []);
+  renderWeightTable('scoringWeightBody', state.scoring_weights || []);
+
+  // Populate hyperparams from checkpoint
+  if (state.policy_lr != null) document.getElementById('an-policy-lr').value = state.policy_lr;
+  if (state.scoring_lr != null) document.getElementById('an-scoring-lr').value = state.scoring_lr;
+}
+
+function renderWeightTable(tbodyId, weights) {
+  const tbody = document.getElementById(tbodyId);
+  if (!weights.length) {
+    tbody.innerHTML = '<tr><td colspan="6" style="color:var(--muted)">No checkpoint loaded — start server with serve.py</td></tr>';
+    return;
+  }
+  tbody.innerHTML = weights.map(w => {
+    const nParams = w.numel || 0;
+    return `<tr>
+      <td class="w-name">${esc(w.name)}</td>
+      <td class="w-shape">${w.shape}</td>
+      <td class="w-stats">${nParams.toLocaleString()}</td>
+      <td class="w-stats">${w.mean != null ? w.mean.toFixed(4) : '-'}</td>
+      <td class="w-stats">${w.std != null ? w.std.toFixed(4) : '-'}</td>
+      <td class="w-stats">${w.absmax != null ? w.absmax.toFixed(4) : '-'}</td>
+    </tr>`;
+  }).join('');
+}
+
+function renderControlTokenCharts(history) {
+  const container = document.getElementById('ctrlTokenCharts');
+  const latest = history[history.length - 1];
+  const controls = latest.controls || {};
+  if (!Object.keys(controls).length) {
+    container.innerHTML = '<p style="color:var(--muted)">No control token data in history</p>';
+    return;
+  }
+
+  // Build per-domain control bar charts
+  const domains = Object.keys(controls).sort();
+  container.innerHTML = domains.map(dom => {
+    const ctrl = controls[dom];
+    const total = Object.values(ctrl).reduce((s, v) => s + v, 0);
+    if (total === 0) return '';
+    const sorted = Object.entries(ctrl).sort((a,b) => b[1] - a[1]);
+    const bars = sorted.map(([name, count], i) => {
+      const pct = (count / total * 100);
+      const height = Math.max(2, pct * 0.8);
+      const color = COLORS[i % COLORS.length];
+      const cleanName = name.replace(/[^a-zA-Z]/g, '');
+      return `<div class="ctrl-bar-item">
+        <div class="ctrl-bar-pct">${pct >= 1 ? pct.toFixed(0) : ''}</div>
+        <div class="ctrl-bar-fill" style="height:${height}px;background:${color}"></div>
+        <div class="ctrl-bar-label">${cleanName}</div>
+      </div>`;
+    }).join('');
+    return `<div style="margin-bottom:16px;">
+      <div style="font-size:12px;font-weight:600;margin-bottom:4px;color:var(--text)">${dom} <span style="color:var(--muted);font-weight:400">(${total} actions)</span></div>
+      <div class="ctrl-bar">${bars}</div>
+    </div>`;
+  }).join('');
+}
+
+function renderScoringAccChart(history) {
+  // Plot per-domain epoch accuracy over time
+  const allDomains = Object.keys(history[history.length - 1].running_avgs || {}).sort();
+  const labels = history.map(h => h.epoch);
+  const datasets = allDomains.map((dom, i) => ({
+    label: dom,
+    data: history.map(h => {
+      const acc = (h.epoch_accs || {})[dom];
+      return acc != null ? acc * 100 : null;
+    }),
+    borderColor: COLORS[i % COLORS.length],
+    borderWidth: 1.5, pointRadius: 0, tension: 0.3, spanGaps: false,
+  }));
+  const ctx = document.getElementById('scoringAccChart').getContext('2d');
+  if (scoringAccChartInst) scoringAccChartInst.destroy();
+  scoringAccChartInst = new Chart(ctx, {
+    type: 'line', data: { labels, datasets },
+    options: { responsive: true, maintainAspectRatio: false,
+      interaction: { mode: 'nearest', axis: 'x', intersect: false },
+      plugins: {
+        legend: { labels: { color: '#8b949e', font: { size: 10 }, boxWidth: 12 } },
+        tooltip: { backgroundColor: '#1c2128', titleColor: '#e6edf3', bodyColor: '#e6edf3', borderColor: '#30363d', borderWidth: 1, callbacks: { label: item => item.parsed.y != null ? `${item.dataset.label}: ${item.parsed.y.toFixed(1)}%` : '' } }
+      },
+      scales: { x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
+                y: { min: 0, max: 100, grid: { color: '#21262d' }, ticks: { color: '#8b949e', callback: v => v + '%' } } } }
+  });
+}
+
+async function saveANConfig() {
+  const config = {
+    policy_lr: parseFloat(document.getElementById('an-policy-lr').value),
+    scoring_lr: parseFloat(document.getElementById('an-scoring-lr').value),
+    clip_epsilon: parseFloat(document.getElementById('an-clip-eps').value),
+    step_penalty: parseFloat(document.getElementById('an-step-penalty').value),
+    attempt_reward: parseFloat(document.getElementById('an-attempt-reward').value),
+    entropy_coeff: parseFloat(document.getElementById('an-entropy-coeff').value),
+    max_steps_per_round: parseInt(document.getElementById('an-max-steps').value),
+  };
+  try {
+    const resp = await fetch('/an-config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(config),
+    });
+    const data = await resp.json();
+    const statusEl = document.getElementById('anSaveStatus');
+    if (data.ok) {
+      statusEl.textContent = 'Saved!';
+      statusEl.style.color = 'var(--green)';
+    } else {
+      statusEl.textContent = 'Error: ' + (data.error || 'Unknown');
+      statusEl.style.color = 'var(--red)';
+    }
+    setTimeout(() => statusEl.textContent = '', 3000);
+  } catch(e) {
+    alert('Failed to save: ' + e.message);
+  }
+}
+
+// ═══════════════════ INIT ═══════════════════
+
 setInterval(() => { if (document.getElementById('autoRefresh').checked) loadData(); }, 30000);
 setInterval(checkTrainStatus, 5000);
 loadData();

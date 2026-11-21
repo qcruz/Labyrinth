@@ -39,7 +39,7 @@ def _is_running():
     return True
 
 
-def _start_autotrain():
+def _start_autotrain(max_epoch=0, only=""):
     global _autotrain_proc
     if _is_running():
         return {"ok": False, "error": "Already running", "pid": _autotrain_proc.pid}
@@ -58,15 +58,21 @@ def _start_autotrain():
                     f.write(tail[idx + 1:] if idx >= 0 else tail)
         except OSError:
             pass
+    cmd = [sys.executable, "-u", AUTOTRAIN_SCRIPT]
+    if max_epoch > 0:
+        cmd += ["--max-epoch", str(max_epoch)]
+    if only:
+        cmd += ["--only", only]
     log_fh = open(AUTOTRAIN_LOG, "a")
     _autotrain_proc = subprocess.Popen(
-        [sys.executable, "-u", AUTOTRAIN_SCRIPT],
+        cmd,
         cwd=ROOT,
         stdout=log_fh,
         stderr=subprocess.STDOUT,
         start_new_session=True,  # own process group so stop doesn't kill serve.py
     )
-    return {"ok": True, "pid": _autotrain_proc.pid}
+    return {"ok": True, "pid": _autotrain_proc.pid, "max_epoch": max_epoch,
+            "only": only}
 
 
 def _stop_autotrain():
@@ -126,15 +132,44 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             self._json_response({"running": _is_running(),
                                  "pid": _autotrain_proc.pid if _autotrain_proc else None})
         elif self.path.startswith("/start"):
-            self._json_response(_start_autotrain())
+            # Parse query params (e.g. /start?max_epoch=300&only=Sequence,TokenMath)
+            from urllib.parse import urlparse, parse_qs
+            qs = parse_qs(urlparse(self.path).query)
+            max_epoch = int(qs["max_epoch"][0]) if "max_epoch" in qs else 0
+            only = qs["only"][0] if "only" in qs else ""
+            self._json_response(_start_autotrain(max_epoch=max_epoch, only=only))
         elif self.path.startswith("/stop"):
             self._json_response(_stop_autotrain())
         elif self.path.startswith("/new-checkpoint"):
             self._json_response(_new_checkpoint())
         elif self.path.startswith("/log"):
             self._json_response(self._read_log())
+        elif self.path.startswith("/an-state"):
+            self._json_response(self._read_an_state())
         else:
             super().do_GET()
+
+    def do_POST(self):
+        if self.path.startswith("/an-config"):
+            length = int(self.headers.get("Content-Length", 0))
+            body = self.rfile.read(length)
+            try:
+                config = json.loads(body)
+                config_path = os.path.join(ROOT, "dashboard", "config.json")
+                # Merge with existing config
+                existing = {}
+                if os.path.exists(config_path):
+                    with open(config_path) as f:
+                        existing = json.load(f)
+                existing.update(config)
+                with open(config_path, "w") as f:
+                    json.dump(existing, f, indent=2)
+                self._json_response({"ok": True})
+            except Exception as e:
+                self._json_response({"ok": False, "error": str(e)})
+        else:
+            self.send_response(404)
+            self.end_headers()
 
     def _read_log(self):
         """Return last 200 lines of the autotrain log."""
@@ -154,6 +189,45 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             return {"lines": lines[-200:], "size": size}
         except Exception as e:
             return {"lines": [f"Error reading log: {e}"], "size": 0}
+
+    def _read_an_state(self):
+        """Read AN weight stats from checkpoint."""
+        import torch
+        ckpt_path = os.path.join(ROOT, "checkpoints", "incremental_v43_ctx_only.pt")
+        if not os.path.exists(ckpt_path):
+            return {"policy_weights": [], "scoring_weights": [],
+                    "policy_lr": None, "scoring_lr": None}
+        try:
+            ckpt = torch.load(ckpt_path, weights_only=False, map_location="cpu")
+        except Exception as e:
+            return {"error": str(e)}
+
+        def weight_stats(state_dict):
+            result = []
+            for name, param in sorted(state_dict.items()):
+                entry = {"name": name, "shape": str(list(param.shape)),
+                         "numel": param.numel()}
+                if param.is_floating_point() and param.numel() > 0:
+                    entry["mean"] = float(param.mean())
+                    entry["std"] = float(param.std()) if param.numel() > 1 else 0.0
+                    entry["absmax"] = float(param.abs().max())
+                result.append(entry)
+            return result
+
+        policy_lr = None
+        if "opt_state" in ckpt and "param_groups" in ckpt["opt_state"]:
+            policy_lr = ckpt["opt_state"]["param_groups"][0].get("lr")
+        scoring_lr = None
+        if "scoring_opt_state" in ckpt and "param_groups" in ckpt["scoring_opt_state"]:
+            scoring_lr = ckpt["scoring_opt_state"]["param_groups"][0].get("lr")
+
+        return {
+            "policy_weights": weight_stats(ckpt.get("an_state", {})),
+            "scoring_weights": weight_stats(ckpt.get("scoring_an_state", {})),
+            "policy_lr": policy_lr,
+            "scoring_lr": scoring_lr,
+            "epoch": ckpt.get("epoch"),
+        }
 
     def _read_history(self):
         if os.path.exists(HISTORY_PATH):
