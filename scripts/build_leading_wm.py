@@ -51,8 +51,37 @@ def build_from_scratch():
     facts_data = list(facts_starter_library("standard"))
     print(f"  Facts library: {len(facts_data)} sequences", flush=True)
 
-    # 3. Pre-teach all structured data
-    all_structured = math_text_data + facts_data
+    # 3. Sequential ordering data (counting, alphabet, days, months)
+    seq_order = []
+    numbers = [str(i) for i in range(1, 26)]
+    for win in range(3, 7):
+        for start in range(len(numbers) - win + 1):
+            seq_order.append(numbers[start:start + win])
+    evens = [str(i) for i in range(2, 21, 2)]
+    for win in range(3, 6):
+        for start in range(len(evens) - win + 1):
+            seq_order.append(evens[start:start + win])
+    odds = [str(i) for i in range(1, 20, 2)]
+    for win in range(3, 6):
+        for start in range(len(odds) - win + 1):
+            seq_order.append(odds[start:start + win])
+    alphabet = [chr(c) for c in range(ord('a'), ord('z') + 1)]
+    for win in range(3, 7):
+        for start in range(len(alphabet) - win + 1):
+            seq_order.append(alphabet[start:start + win])
+    days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    for win in range(3, 6):
+        for start in range(len(days)):
+            seq_order.append([days[(start + i) % len(days)] for i in range(win)])
+    months = ["January", "February", "March", "April", "May", "June",
+              "July", "August", "September", "October", "November", "December"]
+    for win in range(3, 6):
+        for start in range(len(months)):
+            seq_order.append([months[(start + i) % len(months)] for i in range(win)])
+    print(f"  Sequential ordering: {len(seq_order)} sequences", flush=True)
+
+    # 4. Pre-teach all structured data
+    all_structured = math_text_data + facts_data + seq_order
     random.shuffle(all_structured)
     wm.pre_teach(all_structured, verbose=False)
     diag = wm.get_diagnostics()

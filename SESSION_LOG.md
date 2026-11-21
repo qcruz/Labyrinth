@@ -2,6 +2,65 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 75 — 2026-11-20 | Priority: Stuck domain signal fixes + env review
+
+**Tasks accomplished:**
+- Added 275 sequential teaching sequences to `build_wm_enriched()` and `build_leading_wm.py`: counting 1-25, evens, odds, alphabet a-z, days of week, months (all as sliding windows of length 3-6)
+- Changed context activation decay from 0.99999 to 0.9 — gives real recency gradient `[0.729, 0.81, 0.9, 1.0]` over 4-token context
+- Added 2 structural channels to band fingerprint (K=40 to 42, total signals 322 to 338):
+  - S1 (stat 40): Triangle closure — `sum(min(ew_OA, ew_OB, ew_AB) * act_A * act_B)` for all activated neighbor pairs sharing an edge. Captures math equation and category triangles.
+  - S2 (stat 41): Recency gradient alignment — Pearson correlation between edge weights to activated neighbors and their activation values. Positive = strongest edges to most recent tokens.
+- Full code review of all 42 training environments against ControlEnv interface
+
+**Key findings — decay and sequential data:**
+
+| Test | Decay=0.99999 | Decay=0.9 | Decay=0.8 | Decay=0.5 |
+|------|--------------|-----------|-----------|-----------|
+| Step-1 counting [1,2,3,4]->5 (ctx_only AWE) | 80% | **100%** | **100%** | 93% |
+
+Sequential teaching data confirmed working — alphabet (`a->b` 3x stronger than `a->c`), days (`Mon->Tue` 3.4x stronger than `Mon->Wed`). Numbers still dominated by math co-occurrence edges but ctx_only_awe + recency weighting gives clear discrimination.
+
+Decay 0.9 is mathematically certain to discriminate step-1 sequences with the new teaching data. For complex sequences (evens, multi-step hops), the scoring AN needs to learn multi-hop patterns from the structural channels.
+
+**AWE variant testing (from diag_seq_variants.py, enriched WM):**
+
+| Domain | V0:Current | V2:CtxOnly | VA:RecWt | VB:MaxEdge | VD:HiActNb | VU:Rec-Inact |
+|--------|-----------|------------|----------|------------|------------|--------------|
+| Sequence | 7% | 3% | 3% | 10% | 10% | 3% |
+| Category | 70% | **83%** | **83%** | 13% | 10% | 63% |
+| Equiv | 33% | 37% | 37% | 33% | 33% | 37% |
+| AdvMath | 13% | 20% | 20% | 23% | 13% | 20% |
+| WikiComp | 33% | 37% | 37% | 37% | 33% | **47%** |
+| **Total** | 31% | **36%** | **36%** | 23% | 20% | 34% |
+
+Note: Sequence raw signal still low because env generates arbitrary arithmetic progressions (step=3, step=5), not just counting. The scoring AN must learn these patterns.
+
+**Environment consistency review (42 training envs):**
+
+| Issue | Count | Details |
+|-------|-------|---------|
+| Correct ControlEnv base | 40/41 | math_gen.py still on legacy Environment |
+| Standard constructor (difficulty, max_rounds) | 28/41 | 6 game envs + 6 custom use non-standard params |
+| Standard MC pattern (_get_content_options) | 27/41 | 6 use generation pattern, 1 custom |
+| Parameter naming (`rounds` vs `max_rounds`) | 3 envs | cooperative_acquisition, source_evaluation, kinship_reasoning |
+
+**Needed environment fixes (logged to roadmap):**
+1. **CRITICAL:** Migrate `math_gen.py` from Environment to ControlEnv
+2. Standardize `rounds` -> `max_rounds` in 3 envs
+3. Add `difficulty` param to 6 game envs (map internally)
+4. Add `max_rounds` to exploration.py and llama_conversation.py
+5. Update docs/ENVIRONMENTS.md (stale counts, missing new envs)
+
+**Files changed:**
+- `src/world_model/token_graph_world_model.py` — decay 0.99999->0.9, K=40->42 (triangle closure + recency gradient alignment)
+- `scripts/train_incremental.py` — 275 sequential teaching sequences in build_wm_enriched()
+- `scripts/build_leading_wm.py` — same sequential sequences for leading WM build
+- `scripts/diag_stuck_domains.py` — updated K=42, added stat names
+- `scripts/diag_seq_variants.py` — new diagnostic (sliding window variant testing)
+- `scripts/diag_decay_sweep.py` — new diagnostic (decay value sweep)
+
+**Next session:** Train AN on basic sequences (D1) to verify it learns recency-weighted signal. Then escalate to D2+ with multi-step patterns. Design closed-loop activation area channels for math/equivalence triangulation. Fix math_gen.py ControlEnv migration.
+
 ## Session 74 — 2026-11-20 | Priority: Stuck domain signal investigation
 
 **Tasks accomplished:**

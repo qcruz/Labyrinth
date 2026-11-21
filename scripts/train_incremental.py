@@ -249,7 +249,47 @@ def build_wm_enriched():
         causal_seqs.append([cause, "causes", effect])
         causal_seqs.append([cause, "leads_to", effect])
 
-    wm.pre_teach(kinship_seqs + equiv_seqs + word_seqs + causal_seqs, verbose=False)
+    # Sequential ordering data — counting, alphabet, days, months
+    seq_order_seqs = []
+
+    # Counting sequences 1-25 (sliding windows of length 3-6)
+    numbers = [str(i) for i in range(1, 26)]
+    for win in range(3, 7):
+        for start in range(len(numbers) - win + 1):
+            seq_order_seqs.append(numbers[start:start + win])
+
+    # Even numbers 2-20
+    evens = [str(i) for i in range(2, 21, 2)]
+    for win in range(3, 6):
+        for start in range(len(evens) - win + 1):
+            seq_order_seqs.append(evens[start:start + win])
+
+    # Odd numbers 1-19
+    odds = [str(i) for i in range(1, 20, 2)]
+    for win in range(3, 6):
+        for start in range(len(odds) - win + 1):
+            seq_order_seqs.append(odds[start:start + win])
+
+    # Alphabet a-z (sliding windows of length 3-6)
+    alphabet = [chr(c) for c in range(ord('a'), ord('z') + 1)]
+    for win in range(3, 7):
+        for start in range(len(alphabet) - win + 1):
+            seq_order_seqs.append(alphabet[start:start + win])
+
+    # Days of the week (cyclic windows)
+    days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    for win in range(3, 6):
+        for start in range(len(days)):
+            seq_order_seqs.append([days[(start + i) % len(days)] for i in range(win)])
+
+    # Months of the year (cyclic windows)
+    months = ["January", "February", "March", "April", "May", "June",
+              "July", "August", "September", "October", "November", "December"]
+    for win in range(3, 6):
+        for start in range(len(months)):
+            seq_order_seqs.append([months[(start + i) % len(months)] for i in range(win)])
+
+    wm.pre_teach(kinship_seqs + equiv_seqs + word_seqs + causal_seqs + seq_order_seqs, verbose=False)
 
     # Feed corpus sample so corpus-based domains (WikiComp, GenTrain,
     # ReadComp) have WM signal from the start

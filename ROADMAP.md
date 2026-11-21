@@ -41,16 +41,19 @@ Build and test benchmarks that evaluate the full WM+AN+TextGen pipeline, not jus
 
 ### Next Steps
 - **Fresh MSI/CLS run**: Stale since S46. Need updated scores after context fix and new domains.
-- **Sequence domain flat at 33% (S52-S57)**: Sliding window fires but MLP can't discriminate. Context fix didn't help (day names already in context). Needs investigation — possibly WM signal too uniform across options.
+- **Sequence domain signal fix (S75)**: Root cause identified — no sequential teaching data + flat decay (0.99999). Fixed: added 275 sequential teaching sequences, decay set to 0.9. Step-1 counting now 100% discrimination. Arbitrary arithmetic progressions (step>1) need AN to learn multi-hop patterns from structural channels (triangle closure, recency gradient alignment). Train and test.
 - **Difficulty escalation for TokenMath/Equiv**: Both now >45% at D1. Ready for D2 introduction (TokenMath: +sub ≤20, Equiv: one-hop + true/false). Add D2 instances to training after confirming D1 stability.
 - **WikiComp needs leading WM**: 12.5% at enriched WM (393 nodes). Corpus passages need 45K-node WM for meaningful co-occurrence signal. Test with leading WM.
 - **SelfTrain multi-phase complexity**: Volatile accuracy (peaked 31%, dropped to 12%). Three-phase flow may need longer training or simplified study phase.
 - **Relational meta-vocabulary**: Teach WM that relational terms themselves are synonymous — "opposite", "not", "antonym" linked as synonyms of each other; "synonym", "means", "same_as" linked together. Enables the AN to recognize relationship types across different phrasings.
 - **OOV word testing**: Test words NOT in WM to measure self-directed learning capability. Can the model discover word meanings through wiki/book scanning (corpus absorption)? Baseline: measure accuracy on held-out vocabulary vs taught vocabulary.
-- **Full code review**: Systematic review of all environments and core components to catch issues like the CTRL_REVIEW block that prevented review from ever being selected in training. Check for stale gating logic, unused imports, inconsistent control token handling, and any other patterns that silently break intended behavior.
+- **Environment consistency fixes (S75 review)**: Full review completed — 40/41 envs on ControlEnv, 1 critical migration needed. Items:
+  1. CRITICAL: Migrate `math_gen.py` from legacy `Environment` to `ControlEnv`
+  2. Standardize `rounds` → `max_rounds` in cooperative_acquisition, source_evaluation, kinship_reasoning
+  3. Add `difficulty` param to 6 game envs (rps, tictactoe, numguess, coinpred, cardwar, roomnav)
+  4. Add `max_rounds` to exploration.py and llama_conversation.py
+  5. Update `docs/ENVIRONMENTS.md` — stale counts, missing new envs, LlamaConvo listed in both Tier 3 and Legacy
 - **Full 200 eps training run with content selection**: Validate that content selection training reaches S44-level accuracy (100% on core domains at leading WM). Currently at 37% after 50 eps — focused test showed 55-77% is achievable.
-- **Migrate remaining old-style envs**: GapDetect, TopicCont still use flat `Environment` base. Consider ControlEnv migration.
-- **Migrate 5 generative envs to ControlEnv**: TextProd, LlamaInt, FactsGen, TextReview, MathGen still on old Environment base. Need ControlEnv pattern with generate→review→submit workflow.
 - **Fix CoopAcq workflow**: Stuck on absorb action (0% accuracy). 3-phase detect→acquire→verify doesn't map cleanly to optionState→submit.
 - **Increase difficulty/variety** for Calibration and TextPred (prepared but untested)
 - Edit/refine environment: AN evaluates TextGen output and re-prompts when quality is low

@@ -112,7 +112,7 @@ class TokenGraphWorldModel(nn.Module):
         # Maps node_id → activation level (0.0 = dormant, 1.0 = just activated).
         # Decays with long-tail per token arrival so temporal order is encoded.
         self._ctx_activation: dict[int, float] = {}
-        self._ctx_activation_decay: float = 0.99999  # long-tail per-token decay
+        self._ctx_activation_decay: float = 0.9  # per-token decay; 0.9 gives clear recency gradient over 4-token context
         self._ctx_activation_count: dict[int, int] = {}  # times activated in context
         self._ctx_emb_centroid: torch.Tensor | None = None
         self._ctx_emb_dirty: bool = True
@@ -2968,7 +2968,7 @@ class TokenGraphWorldModel(nn.Module):
     # ── Percentile Diff Encoding ──────────────────────────────────
 
     _FINGERPRINT_P = 8   # number of bands (fixed partition of ALL WM nodes by ID)
-    _FINGERPRINT_K = 40  # stats per band (see docstring)
+    _FINGERPRINT_K = 42  # stats per band (see docstring)
 
     def _compute_band_stats(self, band_node_ids: list[range] | list[list[int]],
                             act: dict[int, float],
@@ -3014,6 +3014,9 @@ class TokenGraphWorldModel(nn.Module):
         Context-exclusive:
           38:    ctx_only_awe_sum        (AWE only counting edges to direct context tokens, log-norm)
           39:    differential_awe        (AWE to pre-existing activated nbs minus AWE to option-spread nbs, log-norm)
+        Structural:
+          40:    triangle_closure        (sum of min(ew_OA, ew_OB, ew_AB)*act_A*act_B for all activated pairs A,B sharing edge)
+          41:    recency_gradient_align  (correlation between edge weights to activated nbs and their activation values)
         """
         import math as _math
 
@@ -3075,6 +3078,10 @@ class TokenGraphWorldModel(nn.Module):
             s_spread_awe = 0.0  # AWE to option-spread-only neighbors
             _dci = direct_ctx_ids or set()
 
+            # For S1 (triangle closure) and S2 (recency gradient alignment):
+            # Collect (nb_id, edge_weight, activation) per node for post-loop computation
+            _node_active_nb_data: dict[int, list[tuple[int, float, float]]] = {}  # nid -> [(nb_id, ew, nb_act)]
+
             # Within-band activated adjacency for chains
             band_act_set = set(nid for nid, _ in activated_in_band)
             band_adj: dict[int, set[int]] = {nid: set() for nid in band_act_set}
@@ -3129,6 +3136,10 @@ class TokenGraphWorldModel(nn.Module):
                     if edge:
                         w = edge[_E_W]
                         s_ew += w; ew_ct += 1
+                        # Collect for structural channels (S1/S2)
+                        if nid not in _node_active_nb_data:
+                            _node_active_nb_data[nid] = []
+                        _node_active_nb_data[nid].append((nb_id, w, nb_av))
                         # Activation-weighted edge: weight * act_a * act_b
                         s_awe += w * av * nb_av
                         s_awp += av * nb_av / (edge[_E_D] + 0.1)
@@ -3176,6 +3187,45 @@ class TokenGraphWorldModel(nn.Module):
                 interior_frac = interior_ct / n_act
             else:
                 max_chain = 0; chain_ct = 0; interior_frac = 0.0
+
+            # S1: Triangle closure strength
+            # For each node, check all pairs of its activated neighbors — if they
+            # share an edge, that forms a triangle. Score = min(ew_OA, ew_OB, ew_AB) * act_A * act_B
+            s_triangle = 0.0
+            for nid, nb_list in _node_active_nb_data.items():
+                if len(nb_list) < 2:
+                    continue
+                # Check pairs (capped at 20 neighbors to bound cost)
+                capped = nb_list[:20]
+                for i in range(len(capped)):
+                    nb_a, ew_a, act_a = capped[i]
+                    for j in range(i + 1, len(capped)):
+                        nb_b, ew_b, act_b = capped[j]
+                        # Check if A-B edge exists
+                        ab_edge = self._edges.get((nb_a, nb_b)) or self._edges.get((nb_b, nb_a))
+                        if ab_edge:
+                            s_triangle += min(ew_a, ew_b, ab_edge[_E_W]) * act_a * act_b
+
+            # S2: Recency gradient alignment
+            # Correlation between edge weights and activation values across all
+            # activated neighbors. Positive = strongest edges go to most recent tokens.
+            s_rga = 0.0
+            all_ew_act_pairs = []
+            for nb_list in _node_active_nb_data.values():
+                for _, ew, nb_act in nb_list:
+                    all_ew_act_pairs.append((ew, nb_act))
+            if len(all_ew_act_pairs) >= 3:
+                n_p = len(all_ew_act_pairs)
+                sum_ew = sum(e for e, _ in all_ew_act_pairs)
+                sum_act = sum(a for _, a in all_ew_act_pairs)
+                sum_ew2 = sum(e * e for e, _ in all_ew_act_pairs)
+                sum_act2 = sum(a * a for _, a in all_ew_act_pairs)
+                sum_ea = sum(e * a for e, a in all_ew_act_pairs)
+                num = n_p * sum_ea - sum_ew * sum_act
+                den_ew = n_p * sum_ew2 - sum_ew * sum_ew
+                den_act = n_p * sum_act2 - sum_act * sum_act
+                den = (max(den_ew, 0.0) * max(den_act, 0.0)) ** 0.5
+                s_rga = max(min(num / den, 1.0), -1.0) if den > 1e-6 else 0.0
 
             # Fix sentinels
             def _fix(mn, mx): return (0.0, 0.0) if mn == _inf else (mn, mx)
@@ -3245,6 +3295,9 @@ class TokenGraphWorldModel(nn.Module):
                 # Context-exclusive
                 _l(s_ctx_awe) / _l(100 * n_act + 1),              # 38: ctx_only_awe_sum
                 _l(s_pre_awe + 1) / _l(100 * n_act + 1) - _l(s_spread_awe + 1) / _l(100 * n_act + 1),  # 39: differential_awe
+                # Structural
+                _l(s_triangle + 1) / _l(100 * n_act + 1),     # 40: triangle_closure
+                max(min(s_rga, 1.0), -1.0),                    # 41: recency_gradient_align (correlation, clamped [-1,1])
             ])
 
         return result
