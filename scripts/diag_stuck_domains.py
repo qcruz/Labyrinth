@@ -29,7 +29,7 @@ torch.manual_seed(42)
 CKPT_PATH = "checkpoints/incremental_v43_ctx_only.pt"
 N_QUESTIONS = 30
 P = 8   # bands
-K = 38  # stats per band
+K = 40  # stats per band
 
 DOMAINS = [
     ("Category", CategoryMembershipEnv, 1),
@@ -57,6 +57,8 @@ STAT_NAMES = [
     "chain_len", "chain_count", "chain_ratio",
     # Act-weighted (3)
     "aw_edge_wt", "aw_nb_act", "aw_overlap",
+    # Context-exclusive (2)
+    "ctx_only_awe", "diff_awe",
 ]
 
 # Load checkpoint
