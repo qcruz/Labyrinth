@@ -440,6 +440,10 @@ def main():
         print(f"Migrated from {MIGRATE_FROM} epoch {start_epoch} (reset: {skip_prefixes})")
     else:
         print("Starting fresh")
+        # Clear dashboard history for fresh checkpoint
+        if os.path.exists(HISTORY_PATH):
+            os.remove(HISTORY_PATH)
+            print("  Cleared training history for dashboard")
 
     # Load TextGen from leading_model checkpoint
     textgen = None
