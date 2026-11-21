@@ -196,20 +196,51 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
         """Read WM diagnostics from checkpoint."""
         import torch
         ckpt_path = os.path.join(ROOT, "checkpoints", "incremental_v43_ctx_only.pt")
+
+        # Read feed config
+        config_path = os.path.join(ROOT, "dashboard", "config.json")
+        feed_config = {}
+        if os.path.exists(config_path):
+            try:
+                with open(config_path) as f:
+                    feed_config = json.load(f).get("wm_feed_sources", {})
+            except Exception:
+                pass
+
+        # Corpus source breakdown
+        corpus_sources = {}
+        corpus_path = os.path.join(ROOT, "data", "text_corpus", "corpus.json")
+        if os.path.exists(corpus_path):
+            try:
+                with open(corpus_path) as f:
+                    import json as _j
+                    cdata = _j.load(f)
+                corpus_sources = cdata.get("sources", {})
+            except Exception:
+                pass
+
+        base_result = {
+            "feed_config": feed_config,
+            "corpus_sources": corpus_sources,
+        }
+
         if not os.path.exists(ckpt_path):
-            return {"loaded": False, "error": "No checkpoint found"}
+            return {**base_result, "loaded": False, "source": "none",
+                    "nodes": 0, "edges": 0, "sequences": 0, "tokens_observed": 0,
+                    "vocab_size": 0, "epoch": None,
+                    "avg_frequency": 0, "max_frequency": 0, "min_frequency": 0,
+                    "avg_stability": 0, "avg_edge_weight": 0, "max_edge_weight": 0,
+                    "avg_neighbors": 0, "max_neighbors": 0, "top_tokens": []}
         try:
             ckpt = torch.load(ckpt_path, weights_only=False, map_location="cpu")
         except Exception as e:
-            return {"loaded": False, "error": str(e)}
+            return {**base_result, "loaded": False, "error": str(e)}
 
-        if "wm_state" not in ckpt:
-            return {"loaded": False, "error": "No WM state in checkpoint"}
-
-        wm_state = ckpt["wm_state"]
-        # Extract stats directly from state dict without instantiating full WM
+        wm_state = ckpt.get("wm_state", {})
         nodes = len(wm_state.get("_node_embedding", []))
         edges = len(wm_state.get("_edges", {}))
+        source = "checkpoint" if nodes > 0 else "empty"
+
         tokens_observed = wm_state.get("_total_tokens_observed", 0)
         vocab = wm_state.get("vocab", {})
         frequencies = wm_state.get("_node_frequency", [])
@@ -221,23 +252,22 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
         max_freq = max(frequencies) if frequencies else 0
         min_freq = min(frequencies) if frequencies else 0
 
-        # Edge weight stats
         edge_weights = [w for w in wm_state.get("_edges", {}).values()]
         avg_edge_w = sum(edge_weights) / max(len(edge_weights), 1) if edge_weights else 0
         max_edge_w = max(edge_weights) if edge_weights else 0
 
-        # Top tokens by frequency
         freq_pairs = sorted(zip(frequencies, vocab.keys()), reverse=True)[:30]
         top_tokens = [{"token": t, "freq": int(f)} for f, t in freq_pairs] if freq_pairs else []
 
-        # Neighbor count distribution (how many neighbors per node)
         neighbors = wm_state.get("_neighbors", {})
         nb_counts = [len(nbs) for nbs in neighbors.values()] if neighbors else []
         avg_neighbors = sum(nb_counts) / max(len(nb_counts), 1) if nb_counts else 0
         max_neighbors = max(nb_counts) if nb_counts else 0
 
         return {
+            **base_result,
             "loaded": True,
+            "source": source,
             "nodes": nodes,
             "edges": edges,
             "sequences": len(sequences),

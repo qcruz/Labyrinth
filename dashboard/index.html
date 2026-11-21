@@ -312,6 +312,18 @@
     <button onclick="loadWMData()" style="margin:8px 0 16px 0;padding:6px 18px;background:var(--accent);color:#000;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Refresh WM Data</button>
   </div>
 
+  <!-- Feed Data Sources -->
+  <div class="an-section">
+    <h3>Starting Data Sources</h3>
+    <p style="color:var(--muted);font-size:12px;margin-bottom:12px;">Data fed to the WM when a new checkpoint is created. Toggle sources on/off, then click "Save Feed Config" to apply on next fresh start.</p>
+    <div id="wmFeedSources" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:8px;">
+    </div>
+    <div style="margin-top:12px;display:flex;gap:12px;align-items:center;">
+      <button onclick="saveWMFeedConfig()" style="padding:6px 18px;background:var(--accent);color:#000;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Save Feed Config</button>
+      <span id="wmFeedStatus" style="font-size:12px;"></span>
+    </div>
+  </div>
+
   <div style="display:flex;gap:24px;flex-wrap:wrap;">
     <div class="an-section" style="flex:1;min-width:320px;">
       <h3>Node Statistics</h3>
@@ -334,11 +346,6 @@
     <div style="display:flex;flex-wrap:wrap;gap:6px;padding:8px 0;" id="wmTopTokens">
       <span style="color:var(--muted);">Load data to view</span>
     </div>
-  </div>
-
-  <div class="an-section">
-    <h3>Neighbor Distribution</h3>
-    <canvas id="wmNeighborChart" height="180"></canvas>
   </div>
 </div><!-- /tab-wm -->
 
@@ -1004,16 +1011,47 @@ async function saveANConfig() {
 
 // ═══════════════════ WORLD MODEL TAB ═══════════════════
 
-let wmNeighborChartInst = null;
+const WM_FEED_SOURCES = [
+  {id: 'math_starter', label: 'Math Starter Library', desc: 'Equivalence chains, proof sequences, property sequences (standard set)', default: true},
+  {id: 'facts_starter', label: 'Facts Starter Library', desc: 'Factual QA teaching data (capitals, science, etc.)', default: true},
+  {id: 'kinship', label: 'Kinship Relations', desc: 'Family relationship teaching sequences from KinshipReasoningEnv', default: true},
+  {id: 'equivalence', label: 'Equivalence Bridges', desc: 'Number words↔digits, operator words↔symbols, synonym/antonym pairs', default: true},
+  {id: 'word_relations', label: 'Word Relations', desc: 'Synonyms, antonyms, definitions from word_relations_generator', default: true},
+  {id: 'causal', label: 'Causal Patterns', desc: 'If-then pairs: weather, nature, physical, human (cause→effect)', default: true},
+  {id: 'sequential', label: 'Sequential Ordering', desc: 'Counting 1-25, evens, odds, alphabet, days of week, months (sliding windows)', default: true},
+  {id: 'corpus', label: 'Text Corpus Sample', desc: '500 random sequences from corpus (78K seqs, 2.5M tokens — Gutenberg books, Wikipedia, Llama, math)', default: true, detail: 'gutenberg_11, gutenberg_35, gutenberg_74, gutenberg_84, gutenberg_244, gutenberg_1232, gutenberg_1952, gutenberg_17208, wikipedia, llama, math_generated, factual_qa'},
+];
+
+let wmFeedConfig = null;
 
 async function loadWMData() {
   try {
     const resp = await fetch('/wm-state');
     const d = await resp.json();
-    if (!d.loaded) {
-      document.getElementById('wmNodes').textContent = d.error || 'Not loaded';
-      return;
+    // Always update feed config from server if available
+    if (d.feed_config && Object.keys(d.feed_config).length) {
+      wmFeedConfig = d.feed_config;
+      WM_FEED_SOURCES.forEach(src => {
+        const el = document.getElementById('wmFeed_' + src.id);
+        if (el && d.feed_config[src.id] !== undefined) el.checked = d.feed_config[src.id];
+      });
     }
+
+    // Update corpus source details if available
+    if (d.corpus_sources) {
+      const corpusSrc = WM_FEED_SOURCES.find(s => s.id === 'corpus');
+      if (corpusSrc) {
+        const total = Object.values(d.corpus_sources).reduce((a,b) => a+b, 0);
+        const srcList = Object.entries(d.corpus_sources).map(([k,v]) => `${k}: ${v}`).join(', ');
+        const detailEl = document.querySelector('#wmFeed_corpus')?.closest('label')?.querySelector('div > div:last-child');
+        if (detailEl && detailEl.style.opacity === '0.7') {
+          detailEl.textContent = `${total.toLocaleString()} seqs — ${srcList}`;
+        }
+      }
+    }
+
+    // Show source status
+    const sourceLabel = d.source === 'checkpoint' ? 'From checkpoint' : d.source === 'empty' ? 'Empty (will build on train start)' : 'No checkpoint';
 
     // KPIs
     document.getElementById('wmNodes').textContent = d.nodes.toLocaleString();
@@ -1048,7 +1086,6 @@ async function loadWMData() {
     if (d.top_tokens && d.top_tokens.length) {
       const maxF = d.top_tokens[0].freq;
       topEl.innerHTML = d.top_tokens.map(t => {
-        const pct = (t.freq / maxF * 100).toFixed(0);
         const bg = `rgba(99,180,255,${t.freq / maxF * 0.5 + 0.1})`;
         return `<span style="display:inline-block;padding:3px 8px;border-radius:3px;background:${bg};font-size:12px;white-space:nowrap;" title="freq: ${t.freq}">${t.token} <small style="opacity:0.6">${t.freq}</small></span>`;
       }).join('');
@@ -1062,12 +1099,64 @@ async function loadWMData() {
   }
 }
 
+function buildFeedSourceUI() {
+  const container = document.getElementById('wmFeedSources');
+  // Load saved config
+  try {
+    const saved = JSON.parse(localStorage.getItem('wmFeedConfig') || '{}');
+    wmFeedConfig = saved;
+  } catch(e) { wmFeedConfig = {}; }
+
+  container.innerHTML = WM_FEED_SOURCES.map(src => {
+    const checked = wmFeedConfig[src.id] !== undefined ? wmFeedConfig[src.id] : src.default;
+    return `<label style="display:flex;gap:8px;align-items:flex-start;padding:8px 12px;background:var(--surface);border:1px solid var(--border);border-radius:6px;cursor:pointer;">
+      <input type="checkbox" id="wmFeed_${src.id}" ${checked ? 'checked' : ''} style="margin-top:3px;accent-color:var(--accent);">
+      <div>
+        <div style="font-weight:600;font-size:13px;">${src.label}</div>
+        <div style="font-size:11px;color:var(--muted);line-height:1.4;">${src.desc}</div>
+        ${src.detail ? `<div style="font-size:10px;color:var(--muted);margin-top:2px;opacity:0.7;">${src.detail}</div>` : ''}
+      </div>
+    </label>`;
+  }).join('');
+}
+
+async function saveWMFeedConfig() {
+  const config = {};
+  WM_FEED_SOURCES.forEach(src => {
+    const el = document.getElementById('wmFeed_' + src.id);
+    config[src.id] = el ? el.checked : src.default;
+  });
+  localStorage.setItem('wmFeedConfig', JSON.stringify(config));
+
+  // Also save to server config
+  try {
+    const resp = await fetch('/an-config', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({wm_feed_sources: config})
+    });
+    const data = await resp.json();
+    const statusEl = document.getElementById('wmFeedStatus');
+    if (data.ok) {
+      statusEl.textContent = 'Saved! Will apply on next fresh checkpoint.';
+      statusEl.style.color = 'var(--green)';
+    } else {
+      statusEl.textContent = 'Error: ' + (data.error || 'Unknown');
+      statusEl.style.color = 'var(--red)';
+    }
+    setTimeout(() => statusEl.textContent = '', 4000);
+  } catch(e) {
+    document.getElementById('wmFeedStatus').textContent = 'Save failed: ' + e.message;
+  }
+}
+
 // ═══════════════════ INIT ═══════════════════
 
 setInterval(() => { if (document.getElementById('autoRefresh').checked) loadData(); }, 30000);
 setInterval(checkTrainStatus, 5000);
 loadData();
 checkTrainStatus();
+buildFeedSourceUI();
 </script>
 </body>
 </html>
