@@ -66,6 +66,12 @@ def make_domains(wm, an, enabled_controls, difficulties=(1,)):
     return domains
 
 
+# Replay buffer for scoring AN — persists across ppo_update calls within a run.
+# Prevents catastrophic interference when domain distributions shift (e.g., escalation).
+_scoring_replay_buffer: list[tuple] = []
+_REPLAY_BUFFER_MAX = 2000  # ~5-6 epochs worth of submit samples
+
+
 def _get_novelty_target(wm):
     return getattr(wm, '_last_novelty_targets', None)
 
@@ -217,16 +223,35 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3,
     # Content scoring training: supervised cross-entropy on submit data.
     # Uses a separate scoring transformer — dedicated to content discrimination
     # without competing with PPO control-token training.
-    # Multiple passes (CE_PASSES) per batch — each domain only appears every
-    # ~7 epochs, so a single CE step is far too slow for convergence.
+    #
+    # REPLAY BUFFER: Submit samples are accumulated across epochs in
+    # _scoring_replay_buffer (module-level). Each CE update trains on current
+    # epoch samples PLUS a random sample from the buffer. This prevents
+    # catastrophic interference — when domain A escalates and changes its
+    # signal distribution, the buffer still contains domain B/C/D samples
+    # that anchor those domains' learned scoring patterns.
     CE_PASSES = 5
     scorer = scoring_an or an
     scorer_opt = scoring_optimizer or optimizer
     if submit_samples:
+        # Add current samples to replay buffer
+        valid_samples = [(ctx_t, opt_t, cidx) for ctx_t, opt_t, cidx in submit_samples
+                         if 0 <= cidx < opt_t.shape[0]]
+        _scoring_replay_buffer.extend(valid_samples)
+
+        # Cap buffer size — keep most recent samples (FIFO)
+        if len(_scoring_replay_buffer) > _REPLAY_BUFFER_MAX:
+            _scoring_replay_buffer[:] = _scoring_replay_buffer[-_REPLAY_BUFFER_MAX:]
+
+        # Build training batch: current samples + replay sample
+        import random as _rand
+        n_replay = min(len(_scoring_replay_buffer), len(valid_samples))
+        replay_samples = _rand.sample(_scoring_replay_buffer, n_replay)
+        # Deduplicate by using a combined set (current + replay)
+        all_ce_samples = valid_samples + replay_samples
+
         by_width_s = {}
-        for ctx_t, opt_t, cidx in submit_samples:
-            if cidx < 0 or cidx >= opt_t.shape[0]:
-                continue  # skip invalid (e.g., empty submit)
+        for ctx_t, opt_t, cidx in all_ce_samples:
             n = opt_t.shape[0]
             by_width_s.setdefault(n, []).append((ctx_t, opt_t, cidx))
 

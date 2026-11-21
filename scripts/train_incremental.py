@@ -365,7 +365,7 @@ def main():
     scoring_an = build_an(wm)  # Separate transformer for content scoring
     # Separate optimizers: PPO for policy AN, CE for scoring AN
     optimizer = torch.optim.Adam(an.parameters(), lr=5e-4)
-    scoring_optimizer = torch.optim.Adam(scoring_an.parameters(), lr=1e-3)
+    scoring_optimizer = torch.optim.Adam(scoring_an.parameters(), lr=3e-4)
     start_epoch = 0
 
     if ckpt:
@@ -491,7 +491,7 @@ def main():
 
     # Auto-escalate: threshold = random_baseline + 10pp, min 3 episodes
     # D1(2opts)=50%+10%=60%, D2(3opts)=33%+10%=43%, D3(4opts)=25%+10%=35%, D4(5opts)=20%+10%=30%, D5+=30%
-    _OPTION_RANDOM = {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20}  # random baseline by difficulty (D1=2opts, D2=3opts, etc.)
+    _OPTION_RANDOM = {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20}
     MIN_EPISODES_TO_ESCALATE = 3
     escalated = []
     for i, (name, cls, diff) in enumerate(ALL_DOMAINS):

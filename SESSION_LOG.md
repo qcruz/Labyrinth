@@ -2,6 +2,44 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 76 — 2026-11-21 | Priority: Scoring AN interference, dashboard, training fixes
+
+**Tasks accomplished:**
+- Analyzed 296-epoch training run — identified escalation cap bug (ConfCal/ReadComp capped at D8 default) and scoring AN cross-interference
+- Fixed escalation caps: all 20 domains now have explicit MAX_DIFFICULTY entries (most at 10, Comedy/Memory/SelfTrain at 3, etc.)
+- Fixed max-epoch stop bug: `train_incremental.py` now exits with code 2 when limit reached; `auto_train.py` detects and stops cleanly instead of looping
+- Built desktop app via PyWebView (`labyrinth.py` + `~/Desktop/Labyrinth.command`)
+- Added tabbed dashboard UI: Training tab (existing), Action Network tab (policy + scoring head params, weight stats, control token charts), World Model tab (placeholder)
+- Dashboard now has domain picker with All/None/Stuck presets, max epoch input, and `/an-state` + `/an-config` endpoints in `serve.py`
+
+**Scoring AN catastrophic interference — diagnosis and fix:**
+- Identified root cause: when Sequence escalated to D2 at epoch 31, the new signal distribution disrupted Category's learned scoring weights (Category dropped 78%→40%)
+- The scoring AN's CE training on mixed-domain batches causes domains to overwrite each other's learned patterns — classic continual learning problem in our own training pipeline
+- Evaluated 6 approaches: EWC, Progressive Nets, **Replay Buffer** (selected), Multi-Head, Hypernetworks, Gradient Projection
+- **Replay buffer** chosen as most aligned with project principles (additive, no domain-specific engineering, no extra parameters)
+- Implementation: module-level `_scoring_replay_buffer` (max 2000 samples) in `train_focused.py`. Each CE update trains on current epoch samples + random sample from buffer. Prevents any single domain's distribution shift from erasing other domains' patterns.
+- Lowered scoring AN learning rate from 1e-3 to 3e-4 for more stable updates
+
+**Ideas & concepts tested:**
+- 5-option format for all levels tested briefly, then reverted back to per-level option counts (D1=2, D2=3, D3=4, D4+=5) — variable difficulty baselines are more informative for tracking progress
+- Replay buffer is itself a continual learning solution applied to our training pipeline — the same problem we're solving at the agent level
+
+**Training / Testing Results:**
+
+296-epoch run analysis (pre-fixes):
+
+| Domain | Level | Avg | Status |
+|--------|-------|-----|--------|
+| TokenMath | D3 | 42% | Escalating normally |
+| FactsQA | D4 | 48% | Escalating normally |
+| Category | D1 | 40% | Stuck (was 78%, regressed at ep31) |
+| Sequence | D2 | 33% | Stuck after escalation |
+| Equiv | D1 | 52% | Stuck (~random) |
+| ConfCal | D8 | — | Capped (should be 10) |
+| ReadComp | D8 | — | Capped (should be 10) |
+
+**Next session:** Run training with replay buffer + lowered scoring lr. Monitor Category/Sequence/Equiv for recovery. Continue WM tab implementation when ready.
+
 ## Session 75 — 2026-11-20 | Priority: Stuck domain signal fixes + env review
 
 **Tasks accomplished:**
