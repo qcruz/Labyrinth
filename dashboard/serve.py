@@ -254,18 +254,23 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
         max_freq = max(frequencies) if frequencies else 0
         min_freq = min(frequencies) if frequencies else 0
 
-        edge_weights = list(edges_dict.values()) if edges_dict else []
+        # Edge values are [weight, ema, count, ...] lists — extract first element as weight
+        edge_weights = []
+        for v in edges_dict.values():
+            edge_weights.append(v[0] if isinstance(v, (list, tuple)) else v)
         avg_edge_w = sum(edge_weights) / max(len(edge_weights), 1) if edge_weights else 0
         max_edge_w = max(edge_weights) if edge_weights else 0
 
         freq_pairs = sorted(zip(frequencies, vocab.keys()), reverse=True)[:30]
         top_tokens = [{"token": t, "freq": int(f)} for f, t in freq_pairs] if freq_pairs else []
 
-        # Neighbors aren't in state_dict — compute from edges
+        # Neighbors from edge keys (strings like "0,1")
         nb_counts_map = {}
-        for (a, b) in edges_dict.keys():
-            nb_counts_map[a] = nb_counts_map.get(a, 0) + 1
-            nb_counts_map[b] = nb_counts_map.get(b, 0) + 1
+        for key in edges_dict:
+            parts = str(key).split(",")
+            if len(parts) == 2:
+                nb_counts_map[parts[0]] = nb_counts_map.get(parts[0], 0) + 1
+                nb_counts_map[parts[1]] = nb_counts_map.get(parts[1], 0) + 1
         nb_counts = list(nb_counts_map.values()) if nb_counts_map else []
         avg_neighbors = sum(nb_counts) / max(len(nb_counts), 1) if nb_counts else 0
         max_neighbors = max(nb_counts) if nb_counts else 0
