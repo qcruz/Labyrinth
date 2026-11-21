@@ -2,6 +2,74 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 74 — 2026-11-20 | Priority: Stuck domain signal investigation
+
+**Tasks accomplished:**
+- Major codebase cleanup: removed ~4000 lines of dead code, archived legacy modules, unified on activation-based band fingerprint (306ch) as only code path
+- Fixed critical `_get_scoring_state` bug: `control_env` was falling through to dead `get_compact_state_structured` path causing `query_with_pivot` AttributeError
+- Removed all version toggles: `USE_ACTIVATED`, `pct_diff_only_mode`, old 70-channel path
+- Added context_proj migration in checkpoint loading for dimension changes
+- Archived 6 legacy modules to `archive/` subdirs, 8 obsolete scripts to `scripts/archive/`
+- Created 4 new diagnostic scripts for stuck domain analysis
+- Investigated 5 stuck domains: Category, Sequence, Equiv, AdvMath, WikiComp
+
+**Diagnostic: Context Identity Test (`diag_context_identity.py`):**
+Context activations DO identify domains clearly — all 5 show GOOD separation.
+
+| Domain | Within-sim | Avg Between-sim | Gap | Verdict |
+|--------|-----------|----------------|-----|---------|
+| Category | 0.986 | 0.753 | +0.233 | GOOD |
+| Sequence | 0.991 | 0.629 | +0.362 | GOOD |
+| Equiv | 0.999 | 0.855 | +0.144 | GOOD |
+| AdvMath | 0.999 | 0.853 | +0.146 | GOOD |
+| WikiComp | 0.837 | 0.714 | +0.123 | GOOD |
+
+Band activation density (contiguous partitioning): Sequence fires ONLY Band 0 (38/304 channels). Equiv/AdvMath fire bands 0,1,4 (111/304). WikiComp fires all bands (151/304).
+
+**Diagnostic: Hash-based Band Partitioning Test:**
+Tested `hash(node_id) % P` band assignment to spread tokens across all bands.
+
+| Metric | Contiguous | Hash-based |
+|--------|-----------|------------|
+| Channels active (Sequence) | 38/304 | 210/304 |
+| Channels active (Equiv) | 111/304 | 254/304 |
+| Timing per call | 6.1ms | 8.5ms (1.39x) |
+| Overhead per 50 epochs | baseline | +22s |
+
+Signal spread improved but option discrimination did NOT improve — raw rank-1 rates stayed at/near random. Hash-based approach reverted.
+
+**Diagnostic: AWE Detail Analysis (`diag_awe_detail.py`) — KEY FINDING:**
+Traced raw activation-weighted edge values per option to find the core signal issue.
+
+Category domain — AWE works correctly:
+- `banana→fruit` ew=0.606, `banana→includes` ew=0.657 → strong context match
+- Wrong answers connect through wrong categories → lower AWE
+- Δ(correct-wrong) positive in ~7/10 questions
+
+Sequence/Math domains — AWE is **anti-correlated**:
+- Correct `14` has `=` ew=243.8, `+` ew=194.0 → raw_awe=167
+- Wrong `12` has `=` ew=**333.2**, `+` ew=**210.6** → raw_awe=**232**
+- More frequent numbers have stronger edges to operators regardless of correctness
+- Δ values: -64.7, -14.7, -84.1, -81.1, -493.3, -478.3 (massively inverted)
+
+Root cause: AWE measures "how common is this token in math expressions" not "is this the correct answer." Numbers that appear more frequently in training corpus have higher edge weights to `=`, `+`, `*` — these operators dominate AWE via spread activation (act=0.30). The correct answer to `5,8,11,next:` is 14, but 12 and 20 have been in far more sequences overall.
+
+**Stuck Domain Signal Summary:**
+
+| Domain | Raw Rank-1 | Scorer | Random | AWE Signal |
+|--------|-----------|--------|--------|-----------|
+| Category | 33% | 23% | 20% | Correct direction |
+| Sequence | 17% | 20% | 20% | Anti-correlated |
+| Equiv | 23% | 20% | 20% | Anti-correlated |
+| AdvMath | 13% | 20% | 20% | Anti-correlated |
+| WikiComp | 37% | 63% | 50% | Mixed |
+
+**Next session:** Brainstorm and test AWE variations that give correct signal for number/math domains — need to measure context-specific edge relevance rather than global edge strength.
+
+## Session 73 — 2026-11-17 | Priority: Performance, dashboard, cleanup
+
+(Session 73 entry was committed as part of d974e7c but not logged here — see commit for details)
+
 ## Session 72 — 2026-11-17 | Priority: WikiComp investigation, WM signal expansion
 
 **Tasks accomplished:**
