@@ -719,7 +719,18 @@ def main():
         return group_avgs, ctrl_avg, session_combos, domain_controls, rotate_idx
 
     # ── Sleepstate: consolidation + forgetting ──
-    if SLEEPSTATE_ENABLED:
+    # Check dashboard config for override
+    _sleepstate_on = SLEEPSTATE_ENABLED
+    _config_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dashboard", "config.json")
+    if os.path.exists(_config_path):
+        try:
+            with open(_config_path) as _cf:
+                _dash_config = json.load(_cf)
+            if "sleepstate_enabled" in _dash_config:
+                _sleepstate_on = _dash_config["sleepstate_enabled"]
+        except Exception:
+            pass
+    if _sleepstate_on:
         # Adaptive pressure: lighter trim when accuracy is improving,
         # standard/heavier when flat or declining.
         prev_overall = ckpt.get("overall_accuracy", 0.0) if ckpt else 0.0

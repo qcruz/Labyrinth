@@ -146,6 +146,8 @@
     <button class="train-btn start" id="trainBtn" onclick="toggleTrain()">Start Train</button>
     <button class="refresh-btn" id="newCkptBtn" onclick="newCheckpoint()" title="Clear history, build fresh WM + AN checkpoint">New Checkpoint</button>
     <span style="color:var(--border)">|</span>
+    <label style="color:var(--muted);font-size:12px"><input type="checkbox" id="sleepstateToggle" checked onchange="saveSleepstateToggle()"> Sleepstate</label>
+    <span style="color:var(--border)">|</span>
     <label style="color:var(--muted);font-size:12px"><input type="checkbox" id="autoRefresh" checked> Auto 30s</label>
     <button class="refresh-btn" onclick="loadData()">Reload</button>
     <div class="status" id="statusText">Loading...</div>
@@ -1209,6 +1211,31 @@ async function saveWMFeedConfig() {
   }
 }
 
+// ═══════════════════ SLEEPSTATE TOGGLE ═══════════════════
+
+async function saveSleepstateToggle() {
+  const enabled = document.getElementById('sleepstateToggle').checked;
+  try {
+    await fetch('/an-config', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({sleepstate_enabled: enabled})
+    });
+  } catch(e) { console.error('Failed to save sleepstate toggle:', e); }
+}
+
+async function loadSleepstateToggle() {
+  try {
+    const resp = await fetch('/config');
+    if (resp.ok) {
+      const cfg = await resp.json();
+      if (cfg.sleepstate_enabled !== undefined) {
+        document.getElementById('sleepstateToggle').checked = cfg.sleepstate_enabled;
+      }
+    }
+  } catch(e) {}
+}
+
 // ═══════════════════ INIT ═══════════════════
 
 setInterval(() => { if (document.getElementById('autoRefresh').checked) loadData(); }, 30000);
@@ -1216,6 +1243,7 @@ setInterval(checkTrainStatus, 5000);
 loadData();
 checkTrainStatus();
 buildFeedSourceUI();
+loadSleepstateToggle();
 </script>
 </body>
 </html>

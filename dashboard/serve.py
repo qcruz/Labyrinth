@@ -185,6 +185,8 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             self._json_response(self._read_log())
         elif self.path.startswith("/wm-state"):
             self._json_response(self._read_wm_state())
+        elif self.path.startswith("/config"):
+            self._json_response(self._read_config())
         elif self.path.startswith("/an-state"):
             self._json_response(self._read_an_state())
         else:
@@ -230,6 +232,13 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             return {"lines": lines[-200:], "size": size}
         except Exception as e:
             return {"lines": [f"Error reading log: {e}"], "size": 0}
+
+    def _read_config(self):
+        config_path = os.path.join(ROOT, "dashboard", "config.json")
+        if os.path.exists(config_path):
+            with open(config_path) as f:
+                return json.load(f)
+        return {}
 
     def _read_wm_state(self):
         """Read WM diagnostics from checkpoint."""
