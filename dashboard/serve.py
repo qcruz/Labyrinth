@@ -309,7 +309,7 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
         avg_edge_w = sum(edge_weights) / max(len(edge_weights), 1) if edge_weights else 0
         max_edge_w = max(edge_weights) if edge_weights else 0
 
-        freq_pairs = sorted(zip(frequencies, vocab.keys()), reverse=True)[:30]
+        freq_pairs = sorted(zip(frequencies, vocab.keys()), reverse=True)[:100]
         top_tokens = [{"token": t, "freq": int(f)} for f, t in freq_pairs] if freq_pairs else []
 
         # Neighbors from edge keys (strings like "0,1")
