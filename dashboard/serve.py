@@ -121,6 +121,43 @@ def _new_checkpoint():
     return {"ok": True, "msg": "Fresh checkpoint created, history cleared"}
 
 
+def _run_sleepstate():
+    """Run sleepstate on the WM in the current checkpoint."""
+    if _is_running():
+        return {"ok": False, "error": "Stop training first"}
+    ckpt_path = os.path.join(ROOT, "checkpoints", "incremental_v43_ctx_only.pt")
+    if not os.path.exists(ckpt_path):
+        return {"ok": False, "error": "No checkpoint found"}
+    try:
+        import torch
+        sys.path.insert(0, ROOT)
+        from src.world_model.token_graph_world_model import TokenGraphWorldModel
+        ckpt = torch.load(ckpt_path, weights_only=False, map_location="cpu")
+        if "wm_state" not in ckpt:
+            return {"ok": False, "error": "No WM state in checkpoint"}
+        wm = TokenGraphWorldModel()
+        wm.load_state_dict(ckpt["wm_state"])
+        before_nodes = len(wm.vocab)
+        before_edges = len(wm._edges)
+        wm.forget_pressure = 1.0
+        wm.forget_target_edges = 100000
+        wm.forget_target_nodes = 20000
+        stats = wm.sleepstate(consolidate=True, decompose=True,
+                              recompose=True, forget=True,
+                              forget_chance=1.0, verbose=False)
+        after_nodes = len(wm.vocab)
+        after_edges = len(wm._edges)
+        ckpt["wm_state"] = wm.state_dict()
+        torch.save(ckpt, ckpt_path)
+        return {"ok": True,
+                "before_nodes": before_nodes, "before_edges": before_edges,
+                "after_nodes": after_nodes, "after_edges": after_edges,
+                "edges_removed": stats.get("edges_removed", 0),
+                "nodes_tombstoned": stats.get("nodes_tombstoned", 0)}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
 class DashboardHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=DASHBOARD_DIR, **kwargs)
@@ -142,6 +179,8 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             self._json_response(_stop_autotrain())
         elif self.path.startswith("/new-checkpoint"):
             self._json_response(_new_checkpoint())
+        elif self.path.startswith("/sleepstate"):
+            self._json_response(_run_sleepstate())
         elif self.path.startswith("/log"):
             self._json_response(self._read_log())
         elif self.path.startswith("/wm-state"):

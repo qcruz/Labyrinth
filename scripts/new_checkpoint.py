@@ -2,9 +2,9 @@
 """Rebuild the World Model in the current checkpoint.
 
 Called by the dashboard 'Build WM Checkpoint' button via serve.py.
-Builds a fresh enriched WM and replaces ONLY the wm_state in the
-existing checkpoint — AN weights, optimizer state, epoch, training
-progress are all preserved.
+Builds a fresh enriched WM, runs sleepstate to trim it to training
+size, and replaces ONLY the wm_state in the existing checkpoint —
+AN weights, optimizer state, epoch, training progress are all preserved.
 
 If no checkpoint exists, creates one with fresh ANs.
 """
@@ -23,6 +23,20 @@ def main():
 
     print("Building enriched WM...")
     wm = build_wm_enriched()
+    diag = wm.get_diagnostics()
+    print(f"  Pre-sleepstate: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
+
+    # Run sleepstate to trim — matches training params
+    wm.forget_pressure = 1.0
+    wm.forget_target_edges = 100000
+    wm.forget_target_nodes = 20000
+    sleep_stats = wm.sleepstate(consolidate=True, decompose=True,
+                                 recompose=True,
+                                 forget=True, forget_chance=1.0,
+                                 verbose=False)
+    diag = wm.get_diagnostics()
+    removed = sleep_stats.get('edges_removed', 0)
+    print(f"  Post-sleepstate: {diag['total_nodes']} nodes, {diag['total_edges']} edges (removed {removed})")
 
     os.makedirs("checkpoints", exist_ok=True)
 
@@ -53,7 +67,6 @@ def main():
         }, CKPT_PATH)
         print(f"Saved fresh checkpoint to {CKPT_PATH}")
 
-    diag = wm.get_diagnostics()
     print(f"WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
     print("Done.")
 
