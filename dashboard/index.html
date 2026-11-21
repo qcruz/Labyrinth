@@ -309,7 +309,11 @@
       <div class="kpi"><div class="label">Vocab Size</div><div class="value" id="wmVocab">—</div></div>
       <div class="kpi"><div class="label">Epoch</div><div class="value" id="wmEpoch">—</div></div>
     </div>
-    <button onclick="loadWMData()" style="margin:8px 0 16px 0;padding:6px 18px;background:var(--accent);color:#000;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Refresh WM Data</button>
+    <div style="display:flex;gap:12px;align-items:center;margin:8px 0 16px 0;">
+      <button onclick="loadWMData()" style="padding:6px 18px;background:var(--accent);color:#000;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Refresh WM Data</button>
+      <button onclick="buildWMCheckpoint()" id="wmBuildBtn" style="padding:6px 18px;background:#e67e22;color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Build WM Checkpoint</button>
+      <span id="wmBuildStatus" style="font-size:12px;"></span>
+    </div>
   </div>
 
   <!-- Feed Data Sources -->
@@ -1097,6 +1101,34 @@ async function loadWMData() {
     document.getElementById('wmNodes').textContent = 'Error';
     console.error('WM load error:', e);
   }
+}
+
+async function buildWMCheckpoint() {
+  const btn = document.getElementById('wmBuildBtn');
+  const status = document.getElementById('wmBuildStatus');
+  btn.disabled = true;
+  btn.textContent = 'Building...';
+  status.textContent = 'Building enriched WM + fresh AN (may take ~30s)...';
+  status.style.color = 'var(--muted)';
+  try {
+    const resp = await fetch('/new-checkpoint');
+    const data = await resp.json();
+    if (data.ok) {
+      status.textContent = 'Built! Loading WM data...';
+      status.style.color = 'var(--green)';
+      await loadWMData();
+      status.textContent = 'WM checkpoint ready.';
+    } else {
+      status.textContent = 'Error: ' + (data.error || 'Unknown');
+      status.style.color = 'var(--red)';
+    }
+  } catch(e) {
+    status.textContent = 'Failed: ' + e.message;
+    status.style.color = 'var(--red)';
+  }
+  btn.disabled = false;
+  btn.textContent = 'Build WM Checkpoint';
+  setTimeout(() => status.textContent = '', 8000);
 }
 
 function buildFeedSourceUI() {
