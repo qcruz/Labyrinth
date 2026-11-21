@@ -237,30 +237,36 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             return {**base_result, "loaded": False, "error": str(e)}
 
         wm_state = ckpt.get("wm_state", {})
-        nodes = len(wm_state.get("_node_embedding", []))
-        edges = len(wm_state.get("_edges", {}))
+        # state_dict keys don't have leading underscores
+        vocab = wm_state.get("vocab", {})
+        edges_dict = wm_state.get("edges", {})
+        nodes = len(wm_state.get("node_embedding", vocab))  # fallback to vocab len
+        edges = len(edges_dict)
         source = "checkpoint" if nodes > 0 else "empty"
 
-        tokens_observed = wm_state.get("_total_tokens_observed", 0)
-        vocab = wm_state.get("vocab", {})
-        frequencies = wm_state.get("_node_frequency", [])
-        stabilities = wm_state.get("_node_stability", [])
-        sequences = wm_state.get("_sequences", [])
+        tokens_observed = wm_state.get("total_tokens_observed", 0)
+        frequencies = wm_state.get("node_frequency", [])
+        stabilities = wm_state.get("node_stability", [])
+        sequences = wm_state.get("token_sequences", [])
 
         avg_freq = sum(frequencies) / max(nodes, 1) if frequencies else 0
         avg_stab = sum(stabilities) / max(nodes, 1) if stabilities else 0
         max_freq = max(frequencies) if frequencies else 0
         min_freq = min(frequencies) if frequencies else 0
 
-        edge_weights = [w for w in wm_state.get("_edges", {}).values()]
+        edge_weights = list(edges_dict.values()) if edges_dict else []
         avg_edge_w = sum(edge_weights) / max(len(edge_weights), 1) if edge_weights else 0
         max_edge_w = max(edge_weights) if edge_weights else 0
 
         freq_pairs = sorted(zip(frequencies, vocab.keys()), reverse=True)[:30]
         top_tokens = [{"token": t, "freq": int(f)} for f, t in freq_pairs] if freq_pairs else []
 
-        neighbors = wm_state.get("_neighbors", {})
-        nb_counts = [len(nbs) for nbs in neighbors.values()] if neighbors else []
+        # Neighbors aren't in state_dict — compute from edges
+        nb_counts_map = {}
+        for (a, b) in edges_dict.keys():
+            nb_counts_map[a] = nb_counts_map.get(a, 0) + 1
+            nb_counts_map[b] = nb_counts_map.get(b, 0) + 1
+        nb_counts = list(nb_counts_map.values()) if nb_counts_map else []
         avg_neighbors = sum(nb_counts) / max(len(nb_counts), 1) if nb_counts else 0
         max_neighbors = max(nb_counts) if nb_counts else 0
 
