@@ -109,7 +109,7 @@ class EquivalenceProofEnv(ControlEnv):
                          enabled_controls=enabled_controls,
                          max_steps_per_round=max_steps_per_round)
         self.difficulty = difficulty
-        self._nl_mode = difficulty >= 6
+        self._nl_mode = difficulty >= 8
         self.max_val = self.DIFF_MAX.get(min(self.difficulty, 10), 20)
         self.ops = self.DIFF_OPS.get(min(self.difficulty, 10), ["+", "-"])
         self.max_rounds = max_rounds
@@ -143,10 +143,16 @@ class EquivalenceProofEnv(ControlEnv):
         self._decompose_count = 0
         self._is_true_false = False
         if self.difficulty <= 1:
-            # D1: 100% direct compute (no true/false — WM can't discriminate)
-            self._generate_direct()
+            # D1: identity matching — "5 = ?" → 5 (distractor far away)
+            self._generate_identity()
         elif self.difficulty <= 2:
-            # D2: 50% one-hop, 30% true/false cross-op, 20% true/false direct
+            # D2: simple arithmetic, distant distractors
+            self._generate_simple_arith()
+        elif self.difficulty <= 3:
+            # D3: direct compute (old D1)
+            self._generate_direct()
+        elif self.difficulty <= 4:
+            # D4: 50% one-hop, 30% true/false cross-op, 20% true/false direct
             r = random.random()
             if r < 0.5:
                 self._generate_one_hop()
@@ -154,15 +160,51 @@ class EquivalenceProofEnv(ControlEnv):
                 self._generate_true_false_cross_op()
             else:
                 self._generate_true_false_direct()
-        elif self.difficulty <= 3:
+        elif self.difficulty <= 5:
             self._generate_cross_op()
         else:
-            # D4+: multi-hop (all difficulties use same generator, scaling via max_val/ops)
+            # D6+: multi-hop
             self._generate_multi_hop()
 
-        # D6+: apply NL wrapping to context
+        # D8+: apply NL wrapping to context
         if self._nl_mode:
             self._apply_nl_context()
+
+    def _generate_identity(self) -> None:
+        """D1: identity matching.  'A =' → answer A, distractor far away."""
+        val = random.randint(0, self.max_val)
+        self.correct_answer = val
+        self.context_tokens = [str(val), "=", "?"]
+        self.working_buffer = [str(val)]
+        # Distant distractor: at least 5 away
+        dist = random.choice([d for d in range(0, self.max_val + 10)
+                              if abs(d - val) >= 5])
+        self._answer_correct_idx = random.randint(0, 1)
+        if self._answer_correct_idx == 0:
+            self._answer_options = [str(val), str(dist)]
+        else:
+            self._answer_options = [str(dist), str(val)]
+
+    def _generate_simple_arith(self) -> None:
+        """D2: simple addition/subtraction, distant distractors."""
+        op = random.choice(["+", "-"])
+        a = random.randint(1, 10)
+        b = random.randint(1, 10)
+        if op == "-" and a < b:
+            a, b = b, a
+        result = _eval_expr(a, op, b)
+        if result is None:
+            return self._generate_simple_arith()
+        self.correct_answer = result
+        self.context_tokens = [str(a), op, str(b), "=", "?"]
+        self.working_buffer = [str(a), op, str(b)]
+        # Build options with distant distractors (at least 3 away)
+        distractors = []
+        for d in range(-15, 25):
+            if abs(d - result) >= 3 and d >= 0 and d != result:
+                distractors.append(d)
+        random.shuffle(distractors)
+        self._build_options_from_list(result, distractors[:6])
 
     def _generate_direct(self) -> None:
         op = random.choice(self.ops)
@@ -320,6 +362,20 @@ class EquivalenceProofEnv(ControlEnv):
                                str(c), op2, str(d)]
         self._answer_options = ["TRUE", "FALSE"]
         self._answer_correct_idx = 0 if is_true else 1
+
+    def _build_options_from_list(self, correct: int,
+                                distractors: list[int]) -> None:
+        """Build option list from pre-selected distractors."""
+        self._answer_correct_idx = random.randint(0, min(4, len(distractors)))
+        self._answer_options = []
+        d_iter = iter(distractors)
+        for i in range(max(len(distractors) + 1, 5)):
+            if i == self._answer_correct_idx:
+                self._answer_options.append(str(correct))
+            else:
+                self._answer_options.append(str(next(d_iter, correct + 99)))
+            if len(self._answer_options) >= 5:
+                break
 
     def _build_options(self, correct: int) -> None:
         self._answer_correct_idx = random.randint(0, 4)

@@ -1,0 +1,14 @@
+{
+  "wm_feed_sources": {
+    "math_starter": true,
+    "facts_starter": true,
+    "kinship": true,
+    "equivalence": true,
+    "word_relations": true,
+    "causal": true,
+    "sequential": true,
+    "corpus": true,
+    "taxonomy": true
+  },
+  "textgen_retrain": true
+}

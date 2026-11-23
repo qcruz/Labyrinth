@@ -309,8 +309,13 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
         avg_edge_w = sum(edge_weights) / max(len(edge_weights), 1) if edge_weights else 0
         max_edge_w = max(edge_weights) if edge_weights else 0
 
-        freq_pairs = sorted(zip(frequencies, vocab.keys()), reverse=True)[:100]
-        top_tokens = [{"token": t, "freq": int(f)} for f, t in freq_pairs] if freq_pairs else []
+        # Build token→frequency mapping using vocab (token→node_id) + frequency list
+        token_freq_pairs = []
+        for token, node_id in vocab.items():
+            if node_id < len(frequencies):
+                token_freq_pairs.append((frequencies[node_id], token))
+        token_freq_pairs.sort(reverse=True)
+        top_tokens = [{"token": t, "freq": int(f)} for f, t in token_freq_pairs[:100]]
 
         # Neighbors from edge keys (strings like "0,1")
         nb_counts_map = {}
@@ -322,6 +327,21 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
         nb_counts = list(nb_counts_map.values()) if nb_counts_map else []
         avg_neighbors = sum(nb_counts) / max(len(nb_counts), 1) if nb_counts else 0
         max_neighbors = max(nb_counts) if nb_counts else 0
+
+        # TextGen info
+        tg_info = {"available": False}
+        tg_state = ckpt.get("textgen_state")
+        if tg_state and tg_state.get("trained"):
+            tg_cfg = tg_state.get("config", {})
+            tg_info = {
+                "available": True,
+                "trained": True,
+                "vocab_size": len(tg_state.get("token_to_id", {})),
+                "backend": tg_cfg.get("backend", "unknown"),
+                "d_model": tg_cfg.get("embed_dim", 0),
+                "num_layers": tg_cfg.get("num_layers", 0),
+                "max_seq_len": tg_cfg.get("max_seq_len", 0),
+            }
 
         return {
             **base_result,
@@ -342,6 +362,7 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             "max_neighbors": max_neighbors,
             "top_tokens": top_tokens,
             "epoch": ckpt.get("epoch"),
+            "textgen": tg_info,
         }
 
     def _read_an_state(self):

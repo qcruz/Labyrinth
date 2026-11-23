@@ -42,8 +42,56 @@ from ..data_generators.facts_generator import (
 )
 
 
+def _build_identity_questions() -> list[tuple[list[str], str, list[str]]]:
+    """D1: context-echo membership — answer appears in context.
+
+    'apple fruit ?' → apple (distractor: hydrogen)
+    The correct answer is literally in the context, so the scoring AN
+    just needs to match a context token — same pattern as Equiv identity.
+    """
+    questions = []
+
+    # Collect distant distractor pools
+    all_animal = []
+    for cat in ("mammal", "bird", "fish", "reptile", "insect"):
+        all_animal.extend(CATEGORIES.get(cat, []))
+    all_elements = list(ELEMENTS.keys())
+    all_countries = list(CAPITALS.keys())
+
+    # Animals/plants get element distractors, elements get animal distractors
+    distant_pools = {
+        "mammal": all_elements, "bird": all_elements, "fish": all_elements,
+        "reptile": all_elements, "insect": all_elements,
+        "fruit": all_elements, "vegetable": all_elements,
+    }
+
+    for category, members in CATEGORIES.items():
+        pool = distant_pools.get(category, all_elements)
+        for member in members:
+            distractors = [d for d in pool if d != member]
+            # Context includes the member so AN can echo-match
+            questions.append(([member, category, "?"], member, distractors))
+
+    # Continents
+    for continent, countries in CONTINENTS.items():
+        for country in countries:
+            distractors = [d for d in all_elements if d != country]
+            questions.append(([country, continent, "?"], country, distractors))
+
+    # Element states
+    state_groups: dict[str, list[str]] = {}
+    for elem, props in ELEMENTS.items():
+        state_groups.setdefault(props["state"], []).append(elem)
+    for state, elems in state_groups.items():
+        for elem in elems:
+            distractors = [d for d in all_animal if d != elem]
+            questions.append(([elem, state, "?"], elem, distractors))
+
+    return questions
+
+
 def _build_membership_questions() -> list[tuple[list[str], str, list[str]]]:
-    """Build all membership questions: category -> member."""
+    """D2+: membership questions with same-domain distractors."""
     questions = []
 
     all_members = []
@@ -99,21 +147,26 @@ class CategoryMembershipEnv(ControlEnv):
         # D9+: generate mode — TextGen produces answer
         self.generate_mode = difficulty >= 9
 
-        all_questions = _build_membership_questions()
         if difficulty <= 1:
+            # D1: direct membership with distant distractors
+            self.questions = _build_identity_questions()
+        elif difficulty <= 2:
+            # D2: same-domain distractors, basic categories only
+            all_questions = _build_membership_questions()
             categories = set(CATEGORIES.keys())
             self.questions = [q for q in all_questions
                               if q[0][0] in categories]
-        elif difficulty <= 2:
-            self.questions = [q for q in all_questions
-                              if q[0][1] in ("includes", "contains")]
+        elif difficulty <= 3:
+            # D3: all membership types (includes, contains)
+            self.questions = _build_membership_questions()
         else:
-            self.questions = all_questions
+            # D4+: all questions
+            self.questions = _build_membership_questions()
 
         # For generate mode, build valid answers set per category
         # (any member of the category is correct, not just the one drawn)
         self._valid_answers: dict[str, set[str]] = {}
-        for ctx, correct, distractors in all_questions:
+        for ctx, correct, distractors in _build_membership_questions():
             cat = ctx[0]
             if cat not in self._valid_answers:
                 self._valid_answers[cat] = set()

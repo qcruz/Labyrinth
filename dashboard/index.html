@@ -354,6 +354,29 @@
       <span style="color:var(--muted);">Load data to view</span>
     </div>
   </div>
+
+  <!-- TextGen Status -->
+  <div class="an-section">
+    <h3>TextGen — Internal Language Model</h3>
+    <div class="kpi-row" id="tgKpiRow">
+      <div class="kpi"><div class="label">Status</div><div class="value" id="tgStatus">—</div></div>
+      <div class="kpi"><div class="label">Vocab</div><div class="value" id="tgVocab">—</div></div>
+      <div class="kpi"><div class="label">Backend</div><div class="value" id="tgBackend">—</div></div>
+      <div class="kpi"><div class="label">Model</div><div class="value" id="tgModel">—</div></div>
+      <div class="kpi"><div class="label">Context Window</div><div class="value" id="tgCtxLen">—</div></div>
+    </div>
+    <div style="margin-top:12px;">
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+        <input type="checkbox" id="tgRetrainToggle" checked>
+        <span style="font-weight:600;">Periodic Retrain</span>
+        <span style="color:var(--muted);font-size:12px;">— retrain TextGen on corpus every 50 epochs during training</span>
+      </label>
+      <div style="margin-top:8px;display:flex;gap:12px;align-items:center;">
+        <button onclick="saveTGConfig()" style="padding:6px 18px;background:var(--accent);color:#000;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Save TextGen Config</button>
+        <span id="tgConfigStatus" style="font-size:12px;"></span>
+      </div>
+    </div>
+  </div>
 </div><!-- /tab-wm -->
 
 <script>
@@ -591,17 +614,39 @@ function renderEpochTimeChart(history) {
   const times = history.filter(h => h.epoch_time_s != null);
   if (!times.length) return;
   const labels = times.map(h => h.epoch);
-  const data = times.map(h => h.epoch_time_s);
+  const timeData = times.map(h => h.epoch_time_s);
+  const nodeData = times.map(h => h.wm_nodes || null);
+  const edgeData = times.map(h => h.wm_edges || null);
+  const hasWM = nodeData.some(v => v !== null);
   const ctx = document.getElementById('epochTimeChart').getContext('2d');
   if (epochTimeChartInst) epochTimeChartInst.destroy();
+  const datasets = [
+    { label: 'Epoch Time (s)', data: timeData, borderColor: '#d29922', backgroundColor: 'rgba(210,153,34,0.1)', fill: true, tension: 0.3, pointRadius: 2, yAxisID: 'y' }
+  ];
+  if (hasWM) {
+    datasets.push({ label: 'WM Nodes', data: nodeData, borderColor: '#58a6ff', backgroundColor: 'transparent', borderDash: [4,2], tension: 0.3, pointRadius: 1, yAxisID: 'y1' });
+    datasets.push({ label: 'WM Edges', data: edgeData, borderColor: '#7ee787', backgroundColor: 'transparent', borderDash: [2,2], tension: 0.3, pointRadius: 1, yAxisID: 'y2' });
+  }
+  const scales = {
+    x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
+    y: { min: 0, position: 'left', grid: { color: '#21262d' }, ticks: { color: '#d29922', callback: v => v+'s' } }
+  };
+  if (hasWM) {
+    scales.y1 = { min: 0, position: 'right', grid: { drawOnChartArea: false }, ticks: { color: '#58a6ff', callback: v => v >= 1000 ? (v/1000).toFixed(0)+'K' : v } };
+    scales.y2 = { min: 0, position: 'right', grid: { drawOnChartArea: false }, ticks: { color: '#7ee787', callback: v => v >= 1000 ? (v/1000).toFixed(0)+'K' : v }, display: false };
+  }
   epochTimeChartInst = new Chart(ctx, {
     type: 'line',
-    data: { labels, datasets: [{ label: 'Epoch Time (s)', data, borderColor: '#d29922', backgroundColor: 'rgba(210,153,34,0.1)', fill: true, tension: 0.3, pointRadius: 2 }]},
+    data: { labels, datasets },
     options: { responsive: true, maintainAspectRatio: false,
       plugins: { legend: { labels: { color: '#8b949e', font: { size: 10 } } },
-        tooltip: { backgroundColor: '#1c2128', titleColor: '#e6edf3', bodyColor: '#e6edf3', borderColor: '#30363d', borderWidth: 1, callbacks: { label: ctx => `${ctx.parsed.y.toFixed(1)}s` } } },
-      scales: { x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
-                y: { min: 0, grid: { color: '#21262d' }, ticks: { color: '#8b949e', callback: v => v+'s' } } } }
+        tooltip: { backgroundColor: '#1c2128', titleColor: '#e6edf3', bodyColor: '#e6edf3', borderColor: '#30363d', borderWidth: 1,
+          callbacks: { label: c => {
+            if (c.datasetIndex === 0) return `${c.parsed.y.toFixed(1)}s`;
+            const v = c.parsed.y;
+            return `${c.dataset.label}: ${v >= 1000 ? (v/1000).toFixed(1)+'K' : v}`;
+          } } } },
+      scales }
   });
 }
 
@@ -802,7 +847,9 @@ async function newCheckpoint() {
 const ALL_DOMAIN_NAMES = [
   'FactsQA','Category','Sequence','TokenMath','Equiv','Kinship','GapDetect',
   'Memory','Fidelity','AdvMath','Logic','WikiComp','WordRel','ReadComp',
-  'ConfCal','EpiRecall','SignalRec','Comedy','GenTrain','Analogy'
+  'ConfCal','EpiRecall','SignalRec','Comedy','GenTrain','Analogy',
+  'TextProd','TicTacToe','RPS','SelfTrain','SourceEval',
+  'RoomNav','CoinPred','CardWar','PatMatch','Trivia'
 ];
 let domainPickerBuilt = false;
 
@@ -1027,6 +1074,7 @@ const WM_FEED_SOURCES = [
   {id: 'causal', label: 'Causal Patterns', desc: 'If-then pairs: weather, nature, physical, human (cause→effect)', default: true},
   {id: 'sequential', label: 'Sequential Ordering', desc: 'Counting 1-25, evens, odds, alphabet, days of week, months (sliding windows)', default: true},
   {id: 'corpus', label: 'Text Corpus Sample', desc: '500 random sequences from corpus (78K seqs, 2.5M tokens — Gutenberg books, Wikipedia, Llama, math)', default: true, detail: 'gutenberg_11, gutenberg_35, gutenberg_74, gutenberg_84, gutenberg_244, gutenberg_1232, gutenberg_1952, gutenberg_17208, wikipedia, llama, math_generated, factual_qa'},
+  {id: 'taxonomy', label: 'Category Taxonomy', desc: 'Category→member pairs (fruit→apple, mammal→dog, Europe→France, gas→hydrogen) with 5x reinforcement', default: true},
 ];
 
 let wmFeedConfig = null;
@@ -1099,6 +1147,29 @@ async function loadWMData() {
     } else {
       topEl.innerHTML = '<span style="color:var(--muted);">No data</span>';
     }
+
+    // TextGen status
+    const tg = d.textgen || {};
+    if (tg.available) {
+      document.getElementById('tgStatus').textContent = 'Trained';
+      document.getElementById('tgStatus').style.color = 'var(--green)';
+      document.getElementById('tgVocab').textContent = (tg.vocab_size || 0).toLocaleString();
+      document.getElementById('tgBackend').textContent = tg.backend || '—';
+      document.getElementById('tgModel').textContent = tg.num_layers ? `${tg.num_layers}L/${tg.d_model}d` : '—';
+      document.getElementById('tgCtxLen').textContent = tg.max_seq_len || '—';
+    } else {
+      document.getElementById('tgStatus').textContent = 'Not loaded';
+      document.getElementById('tgStatus').style.color = 'var(--red)';
+    }
+
+    // Load TextGen retrain toggle from config
+    try {
+      const cfgResp = await fetch('/config');
+      const cfg = await cfgResp.json();
+      if (cfg.textgen_retrain !== undefined) {
+        document.getElementById('tgRetrainToggle').checked = cfg.textgen_retrain;
+      }
+    } catch(e) {}
 
   } catch(e) {
     document.getElementById('wmNodes').textContent = 'Error';
@@ -1208,6 +1279,31 @@ async function saveWMFeedConfig() {
     setTimeout(() => statusEl.textContent = '', 4000);
   } catch(e) {
     document.getElementById('wmFeedStatus').textContent = 'Save failed: ' + e.message;
+  }
+}
+
+// ═══════════════════ TEXTGEN CONFIG ═══════════════════
+
+async function saveTGConfig() {
+  const enabled = document.getElementById('tgRetrainToggle').checked;
+  try {
+    const resp = await fetch('/an-config', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({textgen_retrain: enabled})
+    });
+    const data = await resp.json();
+    const statusEl = document.getElementById('tgConfigStatus');
+    if (data.ok) {
+      statusEl.textContent = enabled ? 'Retrain enabled — will run every 50 epochs.' : 'Retrain disabled.';
+      statusEl.style.color = 'var(--green)';
+    } else {
+      statusEl.textContent = 'Error: ' + (data.error || 'Unknown');
+      statusEl.style.color = 'var(--red)';
+    }
+    setTimeout(() => statusEl.textContent = '', 4000);
+  } catch(e) {
+    document.getElementById('tgConfigStatus').textContent = 'Save failed: ' + e.message;
   }
 }
 

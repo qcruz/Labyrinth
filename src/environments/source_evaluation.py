@@ -115,37 +115,45 @@ class SourceEvaluationEnv(ControlEnv):
         self.round_decided = True
         info["source_type"] = self.source_type
         info["absorb_weight"] = weight
+        info["content_selected"] = "absorb"
 
         if self.source_type == "reliable":
             self.correct_absorbs += 1
+            info["correct"] = True
             return 1.5
         elif self.source_type == "unreliable":
             self.bad_absorbs += 1
+            info["correct"] = False
             return -2.0
         else:  # mixed
+            info["correct"] = False
             return -0.3
 
     def _on_skip(self, info):
         """Score the skip decision."""
         self.round_decided = True
         info["source_type"] = self.source_type
+        info["content_selected"] = "skip"
 
         if self.source_type == "unreliable":
             self.correct_skips += 1
+            info["correct"] = True
             return 1.0
         elif self.source_type == "reliable":
             self.missed_absorbs += 1
+            info["correct"] = False
             return -0.5
         else:  # mixed
+            info["correct"] = True
             return 0.3
 
-    def _on_submit(self, info):
+    def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
         """Submit = advance to next round."""
         self.current_round += 1
         info["rounds_completed"] = self.current_round
 
         if self.current_round >= self.max_rounds:
-            # Final round done
+            self.submitted = True
             return 0.0
 
         # Start next round

@@ -116,6 +116,7 @@ class TokenGraphWorldModel(nn.Module):
         self._ctx_activation_count: dict[int, int] = {}  # times activated in context
         self._ctx_emb_centroid: torch.Tensor | None = None
         self._ctx_emb_dirty: bool = True
+        self._baseline_fp_cache: list[float] | None = None
 
         # ── Sequence inverted index ──
         # token_id → set of sequence IDs that contained this token
@@ -2784,6 +2785,7 @@ class TokenGraphWorldModel(nn.Module):
         # Cache embedding centroid for scoring
         self._ctx_emb_centroid = None
         self._ctx_emb_dirty = True
+        self._baseline_fp_cache = None
 
     def step_decay_activation(self, factor: float = 0.995) -> None:
         """Apply small decay to all activations. Call once per step.
@@ -2801,8 +2803,12 @@ class TokenGraphWorldModel(nn.Module):
         for nid in to_remove:
             del self._ctx_activation[nid]
             self._ctx_activation_count.pop(nid, None)
+        # Invalidate caches only when nodes are actually removed
         if to_remove:
             self._ctx_emb_dirty = True
+            self._baseline_fp_cache = None
+        # Decay changes activation values but not the activated set —
+        # baseline fingerprint cache stays valid (stats shift marginally)
             self._cached_activation_summary = None
 
     def clear_context_activation(self) -> None:
@@ -2811,6 +2817,7 @@ class TokenGraphWorldModel(nn.Module):
         self._ctx_activation_count.clear()
         self._ctx_emb_centroid = None
         self._ctx_emb_dirty = True
+        self._baseline_fp_cache = None
 
     _cached_activation_summary: list[float] | None = None
 
@@ -2968,7 +2975,7 @@ class TokenGraphWorldModel(nn.Module):
     # ── Percentile Diff Encoding ──────────────────────────────────
 
     _FINGERPRINT_P = 8   # number of bands (fixed partition of ALL WM nodes by ID)
-    _FINGERPRINT_K = 42  # stats per band (see docstring)
+    _FINGERPRINT_K = 44  # stats per band (see docstring)
 
     def _compute_band_stats(self, band_node_ids: list[range] | list[list[int]],
                             act: dict[int, float],
@@ -2986,7 +2993,7 @@ class TokenGraphWorldModel(nn.Module):
         direct_ctx_ids: node IDs directly in context (act=1.0, not spread).
         Used for context-exclusive AWE channels.
 
-        Stats per band (K=40):
+        Stats per band (K=44):
         Activation shape:
           0:     activated_fraction
           1:     mean_activated_index (avg position 0..1 of activated nodes in band)
@@ -3017,6 +3024,9 @@ class TokenGraphWorldModel(nn.Module):
         Structural:
           40:    triangle_closure        (sum of min(ew_OA, ew_OB, ew_AB)*act_A*act_B for all activated pairs A,B sharing edge)
           41:    recency_gradient_align  (correlation between edge weights to activated nbs and their activation values)
+        Directional edge AWE:
+          42:    outgoing_awe            (sum of edge(nid→nb).weight * act_nid * act_nb — this node predicts neighbors)
+          43:    incoming_awe            (sum of edge(nb→nid).weight * act_nid * act_nb — neighbors predict this node)
         """
         import math as _math
 
@@ -3076,6 +3086,8 @@ class TokenGraphWorldModel(nn.Module):
             s_ctx_awe = 0.0  # context-exclusive AWE (only direct context neighbors)
             s_pre_awe = 0.0  # AWE to pre-existing activated neighbors (not option-spread)
             s_spread_awe = 0.0  # AWE to option-spread-only neighbors
+            s_out_awe = 0.0  # directional: outgoing edge weight (nid→nb) * act * act
+            s_in_awe = 0.0   # directional: incoming edge weight (nb→nid) * act * act
             _dci = direct_ctx_ids or set()
 
             # For S1 (triangle closure) and S2 (recency gradient alignment):
@@ -3132,7 +3144,9 @@ class TokenGraphWorldModel(nn.Module):
                     # Within-band activated edge
                     if nb_id in band_act_set:
                         band_adj[nid].add(nb_id)
-                    edge = self._edges.get((nid, nb_id)) or self._edges.get((nb_id, nid))
+                    e_out = self._edges.get((nid, nb_id))
+                    e_in = self._edges.get((nb_id, nid))
+                    edge = e_out or e_in
                     if edge:
                         w = edge[_E_W]
                         s_ew += w; ew_ct += 1
@@ -3143,6 +3157,12 @@ class TokenGraphWorldModel(nn.Module):
                         # Activation-weighted edge: weight * act_a * act_b
                         s_awe += w * av * nb_av
                         s_awp += av * nb_av / (edge[_E_D] + 0.1)
+                        # Directional AWE
+                        act_prod = av * nb_av
+                        if e_out:
+                            s_out_awe += e_out[_E_W] * act_prod
+                        if e_in:
+                            s_in_awe += e_in[_E_W] * act_prod
                         # Context-exclusive AWE: only direct context tokens
                         if nb_id in _dci:
                             s_ctx_awe += w * av * nb_av
@@ -3298,6 +3318,9 @@ class TokenGraphWorldModel(nn.Module):
                 # Structural
                 _l(s_triangle + 1) / _l(100 * n_act + 1),     # 40: triangle_closure
                 max(min(s_rga, 1.0), -1.0),                    # 41: recency_gradient_align (correlation, clamped [-1,1])
+                # Directional edge AWE
+                _l(s_out_awe + 1) / _l(100 * n_act + 1),      # 42: outgoing_awe (nid→nb, this node predicts)
+                _l(s_in_awe + 1) / _l(100 * n_act + 1),       # 43: incoming_awe (nb→nid, neighbors predict this)
             ])
 
         return result
@@ -3328,13 +3351,19 @@ class TokenGraphWorldModel(nn.Module):
         ALL WM nodes partitioned into P equal bands by node_id. Stats
         aggregate over the activated subset within each band.
 
-        Returns flat list of P*K floats.
+        Returns flat list of P*K floats.  Cached for the default (non-simulated)
+        activation state — invalidated when activation changes.
         """
         P = self._FINGERPRINT_P
         K = self._FINGERPRINT_K
         total_nodes = self.next_id
         if total_nodes == 0:
             return [0.0] * (P * K)
+
+        # Use cache for the default activation state (not simulated)
+        is_default = activation is None and direct_ctx_ids is None
+        if is_default and self._baseline_fp_cache is not None:
+            return self._baseline_fp_cache
 
         act = activation if activation is not None else self._ctx_activation
         act_set = set(act.keys()) if act else set()
@@ -3345,14 +3374,17 @@ class TokenGraphWorldModel(nn.Module):
             direct_ctx_ids = {nid for nid, a in act.items() if a >= 1.0}
 
         # Activation threshold: nodes below this skip neighbor traversal.
-        # Set below spread value (0.3) so spread neighbors still contribute
-        # to edge stats, but above noise floor to filter irrelevant nodes.
-        act_threshold = 0.1
+        act_threshold = 0.15
 
         bands = self._build_band_partitions()
-        return self._compute_band_stats(bands, act, act_set,
-                                        act_threshold=act_threshold,
-                                        direct_ctx_ids=direct_ctx_ids)
+        result = self._compute_band_stats(bands, act, act_set,
+                                          act_threshold=act_threshold,
+                                          direct_ctx_ids=direct_ctx_ids)
+
+        if is_default:
+            self._baseline_fp_cache = result
+
+        return result
 
     def _simulate_option_fingerprint(self, opt_id: int,
                                       baseline_fp: list[float],
@@ -3415,16 +3447,16 @@ class TokenGraphWorldModel(nn.Module):
                                      ) -> tuple[torch.Tensor, torch.Tensor | None]:
         """Activation-based compact state — band fingerprint encoding.
 
-        322 channels per option:
-          0-319: band diffs (P=8 × K=40 = 320)
+        354 channels per option:
+          0-351: band diffs (P=8 × K=44 = 352)
                  Fixed contiguous partitions of ALL WM nodes by node_id.
-                 Per band K=40: activation shape (6) + node properties (17) +
+                 Per band K=44: activation shape (6) + node properties (17) +
                  edge properties (8) + counts (1) + chains (3) + act_weighted (3) +
-                 context_exclusive (2)
-           320: ctrl_id
-           321: activation_rank
+                 context_exclusive (2) + structural (2) + directional (2)
+           352: ctrl_id
+           353: activation_rank
 
-        Context: 320-dim baseline band fingerprint (P*K).
+        Context: 352-dim baseline band fingerprint (P*K).
         """
         if option_tokens is None:
             _baseline_fp = self._compute_activation_fingerprint()

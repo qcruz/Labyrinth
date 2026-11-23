@@ -166,12 +166,19 @@ class TextProductionEnv(ControlEnv):
         except Exception:
             return -0.1
 
-    def _on_submit(self, info: dict) -> float:
-        """Score generated output for quality."""
+    def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
+        """Score generated output for quality (called on submit)."""
         new_tokens = self.output_buffer
         info["output"] = " ".join(new_tokens)
 
         if not new_tokens:
+            info["content_selected"] = "submit"
+            info["correct"] = False
+            self.round_num += 1
+            if self.round_num < self.max_rounds:
+                self._new_topic()
+            else:
+                self.submitted = True
             return -0.5
 
         # WM coverage
@@ -203,6 +210,8 @@ class TextProductionEnv(ControlEnv):
         info["diversity"] = round(diversity, 3)
         info["bigram_coherence"] = round(bigram_score, 3)
         info["quality"] = round(quality, 3)
+        info["content_selected"] = "submit"
+        info["correct"] = quality >= 0.4
 
         self.total_score += reward
         self.generations += 1
@@ -210,7 +219,8 @@ class TextProductionEnv(ControlEnv):
 
         if self.round_num < self.max_rounds:
             self._new_topic()
-            self.submitted = False  # allow continued play
+        else:
+            self.submitted = True
 
         return reward
 

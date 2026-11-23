@@ -2,6 +2,77 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 77 — 2026-11-22 | Priority: 310-epoch review, dashboard, doc sync, D1 simplification
+
+**Tasks accomplished:**
+- Reviewed 310-epoch training run results — identified 6 key issues (WM bloat, control token bloat, dead domains, escalation problems, sparse training, TextGen underuse)
+- Simplified D1 difficulty levels for Sequence (single next token A→B), Equiv (identity match 5=?→5), Category (echo-match apple fruit ?→apple)
+- Fixed running average persistence — EMA from old checkpoint was contaminating new runs. `new_checkpoint.py` now resets running_avgs, episode_counts, domain_levels, epoch to fresh state
+- Fixed dashboard data clearing on new checkpoint — training_history.json deleted on rebuild
+- Added WM nodes/edges overlay on epoch time chart in dashboard
+- Added baseline fingerprint caching (~12% speedup on WM signal computation)
+- Fixed top tokens frequency calculation — was using wrong index mapping
+- Added category taxonomy reinforcement to `build_wm_enriched()` — 5x taxonomy reps + 5x direct category→member pairs
+- Added "Category Taxonomy" toggle to dashboard WM feed sources
+- Fixed Memory MAX_DIFFICULTY: 3 → 10 (full 10 difficulty tiers)
+- **Full doc sync**: Updated README.md, ROADMAP.md, ARCHITECTURE_SPEC.md, ENVIRONMENTS.md, TRAINING_ROADMAP.md — all were stale (referencing S56-S60)
+
+**Key findings — 310-epoch run analysis:**
+
+| Issue | Detail |
+|-------|--------|
+| WM balloon | Corpus replenishment adds ~40K edges every 15 epochs, sleepstate removes ~8K. Net +32K/cycle. WM grew from 8K to 25K nodes. |
+| Control token bloat | 14 active controls. boost/dampen/prune/scatter consume steps with no measurable accuracy benefit. |
+| Dead domains | ConfCal D9, ReadComp D9, Fidelity D3 all at 0%. Escalated too fast, can't recover. |
+| Auto-escalation | Threshold too permissive (3 eps at random+10pp). Domains escalate then fail. No de-escalation mechanism. |
+| Sparse rotation | 20 domains / 3 per epoch = each domain trains once per ~7 epochs. 315 epochs → only 40-47 eps per domain. |
+| TextGen underuse | generate called ~10-130/epoch but no domain successfully operates at D9 (generate-required). |
+
+**Training Results (Epoch 315, v43):**
+
+| Domain | Level | RunAvg | Rand | pp>R | Status |
+|--------|-------|--------|------|------|--------|
+| WikiComp | D1 | 54% | 50% | +4 | OK |
+| AdvMath | D1 | 50% | 50% | +0 | At random |
+| TokenMath | D2 | 37% | 33% | +4 | OK |
+| SignalRec | D2 | 35% | 33% | +2 | OK |
+| Analogy | D2 | 29% | 33% | -4 | Below random |
+| Comedy | D3 | 27% | 25% | +2 | OK |
+| Equiv | D3 | 26% | 25% | +1 | Marginal |
+| Memory | D3 | 25% | 25% | +0 | Stalled |
+| Fidelity | D3 | 0% | 25% | -25 | Dead |
+| Category | D4 | 22% | 20% | +2 | Marginal |
+| EpiRecall | D4 | 28% | 20% | +8 | OK |
+| FactsQA | D5 | 24% | 20% | +4 | Marginal |
+| Sequence | D5 | 26% | 20% | +6 | OK |
+| Logic | D5 | 22% | 20% | +2 | Marginal |
+| WordRel | D5 | 23% | 20% | +3 | Marginal |
+| GenTrain | D5 | 21% | 20% | +1 | Marginal |
+| Kinship | D8 | 23% | 20% | +3 | Just escalated |
+| GapDetect | D8 | 24% | 20% | +4 | Marginal |
+| ConfCal | D9 | 0% | 20% | -20 | Dead |
+| ReadComp | D9 | 0% | 20% | -20 | Dead |
+
+PI: 55.8 | 11 at D4+ | 16/20 above random
+
+**Files changed:**
+- `README.md` — full rewrite (architecture, performance, environments, scripts)
+- `ROADMAP.md` — full rewrite (current scores, issues, priorities)
+- `docs/ARCHITECTURE_SPEC.md` — full rewrite (band fingerprint, 14 controls, split scoring AN)
+- `docs/ENVIRONMENTS.md` — full rewrite (20 active domains, current levels)
+- `docs/TRAINING_ROADMAP.md` — full rewrite (current state, escalation issues)
+- `src/environments/sequence_completion.py` — simplified D1 (single next token)
+- `src/environments/equivalence_proof.py` — simplified D1 (identity match)
+- `src/environments/category_membership.py` — simplified D1 (echo-match), fixed _valid_answers bug
+- `scripts/new_checkpoint.py` — reset running_avgs/episode_counts/domain_levels/epoch on rebuild, clear training_history.json
+- `scripts/train_incremental.py` — Memory MAX_DIFFICULTY 3→10, taxonomy reinforcement with dashboard config toggle, WM nodes/edges in history, category taxonomy data feed
+- `src/world_model/token_graph_world_model.py` — baseline fingerprint caching, activation threshold 0.15
+- `dashboard/index.html` — epoch time WM overlay, taxonomy feed toggle
+- `dashboard/serve.py` — fixed top tokens frequency calculation
+- `dashboard/config.json` — added taxonomy feed source
+
+**Next session:** Fix WM bloat (disable or reduce corpus replenishment), prune control tokens (14→~8), add de-escalation mechanism, de-escalate dead domains (ConfCal/ReadComp/Fidelity to D1). Consider adding TextGen training domain. Brainstorm new environments for capability expansion.
+
 ## Session 76 — 2026-11-21 | Priority: Scoring AN interference, dashboard, training fixes
 
 **Tasks accomplished:**

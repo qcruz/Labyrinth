@@ -1,19 +1,19 @@
 """
-Trivia Quiz — General knowledge multiple choice.
+Trivia Quiz — General knowledge multiple choice (ControlEnv version)
 
-Can load questions from:
-  1. Built-in pools (geography, science, history, culture)
-  2. External JSON files (for benchmark datasets like ARC, MMLU)
+Built-in question pools across geography, science, history, and culture.
+Can also load external JSON question sets (ARC, MMLU format).
 
-Each round: question tokens + 5 answer options. Standard interface.
-
-Actions: 0-4 (select answer from options)
+Difficulty:
+  1: geography + science (2 options)
+  2: + history (3 options)
+  3: + culture (4 options)
+  4+: all categories (5 options)
 """
 
 import json
 import random
-import torch
-from .base import Environment
+from .control_env import ControlEnv
 
 
 # ── Built-in question pools ──
@@ -44,16 +44,12 @@ GEOGRAPHY_QUESTIONS = [
 SCIENCE_QUESTIONS = [
     (["What", "planet", "has", "most", "moons"], "Saturn",
      ["Jupiter", "Uranus", "Neptune", "Mars"]),
-    (["What", "is", "the", "speed", "of", "light", "m/s"], "300000000",
-     ["150000000", "100000000", "500000000", "200000000"]),
     (["What", "gas", "do", "plants", "absorb"], "carbon_dioxide",
      ["oxygen", "nitrogen", "hydrogen", "helium"]),
     (["What", "is", "the", "hardest", "natural", "substance"], "diamond",
      ["steel", "titanium", "quartz", "sapphire"]),
     (["How", "many", "chromosomes", "do", "humans", "have"], "46",
      ["23", "48", "44", "42"]),
-    (["What", "is", "absolute", "zero", "in", "Celsius"], "-273",
-     ["-100", "-373", "-0", "-459"]),
     (["What", "organ", "pumps", "blood"], "heart",
      ["lungs", "liver", "brain", "kidney"]),
     (["What", "force", "keeps", "planets", "in", "orbit"], "gravity",
@@ -103,93 +99,69 @@ CULTURE_QUESTIONS = [
 ]
 
 
-class TriviaQuizEnv(Environment):
-    """
-    General knowledge quiz environment.
+class TriviaQuizEnv(ControlEnv):
+    """General knowledge quiz with built-in question pools."""
 
-    Can use built-in questions or load from external JSON.
-    """
-
-    OBS_SIZE = 32
-    NUM_ACTIONS = 5
-
-    def __init__(self, difficulty: int = 1, rounds: int = 50,
+    def __init__(self, difficulty: int = 1, max_rounds: int = 20,
+                 max_steps_per_round: int = 6,
                  external_questions: list | None = None):
+        super().__init__(max_steps=max_rounds * max_steps_per_round,
+                         max_steps_per_round=max_steps_per_round)
         self.difficulty = difficulty
-        self.max_rounds = rounds
-        self.round = 0
-        self.correct_count = 0
-        self.total_count = 0
-
-        self.context_tokens: list[str] = []
-        self.options: list[str] = []
-        self.correct_idx: int = 0
+        self.max_rounds = max_rounds
 
         if external_questions:
-            self.questions = external_questions
+            self._questions = external_questions
         else:
-            if difficulty <= 1:
-                self.questions = GEOGRAPHY_QUESTIONS + SCIENCE_QUESTIONS
-            elif difficulty <= 2:
-                self.questions = (GEOGRAPHY_QUESTIONS + SCIENCE_QUESTIONS
-                                  + HISTORY_QUESTIONS)
-            else:
-                self.questions = (GEOGRAPHY_QUESTIONS + SCIENCE_QUESTIONS
-                                  + HISTORY_QUESTIONS + CULTURE_QUESTIONS)
+            self._questions = list(GEOGRAPHY_QUESTIONS + SCIENCE_QUESTIONS)
+            if difficulty >= 2:
+                self._questions += HISTORY_QUESTIONS
+            if difficulty >= 3:
+                self._questions += CULTURE_QUESTIONS
 
-    @classmethod
-    def from_json(cls, path: str, rounds: int = 50):
-        """Load questions from JSON file.
-
-        Expected format: list of {"question": [...tokens], "answer": str,
-                                   "distractors": [str, ...]}
-        """
-        with open(path) as f:
-            data = json.load(f)
-        questions = []
-        for item in data:
-            q = item["question"] if isinstance(item["question"], list) else item["question"].split()
-            questions.append((q, item["answer"], item["distractors"][:4]))
-        return cls(external_questions=questions, rounds=rounds)
-
-    def reset(self) -> torch.Tensor:
-        self.round = 0
+        self._answer_options: list[str] = []
+        self._answer_correct_idx: int = 0
+        self.correct_answer: str = ""
+        self.round_num = 0
         self.correct_count = 0
         self.total_count = 0
-        self._generate_problem()
-        return torch.zeros(self.OBS_SIZE)
 
-    def _generate_problem(self):
-        context, correct, distractors = random.choice(self.questions)
-        self.context_tokens = list(context)
+    def _on_reset(self):
+        self.round_num = 0
+        self.correct_count = 0
+        self.total_count = 0
+        self._new_question()
 
-        self.correct_idx = random.randint(0, 4)
-        self.options = []
+    def _new_question(self):
+        context_tokens, correct, distractors = random.choice(self._questions)
+        self.correct_answer = correct
+        self.context_tokens = list(context_tokens) + ["?"]
+        self.working_buffer = list(self.context_tokens)
+        self.output_buffer = []
+
+        n_opts = min(1 + self.difficulty, 5)
+        self._answer_correct_idx = random.randint(0, n_opts - 1)
         pool = list(distractors)
         random.shuffle(pool)
 
-        for i in range(5):
-            if i == self.correct_idx:
-                self.options.append(correct)
+        self._answer_options = []
+        for i in range(n_opts):
+            if i == self._answer_correct_idx:
+                self._answer_options.append(correct)
+            elif pool:
+                self._answer_options.append(pool.pop())
             else:
-                if pool:
-                    self.options.append(pool.pop())
-                else:
-                    self.options.append(f"unknown{i}")
+                self._answer_options.append(f"unknown_{i}")
 
-    def get_problem_tokens(self) -> list[str]:
-        return self.context_tokens + ["?"]
+    def _get_content_options(self) -> tuple[list[str], int]:
+        return list(self._answer_options), self._answer_correct_idx
 
-    def get_option_tokens(self) -> list[list[str]]:
-        return [[opt] for opt in self.options]
-
-    def get_context_tokens(self) -> list[str]:
-        return self.context_tokens
-
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        self.round += 1
+    def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
         self.total_count += 1
-        correct = (action == self.correct_idx)
+        correct = (idx == self._answer_correct_idx)
+        info["correct"] = correct
+        info["selected"] = option
+        info["expected"] = self.correct_answer
 
         if correct:
             self.correct_count += 1
@@ -197,21 +169,20 @@ class TriviaQuizEnv(Environment):
         else:
             reward = -1.0
 
-        done = self.round >= self.max_rounds
-        accuracy = self.correct_count / max(self.total_count, 1)
+        self.round_num += 1
+        if self.round_num < self.max_rounds:
+            self._new_question()
+        else:
+            self.submitted = True
+        return reward
 
-        info = {"correct": correct, "accuracy": accuracy}
-
-        if not done:
-            self._generate_problem()
-
-        return torch.zeros(self.OBS_SIZE), reward, done, info
-
-    def obs_size(self) -> int:
-        return self.OBS_SIZE
-
-    def num_actions(self) -> int:
-        return self.NUM_ACTIONS
-
-    def render(self, screen=None) -> None:
-        pass
+    @classmethod
+    def from_json(cls, path: str, rounds: int = 20):
+        """Load questions from JSON file (ARC/MMLU format)."""
+        with open(path) as f:
+            data = json.load(f)
+        questions = []
+        for item in data:
+            q = item["question"] if isinstance(item["question"], list) else item["question"].split()
+            questions.append((q, item["answer"], item["distractors"][:4]))
+        return cls(external_questions=questions, max_rounds=rounds)

@@ -39,6 +39,16 @@ from src.environments.source_evaluation import SourceEvaluationEnv
 from src.environments.comedy_relation import ComedyRelationEnv
 from src.environments.general_train import GeneralTrainEnv
 from src.environments.analogy import AnalogyEnv
+from src.environments.text_production import TextProductionEnv
+from src.environments.tic_tac_toe import TicTacToeEnv
+from src.environments.rock_paper_scissors import RockPaperScissorsEnv
+from src.environments.self_train import SelfTrainEnv
+from src.environments.source_evaluation import SourceEvaluationEnv
+from src.environments.room_navigation import RoomNavigationEnv
+from src.environments.coin_prediction import CoinPredictionEnv
+from src.environments.card_war import CardWarEnv
+from src.environments.pattern_match import PatternMatchEnv
+from src.environments.trivia_quiz import TriviaQuizEnv
 from src.tools.text_gen import TextGenTool
 
 CKPT_PATH = "checkpoints/incremental_v43_ctx_only.pt"
@@ -49,6 +59,8 @@ SLEEPSTATE_ENABLED = True
 USE_SPARSE_WM = False           # Persistent WM — saves/loads from checkpoint
 CORPUS_REPLENISH_INTERVAL = 15  # Feed corpus to WM every N epochs
 CORPUS_SEQS_PER_REPLENISH = 200  # Random sequences to feed
+TEXTGEN_RETRAIN_INTERVAL = 50   # Retrain TextGen every N epochs (0 = disabled)
+TEXTGEN_RETRAIN_EPOCHS = 5      # Training epochs per retrain cycle
 
 # ── Configure these between runs ──
 ENABLED_CONTROLS = {"«optionState»", "«submit»", "«decompose»", "«review»", "«evaluate»", "«absorb»", "«retrieve»", "«generate»", "«focus»", "«suppress»", "«boost»", "«dampen»", "«prune»", "«scatter»"}
@@ -74,8 +86,19 @@ ALL_DOMAINS = [
     ("Comedy_lv1", ComedyRelationEnv, 1),
     ("GenTrain_lv1", GeneralTrainEnv, 1),
     ("Analogy_lv1", AnalogyEnv, 1),
+    # ── New domains (S77) ──
+    ("TextProd_lv1", TextProductionEnv, 1),
+    ("TicTacToe_lv1", TicTacToeEnv, 1),
+    ("RPS_lv1", RockPaperScissorsEnv, 1),
+    ("SelfTrain_lv1", SelfTrainEnv, 1),
+    ("SourceEval_lv1", SourceEvaluationEnv, 1),
+    ("RoomNav_lv1", RoomNavigationEnv, 1),
+    ("CoinPred_lv1", CoinPredictionEnv, 1),
+    ("CardWar_lv1", CardWarEnv, 1),
+    ("PatMatch_lv1", PatternMatchEnv, 1),
+    ("Trivia_lv1", TriviaQuizEnv, 1),
 ]
-DOMAINS_PER_EPOCH = 3
+DOMAINS_PER_EPOCH = 4
 ALWAYS_INCLUDE_GROUPS = set()  # No fixed domains — all rotate equally
 ESCALATE_THRESHOLD = 0.30  # Base threshold for D4+ (5 opts). D1-D3 use option-aware thresholds.
 DOMAIN_GROUPS = {
@@ -102,6 +125,17 @@ DOMAIN_GROUPS = {
     "Comedy": ["Comedy_lv1"],
     "GenTrain": ["GenTrain_lv1"],
     "Analogy": ["Analogy_lv1"],
+    # ── New domains (S77) ──
+    "TextProd": ["TextProd_lv1"],
+    "TicTacToe": ["TicTacToe_lv1"],
+    "RPS": ["RPS_lv1"],
+    "SelfTrain": ["SelfTrain_lv1"],
+    "SourceEval": ["SourceEval_lv1"],
+    "RoomNav": ["RoomNav_lv1"],
+    "CoinPred": ["CoinPred_lv1"],
+    "CardWar": ["CardWar_lv1"],
+    "PatMatch": ["PatMatch_lv1"],
+    "Trivia": ["Trivia_lv1"],
 }
 
 
@@ -110,7 +144,7 @@ HISTORY_PATH = "checkpoints/training_history.json"
 def _random_for_diff(d):
     return {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20}.get(d, 0.20)
 
-def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_controls_snapshot=None, epoch_time_s=None, epoch_accs=None, max_epoch=0):
+def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_controls_snapshot=None, epoch_time_s=None, epoch_accs=None, max_epoch=0, wm_nodes=0, wm_edges=0):
     """Append a snapshot to the training history JSON file."""
     # Compute PI
     pi_scores = []
@@ -142,6 +176,9 @@ def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_co
         entry["epoch_accs"] = {g: round(v, 4) for g, v in epoch_accs.items()}
     if max_epoch > 0:
         entry["max_epoch"] = max_epoch
+    if wm_nodes > 0:
+        entry["wm_nodes"] = wm_nodes
+        entry["wm_edges"] = wm_edges
 
     # Load existing history or start fresh
     history = []
@@ -291,7 +328,52 @@ def build_wm_enriched():
         for start in range(len(months)):
             seq_order_seqs.append([months[(start + i) % len(months)] for i in range(win)])
 
-    wm.pre_teach(kinship_seqs + equiv_seqs + word_seqs + causal_seqs + seq_order_seqs, verbose=False)
+    # Read dashboard feed config to check taxonomy toggle
+    _feed_cfg_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dashboard", "config.json")
+    _feed_cfg = {}
+    if os.path.exists(_feed_cfg_path):
+        try:
+            with open(_feed_cfg_path) as _fcf:
+                _feed_cfg = json.load(_fcf).get("wm_feed_sources", {})
+        except Exception:
+            pass
+    taxonomy_enabled = _feed_cfg.get("taxonomy", True)
+
+    # Category membership — reinforce taxonomy edges so they survive corpus dilution
+    taxonomy_seqs = []
+    cat_direct_seqs = []
+    if taxonomy_enabled:
+        from src.data_generators.facts_generator import (
+            generate_facts_teaching_set, CATEGORIES as _CATS,
+            CONTINENTS as _CONTS, ELEMENTS as _ELEMS,
+        )
+        taxonomy_seqs = generate_facts_teaching_set(
+            include_geography=False, include_science=False,
+            include_taxonomy=True, include_temporal=False, repetitions=5)
+        # Also add direct category→member pairs without relation tokens
+        # so the WM has strong direct edges (e.g., fruit→apple)
+        for cat, members in _CATS.items():
+            for member in members:
+                cat_direct_seqs.append([cat, member])
+                cat_direct_seqs.append([member, cat])
+        for continent, countries in _CONTS.items():
+            for country in countries:
+                cat_direct_seqs.append([continent, country])
+                cat_direct_seqs.append([country, continent])
+        state_groups: dict[str, list[str]] = {}
+        for elem, props in _ELEMS.items():
+            state_groups.setdefault(props["state"], []).append(elem)
+        for state, elems in state_groups.items():
+            for elem in elems:
+                cat_direct_seqs.append([state, elem])
+                cat_direct_seqs.append([elem, state])
+        # Repeat direct pairs to build strong edges
+        cat_direct_seqs = cat_direct_seqs * 5
+        print(f"  Taxonomy feed: {len(taxonomy_seqs)} taxonomy + {len(cat_direct_seqs)} direct pairs")
+    else:
+        print("  Taxonomy feed: DISABLED (dashboard toggle)")
+
+    wm.pre_teach(kinship_seqs + equiv_seqs + word_seqs + causal_seqs + seq_order_seqs + taxonomy_seqs + cat_direct_seqs, verbose=False)
 
     # Feed corpus sample so corpus-based domains (WikiComp, GenTrain,
     # ReadComp) have WM signal from the start
@@ -445,21 +527,71 @@ def main():
             os.remove(HISTORY_PATH)
             print("  Cleared training history for dashboard")
 
-    # Load TextGen from leading_model checkpoint
+    # Load TextGen — try incremental checkpoint first, then leading_model, then standalone
     textgen = None
-    leading_ckpt = "checkpoints/leading_model.pt"
-    if os.path.exists(leading_ckpt):
-        lm = torch.load(leading_ckpt, weights_only=False)
-        if "textgen" in lm and lm["textgen"].get("trained"):
-            textgen = TextGenTool()
-            textgen.load_state_dict(lm["textgen"])
-            print(f"TextGen loaded: vocab={len(textgen.token_to_id)}, trained={textgen._trained}")
-            # Save standalone for future use
-            tg_path = "checkpoints/textgen.pt"
-            if not os.path.exists(tg_path):
-                torch.save(lm["textgen"], tg_path)
-                print(f"  Saved standalone TextGen to {tg_path}")
-        del lm
+    _tg_source = None
+    if ckpt and "textgen_state" in ckpt and ckpt["textgen_state"].get("trained"):
+        textgen = TextGenTool()
+        textgen.load_state_dict(ckpt["textgen_state"])
+        _tg_source = "incremental checkpoint"
+    if textgen is None:
+        leading_ckpt = "checkpoints/leading_model.pt"
+        if os.path.exists(leading_ckpt):
+            lm = torch.load(leading_ckpt, weights_only=False)
+            if "textgen" in lm and lm["textgen"].get("trained"):
+                textgen = TextGenTool()
+                textgen.load_state_dict(lm["textgen"])
+                _tg_source = "leading_model.pt"
+            del lm
+    if textgen is None:
+        tg_path = "checkpoints/textgen.pt"
+        if os.path.exists(tg_path):
+            tg_state = torch.load(tg_path, weights_only=False)
+            if tg_state.get("trained"):
+                textgen = TextGenTool()
+                textgen.load_state_dict(tg_state)
+                _tg_source = "textgen.pt"
+            del tg_state
+    if textgen is not None:
+        # Sync vocab with current WM — add new tokens TextGen doesn't know about
+        wm_tokens = set(wm.vocab.keys()) if hasattr(wm, 'vocab') else set()
+        tg_tokens = set(textgen.token_to_id.keys())
+        new_tokens = wm_tokens - tg_tokens
+        if new_tokens:
+            for token in sorted(new_tokens):
+                tid = len(textgen.token_to_id)
+                textgen.token_to_id[token] = tid
+                textgen.id_to_token[tid] = token
+            # Rebuild model with expanded vocab
+            old_state = textgen.model.state_dict() if textgen.model else None
+            textgen._init_model()
+            if old_state:
+                # Copy old weights into expanded model — handle size mismatches
+                new_state = textgen.model.state_dict()
+                for k, v in old_state.items():
+                    if k not in new_state:
+                        continue
+                    ns = new_state[k]
+                    if ns.shape == v.shape:
+                        new_state[k] = v
+                    elif ns.dim() == 1 and ns.shape[0] >= v.shape[0]:
+                        # 1D (bias) — copy old values, rest stays init
+                        new_state[k][:v.shape[0]] = v
+                    elif ns.dim() == 2:
+                        # 2D (embedding or linear) — copy old block
+                        r = min(ns.shape[0], v.shape[0])
+                        c = min(ns.shape[1], v.shape[1])
+                        new_state[k][:r, :c] = v[:r, :c]
+                    else:
+                        new_state[k] = v
+                textgen.model.load_state_dict(new_state)
+            print(f"TextGen loaded from {_tg_source}: vocab={len(textgen.token_to_id)} "
+                  f"(+{len(new_tokens)} new from WM), trained={textgen._trained}")
+        else:
+            print(f"TextGen loaded from {_tg_source}: vocab={len(textgen.token_to_id)}, "
+                  f"trained={textgen._trained}")
+    else:
+        print("TextGen: not found in any checkpoint — generate control will be unavailable")
 
     # ── Restore saved domain levels, then auto-escalate ──
     running_avgs = ckpt.get("running_avgs", {}) if ckpt else {}
@@ -469,12 +601,16 @@ def main():
     # Per-env max difficulty (default 10 if not listed)
     MAX_DIFFICULTY = {
         "WordRel": 10, "GenTrain": 8, "SignalRec": 6, "Equiv": 10,
-        "Comedy": 3, "Memory": 3, "SelfNoise": 5, "SelfTrain": 3,
+        "Comedy": 3, "Memory": 10, "SelfNoise": 5, "SelfTrain": 3,
         "WikiComp": 10, "GapDetect": 10, "Logic": 6,
         "FactsQA": 10, "Category": 10, "Sequence": 10,
         "ConfCal": 10, "ReadComp": 10, "Kinship": 10,
         "EpiRecall": 10, "Fidelity": 10, "Analogy": 10,
         "TokenMath": 10, "AdvMath": 10,
+        # New domains
+        "TextProd": 3, "TicTacToe": 3, "RPS": 5, "SelfTrain": 3,
+        "SourceEval": 3, "RoomNav": 3, "CoinPred": 4, "CardWar": 3,
+        "PatMatch": 3, "Trivia": 4,
     }
 
     # Restore previously escalated levels (clamped to current max)
@@ -633,9 +769,12 @@ def main():
             _ep_levels = {}
             for _n, _c, _d in ALL_DOMAINS:
                 _ep_levels[_n.rsplit("_", 1)[0]] = _d
+            _wm_diag = wm.get_diagnostics()
             append_history(epoch_num, running_avgs, episode_counts, _ep_levels,
                            domain_controls, epoch_time_s=time.time()-ep_t0,
-                           epoch_accs=ep_group_accs, max_epoch=max_epoch)
+                           epoch_accs=ep_group_accs, max_epoch=max_epoch,
+                           wm_nodes=_wm_diag['total_nodes'],
+                           wm_edges=_wm_diag['total_edges'])
 
             # Periodic auto-escalation + checkpoint save during long runs
             if SAVE_EVERY > 0 and n_epochs > SAVE_EVERY and epoch_num % SAVE_EVERY == 0:
@@ -706,6 +845,8 @@ def main():
                     _save["scoring_an_state"] = scoring_an.state_dict()
                 if scoring_optimizer is not None:
                     _save["scoring_opt_state"] = scoring_optimizer.state_dict()
+                if textgen is not None:
+                    _save["textgen_state"] = textgen.state_dict()
                 torch.save(_save, CKPT_PATH)
                 print(f"    [auto-save at epoch {epoch_num}]", flush=True)
 
@@ -789,6 +930,36 @@ def main():
     # ── Corpus replenishment every N epochs ──
     if start_epoch > 0 and start_epoch % CORPUS_REPLENISH_INTERVAL == 0:
         replenish_wm(wm, n_seqs=CORPUS_SEQS_PER_REPLENISH)
+
+    # ── TextGen periodic retraining ──
+    # Check dashboard config for toggle
+    _textgen_retrain_on = TEXTGEN_RETRAIN_INTERVAL > 0
+    if os.path.exists(_config_path):
+        try:
+            with open(_config_path) as _cf:
+                _dash_cfg2 = json.load(_cf)
+            if "textgen_retrain" in _dash_cfg2:
+                _textgen_retrain_on = _dash_cfg2["textgen_retrain"]
+        except Exception:
+            pass
+    if (_textgen_retrain_on and textgen is not None
+            and start_epoch > 0 and TEXTGEN_RETRAIN_INTERVAL > 0
+            and start_epoch % TEXTGEN_RETRAIN_INTERVAL == 0):
+        corpus_path = "data/text_corpus/corpus.json"
+        if os.path.exists(corpus_path):
+            with open(corpus_path) as f:
+                _tg_corpus = json.load(f)
+            _tg_seqs = _tg_corpus.get("sequences", [])
+            if _tg_seqs:
+                print(f"  TextGen retrain: {len(_tg_seqs)} sequences, "
+                      f"{TEXTGEN_RETRAIN_EPOCHS} epochs...")
+                _tg_t0 = time.time()
+                tg_stats = textgen.train(
+                    _tg_seqs, epochs=TEXTGEN_RETRAIN_EPOCHS,
+                    lr=5e-4, batch_size=64, verbose=False)
+                print(f"    Done in {time.time()-_tg_t0:.0f}s — "
+                      f"loss={tg_stats.get('final_loss', '?'):.4f}, "
+                      f"vocab={len(textgen.token_to_id)}")
 
     # Apply max-epoch limit
     if max_epoch_limit > 0 and start_epoch >= max_epoch_limit:
@@ -919,7 +1090,7 @@ def main():
         domain_levels[group] = diff
 
     os.makedirs("checkpoints", exist_ok=True)
-    torch.save({
+    _final_save = {
         "an_state": an.state_dict(),
         "opt_state": optimizer.state_dict(),
         "scoring_an_state": scoring_an.state_dict(),
@@ -931,7 +1102,10 @@ def main():
         "episode_counts": episode_counts,
         "rotate_idx": final_rotate_idx,
         "overall_accuracy": sum(v for v in running_avgs.values() if v > 0) / max(1, sum(1 for v in running_avgs.values() if v > 0)),
-    }, CKPT_PATH)
+    }
+    if textgen is not None:
+        _final_save["textgen_state"] = textgen.state_dict()
+    torch.save(_final_save, CKPT_PATH)
     diag = wm.get_diagnostics()
     print(f"\nSaved checkpoint at epoch {end_epoch} "
           f"(WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges)")

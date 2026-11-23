@@ -45,8 +45,12 @@ def main():
         print(f"Loading existing checkpoint from {CKPT_PATH}...")
         ckpt = torch.load(CKPT_PATH, weights_only=False, map_location="cpu")
         ckpt["wm_state"] = wm.state_dict()
+        ckpt["running_avgs"] = {}
+        ckpt["episode_counts"] = {}
+        ckpt["domain_levels"] = {}
+        ckpt["epoch"] = 0
         torch.save(ckpt, CKPT_PATH)
-        print(f"Replaced WM in checkpoint (preserved AN epoch {ckpt.get('epoch', '?')})")
+        print(f"Replaced WM in checkpoint (preserved AN weights, reset epoch/avgs)")
     else:
         # No checkpoint — create fresh with new ANs
         print("No existing checkpoint — building fresh AN + scoring AN...")
@@ -66,6 +70,11 @@ def main():
             "overall_accuracy": 0.0,
         }, CKPT_PATH)
         print(f"Saved fresh checkpoint to {CKPT_PATH}")
+
+    # Clear dashboard training history
+    if os.path.exists(HISTORY_PATH):
+        os.remove(HISTORY_PATH)
+        print(f"Cleared training history ({HISTORY_PATH})")
 
     print(f"WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
     print("Done.")

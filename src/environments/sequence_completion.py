@@ -24,11 +24,108 @@ from .control_env import (
 from ..data_generators.facts_generator import DAYS, MONTHS
 
 
+_ALPHABET = [chr(c) for c in range(ord('a'), ord('z') + 1)]
+
+
+def _single_next_token() -> list[tuple[list[str], str, list[str]]]:
+    """D1: single token → next token.  A→B, 1→2, Monday→Tuesday."""
+    questions = []
+    # Numbers 0-19 → next
+    for i in range(20):
+        ctx = [str(i)]
+        correct = str(i + 1)
+        distractors = [str(d) for d in range(0, 22) if d != i + 1 and d != i]
+        questions.append((ctx, correct, distractors[:6]))
+    # Alphabet a→b, b→c, ...
+    for i in range(len(_ALPHABET) - 1):
+        ctx = [_ALPHABET[i]]
+        correct = _ALPHABET[i + 1]
+        distractors = [l for l in _ALPHABET if l != correct and l != _ALPHABET[i]]
+        questions.append((ctx, correct, distractors[:6]))
+    # Days
+    for i in range(len(DAYS)):
+        ctx = [DAYS[i]]
+        correct = DAYS[(i + 1) % len(DAYS)]
+        distractors = [d for d in DAYS if d != correct and d != DAYS[i]]
+        questions.append((ctx, correct, distractors[:6]))
+    # Months
+    for i in range(len(MONTHS)):
+        ctx = [MONTHS[i]]
+        correct = MONTHS[(i + 1) % len(MONTHS)]
+        distractors = [d for d in MONTHS if d != correct and d != MONTHS[i]]
+        questions.append((ctx, correct, distractors[:6]))
+    return questions
+
+
+def _pair_next_token() -> list[tuple[list[str], str, list[str]]]:
+    """D2: two tokens → next.  A,B→C, 1,2→3, Mon,Tue→Wed."""
+    questions = []
+    # Numbers
+    for i in range(19):
+        ctx = [str(i), str(i + 1)]
+        correct = str(i + 2)
+        distractors = [str(d) for d in range(0, 23) if d != i + 2 and d not in (i, i + 1)]
+        questions.append((ctx, correct, distractors[:6]))
+    # Alphabet
+    for i in range(len(_ALPHABET) - 2):
+        ctx = [_ALPHABET[i], _ALPHABET[i + 1]]
+        correct = _ALPHABET[i + 2]
+        distractors = [l for l in _ALPHABET if l != correct and l not in ctx]
+        questions.append((ctx, correct, distractors[:6]))
+    # Days
+    for i in range(len(DAYS)):
+        ctx = [DAYS[i], DAYS[(i + 1) % len(DAYS)]]
+        correct = DAYS[(i + 2) % len(DAYS)]
+        distractors = [d for d in DAYS if d != correct and d not in ctx]
+        questions.append((ctx, correct, distractors[:6]))
+    # Months
+    for i in range(len(MONTHS)):
+        ctx = [MONTHS[i], MONTHS[(i + 1) % len(MONTHS)]]
+        correct = MONTHS[(i + 2) % len(MONTHS)]
+        distractors = [d for d in MONTHS if d != correct and d not in ctx]
+        questions.append((ctx, correct, distractors[:6]))
+    return questions
+
+
+def _triple_next_token() -> list[tuple[list[str], str, list[str]]]:
+    """D3: three tokens → next (original D1 behavior)."""
+    questions = []
+    # Numbers counting by 1
+    for start in range(0, 18):
+        seq = [start, start + 1, start + 2, start + 3]
+        ctx = [str(x) for x in seq[:-1]]
+        correct = str(seq[-1])
+        distractors = [str(seq[-1] + d) for d in [-2, -1, 1, 2, 3, -3]
+                       if seq[-1] + d >= 0 and seq[-1] + d != seq[-1]]
+        if len(distractors) >= 4:
+            questions.append((ctx, correct, distractors))
+    # Alphabet
+    for i in range(len(_ALPHABET) - 3):
+        ctx = _ALPHABET[i:i + 3]
+        correct = _ALPHABET[i + 3]
+        distractors = [l for l in _ALPHABET if l != correct and l not in ctx]
+        if len(distractors) >= 4:
+            questions.append((ctx, correct, distractors[:6]))
+    # Days
+    for i in range(len(DAYS)):
+        ctx = [DAYS[(i + j) % len(DAYS)] for j in range(3)]
+        correct = DAYS[(i + 3) % len(DAYS)]
+        distractors = [d for d in DAYS if d != correct]
+        questions.append((ctx, correct, distractors))
+    # Months
+    for i in range(len(MONTHS)):
+        ctx = [MONTHS[(i + j) % len(MONTHS)] for j in range(3)]
+        correct = MONTHS[(i + 3) % len(MONTHS)]
+        distractors = [d for d in MONTHS if d != correct]
+        questions.append((ctx, correct, distractors))
+    return questions
+
+
 def _number_sequences(max_val: int = 20, steps: list[int] | None = None,
                       ) -> list[tuple[list[str], str, list[str]]]:
-    """Generate arithmetic sequence completion problems."""
+    """Generate arithmetic sequence completion problems (steps > 1)."""
     if steps is None:
-        steps = [1, 2, 3, 5]
+        steps = [2, 3, 5]
     questions = []
     for start in range(0, max_val - 3):
         for step in steps:
@@ -47,36 +144,10 @@ def _number_sequences(max_val: int = 20, steps: list[int] | None = None,
     return questions
 
 
-def _alphabet_sequences() -> list[tuple[list[str], str, list[str]]]:
-    """Generate alphabet sequence completion problems (a,b,c -> d)."""
-    alphabet = [chr(c) for c in range(ord('a'), ord('z') + 1)]
-    questions = []
-    for start in range(len(alphabet) - 3):
-        context = alphabet[start:start + 3]
-        correct = alphabet[start + 3]
-        # Distractors: nearby letters not in context or answer
-        distractors = [l for l in alphabet
-                       if l != correct and l not in context]
-        if len(distractors) >= 4:
-            questions.append((context, correct, distractors))
-    return questions
-
-
-def _cyclical_sequences(items: list[str]) -> list[tuple[list[str], str, list[str]]]:
-    """Generate cyclical sequence problems (days, months)."""
-    questions = []
-    for i in range(len(items)):
-        context = [items[(i + j) % len(items)] for j in range(3)]
-        correct = items[(i + 3) % len(items)]
-        distractors = [d for d in items if d != correct]
-        questions.append((context, correct, distractors))
-    return questions
-
-
 # Cross-domain distractor pools — tokens from each sequence type
 _CROSS_DOMAIN_POOLS = {
     "number": [str(i) for i in range(0, 26)],
-    "alpha": [chr(c) for c in range(ord('a'), ord('z') + 1)],
+    "alpha": _ALPHABET,
     "day": DAYS,
     "month": MONTHS,
 }
@@ -103,7 +174,6 @@ def _add_cross_domain_distractors(
     all_domains = list(_CROSS_DOMAIN_POOLS.keys())
     for context, correct, distractors in questions:
         domain = _detect_domain(context)
-        # Pick tokens from OTHER domains
         cross = []
         other_domains = [d for d in all_domains if d != domain]
         for od in other_domains:
@@ -113,7 +183,6 @@ def _add_cross_domain_distractors(
                 cross.append(random.choice(candidates))
         random.shuffle(cross)
         cross = cross[:n_cross]
-        # Keep enough same-domain distractors to fill 4 total
         n_same = max(4 - len(cross), 0)
         combined = list(distractors[:n_same]) + cross
         random.shuffle(combined)
@@ -152,24 +221,25 @@ class SequenceCompletionEnv(ControlEnv):
         self.total_count = 0
 
     def _build_questions(self, difficulty: int) -> None:
-        # D1: fundamental sequences — counting by 1, alphabet, days, months
-        # Same-domain distractors only
-        self.questions.extend(_number_sequences(max_val=20, steps=[1]))
-        self.questions.extend(_alphabet_sequences())
-        self.questions.extend(_cyclical_sequences(DAYS))
-        self.questions.extend(_cyclical_sequences(MONTHS))
+        # D1: single token → next (A→B, 1→2, Monday→Tuesday)
+        self.questions.extend(_single_next_token())
 
-        # D2: + arithmetic steps 2, 3, 5 (max 20)
+        # D2: pair → next (A,B→C, 1,2→3)
         if difficulty >= 2:
-            self.questions.extend(_number_sequences(max_val=20, steps=[2, 3, 5]))
+            self.questions.extend(_pair_next_token())
 
-        # D3: cross-domain distractors on all existing questions + larger arithmetic
+        # D3: triple → next (original D1 — 3-token sequences)
         if difficulty >= 3:
-            self.questions.extend(_number_sequences(max_val=40))
-            self.questions = _add_cross_domain_distractors(self.questions, n_cross=2)
+            self.questions.extend(_triple_next_token())
 
-        # D4: + geometric and skip-count sequences (with cross-domain distractors)
+        # D4: arithmetic steps 2, 3, 5 + cross-domain distractors
         if difficulty >= 4:
+            step_qs = _number_sequences(max_val=20, steps=[2, 3, 5])
+            self.questions.extend(_add_cross_domain_distractors(step_qs, n_cross=2))
+
+        # D5: larger arithmetic + geometric + fibonacci
+        if difficulty >= 5:
+            self.questions.extend(_number_sequences(max_val=40))
             geo_qs = []
             for start in [2, 3, 5]:
                 for ratio in [2, 3]:
@@ -180,9 +250,6 @@ class SequenceCompletionEnv(ControlEnv):
                                    if seq[-1] + d != seq[-1]]
                     geo_qs.append((context, correct, distractors))
             self.questions.extend(_add_cross_domain_distractors(geo_qs, n_cross=2))
-
-        # D5: + fibonacci-like and decreasing sequences (with cross-domain distractors)
-        if difficulty >= 5:
             adv_qs = []
             for a, b in [(1, 1), (2, 1), (1, 3)]:
                 seq = [a, b]

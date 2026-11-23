@@ -83,11 +83,7 @@ class RoomNavigationEnv(ControlEnv):
         adjacent = list(room["adjacent"])
         random.shuffle(adjacent)
 
-        self._answer_options = []
-        for dest in adjacent[:4]:
-            self._answer_options.append(dest)
-        while len(self._answer_options) < 4:
-            self._answer_options.append(self.current_room)
+        self._answer_options = list(adjacent[:4])
         self._answer_options.append("stay")
 
         # Correct = first unvisited adjacent room, else stay
@@ -111,8 +107,10 @@ class RoomNavigationEnv(ControlEnv):
         reward = 0.0
         new_room = False
 
-        if option == "stay" or option == self.current_room:
+        if not option or option == "stay" or option == self.current_room:
             reward = -0.5
+        elif option not in ROOMS:
+            reward = -0.5  # invalid room
         else:
             self.current_room = option
             if option not in self.visited:
