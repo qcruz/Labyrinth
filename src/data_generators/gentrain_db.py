@@ -88,7 +88,6 @@ RETIRE_MASTERED = 1.00      # Success rate must be 100% to retire as mastered
 RETIRE_BROKEN = 0.00        # Success rate must be 0% to retire as broken
 REFRESH_INTERVAL = 300      # Seconds between refresh checks (5 min)
 STALE_AGE_DAYS = 30         # Passages older than this get evicted
-RERANK_INTERVAL = 10        # Re-rank tiers every N global attempts
 RERANK_MIN_ATTEMPTS = 10    # Min attempts on a question before it's rankable
 NUM_TIERS = 10              # Number of difficulty tiers (10pp bands: 90%+=T1 ... 1-9%=T10)
 
@@ -244,7 +243,8 @@ class GenTrainDB:
         self._loaded = True
 
     def save(self):
-        """Save DB to disk."""
+        """Save DB to disk (reranks tiers before saving)."""
+        self.rerank_questions()
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
         data = {
             "version": 2,
@@ -433,11 +433,6 @@ class GenTrainDB:
                     q["correct"] = q.get("correct", 0) + 1
                 q["last_used"] = int(time.time())
                 self.stats["total_attempts"] = self.stats.get("total_attempts", 0) + 1
-
-                # Periodic rerank (handles tier assignment + retirement)
-                total = self.stats.get("total_attempts", 0)
-                if total > 0 and total % RERANK_INTERVAL == 0:
-                    self.rerank_questions()
                 break
 
     def rerank_questions(self):

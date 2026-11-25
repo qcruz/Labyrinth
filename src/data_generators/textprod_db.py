@@ -19,7 +19,6 @@ DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__)
 GENTRAIN_DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
                                  "data", "gentrain_db.json")
 
-RERANK_INTERVAL = 10
 RERANK_MIN_ATTEMPTS = 10
 NUM_TIERS = 10
 
@@ -50,7 +49,8 @@ class TextProdDB:
             self._import_from_gentrain()
 
     def save(self):
-        """Save DB to disk."""
+        """Save DB to disk (reranks tiers before saving)."""
+        self.rerank_questions()
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
         data = {
             "version": 1,
@@ -167,11 +167,6 @@ class TextProdDB:
                     q["correct"] = q.get("correct", 0) + 1
                 q["last_used"] = int(time.time())
                 self.stats["total_attempts"] = self.stats.get("total_attempts", 0) + 1
-
-                # Periodic rerank (handles tier assignment + retirement)
-                total = self.stats.get("total_attempts", 0)
-                if total > 0 and total % RERANK_INTERVAL == 0:
-                    self.rerank_questions()
                 break
 
     def rerank_questions(self):

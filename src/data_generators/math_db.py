@@ -18,7 +18,6 @@ import time
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
                         "data", "math_db.json")
 
-RERANK_INTERVAL = 10
 RERANK_MIN_ATTEMPTS = 10
 NUM_TIERS = 10
 
@@ -359,6 +358,7 @@ class MathDB:
         self.save()
 
     def save(self):
+        self.rerank_questions()
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
         data = {
             "version": 1,
@@ -431,10 +431,6 @@ class MathDB:
                     q["correct_count"] = q.get("correct_count", 0) + 1
                 q["last_used"] = int(time.time())
                 self.stats["total_attempts"] = self.stats.get("total_attempts", 0) + 1
-
-                total = self.stats.get("total_attempts", 0)
-                if total > 0 and total % RERANK_INTERVAL == 0:
-                    self.rerank_questions()
                 break
 
     def rerank_questions(self):

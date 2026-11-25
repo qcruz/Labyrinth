@@ -45,7 +45,6 @@ MIN_TOKEN_LEN = 3
 RETIRE_ATTEMPTS = 20
 RETIRE_MASTERED = 1.00      # Only retire at 100% success
 RETIRE_BROKEN = 0.00        # Only retire at 0% success
-RERANK_INTERVAL = 10
 RERANK_MIN_ATTEMPTS = 10
 NUM_TIERS = 10              # 10pp bands: 90%+=T1 ... 1-9%=T10
 
@@ -231,6 +230,7 @@ class WikiCompDB:
         self._loaded = True
 
     def save(self):
+        self.rerank_questions()
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
         data = {
             "version": 1,
@@ -303,11 +303,6 @@ class WikiCompDB:
                     q["correct_count"] = q.get("correct_count", 0) + 1
                 q["last_used"] = int(time.time())
                 self.stats["total_attempts"] = self.stats.get("total_attempts", 0) + 1
-
-                # Periodic rerank (handles tier assignment + retirement)
-                total = self.stats.get("total_attempts", 0)
-                if total > 0 and total % RERANK_INTERVAL == 0:
-                    self.rerank_questions()
                 break
 
     def rerank_questions(self):
