@@ -598,9 +598,8 @@ def main():
     saved_levels = ckpt.get("domain_levels", {}) if ckpt else {}
     episode_counts = ckpt.get("episode_counts", {}) if ckpt else {}
 
-    # Per-env max difficulty — uncapped by default (10).
-    # All domains escalate freely; higher levels pull harder questions
-    # from the DB or rotate in untested questions.
+    # Per-env max difficulty — 19 = only tier 10 questions (hardest).
+    # D1-D10 widens tier range, D11+ raises the floor.
     MAX_DIFFICULTY = {}
 
     # Restore previously escalated levels (clamped to current max)
@@ -608,7 +607,7 @@ def main():
         group = name.rsplit("_", 1)[0]
         if group in saved_levels and saved_levels[group] > diff:
             restored_diff = saved_levels[group]
-            max_d = MAX_DIFFICULTY.get(group, 10)
+            max_d = MAX_DIFFICULTY.get(group, 19)
             clamped_diff = min(restored_diff, max_d)
             # If clamped down, reset running avg and episode count
             if clamped_diff < restored_diff:
@@ -628,7 +627,7 @@ def main():
         group = name.rsplit("_", 1)[0]
         avg = running_avgs.get(group, 0)
         eps = episode_counts.get(group, 0)
-        max_d = MAX_DIFFICULTY.get(group, 10)
+        max_d = MAX_DIFFICULTY.get(group, 19)
         rand_base = _OPTION_RANDOM.get(diff, 0.20)
         threshold = rand_base + 0.10  # 10pp above random at each level
         if avg >= threshold and diff < max_d and eps >= MIN_EPISODES_TO_ESCALATE:
@@ -778,7 +777,7 @@ def main():
                     dgroup = dname.rsplit("_", 1)[0]
                     davg = running_avgs.get(dgroup, 0)
                     deps = episode_counts.get(dgroup, 0)
-                    max_d = MAX_DIFFICULTY.get(dgroup, 10)
+                    max_d = MAX_DIFFICULTY.get(dgroup, 19)
                     rand_base = {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20}.get(ddiff, 0.20)
                     thresh = rand_base + 0.10
                     if davg >= thresh and ddiff < max_d and deps >= MIN_EPISODES_TO_ESCALATE:
@@ -1022,7 +1021,7 @@ def main():
         run_avg = running_avgs.get(group, 0)
         eps = episode_counts.get(group, 0)
         rand = RANDOM_BASELINES.get(group, DEFAULT_RANDOM)
-        max_d = MAX_DIFFICULTY.get(group, 10)
+        max_d = MAX_DIFFICULTY.get(group, 19)
 
         avg_str = f"{sess_avg:.0%}" if sess_avg is not None else "—"
         pp = (sess_avg - rand) * 100 if sess_avg is not None else 0

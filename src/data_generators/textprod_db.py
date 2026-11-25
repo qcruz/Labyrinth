@@ -21,6 +21,7 @@ GENTRAIN_DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
 
 RERANK_MIN_ATTEMPTS = 1
 NUM_TIERS = 10
+MAX_PER_ANSWER = 3  # Cap duplicate answers to prevent stopword flooding
 
 
 class TextProdDB:
@@ -61,7 +62,10 @@ class TextProdDB:
             json.dump(data, f)
 
     def _import_from_gentrain(self):
-        """Import questions from GenTrain DB with fresh attempt tracking."""
+        """Import questions from GenTrain DB with fresh attempt tracking.
+
+        Caps duplicate answers at MAX_PER_ANSWER to prevent stopword flooding.
+        """
         if not os.path.exists(GENTRAIN_DB_PATH):
             return
 
@@ -74,10 +78,20 @@ class TextProdDB:
         gt_questions = gt_data.get("questions", [])
         existing_ids = set(q.get("id") for q in self.questions)
 
+        # Count existing answers for dedup cap
+        answer_counts: dict[str, int] = {}
+        for q in self.questions:
+            ans = " ".join(q.get("masked_tokens", []))
+            answer_counts[ans] = answer_counts.get(ans, 0) + 1
+
         imported = 0
         for gq in gt_questions:
             qid = gq.get("id", "")
             if qid in existing_ids or gq.get("retired", False):
+                continue
+
+            ans = " ".join(gq.get("masked_tokens", []))
+            if answer_counts.get(ans, 0) >= MAX_PER_ANSWER:
                 continue
 
             self.questions.append({
@@ -86,13 +100,14 @@ class TextProdDB:
                 "masked_tokens": gq.get("masked_tokens", []),
                 "mask_len": gq.get("mask_len", 1),
                 "domain_tags": gq.get("domain_tags", []),
-                "difficulty_tier": gq.get("difficulty_tier", 5),
+                "difficulty_tier": 1,
                 "attempts": 0,
                 "correct": 0,
                 "last_used": None,
                 "retired": False,
             })
             existing_ids.add(qid)
+            answer_counts[ans] = answer_counts.get(ans, 0) + 1
             imported += 1
 
         if imported:
