@@ -32,7 +32,35 @@ def _make_id(content: str) -> str:
 # Question generators
 # ---------------------------------------------------------------------------
 
-def _gen_single_step(count: int = 200) -> list[dict]:
+def _gen_basic(count: int = 300) -> list[dict]:
+    """Basic arithmetic: small numbers (≤10), addition/subtraction only."""
+    questions = []
+    seen = set()
+    for _ in range(count * 3):
+        if len(questions) >= count:
+            break
+        op_type = random.choice([0, 1])  # add, sub only
+        a = random.randint(0, 10)
+        b = random.randint(0, 10)
+
+        if op_type == 0:
+            answer = a + b
+        else:
+            answer = a - b
+
+        op_sym = ["+", "-"][op_type]
+        context = [str(a), op_sym, str(b), "=", "?"]
+        key = f"basic_{a}{op_sym}{b}"
+        if key in seen:
+            continue
+        seen.add(key)
+
+        distractors = _make_distractors(answer, nearby={a, b})
+        questions.append(_build_question(context, answer, distractors, "basic"))
+    return questions
+
+
+def _gen_single_step(count: int = 500) -> list[dict]:
     """Single-step arithmetic: a op b = ?"""
     questions = []
     seen = set()
@@ -294,7 +322,7 @@ def _build_question(context: list[str], answer: int, distractors: list[int],
         "correct_int": answer,
         "distractors": [str(d) for d in distractors],
         "q_type": q_type,
-        "difficulty_tier": 5,  # default, reranked after attempts
+        "difficulty_tier": 1,  # start easy, reranked after attempts
         "attempts": 0,
         "correct_count": 0,
         "last_used": None,
@@ -305,7 +333,8 @@ def _build_question(context: list[str], answer: int, distractors: list[int],
 def generate_all_questions(max_per_type: int = 200) -> list[dict]:
     """Generate a full bank of math questions across all types."""
     all_q = []
-    all_q.extend(_gen_single_step(max_per_type))
+    all_q.extend(_gen_basic(max_per_type * 2))
+    all_q.extend(_gen_single_step(max_per_type * 3))
     all_q.extend(_gen_two_step(max_per_type))
     all_q.extend(_gen_three_step(max_per_type // 2))
     all_q.extend(_gen_word_problems(max_per_type // 2))
@@ -357,6 +386,20 @@ class MathDB:
         """Generate initial question bank."""
         self.questions = generate_all_questions()
         self.save()
+
+    def backfill(self):
+        """Add newly generated questions that aren't already in the DB."""
+        existing_ids = {q["id"] for q in self.questions}
+        new_qs = generate_all_questions()
+        added = 0
+        for q in new_qs:
+            if q["id"] not in existing_ids:
+                self.questions.append(q)
+                existing_ids.add(q["id"])
+                added += 1
+        if added:
+            self.save()
+        return added
 
     def save(self):
         self.rerank_questions()
