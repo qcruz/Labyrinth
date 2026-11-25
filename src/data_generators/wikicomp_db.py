@@ -47,7 +47,7 @@ RETIRE_MASTERED = 1.00      # Only retire at 100% success
 RETIRE_BROKEN = 0.00        # Only retire at 0% success
 RERANK_INTERVAL = 50
 RERANK_MIN_ATTEMPTS = 3
-NUM_TIERS = 5
+NUM_TIERS = 10              # 10pp bands: 90%+=T1 ... 1-9%=T10
 
 
 def _make_id(content: str) -> str:
@@ -291,42 +291,59 @@ class WikiCompDB:
                 q["last_used"] = int(time.time())
                 self.stats["total_attempts"] = self.stats.get("total_attempts", 0) + 1
 
-                # Check retirement
-                attempts = q["attempts"]
-                if attempts >= RETIRE_ATTEMPTS:
-                    rate = q["correct_count"] / attempts
-                    if rate >= RETIRE_MASTERED:
-                        q["retired"] = True
-                        q["retire_reason"] = "mastered"
-                    elif rate <= RETIRE_BROKEN:
-                        q["retired"] = True
-                        q["retire_reason"] = "broken"
-
-                # Periodic rerank
+                # Periodic rerank — handles retirement (0%) and tier assignment
                 total = self.stats.get("total_attempts", 0)
                 if total > 0 and total % RERANK_INTERVAL == 0:
                     self.rerank_questions()
                 break
 
     def rerank_questions(self):
-        """Re-rank by empirical success rate (percentile distribution)."""
+        """Re-rank by fixed success rate bands. Retire 0% questions.
+
+        Tier assignment by success rate:
+          Tier 1: 90-100%    Tier 6: 40-49%
+          Tier 2: 80-89%     Tier 7: 30-39%
+          Tier 3: 70-79%     Tier 8: 20-29%
+          Tier 4: 60-69%     Tier 9: 10-19%
+          Tier 5: 50-59%     Tier 10: 1-9%
+        """
         active = self.active_questions()
         rankable = [q for q in active
                     if q.get("attempts", 0) >= RERANK_MIN_ATTEMPTS]
 
-        if len(rankable) < NUM_TIERS:
+        if not rankable:
             return
 
-        # Highest success rate = tier 1 (easiest)
-        rankable.sort(
-            key=lambda q: q["correct_count"] / q["attempts"],
-            reverse=True,
-        )
+        for q in rankable:
+            rate = q["correct_count"] / q["attempts"]
 
-        n = len(rankable)
-        for i, q in enumerate(rankable):
-            tier = int(i * NUM_TIERS / n) + 1
-            q["difficulty_tier"] = min(tier, NUM_TIERS)
+            if rate == 0.0:
+                q["retired"] = True
+                q["retire_reason"] = "broken"
+                continue
+
+            if rate >= 0.90:
+                tier = 1
+            elif rate >= 0.80:
+                tier = 2
+            elif rate >= 0.70:
+                tier = 3
+            elif rate >= 0.60:
+                tier = 4
+            elif rate >= 0.50:
+                tier = 5
+            elif rate >= 0.40:
+                tier = 6
+            elif rate >= 0.30:
+                tier = 7
+            elif rate >= 0.20:
+                tier = 8
+            elif rate >= 0.10:
+                tier = 9
+            else:
+                tier = 10
+
+            q["difficulty_tier"] = tier
 
         self.stats["last_rerank"] = int(time.time())
 

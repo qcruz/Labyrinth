@@ -90,7 +90,7 @@ REFRESH_INTERVAL = 300      # Seconds between refresh checks (5 min)
 STALE_AGE_DAYS = 30         # Passages older than this get evicted
 RERANK_INTERVAL = 50        # Re-rank tiers every N global attempts
 RERANK_MIN_ATTEMPTS = 3     # Min attempts on a question before it's rankable
-NUM_TIERS = 5               # Number of difficulty tiers for percentile distribution
+NUM_TIERS = 10              # Number of difficulty tiers (10pp bands: 90%+=T1 ... 1-9%=T10)
 
 
 def _make_id(prefix: str, content: str) -> str:
@@ -428,52 +428,63 @@ class GenTrainDB:
                 q["last_used"] = int(time.time())
                 self.stats["total_attempts"] = self.stats.get("total_attempts", 0) + 1
 
-                # Check retirement conditions
-                attempts = q["attempts"]
-                if attempts >= RETIRE_ATTEMPTS:
-                    rate = q["correct"] / attempts
-                    if rate >= RETIRE_MASTERED:
-                        q["retired"] = True
-                        q["retire_reason"] = "mastered"
-                    elif rate <= RETIRE_BROKEN:
-                        q["retired"] = True
-                        q["retire_reason"] = "broken"
-
-                # Periodic global re-ranking by percentile
+                # Periodic rerank — handles retirement (0%) and tier assignment
                 total = self.stats.get("total_attempts", 0)
                 if total > 0 and total % RERANK_INTERVAL == 0:
                     self.rerank_questions()
                 break
 
     def rerank_questions(self):
-        """Re-rank all questions into difficulty tiers by actual success rate.
+        """Re-rank questions into difficulty tiers by fixed success rate bands.
 
-        Questions with enough attempts get sorted by success rate and
-        distributed into tiers via percentiles. This is relative ranking —
-        the easiest questions (highest success rate) become tier 1 regardless
-        of absolute accuracy. Questions without enough attempts keep their
-        structural estimate.
+        Tier assignment by success rate:
+          Tier 1: 90-100%    Tier 6: 40-49%
+          Tier 2: 80-89%     Tier 7: 30-39%
+          Tier 3: 70-79%     Tier 8: 20-29%
+          Tier 4: 60-69%     Tier 9: 10-19%
+          Tier 5: 50-59%     Tier 10: 1-9%
+
+        Questions with 0% success rate and any attempts get retired.
+        Questions without enough attempts keep their structural estimate.
         """
         active = self.active_questions()
         rankable = [q for q in active
                     if q.get("attempts", 0) >= RERANK_MIN_ATTEMPTS]
 
-        if len(rankable) < NUM_TIERS:
-            return  # Not enough data to rank
+        if not rankable:
+            return
 
-        # Sort by success rate descending (highest accuracy = easiest = tier 1)
-        rankable.sort(
-            key=lambda q: q["correct"] / q["attempts"],
-            reverse=True,
-        )
+        for q in rankable:
+            rate = q["correct"] / q["attempts"]
 
-        # Distribute into tiers by percentile
-        n = len(rankable)
-        for i, q in enumerate(rankable):
-            # Position 0 = highest success rate = tier 1
-            # Position n-1 = lowest success rate = tier NUM_TIERS
-            tier = int(i * NUM_TIERS / n) + 1
-            tier = min(tier, NUM_TIERS)
+            # Retire 0% questions
+            if rate == 0.0:
+                q["retired"] = True
+                q["retire_reason"] = "broken"
+                continue
+
+            # Fixed rate bands: 90%+=T1, 80-89%=T2, ... 1-9%=T10
+            if rate >= 0.90:
+                tier = 1
+            elif rate >= 0.80:
+                tier = 2
+            elif rate >= 0.70:
+                tier = 3
+            elif rate >= 0.60:
+                tier = 4
+            elif rate >= 0.50:
+                tier = 5
+            elif rate >= 0.40:
+                tier = 6
+            elif rate >= 0.30:
+                tier = 7
+            elif rate >= 0.20:
+                tier = 8
+            elif rate >= 0.10:
+                tier = 9
+            else:
+                tier = 10
+
             q["difficulty_tier"] = tier
 
     def rotate_stale(self, max_age_days: int = STALE_AGE_DAYS) -> int:
