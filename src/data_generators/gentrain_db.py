@@ -15,7 +15,6 @@ DB format: {
 
 import hashlib
 import json
-import math
 import os
 import random
 import time
@@ -364,13 +363,10 @@ class GenTrainDB:
 
     def sample_question(self, difficulty: int = None,
                         domain: str = None) -> dict | None:
-        """Sample a question with sliding-scale difficulty and freshness weighting.
+        """Sample a question using tier-based difficulty.
 
-        Sliding scale: each round picks a sub-difficulty from 1..difficulty.
-        That sub-difficulty sets a minimum success rate threshold:
-          min_rate = max(1%, 100% - sub_diff * 8%)
-        Questions with success rate >= min_rate (or untested) are eligible.
-        No difficulty cap — higher levels simply widen the pool to harder questions.
+        Picks sub_diff from floor..ceiling based on difficulty level.
+        D1-D10 widens the tier range, D11+ raises the floor.
         """
         pool = self.active_questions()
         if not pool:
@@ -381,22 +377,14 @@ class GenTrainDB:
         if untested and random.random() < 0.10:
             return random.choice(untested)
 
-        # Sliding scale difficulty
+        # Tier-based filtering — floor rises past D10
         if difficulty is not None:
-            sub_diff = random.randint(1, max(1, difficulty))
-            min_rate = max(0.01, 1.0 - sub_diff * 0.08)
-            rate_pool = []
-            for q in pool:
-                attempts = q.get("attempts", 0)
-                if attempts < RERANK_MIN_ATTEMPTS:
-                    # Untested/low-attempt questions eligible at all levels
-                    rate_pool.append(q)
-                else:
-                    rate = q.get("correct", 0) / attempts
-                    if rate >= min_rate:
-                        rate_pool.append(q)
-            if rate_pool:
-                pool = rate_pool
+            floor = max(1, difficulty - (NUM_TIERS - 1))
+            ceiling = min(NUM_TIERS, difficulty)
+            sub_diff = random.randint(floor, max(floor, ceiling))
+            tier_pool = [q for q in pool if floor <= q.get("difficulty_tier", 1) <= sub_diff]
+            if tier_pool:
+                pool = tier_pool
 
         # Filter by domain if specified
         if domain is not None:
@@ -437,10 +425,10 @@ class GenTrainDB:
                 break
 
     def rerank_questions(self):
-        """Re-rank to match sliding-scale training mix thresholds.
+        """Re-rank by percentile — sort by success rate, distribute into 10 tiers.
 
-        tier = ceil((1.0 - success_rate) / 0.08), minimum 1.
-        Retirement: 0% (broken) and 100% (mastered) — only if 1000+ active.
+        Top 10% → Tier 1 (easiest), bottom 10% → Tier 10 (hardest).
+        Retirement: 0% (broken) and 100% (mastered) — only if 2000+ active.
         """
         active = self.active_questions()
         rankable = [q for q in active
@@ -449,19 +437,25 @@ class GenTrainDB:
         if not rankable:
             return
 
-        can_retire = len(active) >= 1000
+        can_retire = len(active) >= 2000
 
+        to_rank = []
         for q in rankable:
             rate = q["correct"] / q["attempts"]
             if can_retire and rate == 0.0:
                 q["retired"] = True
                 q["retire_reason"] = "broken"
-                continue
-            if can_retire and rate == 1.0:
+            elif can_retire and rate == 1.0:
                 q["retired"] = True
                 q["retire_reason"] = "mastered"
-                continue
-            q["difficulty_tier"] = max(1, math.ceil((1.0 - rate) / 0.08))
+            else:
+                to_rank.append((rate, q))
+
+        to_rank.sort(key=lambda x: x[0], reverse=True)
+        n = len(to_rank)
+        for i, (rate, q) in enumerate(to_rank):
+            tier = min(NUM_TIERS, int(i / n * NUM_TIERS) + 1) if n > 0 else 1
+            q["difficulty_tier"] = tier
 
     def rotate_stale(self, max_age_days: int = STALE_AGE_DAYS) -> int:
         """Retire questions from passages older than max_age_days. Returns count."""
