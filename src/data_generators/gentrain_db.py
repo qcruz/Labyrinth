@@ -373,6 +373,11 @@ class GenTrainDB:
         if not pool:
             return None
 
+        # 10% chance: pick an untested question to ensure new questions get ranked
+        untested = [q for q in pool if q.get("attempts", 0) == 0]
+        if untested and random.random() < 0.10:
+            return random.choice(untested)
+
         # Cumulative difficulty: pick a random tier from 1..difficulty
         if difficulty is not None:
             chosen_tier = random.randint(1, max(1, difficulty))

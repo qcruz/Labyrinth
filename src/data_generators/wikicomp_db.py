@@ -252,6 +252,11 @@ class WikiCompDB:
         if not pool:
             return None
 
+        # 10% chance: pick an untested question to ensure new questions get ranked
+        untested = [q for q in pool if q.get("attempts", 0) == 0]
+        if untested and random.random() < 0.10:
+            return random.choice(untested)
+
         chosen_tier = random.randint(1, max(1, min(difficulty, NUM_TIERS)))
         tier_pool = [q for q in pool
                      if q.get("difficulty_tier", 3) == chosen_tier]
