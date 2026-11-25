@@ -18,7 +18,7 @@ import time
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
                         "data", "math_db.json")
 
-RERANK_MIN_ATTEMPTS = 10
+RERANK_MIN_ATTEMPTS = 1
 NUM_TIERS = 10
 
 

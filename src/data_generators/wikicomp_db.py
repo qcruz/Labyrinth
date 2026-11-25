@@ -45,7 +45,7 @@ MIN_TOKEN_LEN = 3
 RETIRE_ATTEMPTS = 20
 RETIRE_MASTERED = 1.00      # Only retire at 100% success
 RETIRE_BROKEN = 0.00        # Only retire at 0% success
-RERANK_MIN_ATTEMPTS = 10
+RERANK_MIN_ATTEMPTS = 1
 NUM_TIERS = 10              # 10pp bands: 90%+=T1 ... 1-9%=T10
 
 

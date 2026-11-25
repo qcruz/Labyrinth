@@ -19,7 +19,7 @@ DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__)
 GENTRAIN_DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
                                  "data", "gentrain_db.json")
 
-RERANK_MIN_ATTEMPTS = 10
+RERANK_MIN_ATTEMPTS = 1
 NUM_TIERS = 10
 
 

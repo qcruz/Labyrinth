@@ -88,7 +88,7 @@ RETIRE_MASTERED = 1.00      # Success rate must be 100% to retire as mastered
 RETIRE_BROKEN = 0.00        # Success rate must be 0% to retire as broken
 REFRESH_INTERVAL = 300      # Seconds between refresh checks (5 min)
 STALE_AGE_DAYS = 30         # Passages older than this get evicted
-RERANK_MIN_ATTEMPTS = 10    # Min attempts on a question before it's rankable
+RERANK_MIN_ATTEMPTS = 1    # Min attempts on a question before it's rankable
 NUM_TIERS = 10              # Number of difficulty tiers (10pp bands: 90%+=T1 ... 1-9%=T10)
 
 
