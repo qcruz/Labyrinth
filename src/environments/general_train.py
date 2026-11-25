@@ -34,7 +34,7 @@ from ..data_generators.gentrain_db import GenTrainDB
 # Class-level DB singleton — shared across all instances, loaded once
 _DB: GenTrainDB | None = None
 _DB_LOADED_AT: float = 0
-_DB_SAVE_INTERVAL = 600  # Save stats every 10 min
+_DB_SAVE_INTERVAL = 150  # Save stats roughly every 5 epochs
 _DB_LAST_SAVED: float = 0
 
 

@@ -84,8 +84,8 @@ STOP_WORDS = {
 
 # Thresholds
 RETIRE_ATTEMPTS = 20        # Min attempts before retirement eligible
-RETIRE_MASTERED = 0.80      # Success rate above this → mastered
-RETIRE_BROKEN = 0.10        # Success rate below this → broken question
+RETIRE_MASTERED = 1.00      # Success rate must be 100% to retire as mastered
+RETIRE_BROKEN = 0.00        # Success rate must be 0% to retire as broken
 REFRESH_INTERVAL = 300      # Seconds between refresh checks (5 min)
 STALE_AGE_DAYS = 30         # Passages older than this get evicted
 RERANK_INTERVAL = 50        # Re-rank tiers every N global attempts
