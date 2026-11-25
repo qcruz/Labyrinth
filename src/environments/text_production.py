@@ -14,11 +14,23 @@ Multiple rounds per episode — each submit scores and starts a new topic.
 """
 
 import random
+import time
 import torch
 from .control_env import (
     ControlEnv, CTRL_RETRIEVE, CTRL_GENERATE, CTRL_REVIEW,
     CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP, CTRL_OPTION_STATE,
 )
+
+_TEXTPROD_DB_LAST_SAVED: float = 0
+_TEXTPROD_DB_SAVE_INTERVAL = 150  # ~every 5 epochs
+
+
+def _maybe_save_textprod_db(db):
+    global _TEXTPROD_DB_LAST_SAVED
+    now = time.time()
+    if now - _TEXTPROD_DB_LAST_SAVED > _TEXTPROD_DB_SAVE_INTERVAL:
+        db.save()
+        _TEXTPROD_DB_LAST_SAVED = now
 
 
 TOPICS = [
@@ -86,22 +98,20 @@ class TextProductionEnv(ControlEnv):
         self.generations = 0
         self._generated_this_round = False
 
-        # D6+ GenTrain crossover
-        self._gentrain_db = None
+        # D6+ cloze questions — own DB with independent difficulty tracking
+        self._textprod_db = None
         self._current_cloze: dict | None = None
         self._masked_answer: list[str] = []
 
     def set_tools(self, wm, textgen=None, an=None):
         super().set_tools(wm, textgen, an)
 
-    def _ensure_gentrain_db(self):
-        """Lazy-load GenTrain DB for D6+ crossover."""
-        if self._gentrain_db is None:
-            from ..data_generators.gentrain_db import GenTrainDB, DB_PATH
-            import os
-            self._gentrain_db = GenTrainDB()
-            if os.path.exists(DB_PATH):
-                self._gentrain_db.load()
+    def _ensure_db(self):
+        """Lazy-load TextProd's own question DB."""
+        if self._textprod_db is None:
+            from ..data_generators.textprod_db import TextProdDB
+            self._textprod_db = TextProdDB()
+            self._textprod_db.load()
 
     def _on_reset(self):
         self.round_num = 0
@@ -123,9 +133,9 @@ class TextProductionEnv(ControlEnv):
         self._round_diff = random.randint(1, self.difficulty)
 
         if self._round_diff >= 6:
-            # D6+ round: pull cloze question from GenTrain DB
-            self._ensure_gentrain_db()
-            q = self._gentrain_db.sample_question(difficulty=min(self._round_diff - 3, 5))
+            # D6+ round: pull cloze question from TextProd's own DB
+            self._ensure_db()
+            q = self._textprod_db.sample_question(difficulty=min(self._round_diff - 3, 5))
             if q is not None:
                 self._current_cloze = q
                 self._masked_answer = list(q["masked_tokens"])
@@ -277,9 +287,9 @@ class TextProductionEnv(ControlEnv):
                             break
             info["expected"] = " ".join(self._masked_answer)
 
-            # Record attempt in GenTrain DB for difficulty tracking
-            if self._current_cloze is not None and self._gentrain_db is not None:
-                self._gentrain_db.record_attempt(self._current_cloze["id"], correct)
+            # Record attempt in TextProd's own DB for independent difficulty tracking
+            if self._current_cloze is not None and self._textprod_db is not None:
+                self._textprod_db.record_attempt(self._current_cloze["id"], correct)
 
             reward = 2.0 if correct else -1.0
 
@@ -304,6 +314,9 @@ class TextProductionEnv(ControlEnv):
         info["avg_score"] = self.total_score / max(self.generations, 1)
         info["total_generations"] = self.generations
         info["rounds_completed"] = self.round_num
+        # Periodic save of TextProd DB
+        if self._textprod_db is not None:
+            _maybe_save_textprod_db(self._textprod_db)
 
     def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
         self.steps_this_round += 1
