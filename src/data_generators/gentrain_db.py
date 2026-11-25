@@ -89,7 +89,7 @@ RETIRE_BROKEN = 0.00        # Success rate must be 0% to retire as broken
 REFRESH_INTERVAL = 300      # Seconds between refresh checks (5 min)
 STALE_AGE_DAYS = 30         # Passages older than this get evicted
 RERANK_INTERVAL = 50        # Re-rank tiers every N global attempts
-RERANK_MIN_ATTEMPTS = 3     # Min attempts on a question before it's rankable
+RERANK_MIN_ATTEMPTS = 10    # Min attempts on a question before it's rankable
 NUM_TIERS = 10              # Number of difficulty tiers (10pp bands: 90%+=T1 ... 1-9%=T10)
 
 
@@ -450,8 +450,7 @@ class GenTrainDB:
           Tier 4: 60-69%     Tier 9: 10-19%
           Tier 5: 50-59%     Tier 10: 1-9%
 
-        Questions with 0% success rate and any attempts get retired.
-        Questions without enough attempts keep their structural estimate.
+        Retirement: 0% (broken) and 100% (mastered) — only if 1000+ active.
         """
         active = self.active_questions()
         rankable = [q for q in active
@@ -460,13 +459,19 @@ class GenTrainDB:
         if not rankable:
             return
 
+        can_retire = len(active) >= 1000
+
         for q in rankable:
             rate = q["correct"] / q["attempts"]
 
-            # Retire 0% questions
-            if rate == 0.0:
+            if can_retire and rate == 0.0:
                 q["retired"] = True
                 q["retire_reason"] = "broken"
+                continue
+
+            if can_retire and rate == 1.0:
+                q["retired"] = True
+                q["retire_reason"] = "mastered"
                 continue
 
             # Fixed rate bands: 90%+=T1, 80-89%=T2, ... 1-9%=T10

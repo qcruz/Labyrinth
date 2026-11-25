@@ -20,7 +20,7 @@ GENTRAIN_DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
                                  "data", "gentrain_db.json")
 
 RERANK_INTERVAL = 50
-RERANK_MIN_ATTEMPTS = 3
+RERANK_MIN_ATTEMPTS = 10
 NUM_TIERS = 10
 
 
@@ -175,7 +175,7 @@ class TextProdDB:
                 break
 
     def rerank_questions(self):
-        """Re-rank by fixed success rate bands. Retire 0% questions.
+        """Re-rank by fixed success rate bands.
 
         Tier assignment by success rate:
           Tier 1: 90-100%    Tier 6: 40-49%
@@ -183,6 +183,8 @@ class TextProdDB:
           Tier 3: 70-79%     Tier 8: 20-29%
           Tier 4: 60-69%     Tier 9: 10-19%
           Tier 5: 50-59%     Tier 10: 1-9%
+
+        Retirement: 0% (broken) and 100% (mastered) — only if 1000+ active.
         """
         active = self.active_questions()
         rankable = [q for q in active
@@ -191,12 +193,19 @@ class TextProdDB:
         if not rankable:
             return
 
+        can_retire = len(active) >= 1000
+
         for q in rankable:
             rate = q["correct"] / q["attempts"]
 
-            if rate == 0.0:
+            if can_retire and rate == 0.0:
                 q["retired"] = True
                 q["retire_reason"] = "broken"
+                continue
+
+            if can_retire and rate == 1.0:
+                q["retired"] = True
+                q["retire_reason"] = "mastered"
                 continue
 
             if rate >= 0.90:
