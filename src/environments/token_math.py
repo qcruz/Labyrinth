@@ -134,16 +134,15 @@ class TokenMathEnv(ControlEnv):
         round_diff = random.randint(1, self.difficulty)
         self._current_db_question = None
 
-        if round_diff >= 6:
-            # D6+ round: pull from MathDB
-            self._ensure_db()
-            q = self._math_db.sample_question(difficulty=round_diff)
-            if q is not None:
-                self._current_db_question = q
-                self._setup_db_question(q)
-                return
-            # Fallback to on-the-fly if DB empty
+        # Always pull from MathDB
+        self._ensure_db()
+        q = self._math_db.sample_question(difficulty=round_diff)
+        if q is not None:
+            self._current_db_question = q
+            self._setup_db_question(q)
+            return
 
+        # Fallback to on-the-fly if DB empty
         self._setup_onthefly_question(round_diff)
 
     def _setup_db_question(self, q: dict):
