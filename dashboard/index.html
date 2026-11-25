@@ -138,6 +138,7 @@
           <button onclick="ddSelectAll()">All</button>
           <button onclick="ddSelectNone()">None</button>
           <button onclick="ddSelectStuck()">Stuck</button>
+          <button onclick="ddSelectD1()">D1 Only</button>
         </div>
         <div id="domainCheckboxes"></div>
       </div>
@@ -159,6 +160,7 @@
   <button class="tab-btn active" data-tab="training" onclick="switchTab('training')">Training</button>
   <button class="tab-btn" data-tab="an" onclick="switchTab('an')">Action Network</button>
   <button class="tab-btn" data-tab="wm" onclick="switchTab('wm')">World Model</button>
+  <button class="tab-btn" data-tab="questions" onclick="switchTab('questions')">Questions</button>
 </div>
 
 <!-- ═══════════════════ TRAINING TAB ═══════════════════ -->
@@ -379,6 +381,72 @@
   </div>
 </div><!-- /tab-wm -->
 
+<!-- ═══════════════════ QUESTIONS TAB ═══════════════════ -->
+<div class="tab-panel" id="tab-questions">
+
+<div class="kpi-row" id="qKpiRow"></div>
+
+<div class="charts">
+  <div class="chart-box">
+    <h3>Success Rate by Tier</h3>
+    <div class="chart-wrap"><canvas id="tierChart"></canvas></div>
+  </div>
+  <div class="chart-box">
+    <h3>Questions by Domain</h3>
+    <div class="chart-wrap"><canvas id="domainPieChart"></canvas></div>
+  </div>
+</div>
+
+<!-- Filters -->
+<div style="padding: 8px 24px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+  <label style="color:var(--muted); font-size: 12px;">Filter:
+    <select id="qFilterTier" onchange="renderQTable()" style="background:var(--surface);color:var(--text);border:1px solid var(--border);padding:3px 8px;border-radius:4px;font-family:inherit;">
+      <option value="all">All Tiers</option>
+      <option value="1">Tier 1</option><option value="2">Tier 2</option>
+      <option value="3">Tier 3</option><option value="4">Tier 4</option><option value="5">Tier 5</option>
+    </select>
+  </label>
+  <label style="color:var(--muted); font-size: 12px;">Domain:
+    <select id="qFilterDomain" onchange="renderQTable()" style="background:var(--surface);color:var(--text);border:1px solid var(--border);padding:3px 8px;border-radius:4px;font-family:inherit;">
+      <option value="all">All Domains</option>
+    </select>
+  </label>
+  <label style="color:var(--muted); font-size: 12px;">Status:
+    <select id="qFilterStatus" onchange="renderQTable()" style="background:var(--surface);color:var(--text);border:1px solid var(--border);padding:3px 8px;border-radius:4px;font-family:inherit;">
+      <option value="active">Active</option>
+      <option value="retired">Retired</option>
+      <option value="all">All</option>
+    </select>
+  </label>
+  <label style="color:var(--muted); font-size: 12px;">Sort:
+    <select id="qSort" onchange="renderQTable()" style="background:var(--surface);color:var(--text);border:1px solid var(--border);padding:3px 8px;border-radius:4px;font-family:inherit;">
+      <option value="rate_desc">Easiest First</option>
+      <option value="rate_asc">Hardest First</option>
+      <option value="attempts_desc">Most Attempted</option>
+      <option value="attempts_asc">Least Attempted</option>
+    </select>
+  </label>
+  <span id="qCount" style="color:var(--muted); font-size: 12px;"></span>
+</div>
+
+<div class="table-box">
+  <table>
+    <thead>
+      <tr>
+        <th>#</th><th>Tier</th><th>Attempts</th><th>Correct</th><th>Rate</th>
+        <th>Status</th><th>Domains</th><th>Answer</th><th>Context</th>
+      </tr>
+    </thead>
+    <tbody id="qTableBody"></tbody>
+  </table>
+</div>
+
+<div style="padding: 0 24px 16px; text-align: center;">
+  <button id="qLoadMore" onclick="qShowMore()" class="refresh-btn" style="display:none;">Load More (showing <span id="qShowing">0</span> of <span id="qTotal">0</span>)</button>
+</div>
+
+</div><!-- /tab-questions -->
+
 <script>
 // ═══════════════════ TAB SWITCHING ═══════════════════
 
@@ -386,6 +454,7 @@ function switchTab(tabId) {
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabId));
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + tabId));
   if (tabId === 'an') loadANData();
+  if (tabId === 'questions') loadQuestionsData();
 }
 
 // ═══════════════════ SHARED STATE ═══════════════════
@@ -458,9 +527,15 @@ function renderKPIs(history) {
   }
   const piDelta = prev ? (avgComposite - prevComposite).toFixed(1) : '';
   const piClass = avgComposite > 100 ? 'green' : avgComposite > 30 ? 'yellow' : 'red';
+  const ppl = latest.perplexity;
+  const pplStr = ppl != null ? ppl.toFixed(3) : '—';
+  const pplClass = ppl != null ? (ppl < 0.2 ? 'green' : ppl < 0.4 ? 'yellow' : 'red') : '';
+  const prevPpl = prev ? prev.perplexity : null;
+  const pplDelta = (ppl != null && prevPpl != null) ? (ppl - prevPpl).toFixed(3) : '';
   document.getElementById('kpiRow').innerHTML = `
     <div class="kpi"><div class="label">Epoch</div><div class="value">${latest.epoch}</div>${latest.max_epoch ? `<div class="sub">/ ${latest.max_epoch}</div>` : ''}</div>
     <div class="kpi"><div class="label">Avg Composite Score</div><div class="value ${piClass}">${avgComposite.toFixed(1)}</div><div class="sub">${piDelta ? (piDelta > 0 ? '+' : '') + piDelta + ' from prev' : ''}</div></div>
+    <div class="kpi"><div class="label">Perplexity</div><div class="value ${pplClass}">${pplStr}</div><div class="sub">${pplDelta ? (pplDelta > 0 ? '+' : '') + pplDelta + ' from prev' : 'target: 0'}</div></div>
     <div class="kpi"><div class="label">Above Random</div><div class="value">${nAboveRandom}/${nDomains}</div></div>
     <div class="kpi"><div class="label">Escalated (>D1)</div><div class="value">${nEscalated}/${nDomains}</div></div>
     <div class="kpi"><div class="label">Max Difficulty</div><div class="value">D${maxLevel}</div></div>
@@ -479,6 +554,7 @@ function renderPIChart(history) {
     domains.forEach(d => { sum += compositeScore(avgs[d] || 0, levels[d] || 1); });
     return sum / domains.length;
   });
+  const pplData = history.map(h => h.perplexity != null ? h.perplexity : null);
   let maxVal = 100;
   data.forEach(v => { if (v > maxVal) maxVal = v; });
   const yMax = Math.ceil(maxVal / 50) * 50;
@@ -486,10 +562,20 @@ function renderPIChart(history) {
   if (piChartInst) piChartInst.destroy();
   piChartInst = new Chart(ctx, {
     type: 'line',
-    data: { labels, datasets: [{ label: 'Avg Composite', data, borderColor: '#58a6ff', backgroundColor: 'rgba(88,166,255,0.1)', fill: true, tension: 0.3, pointRadius: 2 }] },
+    data: { labels, datasets: [
+      { label: 'Avg Composite', data, borderColor: '#58a6ff', backgroundColor: 'rgba(88,166,255,0.1)', fill: true, tension: 0.3, pointRadius: 2, yAxisID: 'y' },
+      { label: 'Perplexity', data: pplData, borderColor: '#f0883e', borderDash: [5, 3], borderWidth: 2, tension: 0.3, pointRadius: 2, fill: false, yAxisID: 'y1', spanGaps: true }
+    ] },
     options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
-      plugins: { legend: { display: false }, tooltip: { backgroundColor: '#1c2128', titleColor: '#e6edf3', bodyColor: '#e6edf3', borderColor: '#30363d', borderWidth: 1, callbacks: { label: ctx => `Avg: ${ctx.parsed.y.toFixed(1)}` } } },
-      scales: { x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } }, y: { min: 0, max: yMax, grid: { color: '#21262d' }, ticks: { color: '#8b949e' } } } }
+      plugins: { legend: { labels: { color: '#8b949e', font: { size: 11 }, boxWidth: 12 } },
+        tooltip: { backgroundColor: '#1c2128', titleColor: '#e6edf3', bodyColor: '#e6edf3', borderColor: '#30363d', borderWidth: 1,
+          callbacks: { label: ctx => ctx.dataset.label === 'Perplexity' ? `Ppl: ${ctx.parsed.y.toFixed(3)}` : `Avg: ${ctx.parsed.y.toFixed(1)}` } } },
+      scales: {
+        x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
+        y: { position: 'left', min: 0, max: yMax, grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
+        y1: { position: 'right', min: 0, max: 1.0, grid: { drawOnChartArea: false }, ticks: { color: '#f0883e', callback: v => v.toFixed(1) },
+          title: { display: true, text: 'Perplexity', color: '#f0883e', font: { size: 11 } } }
+      } }
   });
 }
 
@@ -848,8 +934,8 @@ const ALL_DOMAIN_NAMES = [
   'FactsQA','Category','Sequence','TokenMath','Equiv','Kinship','GapDetect',
   'Memory','Fidelity','AdvMath','Logic','WikiComp','WordRel','ReadComp',
   'ConfCal','EpiRecall','SignalRec','Comedy','GenTrain','Analogy',
-  'TextProd','TicTacToe','RPS','SelfTrain','SourceEval',
-  'RoomNav','CoinPred','CardWar','PatMatch','Trivia'
+  'TextProd','TicTacToe','RPS',
+  'RoomNav','CardWar','PatMatch','Trivia'
 ];
 let domainPickerBuilt = false;
 
@@ -918,6 +1004,14 @@ function ddSelectStuck() {
   document.querySelectorAll('#domainCheckboxes input[type=checkbox]').forEach(b => {
     const d = b.dataset.domain, lvl = levels[d] || 1, avg = avgs[d] || 0;
     b.checked = (avg <= (randomMap[lvl] || 0.20) + 0.05);
+  });
+  onDomainCheck();
+}
+function ddSelectD1() {
+  const levels = cachedHistory ? (cachedHistory[cachedHistory.length - 1].domain_levels || {}) : {};
+  document.querySelectorAll('#domainCheckboxes input[type=checkbox]').forEach(b => {
+    const d = b.dataset.domain, lvl = levels[d] || 1;
+    b.checked = (lvl === 1);
   });
   onDomainCheck();
 }
@@ -1330,6 +1424,174 @@ async function loadSleepstateToggle() {
       }
     }
   } catch(e) {}
+}
+
+// ═══════════════════ QUESTIONS TAB ═══════════════════
+
+let qData = null;
+let qDisplayCount = 100;
+let tierChartInst = null;
+let domainPieChartInst = null;
+
+async function loadQuestionsData() {
+  try {
+    const resp = await fetch('/gentrain-db?t=' + Date.now());
+    if (!resp.ok) return;
+    qData = await resp.json();
+    if (qData.error) { console.error(qData.error); return; }
+    renderQKPIs();
+    renderTierChart();
+    renderDomainPieChart();
+    populateDomainFilter();
+    qDisplayCount = 100;
+    renderQTable();
+  } catch(e) { console.error('Failed to load questions:', e); }
+}
+
+function renderQKPIs() {
+  const s = qData.summary;
+  const totalAtt = s.total_attempts || 0;
+  const avgRate = totalAtt > 0 ?
+    qData.questions.filter(q => !q.retired && q.attempts > 0)
+      .reduce((sum, q) => sum + q.rate, 0) /
+    Math.max(qData.questions.filter(q => !q.retired && q.attempts > 0).length, 1) : 0;
+  const mastered = (s.retire_reasons || {}).mastered || 0;
+  const broken = (s.retire_reasons || {}).broken || 0;
+
+  document.getElementById('qKpiRow').innerHTML = `
+    <div class="kpi"><div class="label">Active Questions</div><div class="value">${s.active}</div><div class="sub">${s.total} total, ${s.retired} retired</div></div>
+    <div class="kpi"><div class="label">Total Attempts</div><div class="value">${totalAtt.toLocaleString()}</div><div class="sub">${s.passages} passages</div></div>
+    <div class="kpi"><div class="label">Avg Success Rate</div><div class="value ${avgRate >= 0.4 ? 'green' : avgRate >= 0.25 ? 'yellow' : 'red'}">${(avgRate * 100).toFixed(1)}%</div><div class="sub">random ≈ 20%</div></div>
+    <div class="kpi"><div class="label">Mastered / Broken</div><div class="value"><span class="green">${mastered}</span> / <span class="red">${broken}</span></div><div class="sub">retire threshold: 80% / 10%</div></div>
+  `;
+}
+
+function renderTierChart() {
+  const tiers = qData.summary.tiers || {};
+  const labels = Object.keys(tiers).sort();
+  const rates = labels.map(t => {
+    const d = tiers[t];
+    return d.attempts > 0 ? (d.correct / d.attempts * 100) : 0;
+  });
+  const counts = labels.map(t => tiers[t].count);
+
+  const ctx = document.getElementById('tierChart').getContext('2d');
+  if (tierChartInst) tierChartInst.destroy();
+  tierChartInst = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels: labels.map(t => 'Tier ' + t),
+      datasets: [
+        { label: 'Success Rate %', data: rates, backgroundColor: 'rgba(88,166,255,0.6)', yAxisID: 'y' },
+        { label: 'Question Count', data: counts, backgroundColor: 'rgba(63,185,80,0.4)', yAxisID: 'y1' }
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { labels: { color: '#8b949e', font: { size: 11 } } } },
+      scales: {
+        x: { ticks: { color: '#8b949e' }, grid: { color: 'rgba(48,54,61,0.5)' } },
+        y: { position: 'left', title: { display: true, text: 'Success %', color: '#8b949e' },
+             ticks: { color: '#8b949e' }, grid: { color: 'rgba(48,54,61,0.5)' } },
+        y1: { position: 'right', title: { display: true, text: 'Count', color: '#8b949e' },
+              ticks: { color: '#8b949e' }, grid: { drawOnChartArea: false } }
+      }
+    }
+  });
+}
+
+function renderDomainPieChart() {
+  const domains = qData.summary.domains || {};
+  const labels = Object.keys(domains).sort((a,b) => domains[b].count - domains[a].count);
+  const counts = labels.map(d => domains[d].count);
+
+  const ctx = document.getElementById('domainPieChart').getContext('2d');
+  if (domainPieChartInst) domainPieChartInst.destroy();
+  domainPieChartInst = new Chart(ctx, {
+    type: 'doughnut',
+    data: {
+      labels: labels,
+      datasets: [{ data: counts, backgroundColor: COLORS.slice(0, labels.length) }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { position: 'right', labels: { color: '#8b949e', font: { size: 11 }, padding: 6 } } }
+    }
+  });
+}
+
+function populateDomainFilter() {
+  const sel = document.getElementById('qFilterDomain');
+  const current = sel.value;
+  const domains = Object.keys(qData.summary.domains || {}).sort();
+  sel.innerHTML = '<option value="all">All Domains</option>' +
+    domains.map(d => `<option value="${d}">${d} (${qData.summary.domains[d].count})</option>`).join('');
+  sel.value = current || 'all';
+}
+
+function getFilteredQuestions() {
+  if (!qData) return [];
+  const tier = document.getElementById('qFilterTier').value;
+  const domain = document.getElementById('qFilterDomain').value;
+  const status = document.getElementById('qFilterStatus').value;
+  const sort = document.getElementById('qSort').value;
+
+  let qs = qData.questions.slice();
+
+  // Filter
+  if (tier !== 'all') qs = qs.filter(q => q.tier == tier);
+  if (domain !== 'all') qs = qs.filter(q => q.domains && q.domains.includes(domain));
+  if (status === 'active') qs = qs.filter(q => !q.retired);
+  else if (status === 'retired') qs = qs.filter(q => q.retired);
+
+  // Sort
+  if (sort === 'rate_desc') qs.sort((a,b) => (b.rate ?? -1) - (a.rate ?? -1));
+  else if (sort === 'rate_asc') qs.sort((a,b) => (a.rate ?? 2) - (b.rate ?? 2));
+  else if (sort === 'attempts_desc') qs.sort((a,b) => b.attempts - a.attempts);
+  else if (sort === 'attempts_asc') qs.sort((a,b) => a.attempts - b.attempts);
+
+  return qs;
+}
+
+function renderQTable() {
+  const qs = getFilteredQuestions();
+  const show = qs.slice(0, qDisplayCount);
+  document.getElementById('qCount').textContent = `${qs.length} questions`;
+
+  const tbody = document.getElementById('qTableBody');
+  tbody.innerHTML = show.map((q, i) => {
+    const rate = q.rate !== null ? (q.rate * 100).toFixed(1) + '%' : 'N/A';
+    const rateClass = q.rate === null ? '' : q.rate >= 0.5 ? 'pp-pos' : q.rate >= 0.2 ? '' : 'pp-neg';
+    const statusTag = q.retired
+      ? `<span class="tag stuck">${esc(q.retire_reason || 'retired')}</span>`
+      : '<span class="tag esc">active</span>';
+    const domTags = (q.domains || []).map(d => `<span style="color:var(--purple);font-size:10px;">${esc(d)}</span>`).join(' ');
+    return `<tr>
+      <td>${i + 1}</td>
+      <td>${q.tier}</td>
+      <td>${q.attempts}</td>
+      <td>${q.correct}</td>
+      <td class="${rateClass}">${rate}</td>
+      <td>${statusTag}</td>
+      <td>${domTags}</td>
+      <td style="font-weight:600;color:var(--accent);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(q.answer)}">${esc(q.answer)}</td>
+      <td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);" title="${esc(q.context)}">${esc(q.context)}</td>
+    </tr>`;
+  }).join('');
+
+  const btn = document.getElementById('qLoadMore');
+  if (qs.length > qDisplayCount) {
+    btn.style.display = 'inline-block';
+    document.getElementById('qShowing').textContent = qDisplayCount;
+    document.getElementById('qTotal').textContent = qs.length;
+  } else {
+    btn.style.display = 'none';
+  }
+}
+
+function qShowMore() {
+  qDisplayCount += 200;
+  renderQTable();
 }
 
 // ═══════════════════ INIT ═══════════════════
