@@ -10,15 +10,28 @@ Difficulty levels:
   d3: Add + subtract (max 15)
   d4: Add + subtract (max 20)
   d5: Add + sub + multiply (max 30)
-  d6-d8: NL phrasing ("what is X plus Y?") + all ops (max 40-60)
-  d9-d10: NL phrasing + all ops + larger operands (max 80-100)
+  d6+: MathDB crossover — pulls from pre-generated question bank
+       (multi-step, word problems, algebra, NL phrasing) with
+       sliding-scale difficulty sampling. No cap.
 
 Actions: Control tokens only. Content selection via optionState.
 """
 
 import random
+import time
 import torch
 from .control_env import ControlEnv, CTRL_OPTION_STATE, CTRL_RETRIEVE
+
+_MATH_DB_LAST_SAVED: float = 0
+_MATH_DB_SAVE_INTERVAL = 150  # ~every 5 epochs
+
+
+def _maybe_save_math_db(db):
+    global _MATH_DB_LAST_SAVED
+    now = time.time()
+    if now - _MATH_DB_LAST_SAVED > _MATH_DB_SAVE_INTERVAL:
+        db.save()
+        _MATH_DB_LAST_SAVED = now
 
 
 def _tokenize_expression(op1: int, op_type: int, op2: int, result: int) -> list[str]:
@@ -72,33 +85,22 @@ class TokenMathEnv(ControlEnv):
         self.difficulty = difficulty
         self.max_rounds = max_rounds
 
-        self._nl_mode = difficulty >= 6
-
-        # Difficulty settings (10 tiers for incremental escalation)
+        # Difficulty settings for on-the-fly generation (D1-D5)
         if difficulty <= 1:
             self.max_operand = 5
-            self.allowed_ops = [0]  # addition only, tiny numbers
+            self.allowed_ops = [0]
         elif difficulty <= 2:
             self.max_operand = 10
-            self.allowed_ops = [0]  # addition only
+            self.allowed_ops = [0]
         elif difficulty <= 3:
             self.max_operand = 15
-            self.allowed_ops = [0, 1]  # add + subtract
+            self.allowed_ops = [0, 1]
         elif difficulty <= 4:
             self.max_operand = 20
-            self.allowed_ops = [0, 1]  # add + subtract
-        elif difficulty <= 5:
-            self.max_operand = 30
-            self.allowed_ops = [0, 1, 2]  # add + subtract + multiply
-        elif difficulty <= 6:
-            self.max_operand = 40
-            self.allowed_ops = [0, 1, 2]  # NL + all ops
-        elif difficulty <= 8:
-            self.max_operand = 60
-            self.allowed_ops = [0, 1, 2]  # NL + all ops + bigger numbers
+            self.allowed_ops = [0, 1]
         else:
-            self.max_operand = 100
-            self.allowed_ops = [0, 1, 2]  # NL + all ops + largest numbers
+            self.max_operand = 30
+            self.allowed_ops = [0, 1, 2]
 
         self._answer_options: list[str] = []
         self._answer_correct_idx: int = 0
@@ -108,21 +110,85 @@ class TokenMathEnv(ControlEnv):
         self.total_count = 0
         self.streak = 0
 
+        # D6+ MathDB crossover
+        self._math_db = None
+        self._current_db_question: dict | None = None
+
+    def _ensure_db(self):
+        """Lazy-load MathDB."""
+        if self._math_db is None:
+            from ..data_generators.math_db import MathDB
+            self._math_db = MathDB()
+            self._math_db.load()
+
     def _on_reset(self):
         self.round_num = 0
         self.correct_count = 0
         self.total_count = 0
         self.streak = 0
+        self._current_db_question = None
         self._new_question()
 
     def _new_question(self):
-        op_type = random.choice(self.allowed_ops)
-        op1 = random.randint(0, self.max_operand)
+        # Cumulative mix: pick this round's difficulty level
+        round_diff = random.randint(1, self.difficulty)
+        self._current_db_question = None
 
-        if op_type == 2:  # multiply
-            op2 = random.randint(0, min(self.max_operand, 12))
+        if round_diff >= 6:
+            # D6+ round: pull from MathDB
+            self._ensure_db()
+            q = self._math_db.sample_question(difficulty=round_diff)
+            if q is not None:
+                self._current_db_question = q
+                self._setup_db_question(q)
+                return
+            # Fallback to on-the-fly if DB empty
+
+        self._setup_onthefly_question(round_diff)
+
+    def _setup_db_question(self, q: dict):
+        """Set up a round from a MathDB question."""
+        correct = q["correct"]
+        distractors = list(q.get("distractors", []))
+
+        self._answer_correct_idx = random.randint(0, 4)
+        self._answer_options = []
+        random.shuffle(distractors)
+
+        for i in range(5):
+            if i == self._answer_correct_idx:
+                self._answer_options.append(correct)
+            elif distractors:
+                self._answer_options.append(distractors.pop())
+            else:
+                # Fallback distractor
+                self._answer_options.append(str(int(correct) + random.choice([-7, -5, 5, 7])))
+
+        self.context_tokens = list(q["context_tokens"])
+        # Working buffer = context without trailing "?"
+        self.working_buffer = [t for t in q["context_tokens"] if t != "?"]
+
+    def _setup_onthefly_question(self, round_diff: int):
+        """Generate a question on the fly for D1-D5."""
+        # Scale operand range to round difficulty
+        if round_diff <= 1:
+            max_op, ops = 5, [0]
+        elif round_diff <= 2:
+            max_op, ops = 10, [0]
+        elif round_diff <= 3:
+            max_op, ops = 15, [0, 1]
+        elif round_diff <= 4:
+            max_op, ops = 20, [0, 1]
         else:
-            op2 = random.randint(0, self.max_operand)
+            max_op, ops = 30, [0, 1, 2]
+
+        op_type = random.choice(ops)
+        op1 = random.randint(0, max_op)
+
+        if op_type == 2:
+            op2 = random.randint(0, min(max_op, 12))
+        else:
+            op2 = random.randint(0, max_op)
 
         if op_type == 0:
             correct_answer = op1 + op2
@@ -148,13 +214,8 @@ class TokenMathEnv(ControlEnv):
                 used.add(wrong)
                 self._answer_options.append(str(wrong))
 
-        # Context is the problem
         op_sym = ["+", "-", "*"][op_type]
-        if self._nl_mode:
-            op_word = ["plus", "minus", "times"][op_type]
-            self.context_tokens = ["what", "is", str(op1), op_word, str(op2), "?"]
-        else:
-            self.context_tokens = [str(op1), op_sym, str(op2), "=", "?"]
+        self.context_tokens = [str(op1), op_sym, str(op2), "=", "?"]
         self.working_buffer = [str(op1), op_sym, str(op2)]
 
     def _get_content_options(self) -> tuple[list[str], int]:
@@ -166,6 +227,10 @@ class TokenMathEnv(ControlEnv):
         info["correct"] = correct
         info["selected"] = option
         info["expected"] = self._answer_options[self._answer_correct_idx]
+
+        # Record attempt for DB questions
+        if self._current_db_question is not None and self._math_db is not None:
+            self._math_db.record_attempt(self._current_db_question["id"], correct)
 
         if correct:
             self.streak += 1
@@ -190,6 +255,9 @@ class TokenMathEnv(ControlEnv):
         info["total_count"] = self.total_count
         info["streak"] = self.streak
         info["score"] = self.correct_count
+        # Periodic save of MathDB
+        if self._math_db is not None:
+            _maybe_save_math_db(self._math_db)
 
     def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
         obs, reward, done, info = super().step(action)

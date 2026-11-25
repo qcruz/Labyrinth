@@ -193,6 +193,10 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             self._json_response(self._read_gentrain_db())
         elif self.path.startswith("/textprod-db"):
             self._json_response(self._read_textprod_db())
+        elif self.path.startswith("/math-db"):
+            self._json_response(self._read_math_db())
+        elif self.path.startswith("/wikicomp-db"):
+            self._json_response(self._read_wikicomp_db())
         else:
             super().do_GET()
 
@@ -532,6 +536,138 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
                 "answer": " ".join(q.get("masked_tokens", [])),
                 "mask_len": q.get("mask_len", 1),
                 "domains": q.get("domain_tags", []),
+            })
+
+        summary = {
+            "total": len(qs),
+            "active": len(active),
+            "retired": len(retired),
+            "total_attempts": data.get("stats", {}).get("total_attempts", 0),
+            "tiers": {str(k): v for k, v in sorted(tiers.items())},
+            "retire_reasons": retire_reasons,
+        }
+
+        return {"questions": q_list, "summary": summary}
+
+    def _read_math_db(self):
+        """Read Math question DB stats for dashboard."""
+        db_path = os.path.join(ROOT, "data", "math_db.json")
+        if not os.path.exists(db_path):
+            return {"error": "math_db.json not found", "questions": [], "summary": {}}
+        try:
+            with open(db_path) as f:
+                data = json.load(f)
+        except Exception as e:
+            return {"error": str(e), "questions": [], "summary": {}}
+
+        qs = data.get("questions", [])
+        active = [q for q in qs if not q.get("retired", False)]
+        retired = [q for q in qs if q.get("retired", False)]
+
+        tiers = {}
+        for q in active:
+            t = q.get("difficulty_tier", 0)
+            if t not in tiers:
+                tiers[t] = {"count": 0, "attempts": 0, "correct": 0}
+            tiers[t]["count"] += 1
+            tiers[t]["attempts"] += q.get("attempts", 0)
+            tiers[t]["correct"] += q.get("correct_count", 0)
+
+        types = {}
+        for q in active:
+            qt = q.get("q_type", "unknown")
+            if qt not in types:
+                types[qt] = {"count": 0, "attempts": 0, "correct": 0}
+            types[qt]["count"] += 1
+            types[qt]["attempts"] += q.get("attempts", 0)
+            types[qt]["correct"] += q.get("correct_count", 0)
+
+        retire_reasons = {}
+        for q in retired:
+            r = q.get("retire_reason", "unknown")
+            retire_reasons[r] = retire_reasons.get(r, 0) + 1
+
+        q_list = []
+        for q in sorted(qs, key=lambda q: (
+                1 if q.get("retired") else 0,
+                -(q["correct_count"] / q["attempts"]) if q.get("attempts", 0) > 0 else 1,
+                -q.get("attempts", 0))):
+            att = q.get("attempts", 0)
+            cor = q.get("correct_count", 0)
+            q_list.append({
+                "id": q.get("id", "?"),
+                "tier": q.get("difficulty_tier", 0),
+                "attempts": att,
+                "correct": cor,
+                "rate": round(cor / att, 3) if att > 0 else None,
+                "retired": q.get("retired", False),
+                "retire_reason": q.get("retire_reason"),
+                "context": " ".join(q.get("context_tokens", []))[:80],
+                "answer": q.get("correct", ""),
+                "q_type": q.get("q_type", ""),
+                "domains": [],
+            })
+
+        summary = {
+            "total": len(qs),
+            "active": len(active),
+            "retired": len(retired),
+            "total_attempts": data.get("stats", {}).get("total_attempts", 0),
+            "tiers": {str(k): v for k, v in sorted(tiers.items())},
+            "types": types,
+            "retire_reasons": retire_reasons,
+        }
+
+        return {"questions": q_list, "summary": summary}
+
+    def _read_wikicomp_db(self):
+        """Read WikiComp question DB stats for dashboard."""
+        db_path = os.path.join(ROOT, "data", "wikicomp_db.json")
+        if not os.path.exists(db_path):
+            return {"error": "wikicomp_db.json not found", "questions": [], "summary": {}}
+        try:
+            with open(db_path) as f:
+                data = json.load(f)
+        except Exception as e:
+            return {"error": str(e), "questions": [], "summary": {}}
+
+        qs = data.get("questions", [])
+        active = [q for q in qs if not q.get("retired", False)]
+        retired = [q for q in qs if q.get("retired", False)]
+
+        tiers = {}
+        for q in active:
+            t = q.get("difficulty_tier", 0)
+            if t not in tiers:
+                tiers[t] = {"count": 0, "attempts": 0, "correct": 0}
+            tiers[t]["count"] += 1
+            tiers[t]["attempts"] += q.get("attempts", 0)
+            tiers[t]["correct"] += q.get("correct_count", 0)
+
+        retire_reasons = {}
+        for q in retired:
+            r = q.get("retire_reason", "unknown")
+            retire_reasons[r] = retire_reasons.get(r, 0) + 1
+
+        q_list = []
+        for q in sorted(qs, key=lambda q: (
+                1 if q.get("retired") else 0,
+                -(q["correct_count"] / q["attempts"]) if q.get("attempts", 0) > 0 else 1,
+                -q.get("attempts", 0))):
+            att = q.get("attempts", 0)
+            cor = q.get("correct_count", 0)
+            q_list.append({
+                "id": q.get("id", "?"),
+                "tier": q.get("difficulty_tier", 0),
+                "attempts": att,
+                "correct": cor,
+                "rate": round(cor / att, 3) if att > 0 else None,
+                "retired": q.get("retired", False),
+                "retire_reason": q.get("retire_reason"),
+                "context": " ".join(q.get("context_tokens", []))[:80],
+                "answer": q.get("correct", ""),
+                "q_type": "",
+                "domains": [],
             })
 
         summary = {

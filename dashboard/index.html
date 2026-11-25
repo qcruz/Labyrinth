@@ -389,6 +389,8 @@
     <select id="qDbSelect" onchange="loadQuestionsData()" style="background:var(--surface);color:var(--accent);border:1px solid var(--border);padding:5px 12px;border-radius:4px;font-family:inherit;font-size:13px;font-weight:600;">
       <option value="gentrain">GenTrain (MC selection)</option>
       <option value="textprod">TextProd (TextGen generation)</option>
+      <option value="math">TokenMath (arithmetic + algebra)</option>
+      <option value="wikicomp">WikiComp (cloze completion)</option>
     </select>
   </label>
   <button class="refresh-btn" onclick="loadQuestionsData()">Refresh</button>
@@ -1446,7 +1448,8 @@ let domainPieChartInst = null;
 async function loadQuestionsData() {
   try {
     const dbType = document.getElementById('qDbSelect').value;
-    const endpoint = dbType === 'textprod' ? '/textprod-db' : '/gentrain-db';
+    const endpoints = {gentrain: '/gentrain-db', textprod: '/textprod-db', math: '/math-db', wikicomp: '/wikicomp-db'};
+    const endpoint = endpoints[dbType] || '/gentrain-db';
     const resp = await fetch(endpoint + '?t=' + Date.now());
     if (!resp.ok) return;
     qData = await resp.json();
@@ -1513,7 +1516,7 @@ function renderTierChart() {
 }
 
 function renderDomainPieChart() {
-  const domains = qData.summary.domains || {};
+  const domains = qData.summary.domains || qData.summary.types || {};
   const labels = Object.keys(domains).sort((a,b) => domains[b].count - domains[a].count);
   const counts = labels.map(d => domains[d].count);
 
@@ -1535,9 +1538,10 @@ function renderDomainPieChart() {
 function populateDomainFilter() {
   const sel = document.getElementById('qFilterDomain');
   const current = sel.value;
-  const domains = Object.keys(qData.summary.domains || {}).sort();
+  const src = qData.summary.domains || qData.summary.types || {};
+  const domains = Object.keys(src).sort();
   sel.innerHTML = '<option value="all">All Domains</option>' +
-    domains.map(d => `<option value="${d}">${d} (${qData.summary.domains[d].count})</option>`).join('');
+    domains.map(d => `<option value="${d}">${d} (${src[d].count})</option>`).join('');
   sel.value = current || 'all';
 }
 
@@ -1552,7 +1556,7 @@ function getFilteredQuestions() {
 
   // Filter
   if (tier !== 'all') qs = qs.filter(q => q.tier == tier);
-  if (domain !== 'all') qs = qs.filter(q => q.domains && q.domains.includes(domain));
+  if (domain !== 'all') qs = qs.filter(q => (q.domains && q.domains.includes(domain)) || q.q_type === domain);
   if (status === 'active') qs = qs.filter(q => !q.retired);
   else if (status === 'retired') qs = qs.filter(q => q.retired);
 
