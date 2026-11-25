@@ -598,20 +598,10 @@ def main():
     saved_levels = ckpt.get("domain_levels", {}) if ckpt else {}
     episode_counts = ckpt.get("episode_counts", {}) if ckpt else {}
 
-    # Per-env max difficulty (default 10 if not listed)
-    MAX_DIFFICULTY = {
-        "WordRel": 10, "GenTrain": 8, "SignalRec": 6, "Equiv": 10,
-        "Comedy": 3, "Memory": 10, "SelfNoise": 5,
-        "WikiComp": 10, "GapDetect": 10, "Logic": 6,
-        "FactsQA": 10, "Category": 10, "Sequence": 10,
-        "ConfCal": 10, "ReadComp": 10, "Kinship": 10,
-        "EpiRecall": 10, "Fidelity": 10, "Analogy": 10,
-        "TokenMath": 10, "AdvMath": 10,
-        # New domains
-        "TextProd": 3, "TicTacToe": 3, "RPS": 5,
-        "RoomNav": 3, "CardWar": 3,
-        "PatMatch": 3, "Trivia": 4,
-    }
+    # Per-env max difficulty — uncapped by default (10).
+    # All domains escalate freely; higher levels pull harder questions
+    # from the DB or rotate in untested questions.
+    MAX_DIFFICULTY = {}
 
     # Restore previously escalated levels (clamped to current max)
     for i, (name, cls, diff) in enumerate(ALL_DOMAINS):

@@ -119,10 +119,13 @@ class TextProductionEnv(ControlEnv):
         self.steps_this_round = 0
         self._generated_this_round = False
 
-        if self.difficulty >= 6:
-            # D6+: pull cloze question from GenTrain DB
+        # Cumulative mix: pick this round's difficulty level
+        self._round_diff = random.randint(1, self.difficulty)
+
+        if self._round_diff >= 6:
+            # D6+ round: pull cloze question from GenTrain DB
             self._ensure_gentrain_db()
-            q = self._gentrain_db.sample_question(difficulty=min(self.difficulty - 3, 5))
+            q = self._gentrain_db.sample_question(difficulty=min(self._round_diff - 3, 5))
             if q is not None:
                 self._current_cloze = q
                 self._masked_answer = list(q["masked_tokens"])
@@ -222,28 +225,32 @@ class TextProductionEnv(ControlEnv):
         targets = self.current_topic.get("targets", [])
         info["targets"] = targets
 
-        # Correctness depends on difficulty
-        if self.difficulty <= 1:
+        # Cumulative difficulty mix: each round picks uniformly from 1..difficulty
+        round_diff = random.randint(1, self.difficulty)
+        info["round_difficulty"] = round_diff
+
+        # Correctness depends on round difficulty
+        if round_diff <= 1:
             # D1: correct if generate was called this round
             correct = self._generated_this_round
             reward = 2.0 if correct else -1.0
 
-        elif self.difficulty <= 2:
+        elif round_diff <= 2:
             # D2: correct if generate was called AND submit has output
             correct = self._generated_this_round and len(new_tokens) > 0
             reward = 2.0 if correct else -1.0
 
-        elif self.difficulty <= 3:
+        elif round_diff <= 3:
             # D3: output contains ANY target word
             correct = any(t.lower() in output_lower for t in targets) if targets else False
             reward = 2.0 if correct else -1.0
 
-        elif self.difficulty <= 4:
+        elif round_diff <= 4:
             # D4: output contains ALL target words
             correct = all(t.lower() in output_lower for t in targets) if targets else False
             reward = 2.0 if correct else -1.0
 
-        elif self.difficulty <= 5:
+        elif round_diff <= 5:
             # D5: output contains target words consecutively (phrase match)
             correct = False
             if targets and len(new_tokens) >= len(targets):
