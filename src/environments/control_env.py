@@ -1011,7 +1011,7 @@ class ControlEnv(Environment):
     #   0.2 * (1.0 + 2.0) + 0.8 * (1.0 - 1.0) = +0.6
     # This ensures the AN discovers optionState→submit before needing
     # to optimize accuracy. Correct answers still get a large bonus.
-    ATTEMPT_REWARD = 2.0
+    ATTEMPT_REWARD = 0.0
 
     def _do_submit(self, info: dict) -> float:
         """Submit: WM-scored answer selection using AN scoring head.
@@ -1126,18 +1126,31 @@ class ControlEnv(Environment):
             self._setup_generate_round()  # D6+: pre-load buffers for next round
             return reward
 
-        # D1-D5: submitted without optionState — treat as wrong answer
+        # No pending answers — submitted without optionState.
+        # Let the subclass decide correctness and reward.
         if hasattr(self, '_on_content_selected'):
-            info["correct"] = False
-            info["content_selected"] = None
             info["empty_submit"] = True
             bare = (self._controls_before_submit == 0)
             info["bare_submit"] = bare
-            # Advance the round via subclass (counts as wrong)
             base_reward = self._on_content_selected(-1, "", info)
-            # Extra penalty on top of normal wrong-answer reward
-            penalty = -1.0 if bare else -0.5
-            reward = base_reward + penalty
+            correct = info.get("correct", False)
+            # Ensure every submit counts as an attempt for accuracy tracking
+            if info.get("content_selected") is None:
+                info["content_selected"] = "submit"
+
+            # Apply same reward formula as optionState path
+            conf = self._get_confidence()
+            if correct:
+                reward = self.ATTEMPT_REWARD + base_reward * (0.7 + 0.6 * conf)
+            else:
+                reward = self.ATTEMPT_REWARD + base_reward * (0.5 + conf)
+
+            n_controls = self._controls_before_submit
+            if n_controls > 0:
+                scale = 1.0 + 0.1 * n_controls
+                outcome = reward - self.ATTEMPT_REWARD
+                reward = self.ATTEMPT_REWARD + outcome * scale
+
             # Reset round counters
             self._steps_this_round = 0
             self._controls_before_submit = 0
@@ -1318,7 +1331,7 @@ class ControlEnv(Environment):
         info["num_candidates"] = len(candidates)
         info["candidates"] = candidates
         info["correct_answer"] = correct_answer
-        return 0.5
+        return 0.0
 
     # ── Phase 2: AN-directed query implementations ──
 

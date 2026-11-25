@@ -29,23 +29,21 @@ from src.environments.text_fidelity import TextFidelityEnv
 from src.environments.advanced_math import AdvancedMathEnv
 from src.environments.logic_puzzles import LogicPuzzleEnv
 from src.environments.wiki_completion import WikiCompletionEnv
-from src.environments.self_train import SelfTrainEnv
 from src.environments.word_relations import WordRelationsEnv
 from src.environments.reading_comprehension import ReadingComprehensionEnv
 from src.environments.confidence_calibration import ConfidenceCalibrationEnv
 from src.environments.episodic_recall import EpisodicRecallEnv
 from src.environments.signal_recognition import SignalRecognitionEnv
-from src.environments.source_evaluation import SourceEvaluationEnv
 from src.environments.comedy_relation import ComedyRelationEnv
 from src.environments.general_train import GeneralTrainEnv
 from src.environments.analogy import AnalogyEnv
 from src.environments.text_production import TextProductionEnv
 from src.environments.tic_tac_toe import TicTacToeEnv
 from src.environments.rock_paper_scissors import RockPaperScissorsEnv
-from src.environments.self_train import SelfTrainEnv
-from src.environments.source_evaluation import SourceEvaluationEnv
+# from src.environments.self_train import SelfTrainEnv        # INACTIVE
+# from src.environments.source_evaluation import SourceEvaluationEnv  # INACTIVE
 from src.environments.room_navigation import RoomNavigationEnv
-from src.environments.coin_prediction import CoinPredictionEnv
+# from src.environments.coin_prediction import CoinPredictionEnv  # INACTIVE
 from src.environments.card_war import CardWarEnv
 from src.environments.pattern_match import PatternMatchEnv
 from src.environments.trivia_quiz import TriviaQuizEnv
@@ -59,7 +57,7 @@ SLEEPSTATE_ENABLED = True
 USE_SPARSE_WM = False           # Persistent WM — saves/loads from checkpoint
 CORPUS_REPLENISH_INTERVAL = 15  # Feed corpus to WM every N epochs
 CORPUS_SEQS_PER_REPLENISH = 200  # Random sequences to feed
-TEXTGEN_RETRAIN_INTERVAL = 50   # Retrain TextGen every N epochs (0 = disabled)
+TEXTGEN_RETRAIN_INTERVAL = 0    # Retrain TextGen every N epochs (0 = disabled)
 TEXTGEN_RETRAIN_EPOCHS = 5      # Training epochs per retrain cycle
 
 # ── Configure these between runs ──
@@ -90,10 +88,10 @@ ALL_DOMAINS = [
     ("TextProd_lv1", TextProductionEnv, 1),
     ("TicTacToe_lv1", TicTacToeEnv, 1),
     ("RPS_lv1", RockPaperScissorsEnv, 1),
-    ("SelfTrain_lv1", SelfTrainEnv, 1),
-    ("SourceEval_lv1", SourceEvaluationEnv, 1),
+    # ("SelfTrain_lv1", SelfTrainEnv, 1),    # INACTIVE — needs redesign
+    # ("SourceEval_lv1", SourceEvaluationEnv, 1),  # INACTIVE — needs redesign
     ("RoomNav_lv1", RoomNavigationEnv, 1),
-    ("CoinPred_lv1", CoinPredictionEnv, 1),
+    # ("CoinPred_lv1", CoinPredictionEnv, 1),  # INACTIVE — no WM signal path
     ("CardWar_lv1", CardWarEnv, 1),
     ("PatMatch_lv1", PatternMatchEnv, 1),
     ("Trivia_lv1", TriviaQuizEnv, 1),
@@ -129,10 +127,10 @@ DOMAIN_GROUPS = {
     "TextProd": ["TextProd_lv1"],
     "TicTacToe": ["TicTacToe_lv1"],
     "RPS": ["RPS_lv1"],
-    "SelfTrain": ["SelfTrain_lv1"],
-    "SourceEval": ["SourceEval_lv1"],
+    # "SelfTrain": ["SelfTrain_lv1"],    # INACTIVE — needs redesign
+    # "SourceEval": ["SourceEval_lv1"],  # INACTIVE — needs redesign
     "RoomNav": ["RoomNav_lv1"],
-    "CoinPred": ["CoinPred_lv1"],
+    # "CoinPred": ["CoinPred_lv1"],      # INACTIVE — no WM signal path
     "CardWar": ["CardWar_lv1"],
     "PatMatch": ["PatMatch_lv1"],
     "Trivia": ["Trivia_lv1"],
@@ -144,7 +142,7 @@ HISTORY_PATH = "checkpoints/training_history.json"
 def _random_for_diff(d):
     return {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20}.get(d, 0.20)
 
-def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_controls_snapshot=None, epoch_time_s=None, epoch_accs=None, max_epoch=0, wm_nodes=0, wm_edges=0):
+def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_controls_snapshot=None, epoch_time_s=None, epoch_accs=None, max_epoch=0, wm_nodes=0, wm_edges=0, perplexity=None):
     """Append a snapshot to the training history JSON file."""
     # Compute PI
     pi_scores = []
@@ -179,6 +177,8 @@ def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_co
     if wm_nodes > 0:
         entry["wm_nodes"] = wm_nodes
         entry["wm_edges"] = wm_edges
+    if perplexity is not None:
+        entry["perplexity"] = round(perplexity, 4)
 
     # Load existing history or start fresh
     history = []
@@ -601,15 +601,15 @@ def main():
     # Per-env max difficulty (default 10 if not listed)
     MAX_DIFFICULTY = {
         "WordRel": 10, "GenTrain": 8, "SignalRec": 6, "Equiv": 10,
-        "Comedy": 3, "Memory": 10, "SelfNoise": 5, "SelfTrain": 3,
+        "Comedy": 3, "Memory": 10, "SelfNoise": 5,
         "WikiComp": 10, "GapDetect": 10, "Logic": 6,
         "FactsQA": 10, "Category": 10, "Sequence": 10,
         "ConfCal": 10, "ReadComp": 10, "Kinship": 10,
         "EpiRecall": 10, "Fidelity": 10, "Analogy": 10,
         "TokenMath": 10, "AdvMath": 10,
         # New domains
-        "TextProd": 3, "TicTacToe": 3, "RPS": 5, "SelfTrain": 3,
-        "SourceEval": 3, "RoomNav": 3, "CoinPred": 4, "CardWar": 3,
+        "TextProd": 3, "TicTacToe": 3, "RPS": 5,
+        "RoomNav": 3, "CardWar": 3,
         "PatMatch": 3, "Trivia": 4,
     }
 
@@ -725,17 +725,19 @@ def main():
 
             ep_t0 = time.time()
             ep_raw = {}
+            ep_ppls = []
             ep_controls = Counter()
             for di, (name, env) in enumerate(domains):
                 dt0 = time.time()
-                steps, acc, counts, combos, sub_samples = collect_episodes(wm, an, env, batch_size=8, )
+                steps, acc, counts, combos, sub_samples, ppl = collect_episodes(wm, an, env, batch_size=8, )
                 # Entropy decay: high early (explore), low later (exploit)
                 ent_coeff = max(0.02, 0.15 - 0.005 * ep)
                 ppo_update(an, steps, optimizer, entropy_coeff=ent_coeff,
                            submit_samples=sub_samples,
                            scoring_an=scoring_an, scoring_optimizer=scoring_optimizer)
                 ep_raw[name] = acc
-                print(f"    {name}: {acc:.0%} ({time.time()-dt0:.0f}s)", flush=True)
+                ep_ppls.append(ppl)
+                print(f"    {name}: {acc:.0%} ppl={ppl:.3f} ({time.time()-dt0:.0f}s)", flush=True)
 
                 ep_controls.update(counts)
                 session_combos.update(combos)
@@ -761,8 +763,9 @@ def main():
                     ep_combined.append(f"{group}={avg:.0%}")
 
             session_controls.update(ep_controls)
+            ep_ppl = sum(ep_ppls) / len(ep_ppls) if ep_ppls else 0.5
             ctrl_str = " ".join(f"{k}={v}" for k, v in sorted(ep_controls.items()))
-            print(f"  ep {ep+1:3d}: {' '.join(ep_combined)}  | {ctrl_str} [{time.time()-ep_t0:.0f}s]", flush=True)
+            print(f"  ep {ep+1:3d}: {' '.join(ep_combined)} ppl={ep_ppl:.3f} | {ctrl_str} [{time.time()-ep_t0:.0f}s]", flush=True)
 
             # Append history every epoch so dashboard has per-epoch accuracy
             epoch_num = ep + 1
@@ -774,7 +777,8 @@ def main():
                            domain_controls, epoch_time_s=time.time()-ep_t0,
                            epoch_accs=ep_group_accs, max_epoch=max_epoch,
                            wm_nodes=_wm_diag['total_nodes'],
-                           wm_edges=_wm_diag['total_edges'])
+                           wm_edges=_wm_diag['total_edges'],
+                           perplexity=ep_ppl)
 
             # Periodic auto-escalation + checkpoint save during long runs
             if SAVE_EVERY > 0 and n_epochs > SAVE_EVERY and epoch_num % SAVE_EVERY == 0:
@@ -926,6 +930,25 @@ def main():
               f"-{removed} forgotten [{n_passes} passes], {tombed} tombstoned)")
         print(f"    pressure={pressure} size_scale={size_scale} "
               f"eff_weight<{eff_w:.3f} eff_prob={eff_p:.2f}")
+
+    # ── Question DBs: rerank tiers + retire mastered/broken + save ──
+    import importlib
+    for _db_name, _db_mod_path, _db_getter in [
+        ("GenTrain", "src.environments.general_train", "_get_db"),
+        ("WikiComp", "src.environments.wiki_completion", "_get_db"),
+    ]:
+        try:
+            _mod = importlib.import_module(_db_mod_path)
+            _qdb = getattr(_mod, _db_getter)()
+            _qdb.rerank_questions()
+            _qdb.save()
+            _qs = _qdb.summary()
+            print(f"  {_db_name} DB: {_qs['active']} active, "
+                  f"{_qs.get('retired', 0)} retired, "
+                  f"{_qs['total_attempts']} attempts, "
+                  f"tiers={_qs['tiers']}")
+        except Exception as e:
+            print(f"  {_db_name} DB update skipped: {e}")
 
     # ── Corpus replenishment every N epochs ──
     if start_epoch > 0 and start_epoch % CORPUS_REPLENISH_INTERVAL == 0:
