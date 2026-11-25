@@ -132,10 +132,10 @@ class TextProductionEnv(ControlEnv):
         # Cumulative mix: pick this round's difficulty level
         self._round_diff = random.randint(1, self.difficulty)
 
-        if self._round_diff >= 6:
-            # D6+ round: pull cloze question from TextProd's own DB
+        if self._round_diff >= 4:
+            # D4+ round: pull cloze question from TextProd's own DB
             self._ensure_db()
-            q = self._textprod_db.sample_question(difficulty=min(self._round_diff - 3, 5))
+            q = self._textprod_db.sample_question(difficulty=min(self._round_diff - 1, 10))
             if q is not None:
                 self._current_cloze = q
                 self._masked_answer = list(q["masked_tokens"])
@@ -287,11 +287,11 @@ class TextProductionEnv(ControlEnv):
                             break
             info["expected"] = " ".join(self._masked_answer)
 
-            # Record attempt in TextProd's own DB for independent difficulty tracking
-            if self._current_cloze is not None and self._textprod_db is not None:
-                self._textprod_db.record_attempt(self._current_cloze["id"], correct)
-
             reward = 2.0 if correct else -1.0
+
+        # Record attempt for any DB question (D4+)
+        if self._current_cloze is not None and self._textprod_db is not None:
+            self._textprod_db.record_attempt(self._current_cloze["id"], correct)
 
         info["correct"] = correct
         self.total_score += reward
