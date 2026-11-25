@@ -88,7 +88,7 @@ RETIRE_MASTERED = 1.00      # Success rate must be 100% to retire as mastered
 RETIRE_BROKEN = 0.00        # Success rate must be 0% to retire as broken
 REFRESH_INTERVAL = 300      # Seconds between refresh checks (5 min)
 STALE_AGE_DAYS = 30         # Passages older than this get evicted
-RERANK_INTERVAL = 50        # Re-rank tiers every N global attempts
+RERANK_INTERVAL = 10        # Re-rank tiers every N global attempts
 RERANK_MIN_ATTEMPTS = 10    # Min attempts on a question before it's rankable
 NUM_TIERS = 10              # Number of difficulty tiers (10pp bands: 90%+=T1 ... 1-9%=T10)
 
@@ -424,19 +424,6 @@ class GenTrainDB:
                 return q
         return pool[-1]
 
-    @staticmethod
-    def _rate_to_tier(rate: float) -> int:
-        if rate >= 0.90: return 1
-        if rate >= 0.80: return 2
-        if rate >= 0.70: return 3
-        if rate >= 0.60: return 4
-        if rate >= 0.50: return 5
-        if rate >= 0.40: return 6
-        if rate >= 0.30: return 7
-        if rate >= 0.20: return 8
-        if rate >= 0.10: return 9
-        return 10
-
     def record_attempt(self, question_id: str, correct: bool):
         """Record a training attempt on a question."""
         for q in self.questions:
@@ -447,12 +434,7 @@ class GenTrainDB:
                 q["last_used"] = int(time.time())
                 self.stats["total_attempts"] = self.stats.get("total_attempts", 0) + 1
 
-                # Update tier on every attempt
-                if q["attempts"] > 0:
-                    rate = q["correct"] / q["attempts"]
-                    q["difficulty_tier"] = self._rate_to_tier(rate)
-
-                # Periodic bulk rerank (handles retirement)
+                # Periodic rerank (handles tier assignment + retirement)
                 total = self.stats.get("total_attempts", 0)
                 if total > 0 and total % RERANK_INTERVAL == 0:
                     self.rerank_questions()

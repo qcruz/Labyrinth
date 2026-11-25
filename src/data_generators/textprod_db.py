@@ -19,7 +19,7 @@ DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__)
 GENTRAIN_DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
                                  "data", "gentrain_db.json")
 
-RERANK_INTERVAL = 50
+RERANK_INTERVAL = 10
 RERANK_MIN_ATTEMPTS = 10
 NUM_TIERS = 10
 
@@ -158,19 +158,6 @@ class TextProdDB:
                 return q
         return pool[-1]
 
-    @staticmethod
-    def _rate_to_tier(rate: float) -> int:
-        if rate >= 0.90: return 1
-        if rate >= 0.80: return 2
-        if rate >= 0.70: return 3
-        if rate >= 0.60: return 4
-        if rate >= 0.50: return 5
-        if rate >= 0.40: return 6
-        if rate >= 0.30: return 7
-        if rate >= 0.20: return 8
-        if rate >= 0.10: return 9
-        return 10
-
     def record_attempt(self, question_id: str, correct: bool):
         """Record a training attempt on a question."""
         for q in self.questions:
@@ -181,12 +168,7 @@ class TextProdDB:
                 q["last_used"] = int(time.time())
                 self.stats["total_attempts"] = self.stats.get("total_attempts", 0) + 1
 
-                # Update tier on every attempt
-                if q["attempts"] > 0:
-                    rate = q["correct"] / q["attempts"]
-                    q["difficulty_tier"] = self._rate_to_tier(rate)
-
-                # Periodic bulk rerank (handles retirement)
+                # Periodic rerank (handles tier assignment + retirement)
                 total = self.stats.get("total_attempts", 0)
                 if total > 0 and total % RERANK_INTERVAL == 0:
                     self.rerank_questions()
