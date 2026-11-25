@@ -170,15 +170,9 @@ class TextProdDB:
                 break
 
     def rerank_questions(self):
-        """Re-rank by fixed success rate bands.
+        """Re-rank by percentile — sort by success rate, distribute into 10 tiers.
 
-        Tier assignment by success rate:
-          Tier 1: 90-100%    Tier 6: 40-49%
-          Tier 2: 80-89%     Tier 7: 30-39%
-          Tier 3: 70-79%     Tier 8: 20-29%
-          Tier 4: 60-69%     Tier 9: 10-19%
-          Tier 5: 50-59%     Tier 10: 1-9%
-
+        Top 10% → Tier 1 (easiest), bottom 10% → Tier 10 (hardest).
         Retirement: 0% (broken) and 100% (mastered) — only if 1000+ active.
         """
         active = self.active_questions()
@@ -190,40 +184,22 @@ class TextProdDB:
 
         can_retire = len(active) >= 1000
 
+        to_rank = []
         for q in rankable:
             rate = q["correct"] / q["attempts"]
-
             if can_retire and rate == 0.0:
                 q["retired"] = True
                 q["retire_reason"] = "broken"
-                continue
-
-            if can_retire and rate == 1.0:
+            elif can_retire and rate == 1.0:
                 q["retired"] = True
                 q["retire_reason"] = "mastered"
-                continue
-
-            if rate >= 0.90:
-                tier = 1
-            elif rate >= 0.80:
-                tier = 2
-            elif rate >= 0.70:
-                tier = 3
-            elif rate >= 0.60:
-                tier = 4
-            elif rate >= 0.50:
-                tier = 5
-            elif rate >= 0.40:
-                tier = 6
-            elif rate >= 0.30:
-                tier = 7
-            elif rate >= 0.20:
-                tier = 8
-            elif rate >= 0.10:
-                tier = 9
             else:
-                tier = 10
+                to_rank.append((rate, q))
 
+        to_rank.sort(key=lambda x: x[0], reverse=True)
+        n = len(to_rank)
+        for i, (rate, q) in enumerate(to_rank):
+            tier = min(10, int(i / n * 10) + 1) if n > 0 else 5
             q["difficulty_tier"] = tier
 
     def summary(self) -> dict:
