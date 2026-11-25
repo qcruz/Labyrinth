@@ -4,9 +4,11 @@ Text Production — AN learns retrieval policies for quality text generation.
 Progressive difficulty (all require generate → submit workflow):
   D1: Correct = generate was called at any point this round.
   D2: Correct = generate called AND output_buffer non-empty at submit.
-  D3: Correct = quality >= 0.3 (lenient).
-  D4: Correct = quality >= 0.4 (moderate).
-  D5+: Correct = quality >= 0.5 (standard).
+  D3: Correct = output contains ANY target word from topic.
+  D4: Correct = output contains ALL target words from topic.
+  D5: Correct = output contains target words consecutively (phrase).
+  D6+: GenTrain crossover — output must contain the masked answer from
+       a cloze question drawn from the GenTrain question bank.
 
 Multiple rounds per episode — each submit scores and starts a new topic.
 """
@@ -21,35 +23,35 @@ from .control_env import (
 
 TOPICS = [
     {"context": ["write", "about", "the", "sun", "and", "light"],
-     "seed": ["the", "sun"]},
+     "seed": ["the", "sun"], "targets": ["sun", "light"]},
     {"context": ["write", "about", "water", "and", "oceans"],
-     "seed": ["water", "flows"]},
+     "seed": ["water", "flows"], "targets": ["water", "oceans"]},
     {"context": ["write", "about", "plants", "and", "growth"],
-     "seed": ["plants", "need"]},
+     "seed": ["plants", "need"], "targets": ["plants", "growth"]},
     {"context": ["write", "about", "the", "human", "brain"],
-     "seed": ["the", "brain"]},
+     "seed": ["the", "brain"], "targets": ["human", "brain"]},
     {"context": ["write", "about", "gravity", "and", "physics"],
-     "seed": ["gravity", "is"]},
+     "seed": ["gravity", "is"], "targets": ["gravity", "physics"]},
     {"context": ["write", "about", "history", "and", "civilization"],
-     "seed": ["ancient", "civilizations"]},
+     "seed": ["ancient", "civilizations"], "targets": ["history", "civilization"]},
     {"context": ["write", "about", "atoms", "and", "molecules"],
-     "seed": ["atoms", "are"]},
+     "seed": ["atoms", "are"], "targets": ["atoms", "molecules"]},
     {"context": ["write", "about", "weather", "and", "climate"],
-     "seed": ["the", "weather"]},
+     "seed": ["the", "weather"], "targets": ["weather", "climate"]},
     {"context": ["write", "about", "animals", "and", "ecosystems"],
-     "seed": ["animals", "live"]},
+     "seed": ["animals", "live"], "targets": ["animals", "ecosystems"]},
     {"context": ["write", "about", "energy", "and", "electricity"],
-     "seed": ["energy", "is"]},
+     "seed": ["energy", "is"], "targets": ["energy", "electricity"]},
     {"context": ["write", "about", "the", "earth", "and", "geology"],
-     "seed": ["the", "earth"]},
+     "seed": ["the", "earth"], "targets": ["earth", "geology"]},
     {"context": ["write", "about", "music", "and", "sound"],
-     "seed": ["sound", "travels"]},
+     "seed": ["sound", "travels"], "targets": ["music", "sound"]},
     {"context": ["write", "about", "food", "and", "nutrition"],
-     "seed": ["food", "provides"]},
+     "seed": ["food", "provides"], "targets": ["food", "nutrition"]},
     {"context": ["write", "about", "space", "and", "stars"],
-     "seed": ["stars", "are"]},
+     "seed": ["stars", "are"], "targets": ["space", "stars"]},
     {"context": ["write", "about", "language", "and", "communication"],
-     "seed": ["language", "is"]},
+     "seed": ["language", "is"], "targets": ["language", "communication"]},
 ]
 
 
@@ -58,12 +60,13 @@ class TextProductionEnv(ControlEnv):
     AN learns retrieval policies for quality text generation.
 
     All levels require generate → submit workflow. Difficulty controls
-    what quality threshold counts as "correct":
+    what correctness check is applied:
       D1: generate was called (just use the tool)
       D2: generate called + non-empty output
-      D3: quality >= 0.3
-      D4: quality >= 0.4
-      D5+: quality >= 0.5
+      D3: output contains any target word
+      D4: output contains all target words
+      D5: output contains target words consecutively (phrase)
+      D6+: GenTrain crossover — output must contain masked answer from cloze question
 
     Requires WM and TextGen via set_tools().
     """
@@ -83,8 +86,22 @@ class TextProductionEnv(ControlEnv):
         self.generations = 0
         self._generated_this_round = False
 
+        # D6+ GenTrain crossover
+        self._gentrain_db = None
+        self._current_cloze: dict | None = None
+        self._masked_answer: list[str] = []
+
     def set_tools(self, wm, textgen=None, an=None):
         super().set_tools(wm, textgen, an)
+
+    def _ensure_gentrain_db(self):
+        """Lazy-load GenTrain DB for D6+ crossover."""
+        if self._gentrain_db is None:
+            from ..data_generators.gentrain_db import GenTrainDB, DB_PATH
+            import os
+            self._gentrain_db = GenTrainDB()
+            if os.path.exists(DB_PATH):
+                self._gentrain_db.load()
 
     def _on_reset(self):
         self.round_num = 0
@@ -92,14 +109,34 @@ class TextProductionEnv(ControlEnv):
         self.total_score = 0.0
         self.generations = 0
         self._generated_this_round = False
+        self._current_cloze = None
+        self._masked_answer = []
         self._new_topic()
 
     def _new_topic(self):
-        self.current_topic = random.choice(TOPICS)
         self.working_buffer = []
         self.output_buffer = []
         self.steps_this_round = 0
         self._generated_this_round = False
+
+        if self.difficulty >= 6:
+            # D6+: pull cloze question from GenTrain DB
+            self._ensure_gentrain_db()
+            q = self._gentrain_db.sample_question(difficulty=min(self.difficulty - 3, 5))
+            if q is not None:
+                self._current_cloze = q
+                self._masked_answer = list(q["masked_tokens"])
+                self.current_topic = {
+                    "context": list(q["context_tokens"]),
+                    "seed": list(q["context_tokens"][-3:]),
+                    "targets": list(q["masked_tokens"]),
+                }
+                self.context_tokens = list(q["context_tokens"])
+                return
+            # Fallback to regular topic if DB empty
+        self._current_cloze = None
+        self._masked_answer = []
+        self.current_topic = random.choice(TOPICS)
         self.context_tokens = list(self.current_topic["context"])
 
     def _get_correct_idx(self) -> int:
@@ -178,55 +215,66 @@ class TextProductionEnv(ControlEnv):
     def _score_and_advance(self, info: dict) -> float:
         """Score the output and advance to next round. Returns reward."""
         new_tokens = self.output_buffer
+        output_lower = [t.lower() for t in new_tokens]
         info["output"] = " ".join(new_tokens)
         info["content_selected"] = "submit"
 
-        # Compute quality metrics (only if we have output)
-        quality = 0.0
-        if new_tokens:
-            wm_coverage = 0.0
-            if self._wm:
-                known = sum(1 for t in new_tokens if t in self._wm.vocab)
-                wm_coverage = known / len(new_tokens)
-
-            diversity = len(set(new_tokens)) / len(new_tokens)
-
-            bigram_score = 0.0
-            if self._wm and len(new_tokens) >= 2:
-                hits = 0
-                all_tokens = self.working_buffer[-3:] + new_tokens
-                for i in range(len(all_tokens) - 1):
-                    id1 = self._wm.vocab.get(all_tokens[i])
-                    id2 = self._wm.vocab.get(all_tokens[i + 1])
-                    if id1 is not None and id2 is not None:
-                        if self._wm._get_raw_edge_weight(id1, id2) > 0:
-                            hits += 1
-                bigram_score = hits / max(len(all_tokens) - 1, 1)
-
-            quality = 0.4 * wm_coverage + 0.3 * diversity + 0.3 * bigram_score
-            info["wm_coverage"] = round(wm_coverage, 3)
-            info["diversity"] = round(diversity, 3)
-            info["bigram_coherence"] = round(bigram_score, 3)
-        info["quality"] = round(quality, 3)
+        targets = self.current_topic.get("targets", [])
+        info["targets"] = targets
 
         # Correctness depends on difficulty
         if self.difficulty <= 1:
             # D1: correct if generate was called this round
             correct = self._generated_this_round
             reward = 2.0 if correct else -1.0
+
         elif self.difficulty <= 2:
             # D2: correct if generate was called AND submit has output
             correct = self._generated_this_round and len(new_tokens) > 0
             reward = 2.0 if correct else -1.0
+
         elif self.difficulty <= 3:
-            correct = quality >= 0.3
-            reward = quality * 4.0 - 1.0
+            # D3: output contains ANY target word
+            correct = any(t.lower() in output_lower for t in targets) if targets else False
+            reward = 2.0 if correct else -1.0
+
         elif self.difficulty <= 4:
-            correct = quality >= 0.4
-            reward = quality * 4.0 - 1.0
+            # D4: output contains ALL target words
+            correct = all(t.lower() in output_lower for t in targets) if targets else False
+            reward = 2.0 if correct else -1.0
+
+        elif self.difficulty <= 5:
+            # D5: output contains target words consecutively (phrase match)
+            correct = False
+            if targets and len(new_tokens) >= len(targets):
+                target_lower = [t.lower() for t in targets]
+                for i in range(len(output_lower) - len(target_lower) + 1):
+                    if output_lower[i:i + len(target_lower)] == target_lower:
+                        correct = True
+                        break
+            reward = 2.0 if correct else -1.0
+
         else:
-            correct = quality >= 0.5
-            reward = quality * 4.0 - 1.0
+            # D6+: GenTrain crossover — output must contain masked answer
+            correct = False
+            if self._masked_answer and new_tokens:
+                masked_lower = [t.lower() for t in self._masked_answer]
+                if len(masked_lower) == 1:
+                    # Single word: just check containment
+                    correct = masked_lower[0] in output_lower
+                else:
+                    # Multi-word: check consecutive match
+                    for i in range(len(output_lower) - len(masked_lower) + 1):
+                        if output_lower[i:i + len(masked_lower)] == masked_lower:
+                            correct = True
+                            break
+            info["expected"] = " ".join(self._masked_answer)
+
+            # Record attempt in GenTrain DB for difficulty tracking
+            if self._current_cloze is not None and self._gentrain_db is not None:
+                self._gentrain_db.record_attempt(self._current_cloze["id"], correct)
+
+            reward = 2.0 if correct else -1.0
 
         info["correct"] = correct
         self.total_score += reward
