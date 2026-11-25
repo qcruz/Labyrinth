@@ -384,6 +384,16 @@
 <!-- ═══════════════════ QUESTIONS TAB ═══════════════════ -->
 <div class="tab-panel" id="tab-questions">
 
+<div style="padding: 12px 24px; display: flex; gap: 12px; align-items: center;">
+  <label style="color:var(--muted); font-size: 13px; font-weight: 600;">Database:
+    <select id="qDbSelect" onchange="loadQuestionsData()" style="background:var(--surface);color:var(--accent);border:1px solid var(--border);padding:5px 12px;border-radius:4px;font-family:inherit;font-size:13px;font-weight:600;">
+      <option value="gentrain">GenTrain (MC selection)</option>
+      <option value="textprod">TextProd (TextGen generation)</option>
+    </select>
+  </label>
+  <button class="refresh-btn" onclick="loadQuestionsData()">Refresh</button>
+</div>
+
 <div class="kpi-row" id="qKpiRow"></div>
 
 <div class="charts">
@@ -1435,7 +1445,9 @@ let domainPieChartInst = null;
 
 async function loadQuestionsData() {
   try {
-    const resp = await fetch('/gentrain-db?t=' + Date.now());
+    const dbType = document.getElementById('qDbSelect').value;
+    const endpoint = dbType === 'textprod' ? '/textprod-db' : '/gentrain-db';
+    const resp = await fetch(endpoint + '?t=' + Date.now());
     if (!resp.ok) return;
     qData = await resp.json();
     if (qData.error) { console.error(qData.error); return; }

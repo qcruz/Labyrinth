@@ -191,6 +191,8 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             self._json_response(self._read_an_state())
         elif self.path.startswith("/gentrain-db"):
             self._json_response(self._read_gentrain_db())
+        elif self.path.startswith("/textprod-db"):
+            self._json_response(self._read_textprod_db())
         else:
             super().do_GET()
 
@@ -477,6 +479,67 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             "passages": len(data.get("passages", [])),
             "tiers": {str(k): v for k, v in sorted(tiers.items())},
             "domains": domains,
+            "retire_reasons": retire_reasons,
+        }
+
+        return {"questions": q_list, "summary": summary}
+
+    def _read_textprod_db(self):
+        """Read TextProd question DB stats for dashboard."""
+        db_path = os.path.join(ROOT, "data", "textprod_db.json")
+        if not os.path.exists(db_path):
+            return {"error": "textprod_db.json not found", "questions": [], "summary": {}}
+        try:
+            with open(db_path) as f:
+                data = json.load(f)
+        except Exception as e:
+            return {"error": str(e), "questions": [], "summary": {}}
+
+        qs = data.get("questions", [])
+        active = [q for q in qs if not q.get("retired", False)]
+        retired = [q for q in qs if q.get("retired", False)]
+
+        tiers = {}
+        for q in active:
+            t = q.get("difficulty_tier", 0)
+            if t not in tiers:
+                tiers[t] = {"count": 0, "attempts": 0, "correct": 0}
+            tiers[t]["count"] += 1
+            tiers[t]["attempts"] += q.get("attempts", 0)
+            tiers[t]["correct"] += q.get("correct", 0)
+
+        retire_reasons = {}
+        for q in retired:
+            r = q.get("retire_reason", "unknown")
+            retire_reasons[r] = retire_reasons.get(r, 0) + 1
+
+        q_list = []
+        for q in sorted(qs, key=lambda q: (
+                1 if q.get("retired") else 0,
+                -(q["correct"] / q["attempts"]) if q.get("attempts", 0) > 0 else 1,
+                -q.get("attempts", 0))):
+            att = q.get("attempts", 0)
+            cor = q.get("correct", 0)
+            q_list.append({
+                "id": q.get("id", "?"),
+                "tier": q.get("difficulty_tier", 0),
+                "attempts": att,
+                "correct": cor,
+                "rate": round(cor / att, 3) if att > 0 else None,
+                "retired": q.get("retired", False),
+                "retire_reason": q.get("retire_reason"),
+                "context": " ".join(q.get("context_tokens", []))[:80],
+                "answer": " ".join(q.get("masked_tokens", [])),
+                "mask_len": q.get("mask_len", 1),
+                "domains": q.get("domain_tags", []),
+            })
+
+        summary = {
+            "total": len(qs),
+            "active": len(active),
+            "retired": len(retired),
+            "total_attempts": data.get("stats", {}).get("total_attempts", 0),
+            "tiers": {str(k): v for k, v in sorted(tiers.items())},
             "retire_reasons": retire_reasons,
         }
 
