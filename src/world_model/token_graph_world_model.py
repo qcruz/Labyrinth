@@ -1900,22 +1900,26 @@ class TokenGraphWorldModel(nn.Module):
         if not content:
             return [0.0] * len(option_tokens)
 
-        # Try full conjunction first, then relax by removing tokens
-        # until we get matches (prioritize longer/rarer tokens)
-        for drop in range(len(content)):
-            if drop == 0:
-                filter_tokens = content
-            else:
-                # Drop shortest tokens first (they're least specific)
-                by_len = sorted(content, key=lambda t: len(t))
-                filter_tokens = by_len[drop:]
-            if len(filter_tokens) < 2:
-                break
-            scores = self.query_with_pivot(filter_tokens, option_tokens)
-            if any(s > 0 for s in scores):
-                return scores
+        # Count shared sequences between context and each option
+        scores = []
+        content_ids = {self.vocab[t] for t in content if t in self.vocab}
+        content_seqs = set()
+        for cid in content_ids:
+            content_seqs |= self._token_sequences.get(cid, set())
 
-        return [0.0] * len(option_tokens)
+        for opt_toks in option_tokens:
+            best = 0.0
+            for t in opt_toks:
+                tid = self.vocab.get(t)
+                if tid is None:
+                    continue
+                t_seqs = self._token_sequences.get(tid, set())
+                overlap = len(t_seqs & content_seqs)
+                if overlap > best:
+                    best = overlap
+            scores.append(best)
+
+        return scores
 
     def compute_sliding_window_signal(self, context_tokens: list[str],
                                        option_tokens: list[list[str]]) -> tuple[list[float], list[float]]:

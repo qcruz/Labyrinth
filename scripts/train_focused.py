@@ -77,6 +77,8 @@ def collect_episodes(wm, an, env, batch_size=5):
     submit_samples = []  # (ctx_t, opt_t, correct_idx) for channel weight training
     total_correct = 0
     total_attempts = 0
+    ppl_sum = 0.0  # sum of |confidence - actual| for perplexity tracking
+    ppl_count = 0
     control_counts = Counter()
     combo_counts = Counter()
 
@@ -125,8 +127,18 @@ def collect_episodes(wm, an, env, batch_size=5):
                     current_combo = []
             if info.get("content_selected") is not None:
                 total_attempts += 1
+                actual = 1.0 if info.get("correct") else 0.0
                 if info.get("correct"):
                     total_correct += 1
+                # Track perplexity: |confidence - actual|
+                conf = an.last_confidence
+                if conf is not None:
+                    if conf.dim() == 0:
+                        c = conf.item()
+                    else:
+                        c = conf.mean().item()
+                    ppl_sum += abs(c - actual)
+                    ppl_count += 1
             # Collect submit training data for channel weight head
             if "submit_data" in info:
                 sd = info["submit_data"]
@@ -153,7 +165,8 @@ def collect_episodes(wm, an, env, batch_size=5):
                               nov_targets[t]))
 
     acc = total_correct / max(total_attempts, 1)
-    return all_steps, acc, control_counts, combo_counts, submit_samples
+    ppl = ppl_sum / max(ppl_count, 1)
+    return all_steps, acc, control_counts, combo_counts, submit_samples, ppl
 
 
 def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3,

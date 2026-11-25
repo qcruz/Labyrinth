@@ -1,0 +1,61 @@
+=================================================================
+  BENCHMARK SWEEP — 2026-10-23 14:10:08
+  Mode: checkpoint
+  Checkpoint: checkpoints/leading_model.pt | Eval: 50 eps
+  WM scale: leading
+=================================================================
+
+─────────────────────────────────────────────────────────────────
+  1. MODEL STRENGTH INDEX (checkpoint)
+─────────────────────────────────────────────────────────────────
+  WM: 45808 nodes, 2845084 edges (scale: leading)
+  Trained: 50 eps/domain, 33 domains
+
+  MSI = 1.1155  (K=1.090 E=1.006 A=1.017)
+  Time: 715.6s
+
+─────────────────────────────────────────────────────────────────
+  2. CREATIVITY (Compositional Novelty)
+─────────────────────────────────────────────────────────────────
+  Direct-only:  direct=100.0%  trans=0.0%
+  Mixed:        direct=100.0%  trans=100.0%
+  Best transitive: 100.0%
+  Time: 23.9s
+
+─────────────────────────────────────────────────────────────────
+  3. ABSORPTION CAPACITY
+─────────────────────────────────────────────────────────────────
+  Nodes: 180 -> 239 (+59)
+  Fact retention: 4/4
+  Dilution: NONE
+  Time: 0.1s
+
+=================================================================
+  SWEEP SUMMARY (checkpoint)
+=================================================================
+  Metric                                Value
+  ────────────────────────────────────────────
+  MSI                                  1.1155
+    Knowledge (K)                       1.090
+    Efficiency (E)                      1.006
+    Alignment (A)                       1.017
+    Math                               21.3%
+    FactsQA                            37.2%
+    Category                           35.4%
+    Sequence                           26.6%
+    TextPred                           20.5%
+    TopicCont                          33.1%
+    Calibration                        23.1%
+    GapDetection                       20.6%
+  Creativity (best trans)             100.0%
+  Absorption (dilution)                  NONE
+  Total time                           739.6s
+
+  ── Regression Check ──
+  REGRESSION: Math = 21.3% (expected >= 85%)
+  REGRESSION: FactsQA = 37.2% (expected >= 90%)
+  REGRESSION: Category = 35.4% (expected >= 90%)
+  REGRESSION: Sequence = 26.6% (expected >= 90%)
+
+=================================================================
+  Results appended to experiments/sweep_history.json
