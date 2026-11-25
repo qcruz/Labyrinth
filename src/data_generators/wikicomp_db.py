@@ -295,6 +295,19 @@ class WikiCompDB:
                 return q
         return pool[-1]
 
+    @staticmethod
+    def _rate_to_tier(rate: float) -> int:
+        if rate >= 0.90: return 1
+        if rate >= 0.80: return 2
+        if rate >= 0.70: return 3
+        if rate >= 0.60: return 4
+        if rate >= 0.50: return 5
+        if rate >= 0.40: return 6
+        if rate >= 0.30: return 7
+        if rate >= 0.20: return 8
+        if rate >= 0.10: return 9
+        return 10
+
     def record_attempt(self, question_id: str, correct: bool):
         for q in self.questions:
             if q.get("id") == question_id:
@@ -304,7 +317,12 @@ class WikiCompDB:
                 q["last_used"] = int(time.time())
                 self.stats["total_attempts"] = self.stats.get("total_attempts", 0) + 1
 
-                # Periodic rerank — handles retirement (0%) and tier assignment
+                # Update tier on every attempt
+                if q["attempts"] > 0:
+                    rate = q["correct_count"] / q["attempts"]
+                    q["difficulty_tier"] = self._rate_to_tier(rate)
+
+                # Periodic bulk rerank (handles retirement)
                 total = self.stats.get("total_attempts", 0)
                 if total > 0 and total % RERANK_INTERVAL == 0:
                     self.rerank_questions()

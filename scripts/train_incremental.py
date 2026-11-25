@@ -373,7 +373,28 @@ def build_wm_enriched():
     else:
         print("  Taxonomy feed: DISABLED (dashboard toggle)")
 
-    wm.pre_teach(kinship_seqs + equiv_seqs + word_seqs + causal_seqs + seq_order_seqs + taxonomy_seqs + cat_direct_seqs, verbose=False)
+    # Math teaching sequences — cover all MathDB question formats
+    from src.data_generators.math_db import (
+        _gen_single_step, _gen_two_step, _gen_three_step,
+        _gen_word_problems, _gen_algebra, _gen_nl_arithmetic,
+    )
+    math_db_seqs = []
+    for gen_fn in [_gen_single_step, _gen_two_step, _gen_three_step,
+                   _gen_word_problems, _gen_algebra, _gen_nl_arithmetic]:
+        for q in gen_fn(50):
+            # Build the full answer sequence: context + answer
+            ctx = q["context_tokens"]
+            ans = q["correct"]
+            seq = [t for t in ctx if t not in ("?",)] + [ans]
+            # Avoid double "=" — if context already ends with "="
+            if seq and seq[-2] == "=":
+                pass  # already has = before answer
+            else:
+                seq.insert(-1, "=")
+            math_db_seqs.append(seq)
+    print(f"  Math DB format seqs: {len(math_db_seqs)}")
+
+    wm.pre_teach(kinship_seqs + equiv_seqs + word_seqs + causal_seqs + seq_order_seqs + taxonomy_seqs + cat_direct_seqs + math_db_seqs, verbose=False)
 
     # Feed corpus sample so corpus-based domains (WikiComp, GenTrain,
     # ReadComp) have WM signal from the start
