@@ -246,18 +246,15 @@ class WikiCompDB:
     def sample_question(self, difficulty: int = 1) -> dict | None:
         """Sample a question with cumulative difficulty mix.
 
-        Untested questions (0 attempts) are always eligible regardless of tier.
+        D1: 100% tier-1, D2: 50% tier-1 + 50% tier-2, etc.
         """
         pool = self.active_questions()
         if not pool:
             return None
 
         chosen_tier = random.randint(1, max(1, min(difficulty, NUM_TIERS)))
-        untested = [q for q in pool if q.get("attempts", 0) == 0]
         tier_pool = [q for q in pool
-                     if q.get("difficulty_tier", 3) == chosen_tier
-                     and q.get("attempts", 0) > 0]
-        tier_pool.extend(untested)
+                     if q.get("difficulty_tier", 3) == chosen_tier]
         if not tier_pool:
             tier_pool = [q for q in pool
                          if abs(q.get("difficulty_tier", 3) - chosen_tier) <= 1]

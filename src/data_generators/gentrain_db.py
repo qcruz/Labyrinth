@@ -366,8 +366,8 @@ class GenTrainDB:
         """Sample a question with cumulative difficulty mix and freshness weighting.
 
         Cumulative mix: D1 picks from tier 1, D2 from tiers 1-2, etc.
-        Untested questions (0 attempts) are always eligible regardless of tier,
-        so new questions get tested and ranked at every difficulty level.
+        Each tier gets equal probability. A random tier is chosen first,
+        then a question is sampled from that tier with freshness weighting.
         """
         pool = self.active_questions()
         if not pool:
@@ -376,13 +376,9 @@ class GenTrainDB:
         # Cumulative difficulty: pick a random tier from 1..difficulty
         if difficulty is not None:
             chosen_tier = random.randint(1, max(1, difficulty))
-            # Include tier matches + all untested questions
-            untested = [q for q in pool if q.get("attempts", 0) == 0]
             tier_pool = [q for q in pool
-                         if q.get("difficulty_tier", 3) == chosen_tier
-                         and q.get("attempts", 0) > 0]
-            tier_pool.extend(untested)
-            # Fallback: allow ±1 if still empty
+                         if q.get("difficulty_tier", 3) == chosen_tier]
+            # Fallback: allow ±1 if exact tier is empty
             if not tier_pool:
                 tier_pool = [q for q in pool
                              if abs(q.get("difficulty_tier", 3) - chosen_tier) <= 1]
