@@ -15,6 +15,7 @@ DB format: {
 
 import hashlib
 import json
+import math
 import os
 import random
 import time
@@ -306,9 +307,9 @@ class WikiCompDB:
                 break
 
     def rerank_questions(self):
-        """Re-rank by percentile — sort by success rate, distribute into 10 tiers.
+        """Re-rank to match sliding-scale training mix thresholds.
 
-        Top 10% → Tier 1 (easiest), bottom 10% → Tier 10 (hardest).
+        tier = ceil((1.0 - success_rate) / 0.08), minimum 1.
         Retirement: 0% (broken) and 100% (mastered) — only if 1000+ active.
         """
         active = self.active_questions()
@@ -320,23 +321,17 @@ class WikiCompDB:
 
         can_retire = len(active) >= 1000
 
-        to_rank = []
         for q in rankable:
             rate = q["correct_count"] / q["attempts"]
             if can_retire and rate == 0.0:
                 q["retired"] = True
                 q["retire_reason"] = "broken"
-            elif can_retire and rate == 1.0:
+                continue
+            if can_retire and rate == 1.0:
                 q["retired"] = True
                 q["retire_reason"] = "mastered"
-            else:
-                to_rank.append((rate, q))
-
-        to_rank.sort(key=lambda x: x[0], reverse=True)
-        n = len(to_rank)
-        for i, (rate, q) in enumerate(to_rank):
-            tier = min(10, int(i / n * 10) + 1) if n > 0 else 5
-            q["difficulty_tier"] = tier
+                continue
+            q["difficulty_tier"] = max(1, math.ceil((1.0 - rate) / 0.08))
 
         self.stats["last_rerank"] = int(time.time())
 

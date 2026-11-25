@@ -11,6 +11,7 @@ sliding scale difficulty sampling.
 
 import hashlib
 import json
+import math
 import os
 import random
 import time
@@ -434,11 +435,13 @@ class MathDB:
                 break
 
     def rerank_questions(self):
-        """Re-rank by percentile — sort by success rate, distribute into 10 tiers.
+        """Re-rank to match sliding-scale training mix thresholds.
 
-        Top 10% of questions by success rate → Tier 1 (easiest),
-        next 10% → Tier 2, ... bottom 10% → Tier 10 (hardest).
+        Tier = lowest difficulty level that includes the question:
+          min_rate = max(1%, 100% - D * 8%)
+          tier = ceil((1.0 - success_rate) / 0.08), minimum 1
 
+        Tier 1: >= 92%, Tier 2: 84-91%, ... Tier 10: 20-27%, Tier 13: 1-3%
         Retirement: 0% (broken) and 100% (mastered) — only if 1000+ active.
         """
         active = self.active_questions()
@@ -450,25 +453,19 @@ class MathDB:
 
         can_retire = len(active) >= 1000
 
-        # Retire first, then rank the rest
-        to_rank = []
         for q in rankable:
             rate = q["correct_count"] / q["attempts"]
+
             if can_retire and rate == 0.0:
                 q["retired"] = True
                 q["retire_reason"] = "broken"
-            elif can_retire and rate == 1.0:
+                continue
+            if can_retire and rate == 1.0:
                 q["retired"] = True
                 q["retire_reason"] = "mastered"
-            else:
-                to_rank.append((rate, q))
+                continue
 
-        # Sort by success rate descending (highest = easiest = tier 1)
-        to_rank.sort(key=lambda x: x[0], reverse=True)
-        n = len(to_rank)
-        for i, (rate, q) in enumerate(to_rank):
-            tier = min(10, int(i / n * 10) + 1) if n > 0 else 5
-            q["difficulty_tier"] = tier
+            q["difficulty_tier"] = max(1, math.ceil((1.0 - rate) / 0.08))
 
         self.stats["last_rerank"] = int(time.time())
 
