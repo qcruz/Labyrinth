@@ -244,9 +244,13 @@ class WikiCompDB:
         return [q for q in self.questions if not q.get("retired", False)]
 
     def sample_question(self, difficulty: int = 1) -> dict | None:
-        """Sample a question with cumulative difficulty mix.
+        """Sample a question with sliding-scale difficulty.
 
-        D1: 100% tier-1, D2: 50% tier-1 + 50% tier-2, etc.
+        Sliding scale: each round picks a sub-difficulty from 1..difficulty.
+        That sub-difficulty sets a minimum success rate threshold:
+          min_rate = max(1%, 100% - sub_diff * 8%)
+        Questions with success rate >= min_rate (or untested) are eligible.
+        No difficulty cap — higher levels simply widen the pool to harder questions.
         """
         pool = self.active_questions()
         if not pool:
@@ -257,14 +261,20 @@ class WikiCompDB:
         if untested and random.random() < 0.10:
             return random.choice(untested)
 
-        chosen_tier = random.randint(1, max(1, min(difficulty, NUM_TIERS)))
-        tier_pool = [q for q in pool
-                     if q.get("difficulty_tier", 3) == chosen_tier]
-        if not tier_pool:
-            tier_pool = [q for q in pool
-                         if abs(q.get("difficulty_tier", 3) - chosen_tier) <= 1]
-        if tier_pool:
-            pool = tier_pool
+        # Sliding scale difficulty
+        sub_diff = random.randint(1, max(1, difficulty))
+        min_rate = max(0.01, 1.0 - sub_diff * 0.08)
+        rate_pool = []
+        for q in pool:
+            attempts = q.get("attempts", 0)
+            if attempts < RERANK_MIN_ATTEMPTS:
+                rate_pool.append(q)
+            else:
+                rate = q.get("correct_count", 0) / attempts
+                if rate >= min_rate:
+                    rate_pool.append(q)
+        if rate_pool:
+            pool = rate_pool
 
         # Freshness weighting
         weights = []

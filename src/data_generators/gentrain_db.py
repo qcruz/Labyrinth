@@ -363,11 +363,13 @@ class GenTrainDB:
 
     def sample_question(self, difficulty: int = None,
                         domain: str = None) -> dict | None:
-        """Sample a question with cumulative difficulty mix and freshness weighting.
+        """Sample a question with sliding-scale difficulty and freshness weighting.
 
-        Cumulative mix: D1 picks from tier 1, D2 from tiers 1-2, etc.
-        Each tier gets equal probability. A random tier is chosen first,
-        then a question is sampled from that tier with freshness weighting.
+        Sliding scale: each round picks a sub-difficulty from 1..difficulty.
+        That sub-difficulty sets a minimum success rate threshold:
+          min_rate = max(1%, 100% - sub_diff * 8%)
+        Questions with success rate >= min_rate (or untested) are eligible.
+        No difficulty cap — higher levels simply widen the pool to harder questions.
         """
         pool = self.active_questions()
         if not pool:
@@ -378,17 +380,22 @@ class GenTrainDB:
         if untested and random.random() < 0.10:
             return random.choice(untested)
 
-        # Cumulative difficulty: pick a random tier from 1..difficulty
+        # Sliding scale difficulty
         if difficulty is not None:
-            chosen_tier = random.randint(1, max(1, difficulty))
-            tier_pool = [q for q in pool
-                         if q.get("difficulty_tier", 3) == chosen_tier]
-            # Fallback: allow ±1 if exact tier is empty
-            if not tier_pool:
-                tier_pool = [q for q in pool
-                             if abs(q.get("difficulty_tier", 3) - chosen_tier) <= 1]
-            if tier_pool:
-                pool = tier_pool
+            sub_diff = random.randint(1, max(1, difficulty))
+            min_rate = max(0.01, 1.0 - sub_diff * 0.08)
+            rate_pool = []
+            for q in pool:
+                attempts = q.get("attempts", 0)
+                if attempts < RERANK_MIN_ATTEMPTS:
+                    # Untested/low-attempt questions eligible at all levels
+                    rate_pool.append(q)
+                else:
+                    rate = q.get("correct", 0) / attempts
+                    if rate >= min_rate:
+                        rate_pool.append(q)
+            if rate_pool:
+                pool = rate_pool
 
         # Filter by domain if specified
         if domain is not None:
