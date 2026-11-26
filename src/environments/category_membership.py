@@ -144,8 +144,7 @@ class CategoryMembershipEnv(ControlEnv):
         self.max_rounds = max_rounds
         self.max_steps_per_round = max_steps_per_round
 
-        # D9+: generate mode — TextGen produces answer
-        self.generate_mode = difficulty >= 9
+        self.generate_mode = False  # Always MC
 
         if difficulty <= 1:
             # D1: direct membership with distant distractors

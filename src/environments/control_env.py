@@ -1886,9 +1886,12 @@ class ControlEnv(Environment):
         return None
 
     def _is_generate_mode(self) -> bool:
-        """True when current difficulty uses generate-mode submit grading."""
-        d = getattr(self, 'difficulty', 1)
-        return d >= 6 and self._get_generate_answer() is not None
+        """True when env uses generate-mode submit grading. Default: False.
+
+        Envs that use TextGen grading must override this to opt in.
+        MC-only envs never enter generate mode regardless of difficulty.
+        """
+        return False
 
     def _setup_generate_round(self):
         """Pre-load buffers for D6+ generate mode after a new question.

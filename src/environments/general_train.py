@@ -206,6 +206,9 @@ class GeneralTrainEnv(ControlEnv):
     def _get_content_options(self) -> tuple[list[str], int]:
         return list(self._answer_options), self._answer_correct_idx
 
+    def _is_generate_mode(self) -> bool:
+        return self.generate_mode
+
     def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
         self.total_count += 1
         correct = info.get("correct", idx == self._answer_correct_idx)
