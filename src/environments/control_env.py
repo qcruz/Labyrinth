@@ -1281,12 +1281,11 @@ class ControlEnv(Environment):
         generate answers autonomously. Returns small penalty to teach
         the AN not to call optionState at high difficulties.
         """
-        # D9+: no MC options — AN must generate, not select
-        d = getattr(self, 'difficulty', 1)
-        if d >= 9:
+        # Generate-mode envs: no MC options — AN must generate, not select
+        if self._is_generate_mode():
             info["option_state_blocked"] = True
             info["generate_mode"] = True
-            return -0.2  # teach AN to skip optionState at D9+
+            return -0.2  # teach AN to skip optionState in generate mode
 
         content_opts, correct_idx = self._get_content_options()
         if not content_opts:
