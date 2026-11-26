@@ -31,38 +31,108 @@ def _maybe_save_textprod_db(db):
         _TEXTPROD_DB_LAST_SAVED = now
 
 
-TOPICS = [
-    {"context": ["the", "sun", "produces", "?", "and", "heat"],
-     "seed": ["the", "sun"], "answer": "light"},
-    {"context": ["?", "covers", "most", "of", "the", "earth"],
-     "seed": ["water", "flows"], "answer": "water"},
-    {"context": ["?", "need", "sunlight", "to", "grow"],
-     "seed": ["plants", "need"], "answer": "plants"},
-    {"context": ["the", "human", "?", "controls", "the", "body"],
-     "seed": ["the", "brain"], "answer": "brain"},
-    {"context": ["?", "pulls", "objects", "toward", "earth"],
-     "seed": ["gravity", "is"], "answer": "gravity"},
-    {"context": ["ancient", "?", "built", "monuments"],
-     "seed": ["ancient", "civilizations"], "answer": "civilizations"},
-    {"context": ["?", "are", "the", "building", "blocks", "of", "matter"],
-     "seed": ["atoms", "are"], "answer": "atoms"},
-    {"context": ["the", "?", "changes", "with", "the", "seasons"],
-     "seed": ["the", "weather"], "answer": "weather"},
-    {"context": ["?", "live", "in", "diverse", "ecosystems"],
-     "seed": ["animals", "live"], "answer": "animals"},
-    {"context": ["?", "can", "be", "converted", "to", "electricity"],
-     "seed": ["energy", "is"], "answer": "energy"},
-    {"context": ["the", "?", "has", "layers", "of", "rock"],
-     "seed": ["the", "earth"], "answer": "earth"},
-    {"context": ["?", "is", "made", "of", "vibrations", "in", "air"],
-     "seed": ["sound", "travels"], "answer": "sound"},
-    {"context": ["?", "provides", "energy", "for", "the", "body"],
-     "seed": ["food", "provides"], "answer": "food"},
-    {"context": ["?", "are", "massive", "balls", "of", "gas"],
-     "seed": ["stars", "are"], "answer": "stars"},
-    {"context": ["?", "allows", "humans", "to", "communicate"],
-     "seed": ["language", "is"], "answer": "language"},
-]
+from ..data_generators.facts_generator import (
+    CAPITALS, CONTINENTS, ELEMENTS, CATEGORIES, DAYS, MONTHS,
+)
+
+
+def _build_topics() -> list[dict]:
+    """Build static topic pool from factual data + general knowledge.
+
+    Each topic has short context with ?, seed tokens that prime TextGen
+    toward the answer, and a single-word answer. The answer appears in
+    the seed so TextGen is primed to produce it.
+    """
+    topics = []
+
+    # Geography: "the capital of France is ?" → Paris
+    for country, capital in CAPITALS.items():
+        topics.append({
+            "context": ["the", "capital", "of", country, "is", "?"],
+            "seed": [country, capital],
+            "answer": capital,
+        })
+        topics.append({
+            "context": [capital, "is", "the", "capital", "of", "?"],
+            "seed": [capital, country],
+            "answer": country,
+        })
+
+    # Continents: "France is in ?" → Europe
+    for continent, countries in CONTINENTS.items():
+        for country in countries:
+            topics.append({
+                "context": [country, "is", "in", "?"],
+                "seed": [country, continent],
+                "answer": continent,
+            })
+
+    # Categories: "cat is a ?" → mammal
+    for category, members in CATEGORIES.items():
+        for member in members:
+            topics.append({
+                "context": [member, "is", "a", "?"],
+                "seed": [member, category],
+                "answer": category,
+            })
+            topics.append({
+                "context": ["a", "?", "is", "a", category],
+                "seed": [category, member],
+                "answer": member,
+            })
+
+    # Elements: "the symbol for oxygen is ?" → O
+    for element, props in ELEMENTS.items():
+        topics.append({
+            "context": ["the", "symbol", "for", element, "is", "?"],
+            "seed": [element, props["symbol"]],
+            "answer": props["symbol"],
+        })
+
+    # Days: "after Monday comes ?" → Tuesday
+    for i, day in enumerate(DAYS):
+        next_day = DAYS[(i + 1) % len(DAYS)]
+        topics.append({
+            "context": ["after", day, "comes", "?"],
+            "seed": [day, next_day],
+            "answer": next_day,
+        })
+
+    # Months: "after January comes ?" → February
+    for i, month in enumerate(MONTHS):
+        next_month = MONTHS[(i + 1) % len(MONTHS)]
+        topics.append({
+            "context": ["after", month, "comes", "?"],
+            "seed": [month, next_month],
+            "answer": next_month,
+        })
+
+    # General knowledge (original topics with answer in seed)
+    topics.extend([
+        {"context": ["the", "sun", "produces", "?"],
+         "seed": ["sun", "light"], "answer": "light"},
+        {"context": ["?", "covers", "the", "earth"],
+         "seed": ["water", "ocean"], "answer": "water"},
+        {"context": ["?", "need", "sunlight"],
+         "seed": ["plants", "grow"], "answer": "plants"},
+        {"context": ["the", "?", "controls", "the", "body"],
+         "seed": ["brain", "human"], "answer": "brain"},
+        {"context": ["?", "pulls", "objects", "down"],
+         "seed": ["gravity", "force"], "answer": "gravity"},
+        {"context": ["?", "are", "building", "blocks"],
+         "seed": ["atoms", "matter"], "answer": "atoms"},
+        {"context": ["the", "?", "changes", "daily"],
+         "seed": ["weather", "climate"], "answer": "weather"},
+        {"context": ["?", "provides", "energy"],
+         "seed": ["food", "nutrition"], "answer": "food"},
+        {"context": ["?", "are", "balls", "of", "gas"],
+         "seed": ["stars", "space"], "answer": "stars"},
+    ])
+
+    return topics
+
+
+TOPICS = _build_topics()
 
 
 class TextProductionEnv(ControlEnv):
