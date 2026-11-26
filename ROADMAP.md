@@ -226,6 +226,9 @@ Core identity. Measured through benchmarks.
 
 ---
 
+## Standardization Items
+- **Blank placeholder standardization**: Audit all domains and DB generators for inconsistent blank/gap placeholders (`[BLANK]`, `___`, `__`, `?`, etc.). Standardize to `?` across all cloze/fill-in-the-blank environments. Currently done: GenTrain (`?`), TextProd (`?`), WikiComp (`?`). Need to audit: any new domains, math_db if applicable, any hardcoded fallback contexts.
+
 ## Continuous Items
 - Project cleanup & doc sync (every 5 sessions or after major changes)
 - Grow TextGen corpus toward 5M+ tokens

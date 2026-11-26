@@ -177,8 +177,8 @@ class GeneralTrainEnv(ControlEnv):
             # Last resort
             self._current_q = None
             self._masked_tokens = ["unknown"]
-            self.context_tokens = ["[BLANK]"]
-            self.working_buffer = ["[BLANK]"]
+            self.context_tokens = ["?"]
+            self.working_buffer = ["?"]
             self._build_mc_options()
 
     def _build_mc_options(self):

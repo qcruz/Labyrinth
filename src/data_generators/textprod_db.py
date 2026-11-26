@@ -45,6 +45,9 @@ class TextProdDB:
                 pass
         self._loaded = True
 
+        # Migrate [BLANK] → ? in existing questions
+        self.migrate_blank_placeholder()
+
         # If empty, import questions from GenTrain DB
         if not self.questions:
             self._import_from_gentrain()
@@ -117,6 +120,18 @@ class TextProdDB:
         """Import any new GenTrain questions not yet in TextProd DB."""
         self._import_from_gentrain()
 
+    def migrate_blank_placeholder(self):
+        """Replace [BLANK] with ? in all question context tokens."""
+        changed = 0
+        for q in self.questions:
+            ctx = q.get("context_tokens", [])
+            if "[BLANK]" in ctx:
+                q["context_tokens"] = ["?" if t == "[BLANK]" else t for t in ctx]
+                changed += 1
+        if changed:
+            self.save()
+        return changed
+
     def active_questions(self) -> list[dict]:
         return [q for q in self.questions if not q.get("retired", False)]
 
@@ -178,7 +193,8 @@ class TextProdDB:
         """Re-rank by percentile — sort by success rate, distribute into 10 tiers.
 
         Top 10% → Tier 1 (easiest), bottom 10% → Tier 10 (hardest).
-        Retirement: 0% (broken) and 100% (mastered) — only if 2000+ active.
+        Retirement: 0% (broken) and 100% (mastered) — only if 1000+ active.
+        Always retires 0% questions with >10 attempts regardless of pool size.
         """
         active = self.active_questions()
         rankable = [q for q in active
@@ -187,12 +203,16 @@ class TextProdDB:
         if not rankable:
             return
 
-        can_retire = len(active) >= 2000
+        can_retire = len(active) >= 1000
 
         to_rank = []
         for q in rankable:
             rate = q["correct"] / q["attempts"]
-            if can_retire and rate == 0.0:
+            # Always retire 0% questions with >10 attempts (truly broken)
+            if rate == 0.0 and q["attempts"] > 10:
+                q["retired"] = True
+                q["retire_reason"] = "broken"
+            elif can_retire and rate == 0.0:
                 q["retired"] = True
                 q["retire_reason"] = "broken"
             elif can_retire and rate == 1.0:

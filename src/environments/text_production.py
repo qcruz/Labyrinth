@@ -1,14 +1,12 @@
 """
 Text Production — AN learns retrieval policies for quality text generation.
 
-Progressive difficulty (all require generate → submit workflow):
-  D1: Correct = generate was called at any point this round.
-  D2: Correct = generate called AND output_buffer non-empty at submit.
-  D3: Correct = output contains ANY target word from topic.
-  D4: Correct = output contains ALL target words from topic.
-  D5: Correct = output contains target words consecutively (phrase).
-  D6+: GenTrain crossover — output must contain the masked answer from
-       a cloze question drawn from the GenTrain question bank.
+Uniform scoring at all levels: output must contain the full ordered answer text.
+
+D1-D3: Static topics with target words as the answer.
+D4+: Cloze questions from TextProd DB — output must contain the masked answer.
+
+Context uses ? as the blank placeholder.
 
 Multiple rounds per episode — each submit scores and starts a new topic.
 """
@@ -34,36 +32,36 @@ def _maybe_save_textprod_db(db):
 
 
 TOPICS = [
-    {"context": ["write", "about", "the", "sun", "and", "light"],
-     "seed": ["the", "sun"], "targets": ["sun", "light"]},
-    {"context": ["write", "about", "water", "and", "oceans"],
-     "seed": ["water", "flows"], "targets": ["water", "oceans"]},
-    {"context": ["write", "about", "plants", "and", "growth"],
-     "seed": ["plants", "need"], "targets": ["plants", "growth"]},
-    {"context": ["write", "about", "the", "human", "brain"],
-     "seed": ["the", "brain"], "targets": ["human", "brain"]},
-    {"context": ["write", "about", "gravity", "and", "physics"],
-     "seed": ["gravity", "is"], "targets": ["gravity", "physics"]},
-    {"context": ["write", "about", "history", "and", "civilization"],
-     "seed": ["ancient", "civilizations"], "targets": ["history", "civilization"]},
-    {"context": ["write", "about", "atoms", "and", "molecules"],
-     "seed": ["atoms", "are"], "targets": ["atoms", "molecules"]},
-    {"context": ["write", "about", "weather", "and", "climate"],
-     "seed": ["the", "weather"], "targets": ["weather", "climate"]},
-    {"context": ["write", "about", "animals", "and", "ecosystems"],
-     "seed": ["animals", "live"], "targets": ["animals", "ecosystems"]},
-    {"context": ["write", "about", "energy", "and", "electricity"],
-     "seed": ["energy", "is"], "targets": ["energy", "electricity"]},
-    {"context": ["write", "about", "the", "earth", "and", "geology"],
-     "seed": ["the", "earth"], "targets": ["earth", "geology"]},
-    {"context": ["write", "about", "music", "and", "sound"],
-     "seed": ["sound", "travels"], "targets": ["music", "sound"]},
-    {"context": ["write", "about", "food", "and", "nutrition"],
-     "seed": ["food", "provides"], "targets": ["food", "nutrition"]},
-    {"context": ["write", "about", "space", "and", "stars"],
-     "seed": ["stars", "are"], "targets": ["space", "stars"]},
-    {"context": ["write", "about", "language", "and", "communication"],
-     "seed": ["language", "is"], "targets": ["language", "communication"]},
+    {"context": ["the", "sun", "produces", "?", "and", "heat"],
+     "seed": ["the", "sun"], "answer": "light"},
+    {"context": ["?", "covers", "most", "of", "the", "earth"],
+     "seed": ["water", "flows"], "answer": "water"},
+    {"context": ["?", "need", "sunlight", "to", "grow"],
+     "seed": ["plants", "need"], "answer": "plants"},
+    {"context": ["the", "human", "?", "controls", "the", "body"],
+     "seed": ["the", "brain"], "answer": "brain"},
+    {"context": ["?", "pulls", "objects", "toward", "earth"],
+     "seed": ["gravity", "is"], "answer": "gravity"},
+    {"context": ["ancient", "?", "built", "monuments"],
+     "seed": ["ancient", "civilizations"], "answer": "civilizations"},
+    {"context": ["?", "are", "the", "building", "blocks", "of", "matter"],
+     "seed": ["atoms", "are"], "answer": "atoms"},
+    {"context": ["the", "?", "changes", "with", "the", "seasons"],
+     "seed": ["the", "weather"], "answer": "weather"},
+    {"context": ["?", "live", "in", "diverse", "ecosystems"],
+     "seed": ["animals", "live"], "answer": "animals"},
+    {"context": ["?", "can", "be", "converted", "to", "electricity"],
+     "seed": ["energy", "is"], "answer": "energy"},
+    {"context": ["the", "?", "has", "layers", "of", "rock"],
+     "seed": ["the", "earth"], "answer": "earth"},
+    {"context": ["?", "is", "made", "of", "vibrations", "in", "air"],
+     "seed": ["sound", "travels"], "answer": "sound"},
+    {"context": ["?", "provides", "energy", "for", "the", "body"],
+     "seed": ["food", "provides"], "answer": "food"},
+    {"context": ["?", "are", "massive", "balls", "of", "gas"],
+     "seed": ["stars", "are"], "answer": "stars"},
+    {"context": ["?", "allows", "humans", "to", "communicate"],
+     "seed": ["language", "is"], "answer": "language"},
 ]
 
 
@@ -71,14 +69,9 @@ class TextProductionEnv(ControlEnv):
     """
     AN learns retrieval policies for quality text generation.
 
-    All levels require generate → submit workflow. Difficulty controls
-    what correctness check is applied:
-      D1: generate was called (just use the tool)
-      D2: generate called + non-empty output
-      D3: output contains any target word
-      D4: output contains all target words
-      D5: output contains target words consecutively (phrase)
-      D6+: GenTrain crossover — output must contain masked answer from cloze question
+    Uniform scoring: output must contain the full ordered answer text.
+    D1-D3 use static topics (target words as answer).
+    D4+ use cloze questions from TextProd DB (masked tokens as answer).
 
     Requires WM and TextGen via set_tools().
     """
@@ -98,10 +91,11 @@ class TextProductionEnv(ControlEnv):
         self.generations = 0
         self._generated_this_round = False
 
-        # D6+ cloze questions — own DB with independent difficulty tracking
+        # Cloze questions — own DB with independent difficulty tracking
         self._textprod_db = None
         self._current_cloze: dict | None = None
         self._masked_answer: list[str] = []
+        self._answer_text: str = ""
 
     def set_tools(self, wm, textgen=None, an=None):
         super().set_tools(wm, textgen, an)
@@ -139,10 +133,11 @@ class TextProductionEnv(ControlEnv):
             if q is not None:
                 self._current_cloze = q
                 self._masked_answer = list(q["masked_tokens"])
+                self._answer_text = " ".join(self._masked_answer)
                 self.current_topic = {
                     "context": list(q["context_tokens"]),
                     "seed": list(q["context_tokens"][-3:]),
-                    "targets": list(q["masked_tokens"]),
+                    "answer": " ".join(q["masked_tokens"]),
                 }
                 self.context_tokens = list(q["context_tokens"])
                 return
@@ -150,6 +145,7 @@ class TextProductionEnv(ControlEnv):
         self._current_cloze = None
         self._masked_answer = []
         self.current_topic = random.choice(TOPICS)
+        self._answer_text = self.current_topic["answer"]
         self.context_tokens = list(self.current_topic["context"])
 
     def _get_correct_idx(self) -> int:
@@ -226,71 +222,25 @@ class TextProductionEnv(ControlEnv):
             return -0.1
 
     def _score_and_advance(self, info: dict) -> float:
-        """Score the output and advance to next round. Returns reward."""
+        """Score the output and advance to next round. Returns reward.
+
+        Uniform scoring: output must contain the full ordered answer text.
+        """
         new_tokens = self.output_buffer
-        output_lower = [t.lower() for t in new_tokens]
+        output_text = " ".join(t.lower() for t in new_tokens)
         info["output"] = " ".join(new_tokens)
         info["content_selected"] = "submit"
+        info["round_difficulty"] = self._round_diff
+        info["expected"] = self._answer_text
 
-        targets = self.current_topic.get("targets", [])
-        info["targets"] = targets
+        # Uniform check: does output contain the full answer (ordered)?
+        answer_lower = self._answer_text.lower()
+        correct = answer_lower in output_text if answer_lower and output_text else False
 
-        # Use the same difficulty roll from _new_topic
-        round_diff = self._round_diff
-        info["round_difficulty"] = round_diff
+        reward = 2.0 if correct else -1.0
 
-        # Correctness depends on round difficulty
-        if round_diff <= 1:
-            # D1: correct if generate was called this round
-            correct = self._generated_this_round
-            reward = 2.0 if correct else -1.0
-
-        elif round_diff <= 2:
-            # D2: correct if generate was called AND submit has output
-            correct = self._generated_this_round and len(new_tokens) > 0
-            reward = 2.0 if correct else -1.0
-
-        elif round_diff <= 3:
-            # D3: output contains ANY target word
-            correct = any(t.lower() in output_lower for t in targets) if targets else False
-            reward = 2.0 if correct else -1.0
-
-        elif round_diff <= 4:
-            # D4: output contains ALL target words
-            correct = all(t.lower() in output_lower for t in targets) if targets else False
-            reward = 2.0 if correct else -1.0
-
-        elif round_diff <= 5:
-            # D5: output contains target words consecutively (phrase match)
-            correct = False
-            if targets and len(new_tokens) >= len(targets):
-                target_lower = [t.lower() for t in targets]
-                for i in range(len(output_lower) - len(target_lower) + 1):
-                    if output_lower[i:i + len(target_lower)] == target_lower:
-                        correct = True
-                        break
-            reward = 2.0 if correct else -1.0
-
-        else:
-            # D6+: GenTrain crossover — output must contain masked answer
-            correct = False
-            if self._masked_answer and new_tokens:
-                masked_lower = [t.lower() for t in self._masked_answer]
-                if len(masked_lower) == 1:
-                    # Single word: just check containment
-                    correct = masked_lower[0] in output_lower
-                else:
-                    # Multi-word: check consecutive match
-                    for i in range(len(output_lower) - len(masked_lower) + 1):
-                        if output_lower[i:i + len(masked_lower)] == masked_lower:
-                            correct = True
-                            break
-            info["expected"] = " ".join(self._masked_answer)
-
-            reward = 2.0 if correct else -1.0
-
-        # Only record attempt when scored with cloze rules (D4+)
-        if round_diff >= 4 and self._current_cloze is not None and self._textprod_db is not None:
+        # Record attempt for DB-sourced questions (D4+)
+        if self._round_diff >= 4 and self._current_cloze is not None and self._textprod_db is not None:
             self._textprod_db.record_attempt(self._current_cloze["id"], correct)
 
         info["correct"] = correct
