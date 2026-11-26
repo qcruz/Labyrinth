@@ -79,8 +79,7 @@ class GeneralTrainEnv(ControlEnv):
         self.max_rounds = max_rounds
         self.max_steps_per_round = max_steps_per_round
 
-        # Mode: MC for D1-D5, generate for D6-D8
-        self.generate_mode = self.difficulty >= 6
+        self.generate_mode = False  # Always MC
 
         self._db: GenTrainDB | None = None
 
@@ -205,9 +204,6 @@ class GeneralTrainEnv(ControlEnv):
 
     def _get_content_options(self) -> tuple[list[str], int]:
         return list(self._answer_options), self._answer_correct_idx
-
-    def _is_generate_mode(self) -> bool:
-        return self.generate_mode
 
     def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
         self.total_count += 1
