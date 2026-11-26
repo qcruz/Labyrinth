@@ -87,7 +87,7 @@ class TextProductionEnv(ControlEnv):
                  max_steps_per_round: int = 6):
         super().__init__(max_steps=max_rounds * max_steps_per_round,
                          max_steps_per_round=max_steps_per_round)
-        self.difficulty = max(1, min(10, difficulty))
+        self.difficulty = max(1, difficulty)
         self.max_rounds = max_rounds
         self.max_steps_per_round = max_steps_per_round
 
@@ -235,8 +235,8 @@ class TextProductionEnv(ControlEnv):
         targets = self.current_topic.get("targets", [])
         info["targets"] = targets
 
-        # Cumulative difficulty mix: each round picks uniformly from 1..difficulty
-        round_diff = random.randint(1, self.difficulty)
+        # Use the same difficulty roll from _new_topic
+        round_diff = self._round_diff
         info["round_difficulty"] = round_diff
 
         # Correctness depends on round difficulty
@@ -289,8 +289,8 @@ class TextProductionEnv(ControlEnv):
 
             reward = 2.0 if correct else -1.0
 
-        # Record attempt for any DB question (D4+)
-        if self._current_cloze is not None and self._textprod_db is not None:
+        # Only record attempt when scored with cloze rules (D4+)
+        if round_diff >= 4 and self._current_cloze is not None and self._textprod_db is not None:
             self._textprod_db.record_attempt(self._current_cloze["id"], correct)
 
         info["correct"] = correct

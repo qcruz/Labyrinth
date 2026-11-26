@@ -57,7 +57,7 @@ class WikiCompletionEnv(ControlEnv):
                  max_steps_per_round: int = 4):
         super().__init__(max_steps=max_rounds * max_steps_per_round,
                          max_steps_per_round=max_steps_per_round)
-        self.difficulty = max(1, min(10, difficulty))
+        self.difficulty = max(1, difficulty)
         self.max_rounds = max_rounds
 
         self._db: WikiCompDB | None = None
