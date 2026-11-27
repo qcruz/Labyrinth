@@ -47,6 +47,69 @@ Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_
 - `scripts/expand_all_dbs.py` — NEW, comprehensive DB expansion
 - `ROADMAP.md` — added standardization items
 
+**Training checkpoint metrics (epoch 410, v43, 3 DB-backed domains):**
+
+| Domain | Level | RunAvg | Random | pp>R | Episodes | Status |
+|--------|-------|--------|--------|------|----------|--------|
+| TokenMath | D18 | 20.7% | 20% | +0.7 | 105 | At random |
+| GenTrain | D16 | 12.7% | 20% | -7.3 | 105 | Below random |
+| TextProd | D8 | 8.5% | gen | — | 220 | Generate mode |
+
+PI: 100.0 | WM: 27,042 nodes, 43,086 edges | Perplexity: 0.23
+
+**Control token usage (last 10 epochs, 3 domains):**
+
+| Control | Total | % Share | Role |
+|---------|-------|---------|------|
+| optionState | 33,132 | 37.1% | Core workflow |
+| submit | 22,560 | 25.3% | Core workflow |
+| generate | 8,332 | 9.3% | Core workflow |
+| prune | 4,667 | 5.2% | Noise — no accuracy benefit |
+| review | 4,663 | 5.2% | Core workflow |
+| absorb | 4,365 | 4.9% | Core workflow |
+| suppress | 3,272 | 3.7% | Noise |
+| dampen | 3,164 | 3.5% | Noise |
+| scatter | 1,298 | 1.5% | Noise |
+| boost | 1,210 | 1.4% | Noise |
+| retrieve | 1,038 | 1.2% | Core — underused |
+| focus | 640 | 0.7% | Noise |
+| evaluate | 511 | 0.6% | Noise |
+| decompose | 369 | 0.4% | Noise |
+
+Noise controls (boost/dampen/prune/scatter/focus/suppress/evaluate/decompose) = 14-19% of steps per domain.
+
+**Signal audit (26 data channels, 18 domains × 20 questions, leading WM 45K nodes):**
+
+| Channel | Ch# | Top1 | Top3 | Assessment |
+|---------|-----|------|------|------------|
+| seq_cooc | 12 | 4 | 6 | STRONG |
+| act_count | — | 4 | 6 | STRONG (not standalone) |
+| seq_chain_match | — | 3 | 6 | STRONG (not standalone) |
+| opt_coverage | 9 | 2 | 6 | STRONG |
+| pivot_aff | 8 | 0 | 8 | STRONG (consistent #2-3) |
+| harmonic_ovlp | — | 1 | 4 | Good (not standalone) |
+| pairwise_cooc | 3 | 1 | 3 | Good |
+| act_exclusion | — | 1 | 2 | Good (not standalone) |
+| familiarity | 11 | 1 | 2 | Moderate |
+| blended | 0 | 0 | 0 | WEAK |
+| outside | 1 | 0 | 0 | WEAK |
+| match_ct | 2 | 0 | 0 | WEAK |
+| unpos | 4 | 0 | 0 | WEAK |
+| nb_overlap | 5 | 0 | 0 | WEAK |
+| edge_rec | 6 | 0 | 0 | WEAK |
+| multihop_rec | 7 | 0 | 0 | WEAK |
+| abs_aff | 10 | 0 | 0 | WEAK |
+| candidate | 25 | 0 | 0 | Unused |
+
+**DB expansion results (expand_all_dbs.py):**
+
+| Database | Before | After | Added |
+|----------|--------|-------|-------|
+| GenTrain | 1,664 active | 4,655 active | +2,991 |
+| TextProd | 421 active | 2,703 active | +2,282 |
+| Math | 1,397 active | 2,473 active | +1,076 |
+| WikiComp | 2,937 active | 2,937 active | (source) |
+
 **Next session:** Run `expand_all_dbs.py` to merge WikiComp + expand Math + fetch Wikipedia corpus. Pop stash for unretire mechanism. Feed WM with new data. Continue training.
 
 ## Session 77 — 2026-11-22 | Priority: 310-epoch review, dashboard, doc sync, D1 simplification
