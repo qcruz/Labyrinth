@@ -2,6 +2,53 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 78 — 2026-11-26 | Priority: DB expansion, retirement tuning, data pipeline
+
+**Tasks accomplished:**
+- Lowered retirement threshold from 2000 to 1000 active questions across all 4 DBs (GenTrain, TextProd, Math, WikiComp)
+- Added forced 0% retirement: questions with 0% accuracy and >10 attempts always retire regardless of pool size
+- Added `[BLANK]` → `?` placeholder migration to GenTrain and TextProd DBs (auto-runs on load)
+- Added placeholder standardization to ROADMAP.md
+- Attempted TextProd uniform scoring — broke D1 (fresh AN can't produce correct answers). Fully reverted `text_production.py` to pre-change state (commit c6ce1c1)
+- Created `scripts/backfill_textprod_db.py` — generates 119 factual cloze questions (capitals, categories, elements, days, months). Run successfully: TextProd 129 → 248 active questions
+- Created `scripts/expand_all_dbs.py` — comprehensive DB expansion script:
+  - Step 1: Merge WikiComp questions into GenTrain + TextProd (format conversion)
+  - Step 2: MathDB backfill (new questions at all difficulty levels)
+  - Step 3: Fetch Wikipedia passages (random + topic-targeted)
+  - Step 4: Fetch Simple English Wikipedia passages
+- Stashed unretire mechanism for all 4 DBs (5 broken questions unretired per rerank cycle with cleared stats)
+
+**Key lesson:** Don't change env scoring logic. The DB and its natural percentile tier sorting handle difficulty progression. TextProd's tiered D1-D6+ scoring works as designed — add questions to the DB instead.
+
+**Current DB sizes:**
+
+| Database | Active | Total | Retired | Attempts |
+|----------|--------|-------|---------|----------|
+| GenTrain | 1,664 | 5,400 | 3,736 | 284,588 |
+| TextProd | 421 | 1,778 | 1,357 | 55,878 |
+| Math | 1,397 | 2,322 | 925 | 135,991 |
+| WikiComp | 2,937 | 5,000 | 2,063 | 3,264 |
+
+**Current architecture snapshot:**
+- **WM**: Token co-occurrence graph, 70-channel activated state (32 data + 20 percentile diff + 16 activation summary + ctrl_id + activation_rank). Leading WM: 45,808 nodes, 2.8M edges.
+- **AN**: Dual transformer — policy AN (PPO, lr=5e-4) for control tokens, scoring AN (CE, lr=3e-4) for content selection. 14 active controls.
+- **TextGen**: 2L/4h/128d transformer, PPL 13. Corpus: 1.68M tokens (43K seqs).
+- **Training**: 3 DB-backed domains (TokenMath D18, GenTrain D16, TextProd D8) + 17 standard domains. PI 55.8.
+- **DB system**: Percentile-based 10-tier ranking. Rising floor difficulty (`floor = max(1, difficulty - 9)`). Retirement at pool ≥1000 (mastered/broken). Forced 0% retirement at >10 attempts.
+
+**Files changed:**
+- `src/data_generators/gentrain_db.py` — retirement threshold 1000, forced 0% retirement, `[BLANK]` → `?` migration
+- `src/data_generators/textprod_db.py` — same retirement/migration changes
+- `src/data_generators/math_db.py` — retirement threshold 1000, forced 0% retirement
+- `src/data_generators/wikicomp_db.py` — same retirement changes
+- `src/environments/general_train.py` — `[BLANK]` → `?` fallback
+- `src/environments/text_production.py` — reverted to c6ce1c1 (no changes from pre-session)
+- `scripts/backfill_textprod_db.py` — NEW, factual question generator
+- `scripts/expand_all_dbs.py` — NEW, comprehensive DB expansion
+- `ROADMAP.md` — added standardization items
+
+**Next session:** Run `expand_all_dbs.py` to merge WikiComp + expand Math + fetch Wikipedia corpus. Pop stash for unretire mechanism. Feed WM with new data. Continue training.
+
 ## Session 77 — 2026-11-22 | Priority: 310-epoch review, dashboard, doc sync, D1 simplification
 
 **Tasks accomplished:**
