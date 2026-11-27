@@ -2979,13 +2979,14 @@ class TokenGraphWorldModel(nn.Module):
     # ── Percentile Diff Encoding ──────────────────────────────────
 
     _FINGERPRINT_P = 8   # number of bands (fixed partition of ALL WM nodes by ID)
-    _FINGERPRINT_K = 44  # stats per band (see docstring)
+    _FINGERPRINT_K = 51  # stats per band (see docstring)
 
     def _compute_band_stats(self, band_node_ids: list[range] | list[list[int]],
                             act: dict[int, float],
                             act_set: set[int],
                             act_threshold: float = 0.0,
                             direct_ctx_ids: set[int] | None = None,
+                            opt_id: int = -1,
                             ) -> list[float]:
         """Compute K stats for each band. Returns flat list of len(bands)*K floats.
 
@@ -2997,7 +2998,7 @@ class TokenGraphWorldModel(nn.Module):
         direct_ctx_ids: node IDs directly in context (act=1.0, not spread).
         Used for context-exclusive AWE channels.
 
-        Stats per band (K=44):
+        Stats per band (K=51):
         Activation shape:
           0:     activated_fraction
           1:     mean_activated_index (avg position 0..1 of activated nodes in band)
@@ -3031,6 +3032,14 @@ class TokenGraphWorldModel(nn.Module):
         Directional edge AWE:
           42:    outgoing_awe            (sum of edge(nid→nb).weight * act_nid * act_nb — this node predicts neighbors)
           43:    incoming_awe            (sum of edge(nb→nid).weight * act_nid * act_nb — neighbors predict this node)
+        New discriminative signals (S78):
+          44:    option_nb_act_count     (# of option token's direct neighbors that are activated in this band, log-norm)
+          45:    seq_chain_match         (longest consecutive sequence chain between option token and activated band nodes, log-norm)
+          46:    harmonic_nb_overlap     (harmonic mean of neighbor overlap between option and each activated node)
+          47:    act_exclusion_frac      (fraction of option's activated nbs unique to option simulation vs baseline)
+          48:    context_gap_bridge      (does option create edges to both left-of-gap and right-of-gap context tokens)
+          49:    triangulation_density   (mean shared-neighbor count between option token and activated nodes, log-norm)
+          50:    inv_freq_awe            (AWE weighted by inverse frequency — rare connected tokens = stronger evidence)
         """
         import math as _math
 
@@ -3093,6 +3102,7 @@ class TokenGraphWorldModel(nn.Module):
             s_out_awe = 0.0  # directional: outgoing edge weight (nid→nb) * act * act
             s_in_awe = 0.0   # directional: incoming edge weight (nb→nid) * act * act
             _dci = direct_ctx_ids or set()
+            s_inv_freq_awe = 0.0  # inverse-frequency-weighted AWE
 
             # For S1 (triangle closure) and S2 (recency gradient alignment):
             # Collect (nb_id, edge_weight, activation) per node for post-loop computation
@@ -3175,6 +3185,10 @@ class TokenGraphWorldModel(nn.Module):
                             s_pre_awe += w * av * nb_av
                         else:
                             s_spread_awe += w * av * nb_av
+                        # Inverse-frequency-weighted AWE: rare tokens get higher weight
+                        nb_freq = self._node_frequency[nb_id] if nb_id < len(self._node_frequency) else 1.0
+                        inv_f = 1.0 / (nb_freq + 1.0)
+                        s_inv_freq_awe += w * av * nb_av * inv_f
                         if w < mn_ew: mn_ew = w
                         if w > mx_ew: mx_ew = w
                         d = edge[_E_D]
@@ -3262,6 +3276,81 @@ class TokenGraphWorldModel(nn.Module):
             mn_ew, mx_ew = _fix(mn_ew, mx_ew)
             mn_ed, mx_ed = _fix(mn_ed, mx_ed)
 
+            # ── New discriminative signals (S78) ──
+            # These are option-aware: they measure the option token's relationship
+            # to activated nodes in this band. When opt_id=-1 (baseline), all are 0.
+            opt_nb_act_ct = 0       # stat 44: option's direct neighbors activated in band
+            seq_chain_len = 0       # stat 45: longest consecutive seq chain
+            harmonic_ovlp = 0.0     # stat 46: harmonic neighbor overlap
+            act_excl_frac = 0.0     # stat 47: fraction of option nbs unique to option
+            gap_bridge = 0.0        # stat 48: bridges left and right of gap
+            triang_density = 0.0    # stat 49: mean shared-neighbor count
+            # stat 50: inv_freq_awe accumulated in the neighbor loop above
+
+            if opt_id >= 0 and n_act > 0:
+                opt_nbs = self._neighbors.get(opt_id, set())
+
+                # 44: option_nb_act_count — how many of option's neighbors are activated in band
+                for nid, _ in activated_in_band:
+                    if nid in opt_nbs:
+                        opt_nb_act_ct += 1
+
+                # 45: seq_chain_match — count of activated band nodes that share
+                # sequences with the option token (sequence co-occurrence depth)
+                opt_seqs = self._token_sequences.get(opt_id, set())
+                if opt_seqs:
+                    for nid, _ in activated_in_band[:50]:  # cap
+                        nid_seqs = self._token_sequences.get(nid, set())
+                        shared = len(opt_seqs & nid_seqs)
+                        if shared > 0:
+                            seq_chain_len += shared
+
+                # 46: harmonic_nb_overlap — for each activated node, compute
+                # |opt_nbs ∩ node_nbs| / |opt_nbs ∪ node_nbs|, then harmonic mean
+                if opt_nbs:
+                    ovlp_scores = []
+                    for nid, _ in activated_in_band[:50]:  # cap
+                        nid_nbs = self._neighbors.get(nid, set())
+                        if not nid_nbs:
+                            continue
+                        isect = len(opt_nbs & nid_nbs)
+                        union = len(opt_nbs | nid_nbs)
+                        if union > 0:
+                            ovlp_scores.append(isect / union)
+                    if ovlp_scores:
+                        # Harmonic mean: n / sum(1/x_i), skip zeros
+                        pos_scores = [s for s in ovlp_scores if s > 0]
+                        if pos_scores:
+                            harmonic_ovlp = len(pos_scores) / sum(1.0 / s for s in pos_scores)
+
+                # 47: act_exclusion_frac — fraction of option's activated nbs
+                # that are NOT in the baseline activation (i.e., unique to option simulation)
+                opt_act_nbs = opt_nbs & act_set
+                if opt_act_nbs:
+                    baseline_act = self._ctx_activation
+                    unique_ct = sum(1 for nid in opt_act_nbs if nid not in baseline_act)
+                    act_excl_frac = unique_ct / len(opt_act_nbs)
+
+                # 48: context_gap_bridge — does the option connect to tokens on
+                # both sides of the gap? Uses direct_ctx_ids (the original context tokens)
+                if _dci and opt_nbs:
+                    # Approximate left/right: partition direct ctx by node ID relative to opt
+                    left_hit = any(nid in opt_nbs for nid in _dci if nid < opt_id)
+                    right_hit = any(nid in opt_nbs for nid in _dci if nid > opt_id)
+                    if left_hit and right_hit:
+                        gap_bridge = 1.0
+                    elif left_hit or right_hit:
+                        gap_bridge = 0.5
+
+                # 49: triangulation_density — mean shared-neighbor count
+                if opt_nbs:
+                    shared_counts = []
+                    for nid, _ in activated_in_band[:50]:  # cap
+                        nid_nbs = self._neighbors.get(nid, set())
+                        shared_counts.append(len(opt_nbs & nid_nbs))
+                    if shared_counts:
+                        triang_density = sum(shared_counts) / len(shared_counts)
+
             _l = _math.log1p
             _L10K = _l(10000); _L500 = _l(500); _L1K = _l(1000)
 
@@ -3325,6 +3414,14 @@ class TokenGraphWorldModel(nn.Module):
                 # Directional edge AWE
                 _l(s_out_awe + 1) / _l(100 * n_act + 1),      # 42: outgoing_awe (nid→nb, this node predicts)
                 _l(s_in_awe + 1) / _l(100 * n_act + 1),       # 43: incoming_awe (nb→nid, neighbors predict this)
+                # New discriminative signals (S78)
+                _l(opt_nb_act_ct) / _l(n_act + 1),             # 44: option_nb_act_count
+                _l(seq_chain_len) / _l(50 + 1),                # 45: seq_chain_match
+                harmonic_ovlp,                                   # 46: harmonic_nb_overlap (already 0-1)
+                act_excl_frac,                                   # 47: act_exclusion_frac (already 0-1)
+                gap_bridge,                                      # 48: context_gap_bridge (0, 0.5, or 1.0)
+                _l(triang_density) / _l(100 + 1),              # 49: triangulation_density
+                _l(s_inv_freq_awe + 1) / _l(100 * n_act + 1), # 50: inv_freq_awe
             ])
 
         return result
@@ -3349,6 +3446,7 @@ class TokenGraphWorldModel(nn.Module):
     def _compute_activation_fingerprint(self,
                                          activation: dict[int, float] | None = None,
                                          direct_ctx_ids: set[int] | None = None,
+                                         opt_id: int = -1,
                                          ) -> list[float]:
         """Compute a fixed-band fingerprint of the current activation state.
 
@@ -3364,8 +3462,8 @@ class TokenGraphWorldModel(nn.Module):
         if total_nodes == 0:
             return [0.0] * (P * K)
 
-        # Use cache for the default activation state (not simulated)
-        is_default = activation is None and direct_ctx_ids is None
+        # Use cache for the default activation state (not simulated, no opt_id)
+        is_default = activation is None and direct_ctx_ids is None and opt_id < 0
         if is_default and self._baseline_fp_cache is not None:
             return self._baseline_fp_cache
 
@@ -3383,7 +3481,8 @@ class TokenGraphWorldModel(nn.Module):
         bands = self._build_band_partitions()
         result = self._compute_band_stats(bands, act, act_set,
                                           act_threshold=act_threshold,
-                                          direct_ctx_ids=direct_ctx_ids)
+                                          direct_ctx_ids=direct_ctx_ids,
+                                          opt_id=opt_id)
 
         if is_default:
             self._baseline_fp_cache = result
@@ -3440,9 +3539,10 @@ class TokenGraphWorldModel(nn.Module):
         # Don't include the option itself or its spread neighbors
         direct_ctx = {nid for nid, a in self._ctx_activation.items() if a >= 1.0}
 
-        # Compute fingerprint on simulated state
+        # Compute fingerprint on simulated state (with opt_id for new signals)
         sim_fp = self._compute_activation_fingerprint(activation=sim_act,
-                                                       direct_ctx_ids=direct_ctx)
+                                                       direct_ctx_ids=direct_ctx,
+                                                       opt_id=opt_id)
 
         # Return diff
         return [sim_fp[i] - baseline_fp[i] for i in range(n_signals)]
@@ -3451,16 +3551,18 @@ class TokenGraphWorldModel(nn.Module):
                                      ) -> tuple[torch.Tensor, torch.Tensor | None]:
         """Activation-based compact state — band fingerprint encoding.
 
-        354 channels per option:
-          0-351: band diffs (P=8 × K=44 = 352)
+        410 channels per option:
+          0-407: band diffs (P=8 × K=51 = 408)
                  Fixed contiguous partitions of ALL WM nodes by node_id.
-                 Per band K=44: activation shape (6) + node properties (17) +
+                 Per band K=51: activation shape (6) + node properties (17) +
                  edge properties (8) + counts (1) + chains (3) + act_weighted (3) +
-                 context_exclusive (2) + structural (2) + directional (2)
-           352: ctrl_id
-           353: activation_rank
+                 context_exclusive (2) + structural (2) + directional (2) +
+                 new discriminative (7: opt_nb_act, seq_chain, harmonic_ovlp,
+                 act_exclusion, gap_bridge, triang_density, inv_freq_awe)
+           408: ctrl_id
+           409: activation_rank
 
-        Context: 352-dim baseline band fingerprint (P*K).
+        Context: 408-dim baseline band fingerprint (P*K).
         """
         if option_tokens is None:
             _baseline_fp = self._compute_activation_fingerprint()
@@ -3506,11 +3608,11 @@ class TokenGraphWorldModel(nn.Module):
         return context, option_tensor
     def activated_num_signals(self) -> int:
         """Number of per-option channels: P*K band diffs + ctrl_id + activation_rank."""
-        return self._FINGERPRINT_P * self._FINGERPRINT_K + 2  # 322
+        return self._FINGERPRINT_P * self._FINGERPRINT_K + 2  # 410
 
     def compact_context_size(self) -> int:
         """Size of the context tensor: baseline band fingerprint (P*K)."""
-        return self._FINGERPRINT_P * self._FINGERPRINT_K  # 320
+        return self._FINGERPRINT_P * self._FINGERPRINT_K  # 408
 
     def observe_tokens(self, tokens: list[str], read_only: bool = False) -> None:
         """

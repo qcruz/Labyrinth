@@ -42,7 +42,7 @@ def build_wm():
 def build_an(wm):
     return TransformerActionNetwork(
         input_size=0, num_actions=5,
-        hidden_size=64, num_layers=2, num_heads=4,
+        hidden_size=96, num_layers=2, num_heads=4,
         context_size=wm.compact_context_size(),
         num_signals=wm.activated_num_signals())
 

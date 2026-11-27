@@ -69,17 +69,42 @@ DOMAINS = [
 ]
 
 N_QUESTIONS = 20
-NUM_DATA_CH = 32
+NUM_DATA_CH = 51  # K stats per band (band 0 used for diagnostic)
 
 CH_NAMES = [
-    "act_edge_sum", "act_overlap", "act_edge_rec", "pairwise_cooc",
-    "emb_cosine", "seq_cooc", "opt_activation", "max_nb_act",
-    "node_freq", "node_rec", "node_stab", "familiarity",
-    "act_count", "opt_coverage", "nb_ratio", "act_edge_cnt",
-    "seq_cooc_fwd", "seq_cooc_bwd", "seq_chain_match", "harmonic_ovlp",
-    "edge_distance", "pivot_aff", "wt_per_ct", "pair_converge",
-    "act_exclusion", "peak_fwd", "peak_bwd", "signed_dir", "ctx_member",
-    "rank_pair_conv", "ctx_exclusivity", "anti_familiar",
+    # Activation shape (0-5)
+    "act_fraction", "mean_act_idx", "act_mean", "act_min", "act_max", "act_sum",
+    # Frequency (6-9)
+    "freq_mean", "freq_min", "freq_max", "freq_sum",
+    # Recency (10-13)
+    "rec_mean", "rec_min", "rec_max", "rec_sum",
+    # Stability (14-16)
+    "stab_mean", "stab_min", "stab_max",
+    # Familiarity (17-19)
+    "fam_mean", "fam_min", "fam_max",
+    # Seq count (20-22)
+    "seq_mean", "seq_min", "seq_max",
+    # Edge weight (23-26)
+    "ew_mean", "ew_min", "ew_max", "ew_sum",
+    # Edge distance (27-29)
+    "ed_mean", "ed_min", "ed_max",
+    # Edge recency (30)
+    "edge_rec_mean",
+    # Counts (31)
+    "act_nb_count",
+    # Chains (32-34)
+    "max_chain", "chain_count", "interior_frac",
+    # Activation-weighted (35-37)
+    "awe_sum", "awp_prox", "awf_freq",
+    # Context-exclusive (38-39)
+    "ctx_awe", "diff_awe",
+    # Structural (40-41)
+    "triangle", "rec_grad_align",
+    # Directional (42-43)
+    "out_awe", "in_awe",
+    # New discriminative (44-50)
+    "opt_nb_act", "seq_chain", "harmonic_ovlp", "act_exclusion",
+    "gap_bridge", "triang_density", "inv_freq_awe",
 ]
 
 # Top channels to report per domain

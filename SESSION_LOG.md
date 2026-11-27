@@ -2,6 +2,69 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 79 — 2026-11-26 | Priority: Signal expansion, model sizing, DB expansion
+
+**Tasks accomplished:**
+- Added 7 new discriminative band stats to WM fingerprint encoding (K=44→51, total channels 354→410)
+- Bumped AN model: d_model 64→96, scoring head 128→192 first layer (~430K params total)
+- Ran DB expansion: GenTrain +2,991, TextProd +2,282, Math +1,076 new questions
+- Full signal audit before and after changes
+
+**New band stats (S79):**
+
+| Stat | Name | Description |
+|------|------|-------------|
+| 44 | opt_nb_act | Option token's direct WM neighbors activated in band |
+| 45 | seq_chain | Activated band nodes sharing training sequences with option |
+| 46 | harmonic_ovlp | Harmonic mean of Jaccard neighbor overlap (option vs activated nodes) |
+| 47 | act_exclusion | Fraction of option's activated nbs unique to option simulation |
+| 48 | gap_bridge | Does option create edges bridging both sides of context gap (0/0.5/1.0) |
+| 49 | triang_density | Mean shared-neighbor count between option and activated nodes |
+| 50 | inv_freq_awe | AWE weighted by inverse frequency (rare connections = stronger evidence) |
+
+**Signal audit results (post-change, 18 domains x 20 questions):**
+
+| Channel | Top1 | Top3 | Assessment |
+|---------|------|------|------------|
+| seq_chain (NEW) | 10 | 14 | DOMINANT — best single signal |
+| gap_bridge (NEW) | 3 | 4 | Strong |
+| diff_awe (existing) | 2 | 7 | Strong |
+| act_exclusion (NEW) | 1 | 3 | Good |
+| triang_density (NEW) | 0 | 6 | Very consistent |
+| opt_nb_act (NEW) | 0 | 5 | Good support |
+| harmonic_ovlp (NEW) | — | — | Contributes to mix |
+| inv_freq_awe (NEW) | — | — | Contributes to mix |
+
+Previous best single signal was `seq_cooc` at 4 Top1. `seq_chain` at 10 Top1 is a 2.5x improvement in discriminative power.
+
+**Model sizing:**
+- AN: d_model=96, 2 layers, 4 heads. option_proj: Linear(410→96), context_proj: Linear(408→96). Total ~431K params.
+- Scoring head: Linear(409→192)→ReLU→Linear(192→96)→ReLU→Linear(96→32)→ReLU→Linear(32→1). ~100K params.
+- Computation time: ~46ms per get_compact_state_activated call (5 options, 45K-node WM). No meaningful overhead from new signals.
+
+**DB expansion results:**
+
+| Database | Before | After | Added |
+|----------|--------|-------|-------|
+| GenTrain | 1,664 active | 4,655 active | +2,991 |
+| TextProd | 421 active | 2,703 active | +2,282 |
+| Math | 1,397 active | 2,473 active | +1,076 |
+| WikiComp | 2,937 active | 2,937 active | (source) |
+
+**Design principle alignment:**
+- All 7 signals are domain-general (no domain-specific encoding)
+- All leverage existing WM structure (no benchmark-specific data)
+- Additive only — no existing signals removed, new signals complement existing
+- Model sizing follows minimum necessary complexity principle
+
+**Files changed:**
+- `src/world_model/token_graph_world_model.py` — K=44→51, 7 new band stats, opt_id threading through fingerprint chain
+- `src/neural_net/transformer_action_network.py` — scoring head 128→192 first layer
+- `scripts/train_focused.py` — hidden_size 64→96
+- `scripts/diag_all_signals.py` — updated CH_NAMES to match K=51 band stats
+
+**Next session:** Fresh checkpoint training with new signals + model size. Run signal audit periodically to confirm discrimination holds during training.
+
 ## Session 78 — 2026-11-26 | Priority: DB expansion, retirement tuning, data pipeline
 
 **Tasks accomplished:**
