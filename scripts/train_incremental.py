@@ -452,26 +452,21 @@ def main():
 
     if ckpt:
         state = ckpt["an_state"]
-        # Migrate option_proj if input size changed
-        op_key = "option_proj.weight"
-        needs_migrate = False
-        expected_signals = wm.activated_num_signals()
-        if op_key in state and state[op_key].shape[1] != expected_signals:
-            print(f"  Migrating option_proj: {state[op_key].shape[1]}→{expected_signals} ch")
-            for k in list(state):
-                if k.startswith("option_proj") or k.startswith("scoring_head"):
-                    del state[k]
-            needs_migrate = True
-        # Migrate context_proj if input size changed (e.g., 70→304 for band context)
-        cp_key = "context_proj.weight"
-        expected_ctx = wm.compact_context_size()
-        if cp_key in state and state[cp_key].shape[1] != expected_ctx:
-            print(f"  Migrating context_proj: {state[cp_key].shape[1]}→{expected_ctx} ch")
-            for k in list(state):
-                if k.startswith("context_proj"):
-                    del state[k]
-            needs_migrate = True
+        # Shape-based migration: drop any checkpoint keys whose shape doesn't
+        # match the new model. Handles d_model changes, channel count changes, etc.
+        new_sd = an.state_dict()
+        dropped = []
+        for k in list(state):
+            if k in new_sd and state[k].shape != new_sd[k].shape:
+                dropped.append(f"{k}: {list(state[k].shape)}→{list(new_sd[k].shape)}")
+                del state[k]
+        needs_migrate = len(dropped) > 0
         if needs_migrate:
+            print(f"  Migrating AN: dropped {len(dropped)} mismatched layers")
+            for d in dropped[:5]:
+                print(f"    {d}")
+            if len(dropped) > 5:
+                print(f"    ... and {len(dropped) - 5} more")
             an.load_state_dict(state, strict=False)
             print("  Skipping optimizer load (layer migration)")
         else:
@@ -483,20 +478,15 @@ def main():
         # Load scoring AN state
         if "scoring_an_state" in ckpt:
             scoring_state = ckpt["scoring_an_state"]
-            s_op_key = "option_proj.weight"
-            s_needs_migrate = False
-            if s_op_key in scoring_state and scoring_state[s_op_key].shape[1] != expected_signals:
-                for k in list(scoring_state):
-                    if k.startswith("option_proj") or k.startswith("scoring_head"):
-                        del scoring_state[k]
-                s_needs_migrate = True
-            s_cp_key = "context_proj.weight"
-            if s_cp_key in scoring_state and scoring_state[s_cp_key].shape[1] != expected_ctx:
-                for k in list(scoring_state):
-                    if k.startswith("context_proj"):
-                        del scoring_state[k]
-                s_needs_migrate = True
+            scoring_sd = scoring_an.state_dict()
+            s_dropped = []
+            for k in list(scoring_state):
+                if k in scoring_sd and scoring_state[k].shape != scoring_sd[k].shape:
+                    s_dropped.append(k)
+                    del scoring_state[k]
+            s_needs_migrate = len(s_dropped) > 0
             if s_needs_migrate:
+                print(f"  Migrating scoring AN: dropped {len(s_dropped)} mismatched layers")
                 scoring_an.load_state_dict(scoring_state, strict=False)
             else:
                 scoring_an.load_state_dict(scoring_state, strict=False)
@@ -509,17 +499,13 @@ def main():
     elif os.path.exists(MIGRATE_FROM):
         ckpt = torch.load(MIGRATE_FROM, weights_only=False)
         state = ckpt["an_state"]
-        op_key = "option_proj.weight"
-        expected_signals = wm.activated_num_signals()
-        skip_prefixes = []
-        if op_key in state and state[op_key].shape[1] != expected_signals:
-            skip_prefixes.extend(["option_proj", "scoring_head"])
-        for k in list(state):
-            if any(k.startswith(p) for p in skip_prefixes):
-                del state[k]
+        new_sd = an.state_dict()
+        dropped = [k for k in list(state) if k in new_sd and state[k].shape != new_sd[k].shape]
+        for k in dropped:
+            del state[k]
         an.load_state_dict(state, strict=False)
         start_epoch = ckpt["epoch"]
-        print(f"Migrated from {MIGRATE_FROM} epoch {start_epoch} (reset: {skip_prefixes})")
+        print(f"Migrated from {MIGRATE_FROM} epoch {start_epoch} (dropped {len(dropped)} mismatched layers)")
     else:
         print("Starting fresh")
         # Clear dashboard history for fresh checkpoint
