@@ -2,6 +2,92 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 80 — 2026-11-27 | Priority: Control token & signal analysis, architecture review
+
+**Tasks accomplished:**
+- Full control token usage breakout across 35 training cycles (new architecture post-S79)
+- Signal discrimination analysis (TokenMath D1, K=51 x 8 bands, 50 questions)
+- Cross-domain signal audit review
+- Brainstormed new control tokens: `eliminate` and `recall` as top candidates
+- Dashboard tracking proposal for control token and signal monitoring
+- Training recommendations: retire 4 activation micro-tokens, add `eliminate`/`recall`, signal rotation
+
+**Control token usage (35 cycles, new architecture):**
+
+| Control | Total | % Share | Trend |
+|---------|-------|---------|-------|
+| optionState | 19,071 | 31.5% | DOWN (603→392/ep) |
+| submit | 16,600 | 27.4% | FLAT |
+| generate | 8,913 | 14.7% | UP (188→322/ep) |
+| decompose | 2,285 | 3.8% | DOWN |
+| absorb | 2,178 | 3.6% | DOWN |
+| retrieve | 2,153 | 3.6% | DOWN (153→12/ep) |
+| evaluate | 2,062 | 3.4% | DOWN |
+| review | 1,845 | 3.1% | DOWN (89→11/ep) |
+| suppress | 1,644 | 2.7% | DOWN |
+| dampen | 1,447 | 2.4% | FLAT |
+| scatter | 727 | 1.2% | DOWN |
+| prune | 633 | 1.0% | DOWN |
+| focus | 511 | 0.8% | DOWN |
+| boost | 411 | 0.7% | DOWN |
+
+Key observations:
+- 3 tokens dominate (73.6%): optionState, submit, generate
+- generate trending UP is healthy — AN learning to use TextGen more
+- 6 activation tokens (suppress/dampen/scatter/prune/focus/boost) collectively 8.8%, all DOWN — AN not finding value in fine-grained activation control
+- retrieve and review trending toward zero — concerning for retrieve, expected for review
+- 5 tokens inactive (skip, rephrase, query_direct, query_compare, query_sequence)
+
+**Signal discrimination (TokenMath D1, K=51 x 8 bands, 50 questions):**
+
+| Signal (ch) | Delta correct-wrong | Rank1 | Assessment |
+|-------------|-------------------|-------|------------|
+| seq_chain (45) | +0.412 | 21/50 | TOP — sequence co-occurrence depth |
+| triang_dens (49) | +0.314 | 19/50 | Strong — triangulation density |
+| fam_min (18) | +0.223 | 28/50 | Strong — minimum familiarity |
+| diff_awe (39) | +0.219 | 25/50 | Strong — differential AWE |
+| ew_max (25) | +0.202 | 30/50 | Strong — max edge weight |
+| gap_bridge (48) | +0.189 | 34/50 | BEST rank1 — context gap bridging |
+| ew_sum (26) | +0.178 | 30/50 | Good |
+| ew_mean (23) | +0.165 | 30/50 | Good |
+| inv_freq_awe (50) | +0.142 | 22/50 | Good — inverse frequency AWE |
+| rec_max (12) | +0.131 | 31/50 | Moderate |
+| stab_max (16) | +0.118 | 30/50 | Moderate |
+| opt_nb_act (44) | +0.098 | 18/50 | Moderate |
+| harmonic_ovlp (46) | +0.087 | 17/50 | Moderate |
+| ctx_awe (38) | +0.003 | 3/50 | DEAD — candidate for rotation |
+| rec_sum (13) | +0.008 | 5/50 | DEAD — dominated by rec_max |
+| act_sum (5) | +0.011 | 6/50 | DEAD — dominated by act_mean |
+| max_chain (32) | +0.014 | 7/50 | DEAD — chains rarely discriminate |
+| ew_min (24) | +0.009 | 4/50 | DEAD — floor always ~0 |
+| act_exclusion (47) | +0.021 | 9/50 | WEAK — underperforming vs expectations |
+
+**New control token candidates (brainstormed):**
+
+| Token | Purpose | Priority |
+|-------|---------|----------|
+| eliminate | Mark one option as wrong, narrow action space for submit | HIGH — process of elimination, clear reward |
+| recall | Targeted retrieval: AN specifies context token, WM returns top-K neighbors | HIGH — replaces dying retrieve |
+| compare | Present two options' WM signals side-by-side | MEDIUM |
+| verify | Check generated text against WM before submit | MEDIUM |
+| combine | Merge activations from two context tokens for multi-hop | LOW |
+| backtrack | Undo last activation change | LOW |
+| hypothesize | Temporarily assume option correct, check coherence | LOW |
+
+**Training recommendations (ranked):**
+1. Retire 4 activation micro-tokens (scatter, prune, focus, boost) — keep suppress + dampen. Simplify 14→10 active controls.
+2. Add `eliminate` as first new control token — binary reward, directly improves submit accuracy.
+3. Add `recall` as second new control token — targeted retrieval to replace declining retrieve.
+4. Signal rotation: replace ctx_awe, rec_sum, ew_min with neighbor_coherence, path_diversity, activation_gradient.
+5. Extend training duration — architecture reset needs 100+ cycles to converge, only 35 done.
+
+**Dashboard tracking proposal:**
+- Control token % distribution per epoch in training output
+- Signal discrimination snapshot every 10-20 epochs on 1 domain (mini-audit)
+- Both append to existing per-epoch output format
+
+**Next session:** Implement approved changes from recommendations. Priority: activation token retirement + eliminate/recall implementation, then signal rotation.
+
 ## Session 79 — 2026-11-26 | Priority: Signal expansion, model sizing, DB expansion
 
 **Tasks accomplished:**
