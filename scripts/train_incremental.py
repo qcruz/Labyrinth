@@ -61,7 +61,19 @@ TEXTGEN_RETRAIN_INTERVAL = 0    # Retrain TextGen every N epochs (0 = disabled)
 TEXTGEN_RETRAIN_EPOCHS = 5      # Training epochs per retrain cycle
 
 # ── Configure these between runs ──
-ENABLED_CONTROLS = {"«optionState»", "«submit»", "«decompose»", "«review»", "«evaluate»", "«absorb»", "«retrieve»", "«generate»", "«focus»", "«suppress»", "«boost»", "«dampen»", "«prune»", "«scatter»"}
+ENABLED_CONTROLS = {
+    # Core workflow
+    "«optionState»", "«submit»", "«retrieve»", "«generate»",
+    "«review»", "«absorb»", "«skip»",
+    # Context enrichment
+    "«decompose»", "«rephrase»", "«evaluate»",
+    # Queries
+    "«query_direct»", "«query_compare»", "«query_sequence»",
+    # Activation manipulation
+    "«focus»", "«suppress»", "«boost»", "«dampen»", "«prune»", "«scatter»",
+    # Text buffer manipulation
+    "«writeText»", "«appendText»", "«clearText»",
+}
 # All domains — 3 random per epoch, no fixed
 ALL_DOMAINS = [
     ("FactsQA_lv1", FactsQAEnv, 1),
