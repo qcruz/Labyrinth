@@ -2,6 +2,50 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 82 — 2026-11-28 | Priority: Edge metadata signals, _token_sequences migration
+
+**Tasks accomplished:**
+- Expanded band stats K=51→59: 8 new edge metadata signals (connection_strength, threshold, edge_activation aggregates per band)
+- Replaced stat 45 (seq_chain_match) with edge_cooc_depth — uses connection_strength instead of _token_sequences set intersection
+- Rewrote `_do_query_sequence` to use edge metadata (connection_strength × edge_activation) instead of _token_sequences
+- New `«query_edge»` control token: activates neighbors with high connection_strength + recent edge_activation, operates directly on WM activation state
+- Fixed -inf sentinel bug in new edge metadata max stats (bands with no 7-field edges produced -inf → NaN in AN)
+- Fixed AN dimension migration: fresh AN created when projection layers change size (old transformer weights incompatible with new input dimensions)
+- Added `query_edge` to ENABLED_CONTROLS in train_incremental.py
+
+**Architecture changes:**
+
+| Change | Details |
+|--------|---------|
+| K=51→59 | 8 new stats: edge_cs_{mean,max,sum}, edge_th_{mean,max}, edge_ea_{mean,max,sum} |
+| Tensor sizes | Context: 408→472, Options: 410→474. Requires fresh AN checkpoint. |
+| Stat 45 | seq_chain_match → edge_cooc_depth (connection_strength of edges between option and activated band nodes) |
+| query_sequence | Rewritten: scores neighbors by connection_strength × (0.5 + 0.5 × edge_activation) instead of sequence ID overlap |
+| query_edge | New control: seeds from top-10 activated nodes, filters by edge_activation ≥ 0.3, scores by cs × ea × seed_act, activates top-8 |
+| Dim migration | When proj layers change size, entire AN starts fresh (no partial load of incompatible weights) |
+
+**Training results (1 epoch, fresh AN post-dimension change):**
+
+| Domain | Level | Accuracy | Random | pp |
+|--------|-------|----------|--------|-----|
+| Equiv | D1 | 6% | 50% | -44 |
+| GapDetect | D1 | 22% | 50% | -28 |
+| Kinship | D1 | 21% | 50% | -29 |
+| Memory | D1 | 11% | 50% | -39 |
+
+PI: 0.0 — expected for fresh AN. No NaN/crashes after fixes.
+
+**Control token usage (1 epoch, 24 controls active):**
+query_edge: 81 uses (3.3% — immediately active despite being new)
+
+**_token_sequences migration status:**
+- **Replaced:** query_sequence (control_env), stat 45 seq_chain_match (band stats)
+- **Still using _token_sequences:** Stats 20-22 (seq_count per node in band loop)
+- **Planned replacement for stats 20-22:** Precomputed `_node_edge_cs_sum` per-node array — sum of connection_strength across all edges. Incrementally maintained in `observe_sequence` when `edge[_E_CS] += 1.0`. O(1) lookup in band loop, same pattern as `_node_frequency`. Secondary option: `len(_neighbors[nid])` as free neighbor count signal.
+- Other `_token_sequences` consumers (find_pivot_candidates, compute_sequence_cooccurrence, state_dict) remain — full removal deferred until stats 20-22 migrated and tested.
+
+**Next session:** Continue priority cycle. Stats 20-22 migration available as future work item.
+
 ## Session 81 — 2026-11-28 | Priority: Buffer separation, rich edge metadata, edge splitting
 
 **Tasks accomplished:**
