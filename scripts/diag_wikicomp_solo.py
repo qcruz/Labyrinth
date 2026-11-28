@@ -62,7 +62,7 @@ def main():
     for ep in range(1, EPOCHS + 1):
         # Train on WikiComp
         t0 = time.time()
-        wiki_steps, wiki_acc, wiki_ctrl, wiki_combos, wiki_subs = collect_episodes(
+        wiki_steps, wiki_acc, wiki_ctrl, wiki_combos, wiki_subs, *_ = collect_episodes(
             wm, an, wiki_env, batch_size=BATCH_SIZE, )
         ppo_update(an, wiki_steps, optimizer, entropy_coeff=0.08,
                    submit_samples=wiki_subs,
@@ -77,7 +77,7 @@ def main():
 
         # Eval on FactsQA (no training, just measure)
         t1 = time.time()
-        facts_steps, facts_acc, facts_ctrl, _, facts_subs = collect_episodes(
+        facts_steps, facts_acc, facts_ctrl, _, facts_subs, *_ = collect_episodes(
             wm, an, facts_env, batch_size=BATCH_SIZE, )
         # Also train scoring AN on facts submit samples (fair comparison)
         ppo_update(an, facts_steps, optimizer, entropy_coeff=0.08,

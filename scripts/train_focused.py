@@ -83,8 +83,8 @@ def collect_episodes(wm, an, env, batch_size=5):
     combo_counts = Counter()
 
     for _ in range(batch_size):
-        ctxs, opts_list, actions, lps, vals, rews, corrects, nov_targets = \
-            [], [], [], [], [], [], [], []
+        ctxs, opts_list, actions, lps, vals, rews, corrects, nov_targets, rew_preds = \
+            [], [], [], [], [], [], [], [], []
         current_combo = []  # track control sequence per submit cycle
         env.reset(); wm.reset_memory(); done = False
 
@@ -114,6 +114,11 @@ def collect_episodes(wm, an, env, batch_size=5):
             lps.append(dist.log_prob(action).item())
             vals.append(value.item())
             nov_targets.append(_get_novelty_target(wm))
+            rp = getattr(an, 'last_reward_pred', None)
+            if rp is not None and rp.dim() > 0:
+                rew_preds.append(rp[action.item()].item())
+            else:
+                rew_preds.append(rp.item() if rp is not None else 0.0)
             obs, reward, done, info = env.step(action.item())
             rews.append(reward)
             corrects.append(1.0 if info.get("correct", False) else 0.0)
@@ -162,11 +167,30 @@ def collect_episodes(wm, an, env, batch_size=5):
         for t in range(len(rews)):
             all_steps.append((ctxs[t], opts_list[t], actions[t],
                               lps[t], advs[t], rets[t], corrects[t],
-                              nov_targets[t]))
+                              nov_targets[t], rew_preds[t], rews[t]))
 
     acc = total_correct / max(total_attempts, 1)
     ppl = ppl_sum / max(ppl_count, 1)
-    return all_steps, acc, control_counts, combo_counts, submit_samples, ppl
+
+    # Reward prediction diagnostics
+    if all_steps and len(all_steps[0]) > 9:
+        rew_pred_errors = [abs(s[8] - s[9]) for s in all_steps]
+        rew_pred_mae = sum(rew_pred_errors) / len(rew_pred_errors)
+        # Correlation: how well does prediction track actual direction?
+        preds = [s[8] for s in all_steps]
+        actuals = [s[9] for s in all_steps]
+        mean_p = sum(preds) / len(preds)
+        mean_a = sum(actuals) / len(actuals)
+        cov = sum((p - mean_p) * (a - mean_a) for p, a in zip(preds, actuals))
+        var_p = sum((p - mean_p) ** 2 for p in preds)
+        var_a = sum((a - mean_a) ** 2 for a in actuals)
+        denom = (var_p * var_a) ** 0.5
+        rew_pred_corr = cov / denom if denom > 1e-8 else 0.0
+    else:
+        rew_pred_mae = 0.0
+        rew_pred_corr = 0.0
+
+    return all_steps, acc, control_counts, combo_counts, submit_samples, ppl, rew_pred_mae, rew_pred_corr
 
 
 def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3,
@@ -195,6 +219,7 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3,
             logits, v = an((ctx_b, opt_b))
             conf = an.last_confidence
             novelty_pred = an.last_novelty
+            reward_pred = getattr(an, 'last_reward_pred', None)
             dist = torch.distributions.Categorical(F.softmax(logits, dim=-1))
             nlp = dist.log_prob(act_b)
             ratio = torch.exp(nlp - olp_b)
@@ -206,6 +231,14 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3,
             mean_conf = conf.mean(dim=-1) if conf.dim() > 1 else conf
             bce = F.binary_cross_entropy(mean_conf, corr_b)
             batch_loss = ppo_loss + 0.5 * bce
+
+            # Reward prediction loss: MSE between predicted and actual step reward.
+            # reward_pred is [batch, n_opts] — gather by taken action.
+            if reward_pred is not None and reward_pred.dim() > 1:
+                actual_rew_b = torch.tensor([s[9] for s in steps])
+                rp_for_action = reward_pred.gather(1, act_b.unsqueeze(1)).squeeze(1)
+                rew_loss = F.mse_loss(rp_for_action, actual_rew_b)
+                batch_loss = batch_loss + 0.3 * rew_loss
 
             if novelty_pred.dim() > 1 and novelty_pred.shape[1] == width:
                 nov_preds, nov_targs = [], []
@@ -358,7 +391,7 @@ def main():
     for ep in range(25):
         ep_accs = []
         for name, env in domains:
-            steps, acc, counts, _, subs = collect_episodes(wm, an, env, batch_size=5)
+            steps, acc, counts, _, subs, *_ = collect_episodes(wm, an, env, batch_size=5)
             ppo_update(an, steps, optimizer, entropy_coeff=0.15, submit_samples=subs)
             ep_accs.append(f"{name}={acc:.0%}")
         print(f"  ep {ep+1:3d}: {' '.join(ep_accs)}  [{time.time()-t0:.0f}s]", flush=True)
@@ -378,7 +411,7 @@ def main():
     for ep in range(25):
         ep_accs = []
         for name, env in domains:
-            steps, acc, counts, _, subs = collect_episodes(wm, an, env, batch_size=5)
+            steps, acc, counts, _, subs, *_ = collect_episodes(wm, an, env, batch_size=5)
             ppo_update(an, steps, optimizer, entropy_coeff=0.10, submit_samples=subs)
             ep_accs.append(f"{name}={acc:.0%}")
         print(f"  ep {ep+1:3d}: {' '.join(ep_accs)}  [{time.time()-t0:.0f}s]", flush=True)
@@ -398,7 +431,7 @@ def main():
     for ep in range(25):
         ep_accs = []
         for name, env in domains:
-            steps, acc, counts, _, subs = collect_episodes(wm, an, env, batch_size=5)
+            steps, acc, counts, _, subs, *_ = collect_episodes(wm, an, env, batch_size=5)
             ppo_update(an, steps, optimizer, entropy_coeff=0.08, submit_samples=subs)
             ep_accs.append(f"{name}={acc:.0%}")
         print(f"  ep {ep+1:3d}: {' '.join(ep_accs)}  [{time.time()-t0:.0f}s]", flush=True)
@@ -419,7 +452,7 @@ def main():
     for ep in range(25):
         ep_accs = []
         for name, env in domains:
-            steps, acc, counts, _, subs = collect_episodes(wm, an, env, batch_size=5)
+            steps, acc, counts, _, subs, *_ = collect_episodes(wm, an, env, batch_size=5)
             ppo_update(an, steps, optimizer, entropy_coeff=0.06, submit_samples=subs)
             ep_accs.append(f"{name}={acc:.0%}")
         print(f"  ep {ep+1:3d}: {' '.join(ep_accs)}  [{time.time()-t0:.0f}s]", flush=True)

@@ -134,6 +134,17 @@ class TransformerActionNetwork(nn.Module):
             nn.Sigmoid(),
         )
 
+        # Reward prediction head: predicts immediate step reward conditioned on
+        # (context, action). Takes detached context + option embedding so gradients
+        # don't flow back to shared transformer (trains independently).
+        # Per-option output: each option gets its own reward prediction.
+        self.reward_head = nn.Sequential(
+            nn.Linear(2 * self.d_model, self.d_model),
+            nn.ReLU(),
+            nn.Linear(self.d_model, 1),
+            nn.Tanh(),
+        )
+
         # Scoring head: per-option WM channel scorer for submit answer selection.
         # Takes normalized WM data channels per option (excluding ctrl_id),
         # outputs scalar score. Shared weights across options — learns nonlinear
@@ -258,14 +269,23 @@ class TransformerActionNetwork(nn.Module):
         # Per-option novelty: P(new_tokens) from each option token output.
         opt_novelty = self.novelty_head(opt_output).squeeze(-1)
 
+        # Reward prediction: per-option, conditioned on (detached_ctx, option).
+        # Detach ctx so reward head trains independently of shared transformer.
+        ctx_detached = ctx_output.detach()  # [batch, d_model]
+        ctx_expanded = ctx_detached.unsqueeze(1).expand_as(opt_output)  # [batch, n_opts, d_model]
+        rew_input = torch.cat([ctx_expanded, opt_output.detach()], dim=-1)  # [batch, n_opts, 2*d_model]
+        reward_pred = self.reward_head(rew_input).squeeze(-1)  # [batch, n_opts]
+
         if not is_batched_original:
             logits = logits.squeeze(0)
             value = value.squeeze(0)
             opt_confidence = opt_confidence.squeeze(0)
             opt_novelty = opt_novelty.squeeze(0)
+            reward_pred = reward_pred.squeeze(0)
 
         self.last_confidence = opt_confidence
         self.last_novelty = opt_novelty
+        self.last_reward_pred = reward_pred
         return logits, value
 
     def forward_with_confidence(self, world_state, option_tensor=None

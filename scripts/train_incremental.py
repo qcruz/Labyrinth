@@ -158,7 +158,7 @@ HISTORY_PATH = "checkpoints/training_history.json"
 def _random_for_diff(d):
     return {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20}.get(d, 0.20)
 
-def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_controls_snapshot=None, epoch_time_s=None, epoch_accs=None, max_epoch=0, wm_nodes=0, wm_edges=0, perplexity=None):
+def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_controls_snapshot=None, epoch_time_s=None, epoch_accs=None, max_epoch=0, wm_nodes=0, wm_edges=0, perplexity=None, reward_mae=None, reward_corr=None):
     """Append a snapshot to the training history JSON file."""
     # Compute PI
     pi_scores = []
@@ -195,6 +195,10 @@ def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_co
         entry["wm_edges"] = wm_edges
     if perplexity is not None:
         entry["perplexity"] = round(perplexity, 4)
+    if reward_mae is not None:
+        entry["reward_mae"] = round(reward_mae, 4)
+    if reward_corr is not None:
+        entry["reward_corr"] = round(reward_corr, 4)
 
     # Load existing history or start fresh
     history = []
@@ -733,10 +737,12 @@ def main():
             ep_t0 = time.time()
             ep_raw = {}
             ep_ppls = []
+            ep_rew_maes = []
+            ep_rew_corrs = []
             ep_controls = Counter()
             for di, (name, env) in enumerate(domains):
                 dt0 = time.time()
-                steps, acc, counts, combos, sub_samples, ppl = collect_episodes(wm, an, env, batch_size=8, )
+                steps, acc, counts, combos, sub_samples, ppl, rew_mae, rew_corr = collect_episodes(wm, an, env, batch_size=8, )
                 # Entropy decay: high early (explore), low later (exploit)
                 ent_coeff = max(0.02, 0.15 - 0.005 * ep)
                 ppo_update(an, steps, optimizer, entropy_coeff=ent_coeff,
@@ -744,7 +750,10 @@ def main():
                            scoring_an=scoring_an, scoring_optimizer=scoring_optimizer)
                 ep_raw[name] = acc
                 ep_ppls.append(ppl)
-                print(f"    {name}: {acc:.0%} ppl={ppl:.3f} ({time.time()-dt0:.0f}s)", flush=True)
+                ep_rew_maes.append(rew_mae)
+                ep_rew_corrs.append(rew_corr)
+                rew_tag = f" rew_mae={rew_mae:.3f} corr={rew_corr:+.2f}" if rew_mae > 0 else ""
+                print(f"    {name}: {acc:.0%} ppl={ppl:.3f}{rew_tag} ({time.time()-dt0:.0f}s)", flush=True)
 
                 ep_controls.update(counts)
                 session_combos.update(combos)
@@ -780,12 +789,15 @@ def main():
             for _n, _c, _d in ALL_DOMAINS:
                 _ep_levels[_n.rsplit("_", 1)[0]] = _d
             _wm_diag = wm.get_diagnostics()
+            ep_rew_mae = sum(ep_rew_maes) / len(ep_rew_maes) if ep_rew_maes else None
+            ep_rew_corr = sum(ep_rew_corrs) / len(ep_rew_corrs) if ep_rew_corrs else None
             append_history(epoch_num, running_avgs, episode_counts, _ep_levels,
                            domain_controls, epoch_time_s=time.time()-ep_t0,
                            epoch_accs=ep_group_accs, max_epoch=max_epoch,
                            wm_nodes=_wm_diag['total_nodes'],
                            wm_edges=_wm_diag['total_edges'],
-                           perplexity=ep_ppl)
+                           perplexity=ep_ppl,
+                           reward_mae=ep_rew_mae, reward_corr=ep_rew_corr)
 
             # Periodic auto-escalation + checkpoint save during long runs
             if SAVE_EVERY > 0 and n_epochs > SAVE_EVERY and epoch_num % SAVE_EVERY == 0:

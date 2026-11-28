@@ -193,6 +193,10 @@
     <h3>Epoch Time (seconds)</h3>
     <div class="chart-wrap"><canvas id="epochTimeChart"></canvas></div>
   </div>
+  <div class="chart-box full">
+    <h3>Reward Head — Prediction Error (MAE) & Correlation</h3>
+    <div class="chart-wrap"><canvas id="rewardHeadChart"></canvas></div>
+  </div>
 </div>
 
 <div class="table-box">
@@ -481,7 +485,7 @@ const COLORS = [
   '#e3b341','#8b949e','#6cb6ff','#57ab5a','#cc6b2c','#986ee2'
 ];
 
-let piChartInst = null, domainChartInst = null, levelChartInst = null, barChartInst = null;
+let piChartInst = null, domainChartInst = null, levelChartInst = null, barChartInst = null, rewardHeadChartInst = null;
 const domainDetailCharts = {};
 let refreshTimer = null;
 let cachedHistory = null;
@@ -517,6 +521,7 @@ function render(history) {
   renderLevelChart(history);
   renderBarChart(history);
   renderEpochTimeChart(history);
+  renderRewardHeadChart(history);
   renderTable(history);
   const latest = history[history.length - 1];
   const ago = Math.round((Date.now()/1000 - latest.timestamp));
@@ -556,6 +561,7 @@ function renderKPIs(history) {
     <div class="kpi"><div class="label">Escalated (>D1)</div><div class="value">${nEscalated}/${nDomains}</div></div>
     <div class="kpi"><div class="label">Max Difficulty</div><div class="value">D${maxLevel}</div></div>
     <div class="kpi"><div class="label">History Points</div><div class="value">${history.length}</div></div>
+    <div class="kpi"><div class="label">Reward Head MAE</div><div class="value ${latest.reward_mae != null ? (latest.reward_mae < 0.2 ? 'green' : latest.reward_mae < 0.4 ? 'yellow' : 'red') : ''}">${latest.reward_mae != null ? latest.reward_mae.toFixed(3) : '—'}</div><div class="sub">corr: ${latest.reward_corr != null ? (latest.reward_corr > 0 ? '+' : '') + latest.reward_corr.toFixed(3) : '—'}</div></div>
   `;
 }
 
@@ -749,6 +755,35 @@ function renderEpochTimeChart(history) {
             return `${c.dataset.label}: ${v >= 1000 ? (v/1000).toFixed(1)+'K' : v}`;
           } } } },
       scales }
+  });
+}
+
+function renderRewardHeadChart(history) {
+  const pts = history.filter(h => h.reward_mae != null);
+  if (!pts.length) return;
+  const labels = pts.map(h => h.epoch);
+  const maeData = pts.map(h => h.reward_mae);
+  const corrData = pts.map(h => h.reward_corr != null ? h.reward_corr : null);
+  const ctx = document.getElementById('rewardHeadChart').getContext('2d');
+  if (rewardHeadChartInst) rewardHeadChartInst.destroy();
+  rewardHeadChartInst = new Chart(ctx, {
+    type: 'line',
+    data: { labels, datasets: [
+      { label: 'MAE', data: maeData, borderColor: '#f85149', backgroundColor: 'rgba(248,81,73,0.1)', fill: true, tension: 0.3, pointRadius: 2, yAxisID: 'y' },
+      { label: 'Correlation', data: corrData, borderColor: '#3fb950', borderDash: [5, 3], borderWidth: 2, tension: 0.3, pointRadius: 2, fill: false, yAxisID: 'y1', spanGaps: true }
+    ] },
+    options: { responsive: true, maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { labels: { color: '#8b949e', font: { size: 11 }, boxWidth: 12 } },
+        tooltip: { backgroundColor: '#1c2128', titleColor: '#e6edf3', bodyColor: '#e6edf3', borderColor: '#30363d', borderWidth: 1,
+          callbacks: { label: c => c.dataset.label === 'MAE' ? `MAE: ${c.parsed.y.toFixed(4)}` : `Corr: ${c.parsed.y >= 0 ? '+' : ''}${c.parsed.y.toFixed(3)}` } } },
+      scales: {
+        x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
+        y: { position: 'left', min: 0, max: 1.0, grid: { color: '#21262d' }, ticks: { color: '#f85149' },
+          title: { display: true, text: 'MAE (lower = better)', color: '#f85149', font: { size: 11 } } },
+        y1: { position: 'right', min: -1.0, max: 1.0, grid: { drawOnChartArea: false }, ticks: { color: '#3fb950', callback: v => (v >= 0 ? '+' : '') + v.toFixed(1) },
+          title: { display: true, text: 'Correlation (higher = better)', color: '#3fb950', font: { size: 11 } } }
+      } }
   });
 }
 
