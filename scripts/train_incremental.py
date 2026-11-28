@@ -75,6 +75,8 @@ ENABLED_CONTROLS = {
     "«writeText»", "«appendText»", "«clearText»",
     # Activation-to-buffer bridge
     "«readActivation»",
+    # Edge-aware queries
+    "«query_edge»",
 }
 # All domains — 3 random per epoch, no fixed
 ALL_DOMAINS = [
@@ -475,7 +477,16 @@ def main():
                 dropped.append(f"{k}: {list(state[k].shape)}→{list(new_sd[k].shape)}")
                 del state[k]
         needs_migrate = len(dropped) > 0
-        if needs_migrate:
+        # Check if input projection layers changed — if so, the entire AN
+        # is incompatible (transformer layers expect old projection output)
+        proj_migrated = any("proj" in d for d in dropped)
+        if needs_migrate and proj_migrated:
+            print(f"  Input dimensions changed — starting fresh AN (dropped {len(dropped)} layers including projections)")
+            for d in dropped[:5]:
+                print(f"    {d}")
+            # Don't load any old state — keep fresh random weights
+            print("  Skipping optimizer load (fresh AN)")
+        elif needs_migrate:
             print(f"  Migrating AN: dropped {len(dropped)} mismatched layers")
             for d in dropped[:5]:
                 print(f"    {d}")
@@ -499,7 +510,10 @@ def main():
                     s_dropped.append(k)
                     del scoring_state[k]
             s_needs_migrate = len(s_dropped) > 0
-            if s_needs_migrate:
+            s_proj_migrated = any("proj" in k for k in s_dropped)
+            if s_needs_migrate and s_proj_migrated:
+                print(f"  Scoring AN: input dimensions changed — starting fresh")
+            elif s_needs_migrate:
                 print(f"  Migrating scoring AN: dropped {len(s_dropped)} mismatched layers")
                 scoring_an.load_state_dict(scoring_state, strict=False)
             else:
@@ -515,9 +529,13 @@ def main():
         state = ckpt["an_state"]
         new_sd = an.state_dict()
         dropped = [k for k in list(state) if k in new_sd and state[k].shape != new_sd[k].shape]
-        for k in dropped:
-            del state[k]
-        an.load_state_dict(state, strict=False)
+        proj_migrated = any("proj" in k for k in dropped)
+        if proj_migrated:
+            print(f"  Input dimensions changed — starting fresh AN from {MIGRATE_FROM}")
+        else:
+            for k in dropped:
+                del state[k]
+            an.load_state_dict(state, strict=False)
         start_epoch = ckpt["epoch"]
         print(f"Migrated from {MIGRATE_FROM} epoch {start_epoch} (dropped {len(dropped)} mismatched layers)")
     else:

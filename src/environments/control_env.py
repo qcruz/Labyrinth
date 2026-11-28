@@ -78,6 +78,9 @@ CTRL_CLEAR_TEXT = "«clearText»"    # Clear string_buffer
 # Phase 7: Activation-to-buffer bridge
 CTRL_READ_ACTIVATION = "«readActivation»"  # Build string_buffer from WM activation state
 
+# Phase 8: Edge-aware queries
+CTRL_QUERY_EDGE = "«query_edge»"  # Activate neighbors with high connection_strength + edge_activation
+
 # Display names for logging (strip delimiters)
 CTRL_DISPLAY_NAMES = {t: t.strip("«»") for t in [
     CTRL_RETRIEVE, CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT,
@@ -86,7 +89,7 @@ CTRL_DISPLAY_NAMES = {t: t.strip("«»") for t in [
     CTRL_DECOMPOSE, CTRL_REPHRASE, CTRL_EVALUATE,
     CTRL_FOCUS, CTRL_SUPPRESS, CTRL_BOOST, CTRL_DAMPEN, CTRL_PRUNE, CTRL_SCATTER,
     CTRL_WRITE_TEXT, CTRL_APPEND_TEXT, CTRL_CLEAR_TEXT,
-    CTRL_READ_ACTIVATION,
+    CTRL_READ_ACTIVATION, CTRL_QUERY_EDGE,
 ]}
 
 ALL_CONTROL_TOKENS = [
@@ -96,7 +99,7 @@ ALL_CONTROL_TOKENS = [
     CTRL_DECOMPOSE, CTRL_REPHRASE, CTRL_EVALUATE,
     CTRL_FOCUS, CTRL_SUPPRESS, CTRL_BOOST, CTRL_DAMPEN, CTRL_PRUNE, CTRL_SCATTER,
     CTRL_WRITE_TEXT, CTRL_APPEND_TEXT, CTRL_CLEAR_TEXT,
-    CTRL_READ_ACTIVATION,
+    CTRL_READ_ACTIVATION, CTRL_QUERY_EDGE,
 ]
 
 
@@ -233,6 +236,8 @@ class ControlEnv(Environment):
         [CTRL_CLEAR_TEXT, "blank", "clean", "flush", "delete"],
         [CTRL_READ_ACTIVATION, "read", "sense", "perceive", "observe", "scan"],
         [CTRL_READ_ACTIVATION, "listen", "look", "gather", "collect", "survey"],
+        [CTRL_QUERY_EDGE, "edge", "connection", "strength", "coactivation", "bond"],
+        [CTRL_QUERY_EDGE, "linked", "coupled", "associated", "paired", "joined"],
     ]
 
     def set_tools(self, wm, textgen=None, an=None):
@@ -457,6 +462,8 @@ class ControlEnv(Environment):
             reward = self._do_clear_text(info)
         elif chosen == CTRL_READ_ACTIVATION:
             reward = self._do_read_activation(info)
+        elif chosen == CTRL_QUERY_EDGE:
+            reward = self._do_query_edge(info)
         else:
             reward = self._on_control(chosen, info)
 
@@ -465,7 +472,7 @@ class ControlEnv(Environment):
             reward -= 0.5
 
         # Per-step escalating cost
-        _FREE_CONTROLS = {CTRL_SUBMIT, CTRL_SKIP}
+        _FREE_CONTROLS = {CTRL_SUBMIT}
         if chosen not in _FREE_CONTROLS:
             s = self._steps_this_round
             if s <= 2:
@@ -1241,11 +1248,11 @@ class ControlEnv(Environment):
         return 0.0
 
     def _do_query_sequence(self, info: dict) -> float:
-        """Activate sequence co-occurrence matches for string_buffer addresses.
+        """Activate co-occurrence matches for string_buffer addresses using edge metadata.
 
-        For each string_buffer token, finds other tokens that appear in
-        the same training sequences, activates those with shared positional
-        patterns. Pure activation.
+        For each string_buffer token, finds neighbors with high connection_strength
+        (many co-occurrences) and active edge_activation (recently co-activated).
+        Replaces sequence-ID-based lookup with rich edge metadata.
         """
         if not self._wm:
             return -0.1
@@ -1262,27 +1269,30 @@ class ControlEnv(Environment):
             info["query_sequence_empty"] = True
             return -0.1
 
+        from src.world_model.token_graph_world_model import _E_CS, _E_EA
+
         activated_count = 0
-        # For each address token, find tokens sharing training sequences
         for nid in address_ids[:8]:
-            seqs = wm._token_sequences.get(nid, set())
-            if not seqs:
+            nbs = wm._neighbors.get(nid, set())
+            if not nbs:
                 continue
 
-            # Count co-occurrence across shared sequences
-            cooc_counts = {}
-            for seq_id in list(seqs)[:20]:  # cap sequence lookup
-                # Find other tokens in this sequence via neighbors
-                for nb_id in wm._neighbors.get(nid, set()):
-                    nb_seqs = wm._token_sequences.get(nb_id, set())
-                    if seq_id in nb_seqs:
-                        cooc_counts[nb_id] = cooc_counts.get(nb_id, 0) + 1
+            # Score neighbors by connection_strength (co-occurrence count)
+            # weighted by edge_activation (recency of co-occurrence)
+            scored = []
+            for nb_id in nbs:
+                e = wm._edges.get((nid, nb_id)) or wm._edges.get((nb_id, nid))
+                if e and len(e) > _E_EA:
+                    cs = e[_E_CS]
+                    ea = e[_E_EA]
+                    score = cs * (0.5 + 0.5 * ea)  # weight by recency
+                    scored.append((nb_id, score))
 
-            # Activate top co-occurring tokens
-            top_cooc = sorted(cooc_counts.items(), key=lambda x: x[1], reverse=True)
-            for co_id, count in top_cooc[:5]:
+            # Activate top-scoring neighbors not already activated
+            scored.sort(key=lambda x: x[1], reverse=True)
+            for co_id, score in scored[:5]:
                 if co_id not in wm._ctx_activation:
-                    wm._ctx_activation[co_id] = min(count / 10.0, 0.8)
+                    wm._ctx_activation[co_id] = min(score / 10.0, 0.8)
                     activated_count += 1
 
         if activated_count:
@@ -1290,6 +1300,60 @@ class ControlEnv(Environment):
             wm._cached_activation_summary = None
 
         info["query_sequence_activated"] = activated_count
+        self._queried_this_round = True
+        return 0.0
+
+    def _do_query_edge(self, info: dict) -> float:
+        """Activate neighbors connected by strong, recently-active edges.
+
+        Uses edge_activation (recency) as primary filter and connection_strength
+        (frequency) as scoring. Activates the strongest recently-co-occurring
+        neighbors of currently activated nodes. Operates on WM activation state
+        directly (no string_buffer needed).
+        """
+        if not self._wm:
+            return -0.1
+
+        wm = self._wm
+        from src.world_model.token_graph_world_model import _E_CS, _E_EA
+
+        # Get top activated nodes as seeds
+        top_active = sorted(wm._ctx_activation.items(), key=lambda x: x[1], reverse=True)[:10]
+        if not top_active:
+            info["query_edge_empty"] = True
+            return -0.1
+
+        _EA_CUTOFF = 0.3  # only edges that have been recently co-activated
+        candidates: dict[int, float] = {}
+
+        for nid, nid_act in top_active:
+            nbs = wm._neighbors.get(nid, set())
+            for nb_id in nbs:
+                if nb_id in wm._ctx_activation:
+                    continue  # skip already-activated
+                e = wm._edges.get((nid, nb_id)) or wm._edges.get((nb_id, nid))
+                if not e or len(e) <= _E_EA:
+                    continue
+                ea = e[_E_EA]
+                if ea < _EA_CUTOFF:
+                    continue
+                cs = e[_E_CS]
+                score = cs * ea * nid_act  # strength × recency × seed activation
+                if nb_id not in candidates or score > candidates[nb_id]:
+                    candidates[nb_id] = score
+
+        # Activate top candidates
+        activated_count = 0
+        top_cands = sorted(candidates.items(), key=lambda x: x[1], reverse=True)[:8]
+        for co_id, score in top_cands:
+            wm._ctx_activation[co_id] = min(score / 5.0, 0.8)
+            activated_count += 1
+
+        if activated_count:
+            wm._ctx_emb_dirty = True
+            wm._cached_activation_summary = None
+
+        info["query_edge_activated"] = activated_count
         self._queried_this_round = True
         return 0.0
 
@@ -1533,8 +1597,8 @@ class ControlEnv(Environment):
         return 0.0
 
     def _on_skip(self, info: dict) -> float:
-        """Called on skip. Return reward."""
-        return 0.0
+        """Called on skip. Small penalty to discourage wasted turns."""
+        return -0.05
 
     def _get_content_options(self) -> tuple[list[str], int]:
         """Return (options_list, correct_idx) for content selection.

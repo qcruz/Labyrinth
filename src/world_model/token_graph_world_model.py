@@ -3142,7 +3142,7 @@ class TokenGraphWorldModel(nn.Module):
     # ── Percentile Diff Encoding ──────────────────────────────────
 
     _FINGERPRINT_P = 8   # number of bands (fixed partition of ALL WM nodes by ID)
-    _FINGERPRINT_K = 51  # stats per band (see docstring)
+    _FINGERPRINT_K = 59  # stats per band (see docstring)
 
     def _compute_band_stats(self, band_node_ids: list[range] | list[list[int]],
                             act: dict[int, float],
@@ -3203,6 +3203,15 @@ class TokenGraphWorldModel(nn.Module):
           48:    context_gap_bridge      (does option create edges to both left-of-gap and right-of-gap context tokens)
           49:    triangulation_density   (mean shared-neighbor count between option token and activated nodes, log-norm)
           50:    inv_freq_awe            (AWE weighted by inverse frequency — rare connected tokens = stronger evidence)
+        Edge metadata aggregates (rich edge fields — connection_strength, threshold, edge_activation):
+          51:    edge_cs_mean            (mean connection_strength of activated edges in band)
+          52:    edge_cs_max             (max connection_strength)
+          53:    edge_cs_sum             (sum connection_strength, log-norm)
+          54:    edge_th_mean            (mean threshold of activated edges)
+          55:    edge_th_max             (max threshold)
+          56:    edge_ea_mean            (mean edge_activation of activated edges)
+          57:    edge_ea_max             (max edge_activation)
+          58:    edge_ea_sum             (sum edge_activation, log-norm)
         """
         import math as _math
 
@@ -3266,6 +3275,12 @@ class TokenGraphWorldModel(nn.Module):
             s_in_awe = 0.0   # directional: incoming edge weight (nb→nid) * act * act
             _dci = direct_ctx_ids or set()
             s_inv_freq_awe = 0.0  # inverse-frequency-weighted AWE
+
+            # Edge metadata accumulators (connection_strength, threshold, edge_activation)
+            s_ecs = 0.0; mx_ecs = -_inf  # connection_strength sum, max
+            s_eth = 0.0; mx_eth = -_inf  # threshold sum, max
+            s_eea = 0.0; mx_eea = -_inf  # edge_activation sum, max
+            em_ct = 0  # count of edges with metadata
 
             # For S1 (triangle closure) and S2 (recency gradient alignment):
             # Collect (nb_id, edge_weight, activation) per node for post-loop computation
@@ -3359,6 +3374,13 @@ class TokenGraphWorldModel(nn.Module):
                         if d < mn_ed: mn_ed = d
                         if d > mx_ed: mx_ed = d
                         s_er += edge[_E_R]; er_ct += 1
+                        # Edge metadata (connection_strength, threshold, edge_activation)
+                        if len(edge) > _E_EA:
+                            cs = edge[_E_CS]; th = edge[_E_TH]; ea = edge[_E_EA]
+                            s_ecs += cs; s_eth += th; s_eea += ea; em_ct += 1
+                            if cs > mx_ecs: mx_ecs = cs
+                            if th > mx_eth: mx_eth = th
+                            if ea > mx_eea: mx_eea = ea
 
             # Within-band connected components of activated nodes
             visited = set()
@@ -3438,6 +3460,9 @@ class TokenGraphWorldModel(nn.Module):
             mn_seq, mx_seq = _fix(mn_seq, mx_seq)
             mn_ew, mx_ew = _fix(mn_ew, mx_ew)
             mn_ed, mx_ed = _fix(mn_ed, mx_ed)
+            if mx_ecs == -_inf: mx_ecs = 0.0
+            if mx_eth == -_inf: mx_eth = 0.0
+            if mx_eea == -_inf: mx_eea = 0.0
 
             # ── New discriminative signals (S78) ──
             # These are option-aware: they measure the option token's relationship
@@ -3458,15 +3483,15 @@ class TokenGraphWorldModel(nn.Module):
                     if nid in opt_nbs:
                         opt_nb_act_ct += 1
 
-                # 45: seq_chain_match — count of activated band nodes that share
-                # sequences with the option token (sequence co-occurrence depth)
-                opt_seqs = self._token_sequences.get(opt_id, set())
-                if opt_seqs:
+                # 45: edge_cooc_depth — sum of connection_strength of edges between
+                # option token and activated band nodes (replaces seq_chain_match).
+                # High connection_strength = many co-occurrences = strong evidence.
+                if opt_nbs:
                     for nid, _ in activated_in_band[:50]:  # cap
-                        nid_seqs = self._token_sequences.get(nid, set())
-                        shared = len(opt_seqs & nid_seqs)
-                        if shared > 0:
-                            seq_chain_len += shared
+                        if nid in opt_nbs:
+                            e = self._edges.get((opt_id, nid)) or self._edges.get((nid, opt_id))
+                            if e and len(e) > _E_CS:
+                                seq_chain_len += e[_E_CS]
 
                 # 46: harmonic_nb_overlap — for each activated node, compute
                 # |opt_nbs ∩ node_nbs| / |opt_nbs ∪ node_nbs|, then harmonic mean
@@ -3585,6 +3610,15 @@ class TokenGraphWorldModel(nn.Module):
                 gap_bridge,                                      # 48: context_gap_bridge (0, 0.5, or 1.0)
                 _l(triang_density) / _l(100 + 1),              # 49: triangulation_density
                 _l(s_inv_freq_awe + 1) / _l(100 * n_act + 1), # 50: inv_freq_awe
+                # Edge metadata aggregates (S82)
+                min((s_ecs / em_ct) if em_ct else 0.0, 1.0),    # 51: edge_cs_mean (norm to 1.0)
+                min(mx_ecs / 100.0, 1.0),                        # 52: edge_cs_max (log would skew; cap at 100)
+                _l(s_ecs + 1) / _l(100 * em_ct + 1),            # 53: edge_cs_sum (log-norm)
+                min((s_eth / em_ct) if em_ct else 0.0, 1.0),    # 54: edge_th_mean (threshold is 0-1 range)
+                min(mx_eth, 1.0),                                 # 55: edge_th_max
+                min((s_eea / em_ct) if em_ct else 0.0, 1.0),    # 56: edge_ea_mean (activation 0-1)
+                min(mx_eea, 1.0),                                 # 57: edge_ea_max
+                _l(s_eea + 1) / _l(100 * em_ct + 1),            # 58: edge_ea_sum (log-norm)
             ])
 
         return result
