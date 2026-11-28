@@ -37,11 +37,21 @@ import torch.nn as nn
 import torch.nn.functional as F
 from collections import defaultdict
 
-# Edge field indices — edges stored as lists [weight, avg_distance, count, recency]
-_E_W = 0  # weight
-_E_D = 1  # avg_distance
-_E_C = 2  # count
-_E_R = 3  # recency
+# Edge field indices — edges stored as lists [weight, avg_distance, count, recency,
+#   connection_strength, threshold, edge_activation]
+_E_W = 0  # weight (co-occurrence strength, decays over time)
+_E_D = 1  # avg_distance (average positional distance in sequences)
+_E_C = 2  # count (total co-occurrence count)
+_E_R = 3  # recency (decayed timestamp of last observation)
+_E_CS = 4  # connection_strength — running total of co-activation events
+_E_TH = 5  # threshold — running average of activation level difference between nodes
+_E_EA = 6  # edge_activation — the edge's own activation level (decays like nodes)
+
+# Edge split policy — strict to prevent edge ballooning
+_SPLIT_MIN_COUNT = 50       # edge must have this many co-occurrences before splitting
+_SPLIT_THRESHOLD_MULT = 3.0  # new act_diff must be > 3× existing threshold
+_SPLIT_MIN_ABS_DIFF = 0.3   # AND > this absolute difference
+_SPLIT_MAX_PER_PAIR = 2     # max split edges per node pair (total = 1 primary + 2 splits)
 
 
 class TokenGraphWorldModel(nn.Module):
@@ -95,10 +105,15 @@ class TokenGraphWorldModel(nn.Module):
         self._nb_total_weight: list[float] = []
 
         # ── Edge data (sparse) ──
-        # (node_i, node_j) → [weight, avg_distance, count, recency]
+        # (node_i, node_j) → [weight, avg_distance, count, recency,
+        #                      connection_strength, threshold, edge_activation]
         # Stored as lists (not dicts) for faster field access.
-        # Use _E_W/_E_D/_E_C/_E_R constants for indexing.
+        # Use _E_W/_E_D/_E_C/_E_R/_E_CS/_E_TH/_E_EA constants for indexing.
         self._edges: dict[tuple[int, int], list] = {}
+        # Split edges: parallel edges between the same node pair, capturing
+        # distinct co-occurrence contexts. Keyed same as _edges, value is a
+        # list of edge lists (max 2 splits per pair).
+        self._split_edges: dict[tuple[int, int], list[list]] = {}
         # Adjacency list for fast neighbor lookup: node_id → set of neighbor node_ids
         self._neighbors: dict[int, set[int]] = defaultdict(set)
 
@@ -283,13 +298,38 @@ class TokenGraphWorldModel(nn.Module):
                     edge[_E_W] += weight
                     edge[_E_C] += 1
                     edge[_E_R] = 1.0
+                    # Rich edge metadata: co-activation tracking
+                    if len(edge) > _E_CS:
+                        act_a = self._ctx_activation.get(node_id, 0.0)
+                        act_b = self._ctx_activation.get(other_id, 0.0)
+                        act_diff = abs(act_a - act_b)
+
+                        # Edge split check: if this co-occurrence is in a very
+                        # different activation context than the edge's history,
+                        # branch into a split edge instead of averaging in.
+                        old_th = edge[_E_TH]
+                        should_split = (
+                            old_count >= _SPLIT_MIN_COUNT
+                            and old_th > 0.01  # edge has meaningful threshold history
+                            and act_diff > old_th * _SPLIT_THRESHOLD_MULT
+                            and act_diff > _SPLIT_MIN_ABS_DIFF
+                        )
+
+                        if should_split:
+                            self._try_split_edge(edge_key, weight, distance, act_diff)
+                        else:
+                            # Normal update: strengthen primary edge
+                            edge[_E_CS] += 1.0
+                            edge[_E_TH] = (old_th * old_count + act_diff) / (old_count + 1)
+                            edge[_E_EA] = 1.0
                     self._nb_embedding_sum[node_id] += self._node_embedding[other_id] * weight
                     self._nb_total_weight[node_id] += weight
                     self._nb_embedding_sum[other_id] += self._node_embedding[node_id] * weight
                     self._nb_total_weight[other_id] += weight
                 elif edge_sample_rate >= 1.0 or random.random() < edge_sample_rate:
                     # New edge — skip probabilistically if sparse
-                    self._edges[edge_key] = [weight, float(distance), 1, 1.0]
+                    # [weight, distance, count, recency, conn_strength, threshold, edge_activation]
+                    self._edges[edge_key] = [weight, float(distance), 1, 1.0, 1.0, 0.0, 1.0]
                     self._neighbors[node_id].add(other_id)
                     self._neighbors[other_id].add(node_id)
                     self._nb_embedding_sum[node_id] += self._node_embedding[other_id] * weight
@@ -432,18 +472,42 @@ class TokenGraphWorldModel(nn.Module):
         for key, edge in self._edges.items():
             edge[0] *= edge_factor
             edge[3] = edge[3] * recency_factor
+            # Decay edge_activation (same rate as node recency — long-tail exponential)
+            if len(edge) > _E_EA:
+                edge[_E_EA] *= node_factor
             if edge[0] < 1e-6 and edge[2] < 3:
                 keys_to_prune.append(key)
 
         for key in keys_to_prune:
             del self._edges[key]
             src, dst = key
+            # Also remove any split edges for this key
+            self._split_edges.pop(key, None)
             # Only remove from neighbor index if no edge exists in either direction
             if (dst, src) not in self._edges:
                 self._neighbors.get(src, set()).discard(dst)
                 self._neighbors.get(dst, set()).discard(src)
                 # Remove pruned edge contribution from incremental sums
                 # (approximate — edge was already decayed to near-zero)
+
+        # Decay split edges and prune dead ones
+        split_keys_to_prune = []
+        for key, splits in self._split_edges.items():
+            surviving = []
+            for se in splits:
+                se[_E_W] *= edge_factor
+                se[_E_R] *= recency_factor
+                if len(se) > _E_EA:
+                    se[_E_EA] *= node_factor
+                # Prune weak split edges (more aggressive — count < 5)
+                if se[_E_W] >= 1e-6 or se[_E_C] >= 5:
+                    surviving.append(se)
+            if surviving:
+                self._split_edges[key] = surviving
+            else:
+                split_keys_to_prune.append(key)
+        for key in split_keys_to_prune:
+            del self._split_edges[key]
 
     def sleepstate_consolidate(self, max_new_edges: int = 1000,
                                discount: float = 0.3,
@@ -550,7 +614,7 @@ class TokenGraphWorldModel(nn.Module):
                         strengthened += 1
                     else:
                         # Create new transitive edge
-                        self._edges[edge_key] = [trans_weight, trans_dist, 1, 0.5]
+                        self._edges[edge_key] = [trans_weight, trans_dist, 1, 0.5, 1.0, 0.0, 0.5]
                         self._neighbors[a_id].add(c_id)
                         self._neighbors[c_id].add(a_id)
                         # Update incremental sums
@@ -1028,7 +1092,7 @@ class TokenGraphWorldModel(nn.Module):
             keys_to_remove = []
 
             for key, edge in self._edges.items():
-                w, dist, count, recency = edge
+                w, dist, count, recency = edge[_E_W], edge[_E_D], edge[_E_C], edge[_E_R]
                 if w < max_weight and recency < max_recency and count < max_count:
                     total_edges_checked += 1
                     if random.random() < forget_prob:
@@ -1171,6 +1235,82 @@ class TokenGraphWorldModel(nn.Module):
         if e2:
             w += e2[0]
         return w
+
+    def get_edge_metadata(self, node_a: int, node_b: int) -> dict | None:
+        """Get rich edge metadata between two nodes.
+
+        Returns dict with: weight, distance, count, recency,
+        connection_strength, threshold, edge_activation, splits.
+        Returns None if no edge exists.
+        """
+        key = (node_a, node_b)
+        edge = self._edges.get(key) or self._edges.get((node_b, node_a))
+        if not edge:
+            return None
+        if not self._edges.get(key):
+            key = (node_b, node_a)
+        result = {
+            "weight": edge[_E_W],
+            "distance": edge[_E_D],
+            "count": edge[_E_C],
+            "recency": edge[_E_R],
+        }
+        if len(edge) > _E_EA:
+            result["connection_strength"] = edge[_E_CS]
+            result["threshold"] = edge[_E_TH]
+            result["edge_activation"] = edge[_E_EA]
+        # Include split edges if any
+        splits = self._split_edges.get(key, [])
+        if splits:
+            result["splits"] = [{
+                "weight": s[_E_W], "distance": s[_E_D], "count": s[_E_C],
+                "recency": s[_E_R],
+                "connection_strength": s[_E_CS] if len(s) > _E_CS else 0,
+                "threshold": s[_E_TH] if len(s) > _E_TH else 0,
+                "edge_activation": s[_E_EA] if len(s) > _E_EA else 0,
+            } for s in splits]
+        return result
+
+    def _try_split_edge(self, edge_key: tuple[int, int],
+                        weight: float, distance: float,
+                        act_diff: float) -> bool:
+        """Attempt to create a split edge for a distinct co-occurrence context.
+
+        Checks if a matching split edge already exists (reinforces it),
+        or if the split limit allows a new one. Returns True if split happened.
+        """
+        splits = self._split_edges.get(edge_key, [])
+
+        # Check existing splits — reinforce if one is close to this act_diff
+        for se in splits:
+            if len(se) > _E_TH:
+                se_th = se[_E_TH]
+                # If within 2× of an existing split's threshold, reinforce it
+                if se_th > 0.01 and abs(act_diff - se_th) < se_th * 2.0:
+                    old_c = se[_E_C]
+                    se[_E_D] = (se[_E_D] * old_c + distance) / (old_c + 1)
+                    se[_E_W] += weight
+                    se[_E_C] += 1
+                    se[_E_R] = 1.0
+                    se[_E_CS] += 1.0
+                    se[_E_TH] = (se[_E_TH] * old_c + act_diff) / (old_c + 1)
+                    se[_E_EA] = 1.0
+                    return True
+
+        # No matching split — create new if under limit
+        if len(splits) >= _SPLIT_MAX_PER_PAIR:
+            # At limit — reinforce the primary edge instead
+            edge = self._edges[edge_key]
+            edge[_E_CS] += 1.0
+            edge[_E_EA] = 1.0
+            return False
+
+        # Create new split edge — starts weak
+        new_split = [weight * 0.5, float(distance), 1, 1.0,
+                     1.0, act_diff, 1.0]
+        splits.append(new_split)
+        self._split_edges[edge_key] = splits
+        return True
 
     # Sparse neighbor sampling parameters
     _nb_thin_threshold: int = 50    # evaluate all neighbors up to this count
@@ -2786,6 +2926,29 @@ class TokenGraphWorldModel(nn.Module):
             if nb_id not in self._ctx_activation:
                 self._ctx_activation[nb_id] = weight
 
+        # Refresh edge_activation for edges between co-activated nodes.
+        # When two nodes are both active, their edge "lights up" — connection_strength
+        # and threshold get updated, edge_activation refreshes to 1.0.
+        if len(self._ctx_activation) > 1:
+            act_ids = list(self._ctx_activation.keys())
+            # Cap to top-20 activated nodes to bound cost
+            if len(act_ids) > 20:
+                act_ids = sorted(act_ids, key=lambda n: self._ctx_activation[n],
+                                 reverse=True)[:20]
+            act_set = set(act_ids)
+            for nid in act_ids:
+                for nb_id in self._neighbors.get(nid, set()):
+                    if nb_id not in act_set:
+                        continue
+                    edge = self._edges.get((nid, nb_id))
+                    if edge and len(edge) > _E_EA:
+                        edge[_E_CS] += 1.0
+                        act_diff = abs(self._ctx_activation[nid] -
+                                       self._ctx_activation[nb_id])
+                        old_cs = edge[_E_CS]
+                        edge[_E_TH] = (edge[_E_TH] * (old_cs - 1) + act_diff) / old_cs
+                        edge[_E_EA] = 1.0
+
         # Cache embedding centroid for scoring
         self._ctx_emb_centroid = None
         self._ctx_emb_dirty = True
@@ -3699,6 +3862,8 @@ class TokenGraphWorldModel(nn.Module):
             "memory_utilization": len(self._activated_ids) / max(self.max_window_nodes, 1),
             "total_nodes": num_nodes,
             "total_edges": num_edges,
+            "split_edges": sum(len(v) for v in self._split_edges.values()),
+            "split_pairs": len(self._split_edges),
             "total_tokens_observed": self._total_tokens_observed,
             "avg_frequency": avg_freq,
             "avg_stability": avg_stab,
@@ -3737,6 +3902,7 @@ class TokenGraphWorldModel(nn.Module):
             "node_stability": list(self._node_stability),
             "edge_weight_ema": list(self._edge_weight_ema),
             "edges": {f"{k[0]},{k[1]}": v for k, v in self._edges.items()},
+            "split_edges": {f"{k[0]},{k[1]}": v for k, v in self._split_edges.items()},
             "token_sequences": token_seqs,
             "token_pos_sequences": token_pos_seqs,
             "sequence_counter": self._sequence_counter,
@@ -3764,9 +3930,15 @@ class TokenGraphWorldModel(nn.Module):
             # Backward compat: old checkpoints store edge as dict, new as list
             if isinstance(v, dict):
                 self._edges[key] = [v["weight"], v["avg_distance"], v["count"],
-                                    v.get("recency", 0.0)]
+                                    v.get("recency", 0.0), 1.0, 0.0, 0.0]
+            elif isinstance(v, list) and len(v) == 4:
+                # Migrate 4-field edges to 7-field: add conn_strength, threshold, edge_activation
+                self._edges[key] = v + [float(v[_E_C]), 0.0, 0.0]
             else:
                 self._edges[key] = v
+                # Ensure 7-field format
+                while len(self._edges[key]) < 7:
+                    self._edges[key].append(0.0)
         # Sequence indices
         self._token_sequences = defaultdict(set)
         for k, v in state.get("token_sequences", {}).items():
@@ -3786,6 +3958,13 @@ class TokenGraphWorldModel(nn.Module):
         for src, dst in self._edges:
             self._neighbors[src].add(dst)
             self._neighbors[dst].add(src)
+        # Load split edges (backward compat: old checkpoints have none)
+        self._split_edges = {}
+        for k, v in state.get("split_edges", {}).items():
+            parts = k.split(",")
+            key = (int(parts[0]), int(parts[1]))
+            # v is a list of edge lists
+            self._split_edges[key] = v
         # Rebuild incremental embedding sums from edges + embeddings
         self._rebuild_incremental_sums()
         # Rebuild max seq position from positional index

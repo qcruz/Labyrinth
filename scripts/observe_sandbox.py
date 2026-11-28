@@ -60,7 +60,7 @@ def run_sandbox(wm, an, steps=200, time_limit=60, textgen=None, greedy=False):
     sandbox.reset(); wm.reset_memory()
     done = False; start = time.time()
 
-    ctx_tokens = sandbox.get_context_tokens()
+    ctx_tokens = sandbox.get_initial_context()
     if ctx_tokens:
         wm.activate_context(ctx_tokens)
 

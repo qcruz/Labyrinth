@@ -114,7 +114,7 @@ def eval_benchmark(wm, an, env, eval_eps):
     correct = total = 0
     for _ in range(eval_eps):
         env.reset(); wm.reset_memory(); done = False
-        ctx_tokens = env.get_context_tokens()
+        ctx_tokens = env.get_initial_context()
         wm.activate_context(ctx_tokens)
         while not done:
             tokens = env.get_problem_tokens()
@@ -134,7 +134,7 @@ def eval_benchmark(wm, an, env, eval_eps):
             if info.get("correct"):
                 correct += 1
             if info.get("new_question"):
-                new_ctx = env.get_context_tokens()
+                new_ctx = env.get_initial_context()
                 wm.clear_context_activation()
                 wm.activate_context(new_ctx)
     return correct / max(total, 1)

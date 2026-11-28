@@ -88,7 +88,7 @@ def collect_episodes(wm, an, env, batch_size=5):
         current_combo = []  # track control sequence per submit cycle
         env.reset(); wm.reset_memory(); done = False
 
-        ctx_tokens = env.get_context_tokens()
+        ctx_tokens = env.get_initial_context()
         wm.activate_context(ctx_tokens)
         skip_decay = True  # don't decay the first step after activation
 
@@ -146,7 +146,7 @@ def collect_episodes(wm, an, env, batch_size=5):
 
             # Re-activate on new question (context changes per round)
             if info.get("new_question"):
-                new_ctx = env.get_context_tokens()
+                new_ctx = env.get_initial_context()
                 wm.clear_context_activation()
                 wm.activate_context(new_ctx)
                 skip_decay = True
@@ -291,7 +291,7 @@ def evaluate(wm, an, domains, num_eps=3, verbose=True):
 
         for _ in range(num_eps):
             env.reset(); wm.reset_memory(); done = False
-            ctx_tokens = env.get_context_tokens()
+            ctx_tokens = env.get_initial_context()
             wm.activate_context(ctx_tokens)
             while not done:
                 tokens = env.get_problem_tokens()
@@ -316,7 +316,7 @@ def evaluate(wm, an, domains, num_eps=3, verbose=True):
                     if info.get("correct"):
                         total_correct += 1
                 if info.get("new_question"):
-                    new_ctx = env.get_context_tokens()
+                    new_ctx = env.get_initial_context()
                     wm.clear_context_activation()
                     wm.activate_context(new_ctx)
 

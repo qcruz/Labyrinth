@@ -253,7 +253,11 @@
 
   <div class="charts">
     <div class="chart-box full">
-      <h3>Control Token Usage (Latest Epoch)</h3>
+      <h3>Total Control Token Usage (%)</h3>
+      <div id="ctrlTokenTotals"></div>
+    </div>
+    <div class="chart-box full">
+      <h3>Control Token Usage — Per Domain (Latest Epoch)</h3>
       <div id="ctrlTokenCharts"></div>
     </div>
   </div>
@@ -1041,7 +1045,10 @@ async function loadANData() {
   } catch(e) {}
 
   // Render control token charts from training history
-  if (cachedHistory) renderControlTokenCharts(cachedHistory);
+  if (cachedHistory) {
+    renderControlTokenTotals(cachedHistory);
+    renderControlTokenCharts(cachedHistory);
+  }
 
   // Render scoring accuracy over time
   if (cachedHistory) renderScoringAccChart(cachedHistory);
@@ -1074,6 +1081,39 @@ function renderWeightTable(tbodyId, weights) {
       <td class="w-stats">${w.absmax != null ? w.absmax.toFixed(4) : '-'}</td>
     </tr>`;
   }).join('');
+}
+
+function renderControlTokenTotals(history) {
+  const container = document.getElementById('ctrlTokenTotals');
+  const latest = history[history.length - 1];
+  const controls = latest.controls || {};
+  if (!Object.keys(controls).length) {
+    container.innerHTML = '<p style="color:var(--muted)">No control token data in history</p>';
+    return;
+  }
+  // Aggregate across all domains
+  const totals = {};
+  for (const dom of Object.keys(controls)) {
+    for (const [tok, count] of Object.entries(controls[dom])) {
+      totals[tok] = (totals[tok] || 0) + count;
+    }
+  }
+  const grand = Object.values(totals).reduce((s, v) => s + v, 0);
+  if (grand === 0) { container.innerHTML = '<p style="color:var(--muted)">No actions recorded</p>'; return; }
+  const sorted = Object.entries(totals).sort((a, b) => b[1] - a[1]);
+  const rows = sorted.map(([tok, count], i) => {
+    const pct = (count / grand * 100);
+    const cleanName = tok.replace(/[^a-zA-Z_]/g, '');
+    const barW = Math.max(2, pct * 2.5);
+    const color = COLORS[i % COLORS.length];
+    return `<div style="display:flex;align-items:center;gap:8px;margin:3px 0;">
+      <div style="width:120px;font-size:11px;text-align:right;color:var(--text);font-family:monospace">${cleanName}</div>
+      <div style="width:${barW}px;height:14px;background:${color};border-radius:2px;"></div>
+      <div style="font-size:11px;color:var(--muted)">${pct.toFixed(1)}% <span style="font-size:10px">(${count.toLocaleString()})</span></div>
+    </div>`;
+  }).join('');
+  container.innerHTML = `<div style="padding:8px 0;">${rows}</div>
+    <div style="font-size:11px;color:var(--muted);margin-top:4px;">Total: ${grand.toLocaleString()} actions across ${Object.keys(controls).length} domains (epoch ${latest.epoch})</div>`;
 }
 
 function renderControlTokenCharts(history) {

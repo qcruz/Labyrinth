@@ -12,7 +12,9 @@ Buffer architecture:
     environment pre-fills on reset. Cleared by clearText.
   - Tokens in string_buffer are treated as WM addresses — control tokens that
     need context information look up the corresponding WM nodes, never the text.
-  - Only writeText, appendText, clearText, and generate can place text in buffers.
+  - Only writeText, appendText, clearText, generate, and readActivation can place text in buffers.
+  - readActivation builds string_buffer from WM activation state (nodes above cutoff).
+  - Environment input activates WM but does NOT fill string_buffer. Buffer starts empty.
   - context_tokens is a property alias for string_buffer (backward compat).
 
 All control tokens except writeText/appendText/clearText/generate operate
@@ -73,6 +75,9 @@ CTRL_WRITE_TEXT = "«writeText»"    # Write most-activated token to token_buffe
 CTRL_APPEND_TEXT = "«appendText»"  # Move token_buffer → string_buffer
 CTRL_CLEAR_TEXT = "«clearText»"    # Clear string_buffer
 
+# Phase 7: Activation-to-buffer bridge
+CTRL_READ_ACTIVATION = "«readActivation»"  # Build string_buffer from WM activation state
+
 # Display names for logging (strip delimiters)
 CTRL_DISPLAY_NAMES = {t: t.strip("«»") for t in [
     CTRL_RETRIEVE, CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT,
@@ -81,6 +86,7 @@ CTRL_DISPLAY_NAMES = {t: t.strip("«»") for t in [
     CTRL_DECOMPOSE, CTRL_REPHRASE, CTRL_EVALUATE,
     CTRL_FOCUS, CTRL_SUPPRESS, CTRL_BOOST, CTRL_DAMPEN, CTRL_PRUNE, CTRL_SCATTER,
     CTRL_WRITE_TEXT, CTRL_APPEND_TEXT, CTRL_CLEAR_TEXT,
+    CTRL_READ_ACTIVATION,
 ]}
 
 ALL_CONTROL_TOKENS = [
@@ -90,6 +96,7 @@ ALL_CONTROL_TOKENS = [
     CTRL_DECOMPOSE, CTRL_REPHRASE, CTRL_EVALUATE,
     CTRL_FOCUS, CTRL_SUPPRESS, CTRL_BOOST, CTRL_DAMPEN, CTRL_PRUNE, CTRL_SCATTER,
     CTRL_WRITE_TEXT, CTRL_APPEND_TEXT, CTRL_CLEAR_TEXT,
+    CTRL_READ_ACTIVATION,
 ]
 
 
@@ -224,6 +231,8 @@ class ControlEnv(Environment):
         [CTRL_APPEND_TEXT, "build", "extend", "grow", "sequence"],
         [CTRL_CLEAR_TEXT, "clear", "erase", "reset", "empty", "wipe"],
         [CTRL_CLEAR_TEXT, "blank", "clean", "flush", "delete"],
+        [CTRL_READ_ACTIVATION, "read", "sense", "perceive", "observe", "scan"],
+        [CTRL_READ_ACTIVATION, "listen", "look", "gather", "collect", "survey"],
     ]
 
     def set_tools(self, wm, textgen=None, an=None):
@@ -343,6 +352,11 @@ class ControlEnv(Environment):
         self._per_control_cost = {}
         self._decompose_count = 0
         self._on_reset()
+        # Capture context for WM activation, then clear string_buffer.
+        # Environment input activates the WM but does NOT fill the buffer.
+        # Only control tokens (readActivation, writeText, etc.) can fill it.
+        self._initial_context = list(self.string_buffer)
+        self.string_buffer = []
         self._setup_generate_round()
         self._refresh_options()
         return torch.zeros(self.OBS_SIZE)
@@ -441,6 +455,8 @@ class ControlEnv(Environment):
             reward = self._do_append_text(info)
         elif chosen == CTRL_CLEAR_TEXT:
             reward = self._do_clear_text(info)
+        elif chosen == CTRL_READ_ACTIVATION:
+            reward = self._do_read_activation(info)
         else:
             reward = self._on_control(chosen, info)
 
@@ -520,6 +536,43 @@ class ControlEnv(Environment):
         self.string_buffer = []
         self.token_buffer = ""
         info["clear_text_removed"] = old_len
+        return 0.0
+
+    def _do_read_activation(self, info: dict) -> float:
+        """Build string_buffer from current WM activation state.
+
+        Reads _ctx_activation, takes nodes above the cutoff threshold (0.65),
+        sorts by activation level descending, and fills string_buffer with
+        their token text. This is the bridge from WM activation → text buffer.
+        """
+        if not self._wm:
+            return -0.1
+
+        wm = self._wm
+        if not wm._ctx_activation:
+            info["read_activation_empty"] = True
+            return -0.1
+
+        _READ_ACT_CUTOFF = 0.65
+
+        # Collect nodes above cutoff, sorted by activation descending
+        above = [(nid, act) for nid, act in wm._ctx_activation.items()
+                 if act >= _READ_ACT_CUTOFF]
+        if not above:
+            info["read_activation_below_cutoff"] = True
+            return 0.0
+
+        above.sort(key=lambda x: x[1], reverse=True)
+
+        # Build string_buffer from token text (clear first, this is a fresh read)
+        self.string_buffer = []
+        for nid, act in above:
+            token_text = wm.reverse_vocab.get(nid)
+            if token_text and token_text not in ALL_CONTROL_TOKENS:
+                self.string_buffer.append(token_text)
+
+        info["read_activation_count"] = len(self.string_buffer)
+        info["read_activation_cutoff"] = _READ_ACT_CUTOFF
         return 0.0
 
     # ── Pure-activation controls ──
@@ -869,6 +922,9 @@ class ControlEnv(Environment):
             self._steps_this_round = 0
             self._per_control_cost = {}
             info["new_question"] = True
+            # Capture new question context for WM activation, clear buffer
+            self._initial_context = list(self.string_buffer)
+            self.string_buffer = []
             self._setup_generate_round()
 
             return reward
@@ -888,6 +944,9 @@ class ControlEnv(Environment):
             self._steps_this_round = 0
             self._per_control_cost = {}
             info["new_question"] = True
+            # Capture new question context for WM activation, clear buffer
+            self._initial_context = list(self.string_buffer)
+            self.string_buffer = []
             self._setup_generate_round()
             return reward
 
@@ -917,6 +976,9 @@ class ControlEnv(Environment):
             self._controls_before_submit = 0
             self._per_control_cost = {}
             info["new_question"] = True
+            # Capture new question context for WM activation, clear buffer
+            self._initial_context = list(self.string_buffer)
+            self.string_buffer = []
             return reward
 
         # Fallback
@@ -1613,6 +1675,15 @@ class ControlEnv(Environment):
 
     def get_context_tokens(self) -> list[str]:
         return self.string_buffer
+
+    def get_initial_context(self) -> list[str]:
+        """Return the environment's initial question context for WM activation.
+
+        This is captured from string_buffer after _on_reset() and before
+        the buffer is cleared. The training loop should use this for
+        wm.activate_context() instead of get_context_tokens().
+        """
+        return getattr(self, '_initial_context', self.string_buffer)
 
     def obs_size(self) -> int:
         return self.OBS_SIZE

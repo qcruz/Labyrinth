@@ -73,6 +73,8 @@ ENABLED_CONTROLS = {
     "«focus»", "«suppress»", "«boost»", "«dampen»", "«prune»", "«scatter»",
     # Text buffer manipulation
     "«writeText»", "«appendText»", "«clearText»",
+    # Activation-to-buffer bridge
+    "«readActivation»",
 }
 # All domains — 3 random per epoch, no fixed
 ALL_DOMAINS = [
