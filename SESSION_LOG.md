@@ -2,6 +2,66 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 81 — 2026-11-28 | Priority: Buffer separation, rich edge metadata, edge splitting
+
+**Tasks accomplished:**
+- Buffer separation: environment input activates WM only, string_buffer starts empty each round
+- New `readActivation` control token: builds string_buffer from WM activation state (nodes >= 0.65 cutoff)
+- Rich edge metadata: edges expanded from 4 to 7 fields (+connection_strength, threshold, edge_activation)
+- Edge splitting: parallel edges for distinct co-occurrence contexts, strict policy to prevent ballooning
+- Dashboard: total control token % display added to AN tab
+- Training loop updates: all scripts use `get_initial_context()` for WM activation
+- Fixed `sleepstate_forget` edge unpacking crash (4-field unpack on 7-field edges)
+- Committed and pushed: `eee2629` (pure-activation refactor), `4da73a3` (buffer separation + edge metadata)
+
+**Architecture changes:**
+
+| Change | Details |
+|--------|---------|
+| Buffer separation | `_on_reset()` fills `string_buffer` -> captured to `_initial_context` -> buffer cleared. Only control tokens can fill buffer. |
+| `readActivation` | Reads `_ctx_activation`, collects nodes >= 0.65, sorts descending, writes token text to string_buffer |
+| Edge format | `[weight, distance, count, recency]` -> `[weight, distance, count, recency, connection_strength, threshold, edge_activation]` |
+| Edge activation | Refreshes to 1.0 when both endpoints co-activated. Decays at node recency rate (long-tail exponential). |
+| Edge splitting | count>=50, act_diff > 3x threshold AND > 0.3 absolute, max 2 splits per pair. Stored in `_split_edges` dict. |
+| Backward compat | Old 4-field edges auto-migrate to 7-field on load. Old checkpoints load with 0 split edges. |
+
+**Training results (epoch 139, post-architecture change):**
+
+| Domain | Level | RunAvg | Random | pp |
+|--------|-------|--------|--------|-----|
+| TokenMath | D19 | 27.2% | 50% | -22.8 |
+| GenTrain | D17 | 23.8% | 50% | -26.2 |
+| TextProd | D6 | 24.6% | 50% | -25.4 |
+
+All below random — expected after buffer separation broke learned workflows. Recovery pattern visible (crash to ~10% then rebuild over 5-6 epochs).
+
+**Control token usage (epoch 139, 19,769 total actions):**
+
+| Control | Count | % |
+|---------|-------|---|
+| optionState | 5,527 | 28.0% |
+| submit | 4,320 | 21.9% |
+| generate | 1,601 | 8.1% |
+| retrieve | 1,257 | 6.4% |
+| query_sequence | 1,151 | 5.8% |
+| suppress | 709 | 3.6% |
+| skip | 674 | 3.4% |
+| writeText | 642 | 3.2% |
+| evaluate | 611 | 3.1% |
+| query_compare | 586 | 3.0% |
+| readActivation | 382 | 1.9% |
+| (12 others) | 2,309 | 11.7% |
+
+All 23 control tokens active. `readActivation` already getting 1.9% usage despite being new.
+
+**Edge splitting brainstorm (future project notes):**
+- Rich edge fields (`connection_strength`, `threshold`, `edge_activation`) now tracked and decaying
+- Split edges will accumulate during training as activation contexts diverge on well-established edges
+- Future: new control tokens and WM channels using edge metadata (e.g., query by edge_activation, signal from connection_strength)
+- Future: threshold-based multi-edge could replace `_token_sequences` index entirely
+
+**Next session:** Monitor split edge counts after checkpoint rebuild. Add WM diagnostics (split_edges, split_pairs) to training output. Expand to more domains once accuracy recovers.
+
 ## Session 80 — 2026-11-27 | Priority: Control token & signal analysis, architecture review
 
 **Tasks accomplished:**

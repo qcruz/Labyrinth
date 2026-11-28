@@ -6,74 +6,59 @@ Actionable priorities only. Completed results live in `SESSION_LOG.md`. Mileston
 
 ## Current Scores
 
-**Incremental training v43 (S77, 20 domains, epoch 315, persistent WM ~8.7K nodes checkpoint / ~25K during training):**
+**Post-S81 architecture (3 domains, epoch 139, leading WM 45K nodes / 2.8M edges):**
 
-| Domain | Level | RunAvg | Rand | pp>R | Eps | Status |
-|--------|-------|--------|------|------|-----|--------|
-| WikiComp | D1 | 54% | 50% | +4 | 46 | OK |
-| AdvMath | D1 | 50% | 50% | +0 | 47 | At random |
-| TokenMath | D2 | 37% | 33% | +4 | 35 | OK |
-| SignalRec | D2 | 35% | 33% | +2 | 43 | OK |
-| Analogy | D2 | 29% | 33% | -4 | 43 | Below random |
-| Comedy | D3 | 27% | 25% | +2 | 7 | OK |
-| Equiv | D3 | 26% | 25% | +1 | 32 | Marginal |
-| Memory | D3 | 25% | 25% | +0 | 40 | Stalled |
-| Fidelity | D3 | 0% | 25% | -25 | 40 | **Dead** |
-| Category | D4 | 22% | 20% | +2 | 36 | Marginal |
-| EpiRecall | D4 | 28% | 20% | +8 | 27 | OK |
-| FactsQA | D5 | 24% | 20% | +4 | 23 | Marginal |
-| Sequence | D5 | 26% | 20% | +6 | 23 | OK |
-| GenTrain | D5 | 21% | 20% | +1 | 12 | Marginal |
-| Logic | D5 | 22% | 20% | +2 | 15 | Marginal |
-| WordRel | D5 | 23% | 20% | +3 | 33 | Marginal |
-| Kinship | D8 | 23% | 20% | +3 | 3 | Just escalated |
-| GapDetect | D8 | 24% | 20% | +4 | 18 | Marginal |
-| ConfCal | D9 | 0% | 20% | -20 | 19 | **Dead — over-escalated** |
-| ReadComp | D9 | 0% | 20% | -20 | 20 | **Dead — over-escalated** |
+| Domain | Level | RunAvg | Rand | pp>R | Status |
+|--------|-------|--------|------|------|--------|
+| TokenMath | D19 | 27.2% | 50% | -22.8 | Recovering post-buffer-separation |
+| GenTrain | D17 | 23.8% | 50% | -26.2 | Recovering |
+| TextProd | D6 | 24.6% | 50% | -25.4 | Recovering |
 
-**PI: 55.8** | 11 at D4+ | 16/20 above random
+**PI: 0.0** (all below random — architecture reset in progress)
 
-Controls: 14 active (optionState, submit, decompose, review, evaluate, absorb, retrieve, generate, focus, suppress, boost, dampen, prune, scatter). TextGen loaded from leading_model.pt. Checkpoint: `checkpoints/incremental_v43_ctx_only.pt` (epoch 315).
+Controls: 23 active (all control tokens enabled including readActivation). Buffer separation: string_buffer starts empty, only control tokens fill it. Rich edge metadata (7-field) + edge splitting active. Checkpoint: `checkpoints/training_history.json` (epoch 139).
 
-**Key issues identified (S77):**
-1. WM balloons to 25K nodes — corpus replenishment (+40K edges every 15 epochs) overwhelms sleepstate trimming (~8K removed)
-2. 14 control tokens is too many — AN can't distinguish effects of boost/dampen/prune/scatter
-3. ConfCal D9, ReadComp D9, Fidelity D3 are dead (0% accuracy) — escalated too aggressively
-4. Auto-escalation threshold too permissive — domains escalate then can't perform
-5. 3 domains/epoch is thin — 20 domains means each trains once per ~7 epochs
-6. TextGen generate used but no domain has successfully reached D9 (generate-required level)
+**Key architecture changes (S80-S81):**
+1. Pure-activation control tokens — no reliance on text buffers separate from WM
+2. Buffer separation — env input activates WM only, buffer starts empty
+3. `readActivation` control — AN must explicitly read WM activation into buffer
+4. Rich edge metadata — connection_strength, threshold, edge_activation per edge
+5. Edge splitting — parallel edges for distinct co-occurrence contexts (strict policy)
 
-**MSI/CLS not current** — last run was S46. Need fresh run after v43 integration.
+**MSI/CLS not current** — last run was S46. Need fresh run after architecture stabilizes.
 
 ---
 
-## Priority 1 — Training Pipeline Tightening
+## Priority 1 — Training Pipeline & Architecture Stabilization
 
-Fix the core training loop issues before adding new capabilities.
+Stabilize the new buffer-separation + rich-edge architecture, then expand domains.
 
 ### Next Steps
-- **WM size control — fix corpus replenishment bloat**: Corpus replenish adds ~40K edges every 15 epochs, sleepstate only removes ~8K. Options: (a) disable replenishment entirely, (b) reduce to 50 seqs instead of 200, (c) increase sleepstate aggressiveness (higher pressure, lower targets), (d) replenish less frequently (every 50 epochs). Target: keep WM under 10K nodes during training.
-- **Control token pruning**: Cut from 14 to ~7-8 core controls. Remove: `boost`, `dampen`, `prune`, `scatter` (activation manipulation — AN can't distinguish effects), possibly `focus`, `suppress`. Keep: `optionState`, `submit`, `retrieve`, `generate`, `absorb`, `review`, `evaluate`, `decompose`. Fewer controls = faster learning, more signal per control.
-- **Auto-escalation fixes**: (a) Require sustained performance — running avg ≥ threshold for 5+ episodes, not just 3. (b) Add de-escalation — if domain drops below random for 10+ episodes at current level, drop back one level. (c) ConfCal/ReadComp/Fidelity need manual de-escalation in checkpoint.
-- **De-escalate dead domains**: Reset ConfCal (D9→D1), ReadComp (D9→D1), Fidelity (D3→D1) in next checkpoint rebuild. These over-escalated and can't recover at their current levels.
-- **Fresh MSI/CLS run**: Stale since S46. Need updated scores after v43 architecture changes.
-- **Review domains per epoch**: Consider increasing from 3 to 4-5 domains/epoch for faster coverage, or implement smarter scheduling (prioritize stuck/new domains).
+- **Monitor edge splitting**: Track split_edges and split_pairs in training output after checkpoint rebuild. Confirm counts stay reasonable (< 1% of total edges). Adjust policy constants if needed.
+- **Add WM diagnostics to training output**: Include split_edges, split_pairs in epoch logging so dashboard can display them.
+- **Recovery tracking**: Monitor TokenMath/GenTrain/TextProd accuracy recovery after buffer separation. Expected: AN learns readActivation→query_sequence workflow within 50-100 more epochs.
+- **Domain expansion**: Once accuracy recovers to above random on current 3 domains, re-add domains incrementally (FactsQA, Category, Sequence first — easiest).
+- **De-escalate difficulty levels**: Current D19/D17/D6 may be too aggressive post-architecture-change. Consider resetting to D1-D3 for faster convergence.
+- **Fresh MSI/CLS run**: Stale since S46. Run after architecture stabilizes.
+- **New control tokens using edge metadata**: Design signals/controls that leverage connection_strength, threshold, edge_activation (e.g., query by edge activation, retrieve only strongly-connected edges).
 
 ### Known Gaps
-- **Equiv control-looping trap (S50)**: Collapses to review=100% in greedy eval. Enrichment cost fixes training but greedy still traps.
+- **All domains below random (S81)**: Buffer separation broke learned workflows. Recovery pattern visible but slow.
+- **Equiv control-looping trap (S50)**: Collapses to review=100% in greedy eval.
 - **Generation gap**: TextGen generates science-heavy fragments regardless of topic. Corpus-limited.
 - **AN zero base competency**: 19.7% at empty WM = random (confirmed S46 CLS).
-- **Scoring AN catastrophic interference (S76)**: Replay buffer (max 2000 samples) added to mitigate cross-domain scoring weight overwrite. Scoring AN lr lowered to 3e-4.
 - **MSI/CLS stale**: Last run S46.
 
 ### Validated
-- **Scoring AN replay buffer (S76)**: Prevents single-domain distribution shift from erasing other domains' patterns.
+- **Buffer separation (S81)**: Environment input activates WM only, string_buffer starts empty. Only control tokens fill buffer.
+- **readActivation control (S81)**: Builds string_buffer from WM activation (>0.65 cutoff). Already getting 1.9% usage.
+- **Rich edge metadata (S81)**: 7-field edges with connection_strength, threshold, edge_activation. Backward-compatible migration.
+- **Edge splitting (S81)**: Strict policy (count>=50, 3x threshold, >0.3 abs, max 2 splits/pair). Decays naturally.
+- **Pure-activation controls (S80)**: All 22+ control tokens operate on _ctx_activation, not text buffers.
+- **Dashboard control token % (S81)**: Total percentage display in AN tab.
+- **Scoring AN replay buffer (S76)**: Prevents cross-domain scoring weight overwrite.
 - **Context stripping fix (S57)**: TokenMath +25pp, Equiv +18pp.
-- **Simplified D1 levels (S77)**: Sequence D1 (single next token), Equiv D1 (identity match), Category D1 (echo-match). Progressive difficulty tiers for learnable gradients.
-- **Category taxonomy reinforcement (S77)**: 5x taxonomy + 5x direct category→member pairs in `build_wm_enriched()`. Dashboard toggle.
-- **Dashboard WM tab (S77)**: Feed source toggles including taxonomy. WM nodes/edges overlay on epoch time chart.
 - **Baseline fingerprint caching (S77)**: ~12% speedup on WM signal computation.
-- **Memory D1-D10 levels (S77)**: Full 10 difficulty tiers implemented.
 
 ---
 
@@ -215,13 +200,13 @@ Core identity. Measured through benchmarks.
 
 | Challenge | Severity | Status |
 |-----------|----------|--------|
-| WM graph traversal cost (25K+ nodes in training) | High | Band fingerprint caching (12%). Corpus replenishment is primary bloat source. |
-| Control token bloat (14 active) | High | Need pruning to ~7-8 core controls |
-| Auto-escalation too aggressive | High | ConfCal/ReadComp/Fidelity dead at high levels |
-| Sequence index growth (unbounded) | High | Bloom filter compression planned |
+| Architecture reset recovery | High | Buffer separation dropped all domains below random. Recovery in progress (S81). |
+| WM graph traversal cost (45K nodes) | High | Band fingerprint caching (12%). Leading WM at 2.8M edges. |
+| Edge splitting ballooning risk | Medium | Strict policy in place. Needs monitoring after first checkpoint rebuild. |
+| Sequence index growth (unbounded) | High | Rich edge metadata may eventually replace _token_sequences. |
 | Edge weight saturation (function words) | Medium | IDF partial fix |
 | AN base competency (zero at empty WM) | Medium | 19.7% = random |
-| Domain dilution (20 domains / 3 per epoch) | Medium | Each domain trains once per ~7 epochs |
+| Domain dilution (20 domains / 3 per epoch) | Medium | Currently only 3 domains active during recovery. |
 | TextGen generate pipeline untrained | Medium | No domain has successfully used D9 generate mode |
 
 ---
