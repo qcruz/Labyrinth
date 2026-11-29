@@ -107,9 +107,9 @@ class TransformerActionNetwork(nn.Module):
         if self.num_extra_actions > 0:
             self.extra_action_head = nn.Linear(self.d_model, self.num_extra_actions)
 
-        # Value head: from context token
+        # Value head: from context token + downstream head summaries (conf, nov, rew)
         self.value_head = nn.Sequential(
-            nn.Linear(self.d_model, self.d_model),
+            nn.Linear(self.d_model + 3, self.d_model),
             nn.ReLU(),
             nn.Linear(self.d_model, 1),
         )
@@ -135,11 +135,11 @@ class TransformerActionNetwork(nn.Module):
         )
 
         # Reward prediction head: predicts immediate step reward conditioned on
-        # (context, action). Takes detached context + option embedding so gradients
-        # don't flow back to shared transformer (trains independently).
+        # (context, action, confidence, novelty). Takes detached inputs so gradients
+        # don't flow back to shared transformer or upstream heads.
         # Per-option output: each option gets its own reward prediction.
         self.reward_head = nn.Sequential(
-            nn.Linear(2 * self.d_model, self.d_model),
+            nn.Linear(2 * self.d_model + 2, self.d_model),
             nn.ReLU(),
             nn.Linear(self.d_model, 1),
         )
@@ -256,9 +256,8 @@ class TransformerActionNetwork(nn.Module):
         else:
             logits = option_logits
 
-        # Value: from context token
+        # Context token output (used by value head below, after other heads compute)
         ctx_output = output[:, 0, :]
-        value = self.value_head(ctx_output).squeeze(-1)
 
         # Per-option confidence: P(correct) from each option token output.
         # Each option token has attended to context + all other options,
@@ -268,12 +267,26 @@ class TransformerActionNetwork(nn.Module):
         # Per-option novelty: P(new_tokens) from each option token output.
         opt_novelty = self.novelty_head(opt_output).squeeze(-1)
 
-        # Reward prediction: per-option, conditioned on (detached_ctx, option).
-        # Detach ctx so reward head trains independently of shared transformer.
+        # Reward prediction: per-option, conditioned on (detached_ctx, option, conf, nov).
+        # All inputs detached so reward head trains independently.
         ctx_detached = ctx_output.detach()  # [batch, d_model]
         ctx_expanded = ctx_detached.unsqueeze(1).expand_as(opt_output)  # [batch, n_opts, d_model]
-        rew_input = torch.cat([ctx_expanded, opt_output.detach()], dim=-1)  # [batch, n_opts, 2*d_model]
+        rew_input = torch.cat([
+            ctx_expanded,
+            opt_output.detach(),
+            opt_confidence.detach().unsqueeze(-1),  # [batch, n_opts, 1]
+            opt_novelty.detach().unsqueeze(-1),      # [batch, n_opts, 1]
+        ], dim=-1)  # [batch, n_opts, 2*d_model + 2]
         reward_pred = self.reward_head(rew_input).squeeze(-1)  # [batch, n_opts]
+
+        # Value head: ctx + mean head summaries (conf, nov, rew) — all detached.
+        val_input = torch.cat([
+            ctx_output,
+            opt_confidence.detach().mean(dim=-1, keepdim=True),  # [batch, 1]
+            opt_novelty.detach().mean(dim=-1, keepdim=True),     # [batch, 1]
+            reward_pred.detach().mean(dim=-1, keepdim=True),     # [batch, 1]
+        ], dim=-1)  # [batch, d_model + 3]
+        value = self.value_head(val_input).squeeze(-1)
 
         if not is_batched_original:
             logits = logits.squeeze(0)

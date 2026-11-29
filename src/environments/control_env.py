@@ -883,10 +883,13 @@ class ControlEnv(Environment):
                 wm_signal = None
 
             if opt_t is not None:
+                # Capture novelty targets from content-option scoring pass
+                _nov_tgt = getattr(self._wm, '_last_novelty_targets', None)
                 self._last_submit_data = {
                     "ctx_t": ctx_t.detach(),
                     "opt_t": opt_t.detach(),
                     "correct_idx": correct_idx,
+                    "novelty_targets": _nov_tgt.detach() if _nov_tgt is not None else None,
                 }
 
             selected_option = candidates[selected_idx]

@@ -800,8 +800,9 @@ function renderRewardHeadChart(history) {
 }
 
 function renderHeadAlignChart(history) {
-  const pts = history.filter(h => h.head_alignment != null);
-  if (!pts.length) return;
+  const allPts = history.filter(h => h.head_alignment != null);
+  if (!allPts.length) return;
+  const pts = allPts.slice(-30);  // trailing 30 epochs only
   const labels = pts.map(h => h.epoch);
   // Confidence gap: correct - wrong (positive = head prefers correct answers)
   const confGap = pts.map(h => {

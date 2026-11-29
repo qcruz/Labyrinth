@@ -67,10 +67,6 @@ def make_domains(wm, an, enabled_controls, difficulties=(1,)):
 
 
 
-def _get_novelty_target(wm):
-    return getattr(wm, '_last_novelty_targets', None)
-
-
 def collect_episodes(wm, an, env, batch_size=5):
     """Collect episodes with novelty targets and submit training data."""
     all_steps = []
@@ -122,7 +118,7 @@ def collect_episodes(wm, an, env, batch_size=5):
             actions.append(action.item())
             lps.append(dist.log_prob(action).item())
             vals.append(value.item())
-            nov_targets.append(_get_novelty_target(wm))
+            nov_targets.append(None)  # control-token novelty targets are meaningless; train on content at submit
             rp = getattr(an, 'last_reward_pred', None)
             if rp is not None and rp.dim() > 0:
                 rew_preds.append(rp[action.item()].item())
@@ -155,7 +151,16 @@ def collect_episodes(wm, an, env, batch_size=5):
                     ppl_count += 1
                 # Head alignment at submit: track all heads for correct vs wrong
                 _c = c if conf is not None else 0.5
-                _n = an.last_novelty.mean().item() if an.last_novelty is not None and an.last_novelty.dim() > 0 else 0.5
+                # Novelty prediction on content options at submit time
+                _sd = info.get("submit_data")
+                _n = 0.5
+                if _sd is not None and _sd.get("opt_t") is not None:
+                    with torch.no_grad():
+                        _, _ = an((_sd["ctx_t"].unsqueeze(0), _sd["opt_t"].unsqueeze(0)))
+                        _np = an.last_novelty
+                    if _np is not None:
+                        _np = _np.squeeze(0)
+                        _n = _np.mean().item()  # mean over content options
                 _v = vals[-1] if vals else 0.0
                 _rp = rew_preds[-1] if rew_preds else 0.0
                 if info.get("correct"):
@@ -171,7 +176,8 @@ def collect_episodes(wm, an, env, batch_size=5):
             # Collect submit training data for channel weight head
             if "submit_data" in info:
                 sd = info["submit_data"]
-                submit_samples.append((sd["ctx_t"], sd["opt_t"], sd["correct_idx"]))
+                submit_samples.append((sd["ctx_t"], sd["opt_t"], sd["correct_idx"],
+                                       sd.get("novelty_targets")))
 
             # Re-activate on new question (context changes per round)
             if info.get("new_question"):
@@ -231,7 +237,7 @@ def collect_episodes(wm, an, env, batch_size=5):
     return all_steps, acc, control_counts, combo_counts, submit_samples, ppl, rew_pred_mae, rew_pred_corr, head_alignment
 
 
-def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3,
+def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
                submit_samples=None, scoring_an=None, scoring_optimizer=None):
     if not all_steps:
         return
@@ -278,17 +284,8 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3,
                 rew_loss = F.mse_loss(rp_for_action, actual_rew_b)
                 batch_loss = batch_loss + 0.3 * rew_loss
 
-            if novelty_pred.dim() > 1 and novelty_pred.shape[1] == width:
-                nov_preds, nov_targs = [], []
-                for bi, s in enumerate(steps):
-                    nt = s[7]
-                    if nt is not None and nt.shape[0] == width:
-                        nov_preds.append(novelty_pred[bi])
-                        nov_targs.append(nt)
-                if nov_preds:
-                    pred_t = torch.stack(nov_preds)
-                    targ_t = torch.stack(nov_targs)
-                    batch_loss = batch_loss + novelty_coeff * F.mse_loss(pred_t, targ_t)
+            # Novelty head is now trained separately on content options at submit time
+            # (see submit_samples novelty training block below PPO update)
 
             total_loss = total_loss + batch_loss * len(steps)
             total_steps += len(steps)
@@ -309,11 +306,16 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3,
     scorer_opt = scoring_optimizer or optimizer
     if submit_samples:
         by_width_s = {}
-        for ctx_t, opt_t, cidx in submit_samples:
+        by_width_nov = {}  # novelty training on content options at submit time
+        for sample in submit_samples:
+            ctx_t, opt_t, cidx = sample[0], sample[1], sample[2]
+            nov_tgt = sample[3] if len(sample) > 3 else None
             if cidx < 0 or cidx >= opt_t.shape[0]:
                 continue  # skip invalid (e.g., empty submit)
             n = opt_t.shape[0]
             by_width_s.setdefault(n, []).append((ctx_t, opt_t, cidx))
+            if nov_tgt is not None and nov_tgt.shape[0] == n:
+                by_width_nov.setdefault(n, []).append((ctx_t, opt_t, nov_tgt))
 
         # Pre-stack tensors once (reused across passes)
         width_batches = {}
@@ -322,6 +324,15 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3,
                 torch.stack([s[0] for s in samples]),
                 torch.stack([s[1] for s in samples]),
                 torch.tensor([s[2] for s in samples], dtype=torch.long),
+            )
+
+        # Pre-stack novelty batches
+        nov_batches = {}
+        for width, samples in by_width_nov.items():
+            nov_batches[width] = (
+                torch.stack([s[0] for s in samples]),
+                torch.stack([s[1] for s in samples]),
+                torch.stack([s[2] for s in samples]),
             )
 
         for _ce_pass in range(CE_PASSES):
@@ -338,6 +349,24 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3,
                 avg_cs_loss.backward()
                 torch.nn.utils.clip_grad_norm_(scorer.parameters(), 0.5)
                 scorer_opt.step()
+
+        # Novelty head training on content options at submit time
+        # Uses the policy AN (not scorer) since novelty head is on the policy network
+        if nov_batches:
+            nov_loss_total = torch.tensor(0.0)
+            nov_n = 0
+            for width, (ctx_b, opt_b, tgt_b) in nov_batches.items():
+                _, _ = an.forward((ctx_b, opt_b))
+                nov_pred = an.last_novelty  # per-content-option novelty predictions
+                if nov_pred is not None and nov_pred.shape == tgt_b.shape:
+                    nov_loss_total = nov_loss_total + F.mse_loss(nov_pred, tgt_b) * len(tgt_b)
+                    nov_n += len(tgt_b)
+            if nov_n > 0:
+                avg_nov_loss = 0.3 * nov_loss_total / nov_n
+                optimizer.zero_grad()
+                avg_nov_loss.backward()
+                torch.nn.utils.clip_grad_norm_(an.parameters(), 0.5)
+                optimizer.step()
 
 
 def fmt_controls(counts):
@@ -371,13 +400,8 @@ def evaluate(wm, an, domains, num_eps=3, verbose=True):
                 wm.step_decay_activation()
                 ctx_t, opt_t = wm.get_compact_state_activated(
                     env.get_option_tokens())
-                target = _get_novelty_target(wm)
                 with torch.no_grad():
                     logits, _ = an((ctx_t, opt_t))
-                    pred = an.last_novelty
-                if target is not None and pred is not None and target.shape == pred.shape:
-                    nov_mse += F.mse_loss(pred, target).item()
-                    nov_n += 1
                 action = logits.argmax().item()
                 obs, reward, done, info = env.step(action)
                 if "control" in info:
@@ -386,6 +410,19 @@ def evaluate(wm, an, domains, num_eps=3, verbose=True):
                     total_attempts += 1
                     if info.get("correct"):
                         total_correct += 1
+                    # Track novelty MSE on content options at submit time
+                    sd = info.get("submit_data")
+                    if sd and sd.get("novelty_targets") is not None:
+                        s_ctx, s_opt = sd["ctx_t"], sd["opt_t"]
+                        with torch.no_grad():
+                            _, _ = an((s_ctx.unsqueeze(0), s_opt.unsqueeze(0)))
+                            pred = an.last_novelty
+                        if pred is not None:
+                            pred = pred.squeeze(0)
+                            tgt = sd["novelty_targets"]
+                            if pred.shape == tgt.shape:
+                                nov_mse += F.mse_loss(pred, tgt).item()
+                                nov_n += 1
                 if info.get("new_question"):
                     new_ctx = env.get_initial_context()
                     wm.clear_context_activation()

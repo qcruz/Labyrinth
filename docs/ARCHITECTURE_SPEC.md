@@ -3,7 +3,7 @@
 Full specification of the World Model (Summer), Action Network (Talk), and TextGen tool.
 Updated after each Integration & Update session.
 
-Last updated: 2026-11-22 (Session 77)
+Last updated: 2026-11-29 (Session 78)
 
 ---
 
@@ -93,14 +93,31 @@ Sequence of `[context_token, option_0, ..., option_N]`:
 - Learned type embeddings (context vs option) via `type_embedding`
 - Sinusoidal positional encoding for options (variable-width, not learned)
 
-### Heads
+### Heads — Dependency Chain (S78)
 
-| Head | Output | Purpose | Training |
-|------|--------|---------|----------|
-| Policy | 1 logit per option | Action selection | PPO (clipped ratio) |
-| Value | scalar from context token | Expected return (critic) | PPO (smooth L1) |
-| Confidence | per-option sigmoid from option tokens | P(correct) estimate | BCE vs ground truth |
-| Novelty | per-option sigmoid from option tokens | Context-option familiarity | MSE vs WM-derived targets |
+The AN has 5 output heads arranged in a dependency chain. Upstream head outputs are fed (detached) as inputs to downstream heads. Each head trains against its own independent target — no gradient leaks between heads.
+
+```
+transformer output
+    ├── opt_output ──→ confidence_head → conf ──┐
+    │               ──→ novelty_head   → nov  ──┤
+    │                                           ▼ (detached)
+    ├── [ctx, opt, conf, nov] ──→ reward_head → rew ──┐
+    │                                                   ▼ (detached)
+    └── [ctx, mean(conf), mean(nov), mean(rew)] ──→ value_head → V(s)
+```
+
+| Head | Input | Output | Target | Training |
+|------|-------|--------|--------|----------|
+| **Policy** | opt_output | 1 logit per option | Advantage | PPO (clipped ratio) |
+| **Confidence** | opt_output | per-option sigmoid | Correctness | BCE vs ground truth |
+| **Novelty** | opt_output | per-option sigmoid | WM familiarity of content options at submit | MSE (content options only, not control tokens) |
+| **Reward** | ctx + opt + conf + nov (all detached) | per-option scalar | Actual step reward | MSE (action-conditioned) |
+| **Value** | ctx + mean(conf, nov, rew) (all detached) | scalar | Discounted returns | PPO (smooth L1) |
+
+**Design rationale (S78):** The chain enables emergent reward-from-heads behavior. Confidence and novelty provide informative inputs for reward prediction. All three inform the value estimate. Detachment ensures each head maintains its own training objective while reading upstream signals.
+
+**Novelty training (S78):** The novelty head trains on content options at submit time, not on control tokens. Control tokens have near-zero WM familiarity (~1.0 targets), giving no gradient. Content options at submit time have real WM signal variation, enabling the head to learn content discrimination.
 
 **Head independence principle (S49):** Each head trains against its own distinct target signal. Heads must never reproduce the AN's final action decisions.
 
@@ -187,7 +204,7 @@ AN interacts with environments through control tokens only. Content never compet
 
 ## Checkpoint Format
 
-### Incremental Training Checkpoint (`incremental_v43_ctx_only.pt`)
+### Incremental Training Checkpoint (`incremental_v44_rewhead.pt`)
 
 | Key | Contents |
 |-----|----------|

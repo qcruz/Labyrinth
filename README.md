@@ -29,7 +29,8 @@ No external RL libraries. Built from scratch in PyTorch.
 │  Policy AN: Transformer Actor-Critic (PPO, lr=5e-4)       │
 │  Scoring AN: Transformer (CE, lr=3e-4)                    │
 │  Self-attention over per-option signal channels            │
-│  4 heads: policy, value, confidence, novelty               │
+│  5 heads: policy, value, confidence, novelty, reward        │
+│  Head chain: conf+nov → reward → value (detached)          │
 │  Control token architecture: AN picks workflow,            │
 │    not content. Content selected inside submit.            │
 └────────────────────────────┬──────────────────────────────┘
@@ -66,6 +67,28 @@ receive input → [retrieve]* → [optionState] → [evaluate]* → [submit]
 | **Activation** | `focus`, `suppress`, `boost`, `dampen`, `prune`, `scatter` | Manipulate WM activation state |
 | **Query** | `query_direct`, `query_compare`, `query_sequence` | AN-directed WM retrieval |
 
+### Head Dependency Chain
+
+The AN has 5 output heads arranged in a dependency chain. Each head reads upstream outputs (detached) but trains against its own independent target:
+
+```
+transformer output
+    ├── opt_output ──→ confidence_head → conf ──┐
+    │               ──→ novelty_head   → nov  ──┤
+    │                                           ▼ (detached)
+    ├── [ctx, opt, conf, nov] ──→ reward_head → rew ──┐
+    │                                                   ▼ (detached)
+    └── [ctx, mean(conf), mean(nov), mean(rew)] ──→ value_head → V(s)
+```
+
+| Head | Input | Target | Purpose |
+|------|-------|--------|---------|
+| **Confidence** | opt_output | BCE vs correctness | P(correct) per option |
+| **Novelty** | opt_output | MSE vs WM familiarity (content options at submit) | P(novel) per option |
+| **Reward** | ctx + opt + conf + nov (all detached) | MSE vs actual step reward | Predicted reward per option |
+| **Value** | ctx + mean(conf, nov, rew) (detached) | PPO returns | Expected cumulative return |
+| **Policy** | opt_output | PPO advantage | Action selection logits |
+
 ### Key Properties
 
 - **Generalization over memorization**: 96.5% OOD accuracy, 100% novel compositions
@@ -75,6 +98,7 @@ receive input → [retrieve]* → [optionState] → [evaluate]* → [submit]
 - **Self-directed learning**: AN controls what to absorb, retrieve, and generate
 - **Additive only**: No pruning, no forgetting — architecture grows without information loss
 - **Control-content separation**: AN learns transferable workflow skills, not content-specific patterns
+- **Head independence with information flow**: Each head trains on its own signal but can read upstream head outputs for richer decision-making
 
 ---
 
@@ -198,7 +222,7 @@ checkpoints/      — saved model states (gitignored)
 
 | Script | Purpose |
 |--------|---------|
-| `scripts/train_incremental.py` | **Primary**: 10-epoch resumable blocks, 20 domains, 14 controls. Checkpoint: `incremental_v43_ctx_only.pt` |
+| `scripts/train_incremental.py` | **Primary**: 10-epoch resumable blocks, 20 domains, 14 controls. Checkpoint: `incremental_v44_rewhead.pt` |
 | `scripts/train_focused.py` | Core functions: build_wm, build_an, collect_episodes, ppo_update |
 | `scripts/new_checkpoint.py` | Rebuild WM checkpoint (called by dashboard Build button) |
 | `scripts/observe_sandbox.py` | Load checkpoint, run sandbox (zero reward, observation only) |
