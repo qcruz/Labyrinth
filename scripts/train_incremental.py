@@ -49,7 +49,7 @@ from src.environments.pattern_match import PatternMatchEnv
 from src.environments.trivia_quiz import TriviaQuizEnv
 from src.tools.text_gen import TextGenTool
 
-CKPT_PATH = "checkpoints/incremental_v43_ctx_only.pt"
+CKPT_PATH = "checkpoints/incremental_v44_rewhead.pt"
 MIGRATE_FROM = ""  # Fresh start
 EPOCHS_PER_RUN = 10
 SAVE_EVERY = 5           # Save checkpoint every N epochs during long runs
@@ -158,7 +158,7 @@ HISTORY_PATH = "checkpoints/training_history.json"
 def _random_for_diff(d):
     return {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20}.get(d, 0.20)
 
-def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_controls_snapshot=None, epoch_time_s=None, epoch_accs=None, max_epoch=0, wm_nodes=0, wm_edges=0, perplexity=None, reward_mae=None, reward_corr=None):
+def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_controls_snapshot=None, epoch_time_s=None, epoch_accs=None, max_epoch=0, wm_nodes=0, wm_edges=0, perplexity=None, reward_mae=None, reward_corr=None, head_alignment=None):
     """Append a snapshot to the training history JSON file."""
     # Compute PI
     pi_scores = []
@@ -199,6 +199,8 @@ def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_co
         entry["reward_mae"] = round(reward_mae, 4)
     if reward_corr is not None:
         entry["reward_corr"] = round(reward_corr, 4)
+    if head_alignment is not None:
+        entry["head_alignment"] = head_alignment
 
     # Load existing history or start fresh
     history = []
@@ -739,10 +741,11 @@ def main():
             ep_ppls = []
             ep_rew_maes = []
             ep_rew_corrs = []
+            ep_head_aligns = []
             ep_controls = Counter()
             for di, (name, env) in enumerate(domains):
                 dt0 = time.time()
-                steps, acc, counts, combos, sub_samples, ppl, rew_mae, rew_corr = collect_episodes(wm, an, env, batch_size=8, )
+                steps, acc, counts, combos, sub_samples, ppl, rew_mae, rew_corr, head_align = collect_episodes(wm, an, env, batch_size=8, )
                 # Entropy decay: high early (explore), low later (exploit)
                 ent_coeff = max(0.02, 0.15 - 0.005 * ep)
                 ppo_update(an, steps, optimizer, entropy_coeff=ent_coeff,
@@ -752,6 +755,7 @@ def main():
                 ep_ppls.append(ppl)
                 ep_rew_maes.append(rew_mae)
                 ep_rew_corrs.append(rew_corr)
+                ep_head_aligns.append(head_align)
                 rew_tag = f" rew_mae={rew_mae:.3f} corr={rew_corr:+.2f}" if rew_mae > 0 else ""
                 print(f"    {name}: {acc:.0%} ppl={ppl:.3f}{rew_tag} ({time.time()-dt0:.0f}s)", flush=True)
 
@@ -791,13 +795,27 @@ def main():
             _wm_diag = wm.get_diagnostics()
             ep_rew_mae = sum(ep_rew_maes) / len(ep_rew_maes) if ep_rew_maes else None
             ep_rew_corr = sum(ep_rew_corrs) / len(ep_rew_corrs) if ep_rew_corrs else None
+            # Aggregate head alignment across domains
+            ep_head_align = None
+            if ep_head_aligns:
+                keys = ["conf_correct","conf_wrong","nov_correct","nov_wrong",
+                        "val_correct","val_wrong","rew_correct","rew_wrong"]
+                ep_head_align = {}
+                for k in keys:
+                    vals_k = [a[k] for a in ep_head_aligns if a.get("n_correct",0)+a.get("n_wrong",0) > 0]
+                    ep_head_align[k] = round(sum(vals_k)/len(vals_k), 4) if vals_k else 0.0
+                n_c = sum(a.get("n_correct",0) for a in ep_head_aligns)
+                n_w = sum(a.get("n_wrong",0) for a in ep_head_aligns)
+                ep_head_align["n_correct"] = n_c
+                ep_head_align["n_wrong"] = n_w
             append_history(epoch_num, running_avgs, episode_counts, _ep_levels,
                            domain_controls, epoch_time_s=time.time()-ep_t0,
                            epoch_accs=ep_group_accs, max_epoch=max_epoch,
                            wm_nodes=_wm_diag['total_nodes'],
                            wm_edges=_wm_diag['total_edges'],
                            perplexity=ep_ppl,
-                           reward_mae=ep_rew_mae, reward_corr=ep_rew_corr)
+                           reward_mae=ep_rew_mae, reward_corr=ep_rew_corr,
+                           head_alignment=ep_head_align)
 
             # Periodic auto-escalation + checkpoint save during long runs
             if SAVE_EVERY > 0 and n_epochs > SAVE_EVERY and epoch_num % SAVE_EVERY == 0:

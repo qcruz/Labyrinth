@@ -197,6 +197,10 @@
     <h3>Reward Head — Prediction Error (MAE) & Correlation</h3>
     <div class="chart-wrap"><canvas id="rewardHeadChart"></canvas></div>
   </div>
+  <div class="chart-box full">
+    <h3>Head Alignment — Correct vs Wrong (at submit)</h3>
+    <div class="chart-wrap"><canvas id="headAlignChart"></canvas></div>
+  </div>
 </div>
 
 <div class="table-box">
@@ -485,7 +489,7 @@ const COLORS = [
   '#e3b341','#8b949e','#6cb6ff','#57ab5a','#cc6b2c','#986ee2'
 ];
 
-let piChartInst = null, domainChartInst = null, levelChartInst = null, barChartInst = null, rewardHeadChartInst = null;
+let piChartInst = null, domainChartInst = null, levelChartInst = null, barChartInst = null, rewardHeadChartInst = null, headAlignChartInst = null;
 const domainDetailCharts = {};
 let refreshTimer = null;
 let cachedHistory = null;
@@ -522,6 +526,7 @@ function render(history) {
   renderBarChart(history);
   renderEpochTimeChart(history);
   renderRewardHeadChart(history);
+  renderHeadAlignChart(history);
   renderTable(history);
   const latest = history[history.length - 1];
   const ago = Math.round((Date.now()/1000 - latest.timestamp));
@@ -562,6 +567,13 @@ function renderKPIs(history) {
     <div class="kpi"><div class="label">Max Difficulty</div><div class="value">D${maxLevel}</div></div>
     <div class="kpi"><div class="label">History Points</div><div class="value">${history.length}</div></div>
     <div class="kpi"><div class="label">Reward Head MAE</div><div class="value ${latest.reward_mae != null ? (latest.reward_mae < 0.2 ? 'green' : latest.reward_mae < 0.4 ? 'yellow' : 'red') : ''}">${latest.reward_mae != null ? latest.reward_mae.toFixed(3) : '—'}</div><div class="sub">corr: ${latest.reward_corr != null ? (latest.reward_corr > 0 ? '+' : '') + latest.reward_corr.toFixed(3) : '—'}</div></div>
+    ${latest.head_alignment ? (() => {
+      const a = latest.head_alignment;
+      const cg = (a.conf_correct - a.conf_wrong);
+      const rg = (a.rew_correct - a.rew_wrong);
+      return `<div class="kpi"><div class="label">Conf Gap (C-W)</div><div class="value ${cg > 0 ? 'green' : cg < -0.01 ? 'red' : ''}">${cg >= 0 ? '+' : ''}${cg.toFixed(3)}</div><div class="sub">${a.n_correct}C / ${a.n_wrong}W</div></div>
+      <div class="kpi"><div class="label">Rew Gap (C-W)</div><div class="value ${rg > 0 ? 'green' : rg < -0.01 ? 'red' : ''}">${rg >= 0 ? '+' : ''}${rg.toFixed(3)}</div></div>`;
+    })() : ''}
   `;
 }
 
@@ -783,6 +795,55 @@ function renderRewardHeadChart(history) {
           title: { display: true, text: 'MAE (lower = better)', color: '#f85149', font: { size: 11 } } },
         y1: { position: 'right', min: -1.0, max: 1.0, grid: { drawOnChartArea: false }, ticks: { color: '#3fb950', callback: v => (v >= 0 ? '+' : '') + v.toFixed(1) },
           title: { display: true, text: 'Correlation (higher = better)', color: '#3fb950', font: { size: 11 } } }
+      } }
+  });
+}
+
+function renderHeadAlignChart(history) {
+  const pts = history.filter(h => h.head_alignment != null);
+  if (!pts.length) return;
+  const labels = pts.map(h => h.epoch);
+  // Confidence gap: correct - wrong (positive = head prefers correct answers)
+  const confGap = pts.map(h => {
+    const a = h.head_alignment;
+    return a.conf_correct - a.conf_wrong;
+  });
+  // Reward pred gap
+  const rewGap = pts.map(h => {
+    const a = h.head_alignment;
+    return a.rew_correct - a.rew_wrong;
+  });
+  // Novelty gap
+  const novGap = pts.map(h => {
+    const a = h.head_alignment;
+    return a.nov_correct - a.nov_wrong;
+  });
+  // Value gap
+  const valGap = pts.map(h => {
+    const a = h.head_alignment;
+    return a.val_correct - a.val_wrong;
+  });
+  const ctx = document.getElementById('headAlignChart').getContext('2d');
+  if (headAlignChartInst) headAlignChartInst.destroy();
+  headAlignChartInst = new Chart(ctx, {
+    type: 'line',
+    data: { labels, datasets: [
+      { label: 'Confidence gap', data: confGap, borderColor: '#6cb6ff', tension: 0.3, pointRadius: 2, fill: false },
+      { label: 'Reward pred gap', data: rewGap, borderColor: '#f85149', tension: 0.3, pointRadius: 2, fill: false },
+      { label: 'Novelty gap', data: novGap, borderColor: '#e3b341', tension: 0.3, pointRadius: 2, fill: false },
+      { label: 'Value gap', data: valGap, borderColor: '#57ab5a', tension: 0.3, pointRadius: 2, fill: false },
+    ] },
+    options: { responsive: true, maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { labels: { color: '#8b949e', font: { size: 11 }, boxWidth: 12 } },
+        tooltip: { backgroundColor: '#1c2128', titleColor: '#e6edf3', bodyColor: '#e6edf3', borderColor: '#30363d', borderWidth: 1,
+          callbacks: { label: c => `${c.dataset.label}: ${c.parsed.y >= 0 ? '+' : ''}${c.parsed.y.toFixed(4)}` } },
+        annotation: { annotations: { zeroLine: { type: 'line', yMin: 0, yMax: 0, borderColor: '#484f58', borderWidth: 1, borderDash: [4,4] } } }
+      },
+      scales: {
+        x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
+        y: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' },
+          title: { display: true, text: 'correct - wrong (positive = aligned)', color: '#8b949e', font: { size: 11 } } }
       } }
   });
 }

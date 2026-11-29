@@ -81,6 +81,15 @@ def collect_episodes(wm, an, env, batch_size=5):
     ppl_count = 0
     control_counts = Counter()
     combo_counts = Counter()
+    # Head alignment tracking at submit time
+    head_conf_correct = []   # confidence when correct
+    head_conf_wrong = []     # confidence when wrong
+    head_nov_correct = []    # novelty when correct
+    head_nov_wrong = []      # novelty when wrong
+    head_val_correct = []    # value when correct
+    head_val_wrong = []      # value when wrong
+    head_rew_correct = []    # reward pred when correct
+    head_rew_wrong = []      # reward pred when wrong
 
     for _ in range(batch_size):
         ctxs, opts_list, actions, lps, vals, rews, corrects, nov_targets, rew_preds = \
@@ -144,6 +153,21 @@ def collect_episodes(wm, an, env, batch_size=5):
                         c = conf.mean().item()
                     ppl_sum += abs(c - actual)
                     ppl_count += 1
+                # Head alignment at submit: track all heads for correct vs wrong
+                _c = c if conf is not None else 0.5
+                _n = an.last_novelty.mean().item() if an.last_novelty is not None and an.last_novelty.dim() > 0 else 0.5
+                _v = vals[-1] if vals else 0.0
+                _rp = rew_preds[-1] if rew_preds else 0.0
+                if info.get("correct"):
+                    head_conf_correct.append(_c)
+                    head_nov_correct.append(_n)
+                    head_val_correct.append(_v)
+                    head_rew_correct.append(_rp)
+                else:
+                    head_conf_wrong.append(_c)
+                    head_nov_wrong.append(_n)
+                    head_val_wrong.append(_v)
+                    head_rew_wrong.append(_rp)
             # Collect submit training data for channel weight head
             if "submit_data" in info:
                 sd = info["submit_data"]
@@ -190,7 +214,21 @@ def collect_episodes(wm, an, env, batch_size=5):
         rew_pred_mae = 0.0
         rew_pred_corr = 0.0
 
-    return all_steps, acc, control_counts, combo_counts, submit_samples, ppl, rew_pred_mae, rew_pred_corr
+    # Head alignment: mean per-head value for correct vs wrong at submit
+    def _mean(lst): return sum(lst) / len(lst) if lst else 0.0
+    head_alignment = {
+        "conf_correct": _mean(head_conf_correct),
+        "conf_wrong": _mean(head_conf_wrong),
+        "nov_correct": _mean(head_nov_correct),
+        "nov_wrong": _mean(head_nov_wrong),
+        "val_correct": _mean(head_val_correct),
+        "val_wrong": _mean(head_val_wrong),
+        "rew_correct": _mean(head_rew_correct),
+        "rew_wrong": _mean(head_rew_wrong),
+        "n_correct": len(head_conf_correct),
+        "n_wrong": len(head_conf_wrong),
+    }
+    return all_steps, acc, control_counts, combo_counts, submit_samples, ppl, rew_pred_mae, rew_pred_corr, head_alignment
 
 
 def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08, novelty_coeff=0.3,

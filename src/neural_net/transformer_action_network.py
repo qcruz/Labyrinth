@@ -142,7 +142,6 @@ class TransformerActionNetwork(nn.Module):
             nn.Linear(2 * self.d_model, self.d_model),
             nn.ReLU(),
             nn.Linear(self.d_model, 1),
-            nn.Tanh(),
         )
 
         # Scoring head: per-option WM channel scorer for submit answer selection.
