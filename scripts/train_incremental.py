@@ -798,12 +798,15 @@ def main():
             # Aggregate head alignment across domains
             ep_head_align = None
             if ep_head_aligns:
-                keys = ["conf_correct","conf_wrong","nov_correct","nov_wrong",
-                        "val_correct","val_wrong","rew_correct","rew_wrong"]
+                avg_keys = ["conf_correct","conf_wrong","nov_correct","nov_wrong",
+                            "rew_correct","rew_wrong"]
                 ep_head_align = {}
-                for k in keys:
+                for k in avg_keys:
                     vals_k = [a[k] for a in ep_head_aligns if a.get("n_correct",0)+a.get("n_wrong",0) > 0]
                     ep_head_align[k] = round(sum(vals_k)/len(vals_k), 4) if vals_k else 0.0
+                # Value explained variance: average across domains
+                ev_vals = [a["value_explained_var"] for a in ep_head_aligns if "value_explained_var" in a]
+                ep_head_align["value_explained_var"] = round(sum(ev_vals)/len(ev_vals), 4) if ev_vals else 0.0
                 n_c = sum(a.get("n_correct",0) for a in ep_head_aligns)
                 n_w = sum(a.get("n_wrong",0) for a in ep_head_aligns)
                 ep_head_align["n_correct"] = n_c
@@ -968,7 +971,7 @@ def main():
         print(f"    pressure={pressure} size_scale={size_scale} "
               f"eff_weight<{eff_w:.3f} eff_prob={eff_p:.2f}")
 
-    # ── Question DBs: rerank tiers + retire mastered/broken + save ──
+    # ── Question DBs: rerank tiers + save ──
     import importlib
     for _db_name, _db_mod_path, _db_getter in [
         ("GenTrain", "src.environments.general_train", "_get_db"),

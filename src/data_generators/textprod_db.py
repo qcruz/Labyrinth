@@ -193,8 +193,7 @@ class TextProdDB:
         """Re-rank by percentile — sort by success rate, distribute into 10 tiers.
 
         Top 10% → Tier 1 (easiest), bottom 10% → Tier 10 (hardest).
-        Retirement: 0% (broken) and 100% (mastered) — only if 1000+ active.
-        Always retires 0% questions with >10 attempts regardless of pool size.
+        No retirement — all questions stay in the pool and get re-tiered.
         """
         active = self.active_questions()
         rankable = [q for q in active
@@ -203,24 +202,7 @@ class TextProdDB:
         if not rankable:
             return
 
-        can_retire = len(active) >= 1000
-
-        to_rank = []
-        for q in rankable:
-            rate = q["correct"] / q["attempts"]
-            # Always retire 0% questions with >10 attempts (truly broken)
-            if rate == 0.0 and q["attempts"] > 10:
-                q["retired"] = True
-                q["retire_reason"] = "broken"
-            elif can_retire and rate == 0.0:
-                q["retired"] = True
-                q["retire_reason"] = "broken"
-            elif can_retire and rate == 1.0:
-                q["retired"] = True
-                q["retire_reason"] = "mastered"
-            else:
-                to_rank.append((rate, q))
-
+        to_rank = [(q["correct"] / q["attempts"], q) for q in rankable]
         to_rank.sort(key=lambda x: x[0], reverse=True)
         n = len(to_rank)
         for i, (rate, q) in enumerate(to_rank):

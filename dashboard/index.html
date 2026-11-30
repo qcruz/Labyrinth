@@ -819,10 +819,10 @@ function renderHeadAlignChart(history) {
     const a = h.head_alignment;
     return a.nov_correct - a.nov_wrong;
   });
-  // Value gap
-  const valGap = pts.map(h => {
+  // Value explained variance (1.0 = perfect, 0.0 = useless, negative = harmful)
+  const valEV = pts.map(h => {
     const a = h.head_alignment;
-    return a.val_correct - a.val_wrong;
+    return a.value_explained_var != null ? a.value_explained_var : (a.val_correct != null ? 0 : 0);
   });
   const ctx = document.getElementById('headAlignChart').getContext('2d');
   if (headAlignChartInst) headAlignChartInst.destroy();
@@ -832,7 +832,7 @@ function renderHeadAlignChart(history) {
       { label: 'Confidence gap', data: confGap, borderColor: '#6cb6ff', tension: 0.3, pointRadius: 2, fill: false },
       { label: 'Reward pred gap', data: rewGap, borderColor: '#f85149', tension: 0.3, pointRadius: 2, fill: false },
       { label: 'Novelty gap', data: novGap, borderColor: '#e3b341', tension: 0.3, pointRadius: 2, fill: false },
-      { label: 'Value gap', data: valGap, borderColor: '#57ab5a', tension: 0.3, pointRadius: 2, fill: false },
+      { label: 'Value expl. var', data: valEV, borderColor: '#57ab5a', tension: 0.3, pointRadius: 2, fill: false },
     ] },
     options: { responsive: true, maintainAspectRatio: false,
       interaction: { mode: 'index', intersect: false },
@@ -844,7 +844,7 @@ function renderHeadAlignChart(history) {
       scales: {
         x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
         y: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' },
-          title: { display: true, text: 'correct - wrong (positive = aligned)', color: '#8b949e', font: { size: 11 } } }
+          title: { display: true, text: 'gap (pos = aligned) / expl. var (1.0 = perfect)', color: '#8b949e', font: { size: 11 } } }
       } }
   });
 }

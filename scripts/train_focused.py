@@ -82,8 +82,6 @@ def collect_episodes(wm, an, env, batch_size=5):
     head_conf_wrong = []     # confidence when wrong
     head_nov_correct = []    # novelty when correct
     head_nov_wrong = []      # novelty when wrong
-    head_val_correct = []    # value when correct
-    head_val_wrong = []      # value when wrong
     head_rew_correct = []    # reward pred when correct
     head_rew_wrong = []      # reward pred when wrong
 
@@ -126,7 +124,11 @@ def collect_episodes(wm, an, env, batch_size=5):
                 rew_preds.append(rp.item() if rp is not None else 0.0)
             obs, reward, done, info = env.step(action.item())
             rews.append(reward)
-            corrects.append(1.0 if info.get("correct", False) else 0.0)
+            # Mark submit steps with actual correctness; non-submit steps get -1 sentinel
+            if info.get("content_selected") is not None:
+                corrects.append(1.0 if info.get("correct", False) else 0.0)
+            else:
+                corrects.append(-1.0)  # sentinel: not a submit step
 
             if "control" in info:
                 ctrl = info["control"]
@@ -161,17 +163,14 @@ def collect_episodes(wm, an, env, batch_size=5):
                     if _np is not None:
                         _np = _np.squeeze(0)
                         _n = _np.mean().item()  # mean over content options
-                _v = vals[-1] if vals else 0.0
                 _rp = rew_preds[-1] if rew_preds else 0.0
                 if info.get("correct"):
                     head_conf_correct.append(_c)
                     head_nov_correct.append(_n)
-                    head_val_correct.append(_v)
                     head_rew_correct.append(_rp)
                 else:
                     head_conf_wrong.append(_c)
                     head_nov_wrong.append(_n)
-                    head_val_wrong.append(_v)
                     head_rew_wrong.append(_rp)
             # Collect submit training data for channel weight head
             if "submit_data" in info:
@@ -202,13 +201,13 @@ def collect_episodes(wm, an, env, batch_size=5):
     acc = total_correct / max(total_attempts, 1)
     ppl = ppl_sum / max(ppl_count, 1)
 
-    # Reward prediction diagnostics
-    if all_steps and len(all_steps[0]) > 9:
-        rew_pred_errors = [abs(s[8] - s[9]) for s in all_steps]
+    # Reward prediction diagnostics — submit steps only (corr sentinel >= 0)
+    submit_steps = [s for s in all_steps if len(s) > 9 and s[6] >= 0]
+    if submit_steps:
+        rew_pred_errors = [abs(s[8] - s[9]) for s in submit_steps]
         rew_pred_mae = sum(rew_pred_errors) / len(rew_pred_errors)
-        # Correlation: how well does prediction track actual direction?
-        preds = [s[8] for s in all_steps]
-        actuals = [s[9] for s in all_steps]
+        preds = [s[8] for s in submit_steps]
+        actuals = [s[9] for s in submit_steps]
         mean_p = sum(preds) / len(preds)
         mean_a = sum(actuals) / len(actuals)
         cov = sum((p - mean_p) * (a - mean_a) for p, a in zip(preds, actuals))
@@ -220,6 +219,20 @@ def collect_episodes(wm, an, env, batch_size=5):
         rew_pred_mae = 0.0
         rew_pred_corr = 0.0
 
+    # Value head explained variance: 1 - Var(returns - V(s)) / Var(returns)
+    # V(s) = return - advantage (since return = advantage + V(s) in GAE)
+    if all_steps:
+        vals_all = [s[5] - s[4] for s in all_steps]
+        rets_all = [s[5] for s in all_steps]
+        mean_r = sum(rets_all) / len(rets_all)
+        var_ret = sum((r - mean_r) ** 2 for r in rets_all) / len(rets_all)
+        residuals = [r - v for r, v in zip(rets_all, vals_all)]
+        mean_res = sum(residuals) / len(residuals)
+        var_res = sum((r - mean_res) ** 2 for r in residuals) / len(residuals)
+        value_expl_var = 1.0 - var_res / var_ret if var_ret > 1e-8 else 0.0
+    else:
+        value_expl_var = 0.0
+
     # Head alignment: mean per-head value for correct vs wrong at submit
     def _mean(lst): return sum(lst) / len(lst) if lst else 0.0
     head_alignment = {
@@ -227,8 +240,7 @@ def collect_episodes(wm, an, env, batch_size=5):
         "conf_wrong": _mean(head_conf_wrong),
         "nov_correct": _mean(head_nov_correct),
         "nov_wrong": _mean(head_nov_wrong),
-        "val_correct": _mean(head_val_correct),
-        "val_wrong": _mean(head_val_wrong),
+        "value_explained_var": value_expl_var,
         "rew_correct": _mean(head_rew_correct),
         "rew_wrong": _mean(head_rew_wrong),
         "n_correct": len(head_conf_correct),
@@ -272,16 +284,22 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
                         torch.clamp(ratio, 0.8, 1.2) * adv_b).mean()
                         + 0.5 * F.smooth_l1_loss(v, ret_b)
                         - entropy_coeff * dist.entropy().mean())
-            mean_conf = conf.mean(dim=-1) if conf.dim() > 1 else conf
-            bce = F.binary_cross_entropy(mean_conf, corr_b)
-            batch_loss = ppo_loss + 0.5 * bce
+            batch_loss = ppo_loss
 
-            # Reward prediction loss: MSE between predicted and actual step reward.
-            # reward_pred is [batch, n_opts] — gather by taken action.
-            if reward_pred is not None and reward_pred.dim() > 1:
+            # Confidence BCE — submit steps only (corr_b >= 0).
+            # Non-submit steps have sentinel -1.0 and no meaningful correctness.
+            submit_mask = corr_b >= 0
+            if submit_mask.any():
+                mean_conf = conf.mean(dim=-1) if conf.dim() > 1 else conf
+                bce = F.binary_cross_entropy(mean_conf[submit_mask], corr_b[submit_mask])
+                batch_loss = batch_loss + 0.5 * bce
+
+            # Reward prediction loss — submit steps only.
+            # Non-submit step rewards are small step costs with no content signal.
+            if reward_pred is not None and reward_pred.dim() > 1 and submit_mask.any():
                 actual_rew_b = torch.tensor([s[9] for s in steps])
                 rp_for_action = reward_pred.gather(1, act_b.unsqueeze(1)).squeeze(1)
-                rew_loss = F.mse_loss(rp_for_action, actual_rew_b)
+                rew_loss = F.mse_loss(rp_for_action[submit_mask], actual_rew_b[submit_mask])
                 batch_loss = batch_loss + 0.3 * rew_loss
 
             # Novelty head is now trained separately on content options at submit time

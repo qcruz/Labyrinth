@@ -430,8 +430,7 @@ class GenTrainDB:
         """Re-rank by percentile — sort by success rate, distribute into 10 tiers.
 
         Top 10% → Tier 1 (easiest), bottom 10% → Tier 10 (hardest).
-        Retirement: 0% (broken) and 100% (mastered) — only if 1000+ active.
-        Always retires 0% questions with >10 attempts regardless of pool size.
+        No retirement — all questions stay in the pool and get re-tiered.
         """
         active = self.active_questions()
         rankable = [q for q in active
@@ -440,24 +439,7 @@ class GenTrainDB:
         if not rankable:
             return
 
-        can_retire = len(active) >= 1000
-
-        to_rank = []
-        for q in rankable:
-            rate = q["correct"] / q["attempts"]
-            # Always retire 0% questions with >10 attempts (truly broken)
-            if rate == 0.0 and q["attempts"] > 10:
-                q["retired"] = True
-                q["retire_reason"] = "broken"
-            elif can_retire and rate == 0.0:
-                q["retired"] = True
-                q["retire_reason"] = "broken"
-            elif can_retire and rate == 1.0:
-                q["retired"] = True
-                q["retire_reason"] = "mastered"
-            else:
-                to_rank.append((rate, q))
-
+        to_rank = [(q["correct"] / q["attempts"], q) for q in rankable]
         to_rank.sort(key=lambda x: x[0], reverse=True)
         n = len(to_rank)
         for i, (rate, q) in enumerate(to_rank):
@@ -477,21 +459,8 @@ class GenTrainDB:
         return changed
 
     def rotate_stale(self, max_age_days: int = STALE_AGE_DAYS) -> int:
-        """Retire questions from passages older than max_age_days. Returns count."""
-        cutoff = int(time.time()) - (max_age_days * 86400)
-        stale_passage_ids = set()
-        for p in self.passages:
-            if p.get("fetched_at", 0) < cutoff:
-                stale_passage_ids.add(p.get("id"))
-
-        retired = 0
-        for q in self.questions:
-            if (q.get("passage_id") in stale_passage_ids
-                    and not q.get("retired", False)):
-                q["retired"] = True
-                q["retire_reason"] = "stale"
-                retired += 1
-        return retired
+        """No-op — retirement disabled. All questions stay in the pool."""
+        return 0
 
     def add_passages(self, new_passages: list[dict],
                      max_questions_per: int = 8) -> int:
@@ -529,31 +498,8 @@ class GenTrainDB:
         return new_q_count
 
     def trim_pool(self, per_tier: int = 100) -> int:
-        """Retire excess questions so each tier has at most `per_tier` active.
-
-        Keeps the questions with the most attempts (preserves data).
-        Returns number of questions retired.
-        """
-        active = self.active_questions()
-
-        # Group by tier
-        by_tier: dict[int, list[dict]] = {}
-        for q in active:
-            t = q.get("difficulty_tier", 3)
-            by_tier.setdefault(t, []).append(q)
-
-        retired = 0
-        for tier, qs in by_tier.items():
-            if len(qs) <= per_tier:
-                continue
-            # Sort by attempts descending — keep most-tested questions
-            qs.sort(key=lambda q: q.get("attempts", 0), reverse=True)
-            for q in qs[per_tier:]:
-                q["retired"] = True
-                q["retire_reason"] = "pool_trim"
-                retired += 1
-
-        return retired
+        """No-op — retirement disabled. All questions stay in the pool."""
+        return 0
 
     def summary(self) -> dict:
         """Return DB stats summary."""
