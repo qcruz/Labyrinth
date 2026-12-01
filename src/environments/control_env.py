@@ -471,15 +471,11 @@ class ControlEnv(Environment):
         if chosen == CTRL_ABSORB and self._consecutive_count > 1:
             reward -= 0.5
 
-        # Per-step escalating cost
+        # Flat per-step cost (tiebreaker — real efficiency signal comes
+        # from per-round reward redistribution in the training loop)
         _FREE_CONTROLS = {CTRL_SUBMIT}
         if chosen not in _FREE_CONTROLS:
-            s = self._steps_this_round
-            if s <= 2:
-                cost = 0.05
-            else:
-                cost = 0.05 + 0.15 * (s - 2)
-            reward -= cost
+            reward -= 0.01
 
         # Check done conditions
         done = False

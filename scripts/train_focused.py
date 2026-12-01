@@ -197,6 +197,22 @@ def collect_episodes(wm, an, env, batch_size=5):
         if not rews:
             continue
 
+        # ── Per-round reward redistribution ──
+        # Each round ends at a submit step (corrects[t] >= 0).
+        # Sum all rewards in the round, divide equally across its steps.
+        # This gives exploration controls (retrieve, decompose, etc.) direct
+        # credit for the round's outcome instead of relying on GAE propagation.
+        round_start = 0
+        for t in range(len(rews)):
+            if corrects[t] >= 0:  # submit step = round boundary
+                round_len = t - round_start + 1
+                round_total = sum(rews[round_start:t + 1])
+                per_step = round_total / round_len
+                for s in range(round_start, t + 1):
+                    rews[s] = per_step
+                round_start = t + 1
+        # Any trailing steps after last submit (timeout) keep their original rewards
+
         gae, nv = 0.0, 0.0; advs, rets = [], []
         for t in reversed(range(len(rews))):
             delta = rews[t] + 0.99 * nv - vals[t]
