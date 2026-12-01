@@ -109,6 +109,7 @@ class TokenMathEnv(ControlEnv):
         self.correct_count = 0
         self.total_count = 0
         self.streak = 0
+        self._qtype_stats: dict[str, list[int]] = {}  # {q_type: [attempts, correct]}
 
         # D6+ MathDB crossover
         self._math_db = None
@@ -126,6 +127,7 @@ class TokenMathEnv(ControlEnv):
         self.correct_count = 0
         self.total_count = 0
         self.streak = 0
+        self._qtype_stats = {}
         self._current_db_question = None
         self._new_question()
 
@@ -229,6 +231,17 @@ class TokenMathEnv(ControlEnv):
         info["selected"] = option
         info["expected"] = self._answer_options[self._answer_correct_idx]
 
+        # Track question type for sub-domain stats
+        if self._current_db_question is not None:
+            qt = self._current_db_question.get("q_type", "unknown")
+        else:
+            qt = "on_the_fly"
+        info["q_type"] = qt
+        self._qtype_stats[qt] = self._qtype_stats.get(qt, [0, 0])
+        self._qtype_stats[qt][0] += 1
+        if correct:
+            self._qtype_stats[qt][1] += 1
+
         # Record attempt for DB questions
         if self._current_db_question is not None and self._math_db is not None:
             self._math_db.record_attempt(self._current_db_question["id"], correct)
@@ -256,6 +269,7 @@ class TokenMathEnv(ControlEnv):
         info["total_count"] = self.total_count
         info["streak"] = self.streak
         info["score"] = self.correct_count
+        info["qtype_stats"] = dict(self._qtype_stats)
         # Periodic save of MathDB
         if self._math_db is not None:
             _maybe_save_math_db(self._math_db)

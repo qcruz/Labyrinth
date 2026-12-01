@@ -158,7 +158,7 @@ HISTORY_PATH = "checkpoints/training_history.json"
 def _random_for_diff(d):
     return {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20}.get(d, 0.20)
 
-def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_controls_snapshot=None, epoch_time_s=None, epoch_accs=None, max_epoch=0, wm_nodes=0, wm_edges=0, perplexity=None, reward_mae=None, reward_corr=None, head_alignment=None):
+def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_controls_snapshot=None, epoch_time_s=None, epoch_accs=None, max_epoch=0, wm_nodes=0, wm_edges=0, perplexity=None, reward_mae=None, reward_corr=None, head_alignment=None, qtype_stats=None):
     """Append a snapshot to the training history JSON file."""
     # Compute PI
     pi_scores = []
@@ -201,6 +201,13 @@ def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_co
         entry["reward_corr"] = round(reward_corr, 4)
     if head_alignment is not None:
         entry["head_alignment"] = head_alignment
+    if qtype_stats is not None:
+        # Store as {q_type: {attempts, correct, accuracy}}
+        entry["qtype_stats"] = {
+            qt: {"attempts": att, "correct": cor,
+                 "accuracy": round(cor / att, 4) if att > 0 else 0.0}
+            for qt, (att, cor) in qtype_stats.items()
+        }
 
     # Load existing history or start fresh
     history = []
@@ -743,9 +750,10 @@ def main():
             ep_rew_corrs = []
             ep_head_aligns = []
             ep_controls = Counter()
+            ep_qtype_agg = {}  # aggregate question-type stats across domains
             for di, (name, env) in enumerate(domains):
                 dt0 = time.time()
-                steps, acc, counts, combos, sub_samples, ppl, rew_mae, rew_corr, head_align = collect_episodes(wm, an, env, batch_size=8, )
+                steps, acc, counts, combos, sub_samples, ppl, rew_mae, rew_corr, head_align, qtype_stats = collect_episodes(wm, an, env, batch_size=8, )
                 # Entropy decay: high early (explore), low later (exploit)
                 ent_coeff = max(0.02, 0.15 - 0.005 * ep)
                 ppo_update(an, steps, optimizer, entropy_coeff=ent_coeff,
@@ -765,6 +773,12 @@ def main():
                 group = name.rsplit("_", 1)[0]
                 if group in domain_controls:
                     domain_controls[group].update(counts)
+                # Aggregate question-type stats
+                for qt, (att, cor) in qtype_stats.items():
+                    if qt not in ep_qtype_agg:
+                        ep_qtype_agg[qt] = [0, 0]
+                    ep_qtype_agg[qt][0] += att
+                    ep_qtype_agg[qt][1] += cor
 
 
             ep_combined = []
@@ -818,7 +832,8 @@ def main():
                            wm_edges=_wm_diag['total_edges'],
                            perplexity=ep_ppl,
                            reward_mae=ep_rew_mae, reward_corr=ep_rew_corr,
-                           head_alignment=ep_head_align)
+                           head_alignment=ep_head_align,
+                           qtype_stats=ep_qtype_agg if ep_qtype_agg else None)
 
             # Periodic auto-escalation + checkpoint save during long runs
             if SAVE_EVERY > 0 and n_epochs > SAVE_EVERY and epoch_num % SAVE_EVERY == 0:

@@ -84,6 +84,7 @@ def collect_episodes(wm, an, env, batch_size=5):
     head_nov_wrong = []      # novelty when wrong
     head_rew_correct = []    # reward pred when correct
     head_rew_wrong = []      # reward pred when wrong
+    qtype_agg = {}  # {q_type: [attempts, correct]} aggregated across episodes
 
     for _ in range(batch_size):
         ctxs, opts_list, actions, lps, vals, rews, corrects, nov_targets, rew_preds = \
@@ -142,6 +143,14 @@ def collect_episodes(wm, an, env, batch_size=5):
                 actual = 1.0 if info.get("correct") else 0.0
                 if info.get("correct"):
                     total_correct += 1
+                # Aggregate per-question-type stats
+                qt = info.get("q_type")
+                if qt:
+                    if qt not in qtype_agg:
+                        qtype_agg[qt] = [0, 0]
+                    qtype_agg[qt][0] += 1
+                    if info.get("correct"):
+                        qtype_agg[qt][1] += 1
                 # Track perplexity: |confidence - actual|
                 conf = an.last_confidence
                 if conf is not None:
@@ -246,7 +255,7 @@ def collect_episodes(wm, an, env, batch_size=5):
         "n_correct": len(head_conf_correct),
         "n_wrong": len(head_conf_wrong),
     }
-    return all_steps, acc, control_counts, combo_counts, submit_samples, ppl, rew_pred_mae, rew_pred_corr, head_alignment
+    return all_steps, acc, control_counts, combo_counts, submit_samples, ppl, rew_pred_mae, rew_pred_corr, head_alignment, qtype_agg
 
 
 def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,

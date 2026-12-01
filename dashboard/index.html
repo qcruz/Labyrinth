@@ -201,6 +201,10 @@
     <h3>Head Alignment — Correct vs Wrong (at submit)</h3>
     <div class="chart-wrap"><canvas id="headAlignChart"></canvas></div>
   </div>
+  <div class="chart-box full">
+    <h3>Question Type Mix — Accuracy by Sub-Domain (trailing 30 epochs)</h3>
+    <div class="chart-wrap"><canvas id="qtypeChart"></canvas></div>
+  </div>
 </div>
 
 <div class="table-box">
@@ -489,7 +493,7 @@ const COLORS = [
   '#e3b341','#8b949e','#6cb6ff','#57ab5a','#cc6b2c','#986ee2'
 ];
 
-let piChartInst = null, domainChartInst = null, levelChartInst = null, barChartInst = null, rewardHeadChartInst = null, headAlignChartInst = null;
+let piChartInst = null, domainChartInst = null, levelChartInst = null, barChartInst = null, rewardHeadChartInst = null, headAlignChartInst = null, qtypeChartInst = null;
 const domainDetailCharts = {};
 let refreshTimer = null;
 let cachedHistory = null;
@@ -527,6 +531,7 @@ function render(history) {
   renderEpochTimeChart(history);
   renderRewardHeadChart(history);
   renderHeadAlignChart(history);
+  renderQtypeChart(history);
   renderTable(history);
   const latest = history[history.length - 1];
   const ago = Math.round((Date.now()/1000 - latest.timestamp));
@@ -846,6 +851,95 @@ function renderHeadAlignChart(history) {
         y: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' },
           title: { display: true, text: 'gap (pos = aligned) / expl. var (1.0 = perfect)', color: '#8b949e', font: { size: 11 } } }
       } }
+  });
+}
+
+function renderQtypeChart(history) {
+  const allPts = history.filter(h => h.qtype_stats != null);
+  if (!allPts.length) return;
+  const pts = allPts.slice(-30);
+
+  // Collect all q_types seen across the window
+  const allTypes = new Set();
+  pts.forEach(h => Object.keys(h.qtype_stats).forEach(t => allTypes.add(t)));
+
+  // Group q_types into categories for color assignment
+  const catColors = {
+    // Math
+    basic: '#58a6ff', single_step: '#79c0ff', two_step: '#388bfd', three_step: '#1f6feb',
+    nl_arithmetic: '#a5d6ff',
+    // Algebra
+    solve_x: '#d2a8ff', percentage: '#bc8cff', fraction: '#8b5cf6',
+    // Word problems
+    word_problem: '#f0883e',
+    // Equivalence
+    equivalence: '#f85149',
+    // Logic
+    logic_causal: '#57ab5a', logic_conditional: '#7ee787', logic_chain: '#3fb950',
+    logic_ordering: '#238636', logic_syllogism: '#2ea043', logic_set: '#56d364',
+    // Identity/exponent
+    identity: '#e3b341', exponent: '#d29922',
+    // Physics
+    physics_kinematics: '#f778ba', physics_newton: '#ff7b72', physics_ohm: '#ffa657',
+    physics_momentum: '#d2a8ff', physics_work: '#db61a2', physics_power: '#bc8cff',
+    physics_density: '#f9826c', physics_pressure: '#ffab70', physics_energy: '#ff9bce',
+    physics_wave: '#c9d1d9',
+    // Fallback
+    on_the_fly: '#8b949e', unknown: '#484f58',
+  };
+
+  const types = [...allTypes].sort();
+  const labels = pts.map(h => h.epoch);
+
+  const datasets = types.map(t => {
+    const data = pts.map(h => {
+      const s = (h.qtype_stats || {})[t];
+      if (!s || s.attempts === 0) return null;
+      return Math.round(s.accuracy * 100);
+    });
+    return {
+      label: t,
+      data,
+      borderColor: catColors[t] || '#8b949e',
+      backgroundColor: (catColors[t] || '#8b949e') + '33',
+      tension: 0.3,
+      pointRadius: 2,
+      fill: false,
+      spanGaps: true,
+    };
+  });
+
+  const ctx = document.getElementById('qtypeChart').getContext('2d');
+  if (qtypeChartInst) qtypeChartInst.destroy();
+  qtypeChartInst = new Chart(ctx, {
+    type: 'line',
+    data: { labels, datasets },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { labels: { color: '#8b949e', font: { size: 10 }, boxWidth: 10 }, position: 'right' },
+        tooltip: {
+          backgroundColor: '#1c2128', titleColor: '#e6edf3', bodyColor: '#e6edf3',
+          borderColor: '#30363d', borderWidth: 1,
+          callbacks: {
+            label: c => {
+              if (c.parsed.y == null) return null;
+              const h = pts[c.dataIndex];
+              const s = (h.qtype_stats || {})[c.dataset.label];
+              const n = s ? s.attempts : 0;
+              return `${c.dataset.label}: ${c.parsed.y}% (n=${n})`;
+            }
+          }
+        }
+      },
+      scales: {
+        x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
+        y: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' },
+          min: 0, max: 100,
+          title: { display: true, text: 'Accuracy %', color: '#8b949e', font: { size: 11 } } }
+      }
+    }
   });
 }
 
