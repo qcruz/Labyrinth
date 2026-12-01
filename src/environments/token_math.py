@@ -130,13 +130,12 @@ class TokenMathEnv(ControlEnv):
         self._new_question()
 
     def _new_question(self):
-        # Cumulative mix: pick this round's difficulty level
-        round_diff = random.randint(1, self.difficulty)
+        # MathDB handles tier mixing internally based on difficulty
         self._current_db_question = None
 
         # Always pull from MathDB
         self._ensure_db()
-        q = self._math_db.sample_question(difficulty=round_diff)
+        q = self._math_db.sample_question(difficulty=self.difficulty)
         if q is not None:
             self._current_db_question = q
             self._setup_db_question(q)
@@ -161,7 +160,10 @@ class TokenMathEnv(ControlEnv):
                 self._answer_options.append(distractors.pop())
             else:
                 # Fallback distractor
-                self._answer_options.append(str(int(correct) + random.choice([-7, -5, 5, 7])))
+                try:
+                    self._answer_options.append(str(int(correct) + random.choice([-7, -5, 5, 7])))
+                except ValueError:
+                    self._answer_options.append("unknown")
 
         self.context_tokens = list(q["context_tokens"])
         # Working buffer = context without trailing "?"
