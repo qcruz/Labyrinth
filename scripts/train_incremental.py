@@ -652,7 +652,7 @@ def main():
     # Auto-escalate: threshold = random_baseline + 10pp, min 3 episodes
     # D1(2opts)=50%+10%=60%, D2(3opts)=33%+10%=43%, D3(4opts)=25%+10%=35%, D4(5opts)=20%+10%=30%, D5+=30%
     _OPTION_RANDOM = {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20}
-    MIN_EPISODES_TO_ESCALATE = 3
+    MIN_EPISODES_TO_ESCALATE = 10
     escalated = []
     for i, (name, cls, diff) in enumerate(ALL_DOMAINS):
         group = name.rsplit("_", 1)[0]
