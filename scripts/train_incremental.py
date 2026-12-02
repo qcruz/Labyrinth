@@ -1006,8 +1006,22 @@ def main():
             print(f"  {_db_name} DB update skipped: {e}")
 
     # ── Corpus replenishment every N epochs ──
-    if start_epoch > 0 and start_epoch % CORPUS_REPLENISH_INTERVAL == 0:
-        replenish_wm(wm, n_seqs=CORPUS_SEQS_PER_REPLENISH)
+    _corpus_replenish_on = True
+    _corpus_replenish_size = CORPUS_SEQS_PER_REPLENISH
+    if os.path.exists(_config_path):
+        try:
+            with open(_config_path) as _cf:
+                _dash_cfg3 = json.load(_cf)
+            if "corpus_replenish_enabled" in _dash_cfg3:
+                _corpus_replenish_on = _dash_cfg3["corpus_replenish_enabled"]
+            if "corpus_replenish_size" in _dash_cfg3:
+                _corpus_replenish_size = int(_dash_cfg3["corpus_replenish_size"])
+        except Exception:
+            pass
+    if _corpus_replenish_on and start_epoch > 0 and start_epoch % CORPUS_REPLENISH_INTERVAL == 0:
+        replenish_wm(wm, n_seqs=_corpus_replenish_size)
+    elif not _corpus_replenish_on:
+        print("  Corpus replenishment: DISABLED (dashboard toggle)")
 
     # ── TextGen periodic retraining ──
     # Check dashboard config for toggle

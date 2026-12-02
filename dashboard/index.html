@@ -149,6 +149,10 @@
     <span style="color:var(--border)">|</span>
     <label style="color:var(--muted);font-size:12px"><input type="checkbox" id="sleepstateToggle" checked onchange="saveSleepstateToggle()"> Sleepstate</label>
     <span style="color:var(--border)">|</span>
+    <label style="color:var(--muted);font-size:12px"><input type="checkbox" id="corpusReplenishToggle" checked onchange="saveCorpusReplenish()"> Corpus Feed</label>
+    <input type="range" id="corpusReplenishSize" min="0" max="500" step="10" value="200" onchange="saveCorpusReplenish()" style="width:60px;vertical-align:middle;">
+    <span id="corpusReplenishLabel" style="color:var(--muted);font-size:11px;">200</span>
+    <span style="color:var(--border)">|</span>
     <label style="color:var(--muted);font-size:12px"><input type="checkbox" id="autoRefresh" checked> Auto 30s</label>
     <button class="refresh-btn" onclick="loadData()">Reload</button>
     <div class="status" id="statusText">Loading...</div>
@@ -1669,6 +1673,37 @@ async function loadSleepstateToggle() {
   } catch(e) {}
 }
 
+// ═══════════════════ CORPUS REPLENISH TOGGLE ═══════════════════
+
+async function saveCorpusReplenish() {
+  const enabled = document.getElementById('corpusReplenishToggle').checked;
+  const size = parseInt(document.getElementById('corpusReplenishSize').value) || 200;
+  document.getElementById('corpusReplenishLabel').textContent = size;
+  try {
+    await fetch('/an-config', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({corpus_replenish_enabled: enabled, corpus_replenish_size: size})
+    });
+  } catch(e) { console.error('Failed to save corpus replenish config:', e); }
+}
+
+async function loadCorpusReplenish() {
+  try {
+    const resp = await fetch('/config');
+    if (resp.ok) {
+      const cfg = await resp.json();
+      if (cfg.corpus_replenish_enabled !== undefined) {
+        document.getElementById('corpusReplenishToggle').checked = cfg.corpus_replenish_enabled;
+      }
+      if (cfg.corpus_replenish_size !== undefined) {
+        document.getElementById('corpusReplenishSize').value = cfg.corpus_replenish_size;
+        document.getElementById('corpusReplenishLabel').textContent = cfg.corpus_replenish_size;
+      }
+    }
+  } catch(e) {}
+}
+
 // ═══════════════════ QUESTIONS TAB ═══════════════════
 
 let qData = null;
@@ -1849,6 +1884,7 @@ loadData();
 checkTrainStatus();
 buildFeedSourceUI();
 loadSleepstateToggle();
+loadCorpusReplenish();
 </script>
 </body>
 </html>
