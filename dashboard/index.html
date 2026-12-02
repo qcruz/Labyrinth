@@ -1278,10 +1278,24 @@ function renderWeightTable(tbodyId, weights) {
   }).join('');
 }
 
+function _aggregateControls(history) {
+  // Merge controls across ALL history entries for stable cumulative totals
+  const controls = {};
+  for (const entry of history) {
+    if (!entry.controls) continue;
+    for (const [dom, ctrl] of Object.entries(entry.controls)) {
+      if (!controls[dom]) controls[dom] = {};
+      for (const [tok, count] of Object.entries(ctrl)) {
+        controls[dom][tok] = (controls[dom][tok] || 0) + count;
+      }
+    }
+  }
+  return controls;
+}
+
 function renderControlTokenTotals(history) {
   const container = document.getElementById('ctrlTokenTotals');
-  const latest = history[history.length - 1];
-  const controls = latest.controls || {};
+  const controls = _aggregateControls(history);
   if (!Object.keys(controls).length) {
     container.innerHTML = '<p style="color:var(--muted)">No control token data in history</p>';
     return;
@@ -1296,6 +1310,7 @@ function renderControlTokenTotals(history) {
   const grand = Object.values(totals).reduce((s, v) => s + v, 0);
   if (grand === 0) { container.innerHTML = '<p style="color:var(--muted)">No actions recorded</p>'; return; }
   const sorted = Object.entries(totals).sort((a, b) => b[1] - a[1]);
+  const latest = history[history.length - 1];
   const rows = sorted.map(([tok, count], i) => {
     const pct = (count / grand * 100);
     const cleanName = tok.replace(/[^a-zA-Z_]/g, '');
@@ -1308,13 +1323,12 @@ function renderControlTokenTotals(history) {
     </div>`;
   }).join('');
   container.innerHTML = `<div style="padding:8px 0;">${rows}</div>
-    <div style="font-size:11px;color:var(--muted);margin-top:4px;">Total: ${grand.toLocaleString()} actions across ${Object.keys(controls).length} domains (epoch ${latest.epoch})</div>`;
+    <div style="font-size:11px;color:var(--muted);margin-top:4px;">Total: ${grand.toLocaleString()} actions across ${Object.keys(controls).length} domains (${history.length} epochs)</div>`;
 }
 
 function renderControlTokenCharts(history) {
   const container = document.getElementById('ctrlTokenCharts');
-  const latest = history[history.length - 1];
-  const controls = latest.controls || {};
+  const controls = _aggregateControls(history);
   if (!Object.keys(controls).length) {
     container.innerHTML = '<p style="color:var(--muted)">No control token data in history</p>';
     return;
