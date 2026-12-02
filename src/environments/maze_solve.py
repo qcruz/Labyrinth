@@ -170,12 +170,12 @@ class MazeSolveEnv(Environment):
                     reward = -0.1  # revisiting
                 self.path.append(self.pos)
             else:
-                reward = -0.3  # walked into wall
+                reward = -1.0  # walked into wall
 
         # Check if reached goal
         if self.pos == self.goal:
             efficiency = max(0, self.max_steps_per_maze - self.step_count) / self.max_steps_per_maze
-            reward = 3.0 + 2.0 * efficiency
+            reward = 1.0 + 2.0 * efficiency
             self.correct_count += 1
             self.total_count += 1
             self.round += 1

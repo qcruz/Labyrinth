@@ -365,14 +365,14 @@ class CooperativeAcquisitionEnv(ControlEnv):
                 # Gap detected, absorbed, and verified — full reward
                 self.gaps_closed += 1
                 info["gap_closed"] = True
-                reward = 3.0
+                reward = 1.0
             else:
                 # Answered correctly without needing absorption
-                reward = 1.5
+                reward = 1.0
         else:
             if self.is_gap and not self.absorbed:
                 # Gap question, didn't absorb, failed — expected
-                reward = -0.5
+                reward = -1.0
             else:
                 reward = -1.0
 
@@ -395,6 +395,4 @@ class CooperativeAcquisitionEnv(ControlEnv):
     def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
         self.steps_this_round += 1
         obs, reward, done, info = super().step(action)
-        if not done:
-            reward += -0.02  # step penalty
         return obs, reward, done, info

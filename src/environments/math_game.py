@@ -107,7 +107,7 @@ class MathGameEnv(Environment):
         if correct:
             self.streak += 1
             self.correct_count += 1
-            reward = 1.0 + 0.5 * min(self.streak, 10)  # streak bonus
+            reward = 1.0
         else:
             self.streak = 0
             reward = -1.0

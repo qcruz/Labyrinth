@@ -210,7 +210,7 @@ class KinshipReasoningEnv(ControlEnv):
 
         if correct:
             self.correct_count += 1
-            reward = 2.0
+            reward = 1.0
         else:
             reward = -1.0
 
@@ -227,8 +227,3 @@ class KinshipReasoningEnv(ControlEnv):
         info["accuracy"] = accuracy
         info["score"] = self.correct_count
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        obs, reward, done, info = super().step(action)
-        if not done:
-            reward += -0.02
-        return obs, reward, done, info

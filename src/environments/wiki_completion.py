@@ -133,7 +133,7 @@ class WikiCompletionEnv(ControlEnv):
 
         if correct:
             self.correct_count += 1
-            reward = 2.0
+            reward = 1.0
         else:
             reward = -1.0
 

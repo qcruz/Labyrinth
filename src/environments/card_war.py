@@ -116,7 +116,7 @@ class CardWarEnv(ControlEnv):
         if option == "play":
             multiplier = 2.0 if self.doubled else 1.0
             if agent_val > opp_val:
-                reward = 1.5 * multiplier
+                reward = 1.0 * multiplier
                 self.wins += 1
                 self.result_history.append("won")
             elif agent_val < opp_val:
@@ -129,7 +129,7 @@ class CardWarEnv(ControlEnv):
             round_over = True
 
         elif option == "fold":
-            reward = -0.3
+            reward = -1.0
             self.result_history.append("folded")
             round_over = True
 
@@ -144,7 +144,7 @@ class CardWarEnv(ControlEnv):
         elif option == "peek":
             if not self.peeked:
                 self.peeked = True
-                reward = -0.3
+                reward = -1.0
             else:
                 reward = -0.1
             self._new_question()
@@ -156,7 +156,7 @@ class CardWarEnv(ControlEnv):
 
         else:
             # Unknown/empty option (e.g. bare submit) — treat as fold
-            reward = -0.3
+            reward = -1.0
             self.result_history.append("folded")
             round_over = True
 
@@ -181,8 +181,3 @@ class CardWarEnv(ControlEnv):
         info["losses"] = self.losses
         info["score"] = self.score
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        obs, reward, done, info = super().step(action)
-        if not done:
-            reward += -0.02
-        return obs, reward, done, info

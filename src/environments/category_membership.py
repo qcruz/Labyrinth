@@ -252,7 +252,7 @@ class CategoryMembershipEnv(ControlEnv):
         if correct:
             self.streak += 1
             self.correct_count += 1
-            reward = 2.0 + 0.3 * min(self.streak, 10)
+            reward = 1.0
         else:
             self.streak = 0
             reward = -1.0
@@ -291,10 +291,10 @@ class CategoryMembershipEnv(ControlEnv):
         if correct:
             self.streak += 1
             self.correct_count += 1
-            reward = 3.0
+            reward = 1.0
         else:
             self.streak = 0
-            reward = -0.5
+            reward = -1.0
 
         self.round_num += 1
         if self.round_num < self.max_rounds:
@@ -315,6 +315,4 @@ class CategoryMembershipEnv(ControlEnv):
     def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
         self.steps_this_round += 1
         obs, reward, done, info = super().step(action)
-        if not done:
-            reward += -0.02
         return obs, reward, done, info

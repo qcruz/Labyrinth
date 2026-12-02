@@ -336,7 +336,7 @@ class SequenceCompletionEnv(ControlEnv):
         if correct:
             self.streak += 1
             self.correct_count += 1
-            reward = 2.0 + 0.3 * min(self.streak, 10)
+            reward = 1.0
         else:
             self.streak = 0
             reward = -1.0
@@ -363,6 +363,4 @@ class SequenceCompletionEnv(ControlEnv):
     def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
         self.steps_this_round += 1
         obs, reward, done, info = super().step(action)
-        if not done:
-            reward += -0.02
         return obs, reward, done, info

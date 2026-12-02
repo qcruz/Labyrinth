@@ -177,7 +177,7 @@ class TradingGameEnv(Environment):
             final_value = self.cash + self.position * self.price
             profit = final_value - self.initial_value
             if profit > 0:
-                reward = 2.0 + profit / self.initial_value
+                reward = 1.0 + profit / self.initial_value
                 self.profitable_rounds += 1
             else:
                 reward = -1.0 + profit / self.initial_value

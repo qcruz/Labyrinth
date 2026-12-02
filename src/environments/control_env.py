@@ -467,10 +467,6 @@ class ControlEnv(Environment):
         else:
             reward = self._on_control(chosen, info)
 
-        # Strong penalty for consecutive absorb
-        if chosen == CTRL_ABSORB and self._consecutive_count > 1:
-            reward -= 0.5
-
         # Flat per-step cost (tiebreaker — real efficiency signal comes
         # from per-round reward redistribution in the training loop)
         _FREE_CONTROLS = {CTRL_SUBMIT}
@@ -505,7 +501,7 @@ class ControlEnv(Environment):
         """
         if not self._wm or not self._wm._ctx_activation:
             info["write_text_empty"] = True
-            return -0.1
+            return 0.0
 
         # Find most activated node
         act = self._wm._ctx_activation
@@ -514,7 +510,7 @@ class ControlEnv(Environment):
 
         if not best_token:
             info["write_text_empty"] = True
-            return -0.1
+            return 0.0
 
         self.token_buffer = best_token
         info["write_text_token"] = best_token
@@ -525,7 +521,7 @@ class ControlEnv(Environment):
         """Move token_buffer contents to string_buffer. Clears token_buffer."""
         if not self.token_buffer:
             info["append_text_empty"] = True
-            return -0.1
+            return 0.0
 
         self.string_buffer.append(self.token_buffer)
         info["append_text_token"] = self.token_buffer
@@ -549,12 +545,12 @@ class ControlEnv(Environment):
         their token text. This is the bridge from WM activation → text buffer.
         """
         if not self._wm:
-            return -0.1
+            return 0.0
 
         wm = self._wm
         if not wm._ctx_activation:
             info["read_activation_empty"] = True
-            return -0.1
+            return 0.0
 
         _READ_ACT_CUTOFF = 0.65
 
@@ -587,12 +583,12 @@ class ControlEnv(Environment):
         unactivated neighbors weighted by parent activation × edge weight.
         """
         if not self._wm:
-            return -0.1
+            return 0.0
 
         wm = self._wm
         if not wm._ctx_activation:
             info["retrieve_empty"] = True
-            return -0.1
+            return 0.0
 
         _RETRIEVE_MAX_NEW = 10
         _RETRIEVE_CTX_SAMPLE = 20
@@ -635,7 +631,7 @@ class ControlEnv(Environment):
         from itertools import combinations
 
         if not self._wm:
-            return -0.1
+            return 0.0
 
         # Read string_buffer tokens as WM addresses
         content = [t for t in self.string_buffer
@@ -643,7 +639,7 @@ class ControlEnv(Environment):
 
         if len(content) < 2:
             info["decompose_empty"] = True
-            return -0.1
+            return 0.0
 
         combos = list(combinations(content, 2))
         if len(content) >= 3:
@@ -690,14 +686,14 @@ class ControlEnv(Environment):
         from itertools import combinations
 
         if not self._wm:
-            return -0.1
+            return 0.0
 
         content = [t for t in self.string_buffer
                    if t and t not in ALL_CONTROL_TOKENS and t in self._wm.vocab]
 
         if len(content) < 2:
             info["rephrase_empty"] = True
-            return -0.1
+            return 0.0
 
         all_pairs = list(combinations(content, 2))
         if len(all_pairs) > 15:
@@ -732,11 +728,11 @@ class ControlEnv(Environment):
     def _do_generate(self, info: dict) -> float:
         """Call TextGen with string_buffer as prompt, write output to string_buffer."""
         if not self._textgen or not self._textgen._trained:
-            return -0.1
+            return 0.0
 
         prompt = self.string_buffer[-15:] if self.string_buffer else []
         if not prompt:
-            return -0.1
+            return 0.0
 
         try:
             gen = self._textgen.generate(
@@ -748,7 +744,7 @@ class ControlEnv(Environment):
             info["generated"] = new_tokens
             return 0.0
         except Exception:
-            return -0.1
+            return 0.0
 
     def _do_review(self, info: dict) -> float:
         """Suppress weakly-connected activation nodes.
@@ -805,12 +801,12 @@ class ControlEnv(Environment):
         """
         if not self._pending_answers or not self._an or not self._wm:
             info["evaluate_empty"] = True
-            return -0.1
+            return 0.0
 
         candidates = self._pending_answers["candidates"]
         if len(candidates) <= 1:
             info["evaluate_too_few"] = True
-            return -0.1
+            return 0.0
 
         # Score via scoring AN
         opt_tokens = [t.split() if ' ' in t else [t] for t in candidates]
@@ -852,9 +848,6 @@ class ControlEnv(Environment):
         info["evaluate_remaining"] = len(new_candidates)
         info["evaluate_logits"] = logits.tolist()
         return 0.0
-
-    # Base reward for attempting content selection
-    ATTEMPT_REWARD = 0.0
 
     def _do_submit(self, info: dict) -> float:
         """Submit: WM-scored answer selection using AN scoring head."""
@@ -899,21 +892,8 @@ class ControlEnv(Environment):
                 info["submit_data"] = self._last_submit_data
                 self._last_submit_data = None
 
-            base_reward = self._on_content_selected(
+            reward = self._on_content_selected(
                 selected_idx, selected_option, info)
-
-            conf = self._get_confidence()
-            if correct:
-                reward = self.ATTEMPT_REWARD + base_reward * (0.7 + 0.6 * conf)
-            else:
-                reward = self.ATTEMPT_REWARD + base_reward * (0.5 + conf)
-
-            n_controls = self._controls_before_submit
-            if n_controls > 0:
-                scale = 1.0 + 0.1 * n_controls
-                outcome = reward - self.ATTEMPT_REWARD
-                reward = self.ATTEMPT_REWARD + outcome * scale
-            info["controls_before_submit"] = n_controls
 
             # Reset for next round
             self._pending_answers = None
@@ -961,22 +941,9 @@ class ControlEnv(Environment):
             info["empty_submit"] = True
             bare = (self._controls_before_submit == 0)
             info["bare_submit"] = bare
-            base_reward = self._on_content_selected(-1, "", info)
-            correct = info.get("correct", False)
+            reward = self._on_content_selected(-1, "", info)
             if info.get("content_selected") is None:
                 info["content_selected"] = "submit"
-
-            conf = self._get_confidence()
-            if correct:
-                reward = self.ATTEMPT_REWARD + base_reward * (0.7 + 0.6 * conf)
-            else:
-                reward = self.ATTEMPT_REWARD + base_reward * (0.5 + conf)
-
-            n_controls = self._controls_before_submit
-            if n_controls > 0:
-                scale = 1.0 + 0.1 * n_controls
-                outcome = reward - self.ATTEMPT_REWARD
-                reward = self.ATTEMPT_REWARD + outcome * scale
 
             self._steps_this_round = 0
             self._controls_before_submit = 0
@@ -1009,15 +976,13 @@ class ControlEnv(Environment):
             info["absorb_capped"] = True
             return 0.0
 
-        escalating_cost = -0.05 * self._absorb_count
-
         if not self._wm:
-            return escalating_cost
+            return 0.0
 
         # Read string_buffer as content to absorb (filter out control tokens)
         content = [t for t in self.string_buffer if t and t not in ALL_CONTROL_TOKENS]
         if not content:
-            return escalating_cost
+            return 0.0
 
         import random as _rng
         if len(content) > 15:
@@ -1056,7 +1021,7 @@ class ControlEnv(Environment):
             info["absorb_strengthened"] = strengthened
             wm._ctx_emb_dirty = True
 
-        return self._on_absorb(content, w, info) + escalating_cost
+        return self._on_absorb(content, w, info)
 
     def _measure_novelty(self, tokens: list[str]) -> float:
         """Measure how novel a token sequence is to the WM."""
@@ -1096,12 +1061,12 @@ class ControlEnv(Environment):
         if self._is_generate_mode():
             info["option_state_blocked"] = True
             info["generate_mode"] = True
-            return -0.2
+            return 0.0
 
         content_opts, correct_idx = self._get_content_options()
         if not content_opts:
             info["option_state_empty"] = True
-            return -0.1
+            return 0.0
 
         # Trim options based on difficulty
         content_opts, correct_idx, old_to_new = self._trim_options_for_difficulty(
@@ -1149,7 +1114,7 @@ class ControlEnv(Environment):
         neighbors, activates the strongest ones. Pure activation.
         """
         if not self._wm:
-            return -0.1
+            return 0.0
 
         wm = self._wm
         # Collect WM node IDs from string_buffer tokens
@@ -1162,7 +1127,7 @@ class ControlEnv(Environment):
 
         if not address_ids:
             info["query_direct_empty"] = True
-            return -0.1
+            return 0.0
 
         # For each address, activate its top-5 neighbors
         activated_count = 0
@@ -1201,14 +1166,14 @@ class ControlEnv(Environment):
         from itertools import combinations
 
         if not self._wm:
-            return -0.1
+            return 0.0
 
         wm = self._wm
         content = [t for t in self.string_buffer
                    if t and t not in ALL_CONTROL_TOKENS and t in wm.vocab]
         if len(content) < 2:
             info["query_compare_empty"] = True
-            return -0.1
+            return 0.0
 
         combos = list(combinations(content, 2))
         if len(combos) > 10:
@@ -1254,7 +1219,7 @@ class ControlEnv(Environment):
         Replaces sequence-ID-based lookup with rich edge metadata.
         """
         if not self._wm:
-            return -0.1
+            return 0.0
 
         wm = self._wm
         address_ids = []
@@ -1266,7 +1231,7 @@ class ControlEnv(Environment):
 
         if not address_ids:
             info["query_sequence_empty"] = True
-            return -0.1
+            return 0.0
 
         from src.world_model.token_graph_world_model import _E_CS, _E_EA
 
@@ -1311,7 +1276,7 @@ class ControlEnv(Environment):
         directly (no string_buffer needed).
         """
         if not self._wm:
-            return -0.1
+            return 0.0
 
         wm = self._wm
         from src.world_model.token_graph_world_model import _E_CS, _E_EA
@@ -1320,7 +1285,7 @@ class ControlEnv(Environment):
         top_active = sorted(wm._ctx_activation.items(), key=lambda x: x[1], reverse=True)[:10]
         if not top_active:
             info["query_edge_empty"] = True
-            return -0.1
+            return 0.0
 
         _EA_CUTOFF = 0.3  # only edges that have been recently co-activated
         candidates: dict[int, float] = {}
@@ -1361,13 +1326,13 @@ class ControlEnv(Environment):
     def _do_focus(self, info: dict) -> float:
         """Remove bottom 50% of activated nodes each call."""
         if not self._wm:
-            return -0.1
+            return 0.0
 
         wm = self._wm
         act = wm._ctx_activation
         if len(act) <= 10:
             info["focus_skip"] = "already_small"
-            return -0.05
+            return 0.0
 
         before = len(act)
         sorted_act = sorted(act.items(), key=lambda x: x[1], reverse=True)
@@ -1384,18 +1349,18 @@ class ControlEnv(Environment):
         info["focus_before"] = before
         info["focus_after"] = len(act)
         info["focus_pruned"] = len(pruned)
-        return -0.05
+        return 0.0
 
     def _do_suppress(self, info: dict) -> float:
         """Remove answer option tokens from activation state."""
         if not self._wm:
-            return -0.1
+            return 0.0
 
         wm = self._wm
         ans = self._pending_answers
         if not ans:
             info["suppress_skip"] = "no_answers"
-            return -0.05
+            return 0.0
 
         candidates = ans.get("candidates", [])
         suppressed = 0
@@ -1412,18 +1377,18 @@ class ControlEnv(Environment):
 
         info["suppress_count"] = suppressed
         info["suppress_candidates"] = len(candidates)
-        return -0.05
+        return 0.0
 
     def _do_boost(self, info: dict) -> float:
         """Spread activation one hop outward, adding up to 20 nodes per call."""
         if not self._wm:
-            return -0.1
+            return 0.0
 
         wm = self._wm
         act = wm._ctx_activation
         if not act:
             info["boost_skip"] = "no_activation"
-            return -0.05
+            return 0.0
 
         new_activations = {}
         for nid, act_val in list(act.items()):
@@ -1451,18 +1416,18 @@ class ControlEnv(Environment):
 
         info["boost_added"] = added
         info["boost_total"] = len(act)
-        return -0.05
+        return 0.0
 
     def _do_dampen(self, info: dict) -> float:
         """Reduce all activation weights by a decay factor (0.7)."""
         if not self._wm:
-            return -0.1
+            return 0.0
 
         wm = self._wm
         act = wm._ctx_activation
         if not act:
             info["dampen_skip"] = "no_activation"
-            return -0.05
+            return 0.0
 
         decay = 0.7
         to_remove = []
@@ -1481,18 +1446,18 @@ class ControlEnv(Environment):
         info["dampen_decay"] = decay
         info["dampen_pruned"] = len(to_remove)
         info["dampen_remaining"] = len(act)
-        return -0.05
+        return 0.0
 
     def _do_prune(self, info: dict) -> float:
         """Decay weak edges around activated nodes."""
         if not self._wm:
-            return -0.1
+            return 0.0
 
         wm = self._wm
         act = wm._ctx_activation
         if not act:
             info["prune_skip"] = "no_activation"
-            return -0.05
+            return 0.0
 
         import random as _rng
 
@@ -1541,12 +1506,12 @@ class ControlEnv(Environment):
         info["prune_decayed"] = decayed_count
         info["prune_removed"] = removed_count
         info["prune_nodes_checked"] = len(act_items)
-        return -0.05
+        return 0.0
 
     def _do_scatter(self, info: dict) -> float:
         """Lightly activate random WM nodes."""
         if not self._wm:
-            return -0.1
+            return 0.0
 
         import random as _rng
 
@@ -1554,7 +1519,7 @@ class ControlEnv(Environment):
         vocab_size = len(wm.vocab)
         if vocab_size < 20:
             info["scatter_skip"] = "vocab_too_small"
-            return -0.05
+            return 0.0
 
         _SCATTER_N = 10
         _SCATTER_WEIGHT = 0.1
@@ -1574,7 +1539,7 @@ class ControlEnv(Environment):
 
         info["scatter_added"] = added
         info["scatter_total_activated"] = len(wm._ctx_activation)
-        return -0.05
+        return 0.0
 
     # ── Subclass hooks ──
 
@@ -1596,8 +1561,8 @@ class ControlEnv(Environment):
         return 0.0
 
     def _on_skip(self, info: dict) -> float:
-        """Called on skip. Small penalty to discourage wasted turns."""
-        return -0.05
+        """Called on skip."""
+        return 0.0
 
     def _get_content_options(self) -> tuple[list[str], int]:
         """Return (options_list, correct_idx) for content selection.
@@ -1661,21 +1626,7 @@ class ControlEnv(Environment):
         info["expected"] = answer
         info["generate_difficulty"] = d
 
-        base_reward = self._on_content_selected(-1, answer if correct else "", info)
-
-        if correct:
-            if d >= 10:
-                reward = base_reward * 1.5
-            elif d >= 9:
-                reward = base_reward * 1.2
-            else:
-                reward = base_reward
-        else:
-            if d <= 7:
-                reward = max(base_reward, -0.3)
-            else:
-                reward = base_reward
-
+        reward = self._on_content_selected(-1, answer if correct else "", info)
         return reward
 
     def _trim_options_for_difficulty(self, options: list[str], correct_idx: int

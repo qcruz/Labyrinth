@@ -165,7 +165,7 @@ class TwentyQuestionsEnv(Environment):
             guess = chosen[6:]  # strip "guess_"
             if guess == self._target:
                 efficiency = max(0, self.max_questions - self.question_count) / self.max_questions
-                reward = 3.0 + 2.0 * efficiency
+                reward = 1.0 + 2.0 * efficiency
                 self.correct_count += 1
             else:
                 reward = -1.0
@@ -197,7 +197,7 @@ class TwentyQuestionsEnv(Environment):
                         reward = 1.0  # narrowed to one
                         self.correct_count += 1
                     else:
-                        reward = -0.5
+                        reward = -1.0
                 else:
                     reward = -1.0
                 self.total_count += 1

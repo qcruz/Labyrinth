@@ -362,7 +362,7 @@ class GapDetectionEnv(ControlEnv):
         if correct:
             self.streak += 1
             self.correct_count += 1
-            reward = 2.0 + 0.3 * min(self.streak, 10)
+            reward = 1.0
         else:
             self.streak = 0
             reward = -1.0
@@ -416,10 +416,10 @@ class GapDetectionEnv(ControlEnv):
         if correct:
             self.streak += 1
             self.correct_count += 1
-            reward = 3.0 + 0.3 * min(self.streak, 10)  # higher reward for harder task
+            reward = 1.0
         else:
             self.streak = 0
-            reward = -0.5  # lighter penalty — generating anything is hard
+            reward = -1.0  # lighter penalty — generating anything is hard
 
         self.round_num += 1
         if self.round_num < self.max_rounds:
@@ -437,8 +437,3 @@ class GapDetectionEnv(ControlEnv):
         info["streak"] = self.streak
         info["score"] = self.correct_count
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        obs, reward, done, info = super().step(action)
-        if not done:
-            reward += -0.02
-        return obs, reward, done, info

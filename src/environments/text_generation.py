@@ -206,7 +206,7 @@ class TextGenerationEnv(Environment):
             self.correct_count += 1
             self.round_correct += 1
             self.streak += 1
-            reward = 2.0
+            reward = 1.0
         else:
             self.streak = 0
             reward = -1.0

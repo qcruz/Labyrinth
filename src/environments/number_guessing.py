@@ -95,7 +95,7 @@ class NumberGuessingEnv(ControlEnv):
 
         if guess == self.target:
             efficiency = max(0, self.max_guesses - self.guess_count) / self.max_guesses
-            reward = 2.0 + 2.0 * efficiency
+            reward = 1.0 + 2.0 * efficiency
             self.correct_count += 1
             self.total_count += 1
             self.round_num += 1
@@ -142,8 +142,3 @@ class NumberGuessingEnv(ControlEnv):
         info["total_count"] = self.total_count
         info["score"] = self.correct_count
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        obs, reward, done, info = super().step(action)
-        if not done:
-            reward += -0.02
-        return obs, reward, done, info

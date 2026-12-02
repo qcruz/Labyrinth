@@ -184,8 +184,3 @@ class RockPaperScissorsEnv(ControlEnv):
         info["draws"] = self.draws
         info["score"] = self.wins
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        obs, reward, done, info = super().step(action)
-        if not done:
-            reward += -0.02
-        return obs, reward, done, info

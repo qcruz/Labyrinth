@@ -108,7 +108,6 @@ class TokenMathEnv(ControlEnv):
         self.round_num = 0
         self.correct_count = 0
         self.total_count = 0
-        self.streak = 0
         self._qtype_stats: dict[str, list[int]] = {}  # {q_type: [attempts, correct]}
 
         # D6+ MathDB crossover
@@ -126,7 +125,6 @@ class TokenMathEnv(ControlEnv):
         self.round_num = 0
         self.correct_count = 0
         self.total_count = 0
-        self.streak = 0
         self._qtype_stats = {}
         self._current_db_question = None
         self._new_question()
@@ -247,11 +245,9 @@ class TokenMathEnv(ControlEnv):
             self._math_db.record_attempt(self._current_db_question["id"], correct)
 
         if correct:
-            self.streak += 1
             self.correct_count += 1
-            reward = 2.0 + 0.3 * min(self.streak, 10)
+            reward = 1.0
         else:
-            self.streak = 0
             reward = -1.0
 
         self.round_num += 1
@@ -267,15 +263,9 @@ class TokenMathEnv(ControlEnv):
         info["accuracy"] = accuracy
         info["correct_count"] = self.correct_count
         info["total_count"] = self.total_count
-        info["streak"] = self.streak
         info["score"] = self.correct_count
         info["qtype_stats"] = dict(self._qtype_stats)
         # Periodic save of MathDB
         if self._math_db is not None:
             _maybe_save_math_db(self._math_db)
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        obs, reward, done, info = super().step(action)
-        if not done:
-            reward += -0.02
-        return obs, reward, done, info

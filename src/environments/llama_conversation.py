@@ -602,7 +602,7 @@ class LlamaConversationEnv(ControlEnv):
 
         if self.difficulty <= 1:
             # D1: base reward + length bonus (capped at 10 tokens)
-            reward = 0.5 + 0.1 * min(len(self.output_buffer), 10)
+            reward = 1.0
             # Bonus if response differs from Llama's tokens
             if self.llama_tokens and self.output_buffer:
                 overlap = set(self.output_buffer) & set(self.llama_tokens)
@@ -610,7 +610,7 @@ class LlamaConversationEnv(ControlEnv):
                     reward += 0.3
         else:
             # D2+: base reward + WM growth from this exchange
-            reward = 0.3
+            reward = 1.0
             cur_nodes, cur_edges = self._get_wm_size()
             prev_nodes, prev_edges = self._wm_snapshot
             new_nodes = cur_nodes - prev_nodes

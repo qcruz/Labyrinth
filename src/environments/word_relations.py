@@ -791,7 +791,7 @@ class WordRelationsEnv(ControlEnv):
 
         if correct:
             self.correct_count += 1
-            reward = 2.0
+            reward = 1.0
         else:
             reward = -1.0
 
@@ -810,8 +810,3 @@ class WordRelationsEnv(ControlEnv):
         info["total_count"] = self.total_count
         info["score"] = self.correct_count
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        obs, reward, done, info = super().step(action)
-        if not done:
-            reward += -0.02
-        return obs, reward, done, info

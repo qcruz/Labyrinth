@@ -172,7 +172,7 @@ class TicTacToeEnv(ControlEnv):
 
         winner = self._check_winner()
         if winner == "x":
-            reward = 3.0
+            reward = 1.0
             self.games_won += 1
             self.total_games += 1
             if self.total_games < self.max_games:
@@ -180,7 +180,7 @@ class TicTacToeEnv(ControlEnv):
             else:
                 self.submitted = True
         elif winner == "draw":
-            reward = 0.5
+            reward = 0.0
             self.games_drawn += 1
             self.total_games += 1
             if self.total_games < self.max_games:
@@ -191,7 +191,7 @@ class TicTacToeEnv(ControlEnv):
             self._opponent_move()
             winner = self._check_winner()
             if winner == "o":
-                reward = -2.0
+                reward = -1.0
                 self.games_lost += 1
                 self.total_games += 1
                 if self.total_games < self.max_games:
@@ -199,7 +199,7 @@ class TicTacToeEnv(ControlEnv):
                 else:
                     self.submitted = True
             elif winner == "draw":
-                reward = 0.5
+                reward = 0.0
                 self.games_drawn += 1
                 self.total_games += 1
                 if self.total_games < self.max_games:
@@ -221,8 +221,3 @@ class TicTacToeEnv(ControlEnv):
         info["draws"] = self.games_drawn
         info["score"] = self.games_won
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        obs, reward, done, info = super().step(action)
-        if not done:
-            reward += -0.02
-        return obs, reward, done, info

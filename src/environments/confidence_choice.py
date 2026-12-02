@@ -153,7 +153,7 @@ class ConfidenceChoiceEnv(Environment):
 
         if correct:
             self.correct_count += 1
-            reward = 2.0
+            reward = 1.0
         else:
             # Partial credit if picked a reasonably familiar option
             if action < len(self._familiarity_scores):
@@ -163,7 +163,7 @@ class ConfidenceChoiceEnv(Environment):
                     ratio = chosen_score / best_score
                     reward = -1.0 + ratio  # ranges from -1 to 0
                 else:
-                    reward = -0.5  # all unfamiliar
+                    reward = -1.0  # all unfamiliar
             else:
                 reward = -1.0
 

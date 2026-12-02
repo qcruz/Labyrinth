@@ -220,11 +220,11 @@ class ResponseQualityEnv(Environment):
             correct = True
             self.correct_count += 1
             self.streak += 1
-            reward = 2.0 + 0.3 * min(self.streak, 10)
+            reward = 1.0
         elif chosen_quality >= 2:
             correct = False
             self.streak = 0
-            reward = 0.5  # medium quality — partial credit
+            reward = 0.0
         else:
             correct = False
             self.streak = 0

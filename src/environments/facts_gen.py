@@ -218,16 +218,16 @@ class FactsGenEnv(ControlEnv):
             answer_found = self.correct_answer in first_few
 
         if answer_found:
-            base_reward = 3.0
+            base_reward = 1.0
             if self.precision == 2 and new_tokens:
                 precision_bonus = 1.0 / max(len(new_tokens), 1)
-                base_reward = 2.0 + 2.0 * precision_bonus
+                base_reward = 1.0 + 2.0 * precision_bonus
             reward = base_reward
             self.correct_count += 1
         else:
             context_hits = sum(1 for t in self.current_question
                               if t.lower() in new_text)
-            reward = -0.5 + 0.2 * context_hits
+            reward = -1.0 + 0.2 * context_hits
 
         self.total_questions += 1
         self.round_num += 1
@@ -251,6 +251,4 @@ class FactsGenEnv(ControlEnv):
     def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
         self.steps_this_round += 1
         obs, reward, done, info = super().step(action)
-        if not done:
-            reward += -0.02
         return obs, reward, done, info

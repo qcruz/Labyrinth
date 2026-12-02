@@ -243,22 +243,22 @@ class TextProductionEnv(ControlEnv):
         if round_diff <= 1:
             # D1: correct if generate was called this round
             correct = self._generated_this_round
-            reward = 2.0 if correct else -1.0
+            reward = 1.0 if correct else -1.0
 
         elif round_diff <= 2:
             # D2: correct if generate was called AND submit has output
             correct = self._generated_this_round and len(new_tokens) > 0
-            reward = 2.0 if correct else -1.0
+            reward = 1.0 if correct else -1.0
 
         elif round_diff <= 3:
             # D3: output contains ANY target word
             correct = any(t.lower() in output_lower for t in targets) if targets else False
-            reward = 2.0 if correct else -1.0
+            reward = 1.0 if correct else -1.0
 
         elif round_diff <= 4:
             # D4: output contains ALL target words
             correct = all(t.lower() in output_lower for t in targets) if targets else False
-            reward = 2.0 if correct else -1.0
+            reward = 1.0 if correct else -1.0
 
         elif round_diff <= 5:
             # D5: output contains target words consecutively (phrase match)
@@ -269,7 +269,7 @@ class TextProductionEnv(ControlEnv):
                     if output_lower[i:i + len(target_lower)] == target_lower:
                         correct = True
                         break
-            reward = 2.0 if correct else -1.0
+            reward = 1.0 if correct else -1.0
 
         else:
             # D6+: GenTrain crossover — output must contain masked answer
@@ -287,7 +287,7 @@ class TextProductionEnv(ControlEnv):
                             break
             info["expected"] = " ".join(self._masked_answer)
 
-            reward = 2.0 if correct else -1.0
+            reward = 1.0 if correct else -1.0
 
         # Only record attempt when scored with cloze rules (D4+)
         if round_diff >= 4 and self._current_cloze is not None and self._textprod_db is not None:

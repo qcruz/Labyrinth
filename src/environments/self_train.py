@@ -299,7 +299,7 @@ class SelfTrainEnv(ControlEnv):
             if correct:
                 self.correct_count += 1
                 # Bonus for absorbing before answering correctly
-                reward = 2.0 + (0.5 if self._absorbed_this_round else 0.0)
+                reward = 1.0 + (0.5 if self._absorbed_this_round else 0.0)
             else:
                 reward = -1.0
 
@@ -328,8 +328,6 @@ class SelfTrainEnv(ControlEnv):
         self.steps_this_round += 1
         obs, reward, done, info = super().step(action)
 
-        if not done:
-            reward += -0.02
 
             # Auto-transition from study to quiz after enough steps
             if (self._phase == self.PHASE_STUDY

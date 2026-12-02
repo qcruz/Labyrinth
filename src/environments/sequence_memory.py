@@ -81,7 +81,7 @@ class SequenceMemoryEnv(Environment):
             expected = self.sequence[self.recall_pos]
             self.total_recall += 1
             if action == expected:
-                reward = 2.0
+                reward = 1.0
                 self.correct_count += 1
                 self.score += 2.0
             else:

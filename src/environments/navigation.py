@@ -139,7 +139,7 @@ class NavigationEnv(Environment):
 
         # Check goal
         if self.agent_x == self.goal_x and self.agent_y == self.goal_y:
-            reward = 10.0
+            reward = 1.0
             self.done = True
 
         # Check max steps

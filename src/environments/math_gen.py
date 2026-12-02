@@ -388,7 +388,7 @@ class MathGenEnv(Environment):
         if value_match and exact_rate >= 0.5:
             reward = 1.0  # perfect — got the right answer
         elif value_match:
-            reward = 0.7  # right number but format off
+            reward = 1.0
         elif exact_rate > 0:
             reward = exact_rate * 0.5  # partial credit
         else:

@@ -108,14 +108,14 @@ class RoomNavigationEnv(ControlEnv):
         new_room = False
 
         if not option or option == "stay" or option == self.current_room:
-            reward = -0.5
+            reward = -1.0
         elif option not in ROOMS:
-            reward = -0.5  # invalid room
+            reward = -1.0  # invalid room
         else:
             self.current_room = option
             if option not in self.visited:
                 self.visited.add(option)
-                reward = 2.0
+                reward = 1.0
                 new_room = True
             else:
                 reward = 0.0
@@ -141,8 +141,3 @@ class RoomNavigationEnv(ControlEnv):
         info["all_visited"] = len(self.visited) == len(ROOM_NAMES)
         info["score"] = len(self.visited)
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        obs, reward, done, info = super().step(action)
-        if not done:
-            reward += -0.02
-        return obs, reward, done, info

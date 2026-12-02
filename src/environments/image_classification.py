@@ -108,7 +108,7 @@ class ImageClassificationEnv(Environment):
         if correct:
             self.streak += 1
             self.correct_count += 1
-            reward = 2.0 + 0.3 * min(self.streak, 10)
+            reward = 1.0
         else:
             self.streak = 0
             reward = -1.0
