@@ -265,7 +265,7 @@
 
   <div class="charts">
     <div class="chart-box full">
-      <h3>Total Control Token Usage (%)</h3>
+      <h3>Total Control Token Usage (%) <button onclick="refreshControlTokens()" style="font-size:11px;padding:2px 8px;margin-left:8px;cursor:pointer;">Refresh</button></h3>
       <div id="ctrlTokenTotals"></div>
     </div>
     <div class="chart-box full">
@@ -1249,6 +1249,27 @@ async function loadANData() {
   if (cachedHistory) renderScoringAccChart(cachedHistory);
 }
 
+async function refreshControlTokens() {
+  try {
+    let history = cachedHistory;
+    // Try to reload fresh data
+    try {
+      const resp = await fetch('/data?t=' + Date.now());
+      if (resp.ok) history = await resp.json();
+    } catch(e) {
+      try {
+        const resp = await fetch('../checkpoints/training_history.json?t=' + Date.now());
+        if (resp.ok) history = await resp.json();
+      } catch(e2) {}
+    }
+    if (history) {
+      cachedHistory = history;
+      renderControlTokenTotals(history);
+      renderControlTokenCharts(history);
+    }
+  } catch(e) { console.error('Refresh failed:', e); }
+}
+
 function renderANState(state) {
   // Populate weight tables
   renderWeightTable('policyWeightBody', state.policy_weights || []);
@@ -1279,14 +1300,25 @@ function renderWeightTable(tbodyId, weights) {
 }
 
 function _aggregateControls(history) {
-  // Merge controls across ALL history entries for stable cumulative totals
+  // Controls are cumulative within training blocks but reset at block boundaries.
+  // Sum the last entry of each block to get lifetime totals.
   const controls = {};
-  for (const entry of history) {
+  const prev = {};  // previous entry's controls per domain
+  for (let i = 0; i < history.length; i++) {
+    const entry = history[i];
     if (!entry.controls) continue;
+    const next = history[i + 1];
     for (const [dom, ctrl] of Object.entries(entry.controls)) {
-      if (!controls[dom]) controls[dom] = {};
-      for (const [tok, count] of Object.entries(ctrl)) {
-        controls[dom][tok] = (controls[dom][tok] || 0) + count;
+      // Check if next entry is a block reset for this domain (total drops)
+      const currTotal = Object.values(ctrl).reduce((s, v) => s + v, 0);
+      const nextCtrl = next && next.controls && next.controls[dom];
+      const nextTotal = nextCtrl ? Object.values(nextCtrl).reduce((s, v) => s + v, 0) : 0;
+      const isBlockEnd = !next || !nextCtrl || nextTotal < currTotal;
+      if (isBlockEnd) {
+        if (!controls[dom]) controls[dom] = {};
+        for (const [tok, count] of Object.entries(ctrl)) {
+          controls[dom][tok] = (controls[dom][tok] || 0) + count;
+        }
       }
     }
   }

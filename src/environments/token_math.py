@@ -246,7 +246,7 @@ class TokenMathEnv(ControlEnv):
 
         if correct:
             self.correct_count += 1
-            reward = 1.0
+            reward = 3.0
         else:
             reward = -1.0
 
