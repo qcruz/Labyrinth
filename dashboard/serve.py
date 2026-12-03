@@ -510,20 +510,28 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
                 tiers[t] = {"count": 0, "attempts": 0, "correct": 0}
             tiers[t]["count"] += 1
             tiers[t]["attempts"] += q.get("attempts", 0)
-            tiers[t]["correct"] += q.get("correct", 0)
+            tiers[t]["correct"] += q.get("correct_count", q.get("correct", 0))
 
         retire_reasons = {}
         for q in retired:
             r = q.get("retire_reason", "unknown")
             retire_reasons[r] = retire_reasons.get(r, 0) + 1
 
+        def _get_correct(q):
+            return q.get("correct_count", q.get("correct", 0))
+
         q_list = []
         for q in sorted(qs, key=lambda q: (
                 1 if q.get("retired") else 0,
-                -(q["correct"] / q["attempts"]) if q.get("attempts", 0) > 0 else 1,
+                -(_get_correct(q) / q["attempts"]) if q.get("attempts", 0) > 0 else 1,
                 -q.get("attempts", 0))):
             att = q.get("attempts", 0)
-            cor = q.get("correct", 0)
+            cor = _get_correct(q)
+            # Support both old format (masked_tokens list) and new (answer string)
+            answer = q.get("answer", "")
+            if not answer:
+                masked = q.get("masked_tokens", [])
+                answer = " ".join(masked) if masked else ""
             q_list.append({
                 "id": q.get("id", "?"),
                 "tier": q.get("difficulty_tier", 0),
@@ -533,9 +541,9 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
                 "retired": q.get("retired", False),
                 "retire_reason": q.get("retire_reason"),
                 "context": " ".join(q.get("context_tokens", []))[:80],
-                "answer": " ".join(q.get("masked_tokens", [])),
-                "mask_len": q.get("mask_len", 1),
-                "domains": q.get("domain_tags", []),
+                "answer": answer,
+                "q_type": q.get("q_type", ""),
+                "source": q.get("source", ""),
             })
 
         summary = {
