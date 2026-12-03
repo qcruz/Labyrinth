@@ -1300,9 +1300,10 @@ class TokenGraphWorldModel(nn.Module):
         # No matching split — create new if under limit
         if len(splits) >= _SPLIT_MAX_PER_PAIR:
             # At limit — reinforce the primary edge instead
-            edge = self._edges[edge_key]
+            edge = list(self._edges[edge_key])
             edge[_E_CS] += 1.0
             edge[_E_EA] = 1.0
+            self._edges[edge_key] = edge
             return False
 
         # Create new split edge — starts weak
@@ -2942,12 +2943,14 @@ class TokenGraphWorldModel(nn.Module):
                         continue
                     edge = self._edges.get((nid, nb_id))
                     if edge and len(edge) > _E_EA:
+                        edge = list(edge)
                         edge[_E_CS] += 1.0
                         act_diff = abs(self._ctx_activation[nid] -
                                        self._ctx_activation[nb_id])
                         old_cs = edge[_E_CS]
                         edge[_E_TH] = (edge[_E_TH] * (old_cs - 1) + act_diff) / old_cs
                         edge[_E_EA] = 1.0
+                        self._edges[(nid, nb_id)] = edge
 
         # Cache embedding centroid for scoring
         self._ctx_emb_centroid = None

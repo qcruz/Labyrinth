@@ -1908,7 +1908,7 @@ class ControlEnv(Environment):
                 if edge and edge[0] < median_w * 0.5:
                     edge_list = list(edge)
                     edge_list[0] *= 0.8
-                    wm._edges[(nid, nb_id)] = tuple(edge_list)
+                    wm._edges[(nid, nb_id)] = edge_list
                     decayed_count += 1
 
         # Step 2: Gate — remove below-mean activations
