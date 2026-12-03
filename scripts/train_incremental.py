@@ -64,15 +64,17 @@ TEXTGEN_RETRAIN_EPOCHS = 5      # Training epochs per retrain cycle
 ENABLED_CONTROLS = {
     # Core workflow
     "«optionState»", "«submit»", "«retrieve»", "«generate»",
-    "«absorb»", "«skip»",
+    "«absorb»",
     # Context enrichment
     "«decompose»", "«rephrase»",
     # Queries
     "«query_direct»", "«query_compare»", "«query_sequence»",
     # Activation manipulation
-    "«focus»", "«suppress»", "«boost»", "«dampen»", "«prune»", "«scatter»",
-    # Signal processing filters
-    "«sharpen»", "«normalize»", "«gate»", "«isolate»",
+    "«suppress»", "«boost»", "«dampen»", "«prune»",
+    # Signal processing filters (kept)
+    "«gate»", "«isolate»",
+    # Combination controls
+    "«amplify»", "«contrast»", "«sweep»", "«refine»", "«probe»",
     # Text buffer manipulation
     "«writeText»", "«appendText»", "«clearText»",
     # Activation-to-buffer bridge
@@ -80,6 +82,8 @@ ENABLED_CONTROLS = {
     # Edge-aware queries
     "«query_edge»",
 }
+# Shelved controls (S83): skip, focus, sharpen, normalize, scatter
+# — low usage, overlapping functions. Code retained in control_env.py.
 # All domains — 3 random per epoch, no fixed
 ALL_DOMAINS = [
     ("FactsQA_lv1", FactsQAEnv, 1),

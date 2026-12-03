@@ -107,9 +107,10 @@ class TransformerActionNetwork(nn.Module):
         if self.num_extra_actions > 0:
             self.extra_action_head = nn.Linear(self.d_model, self.num_extra_actions)
 
-        # Value head: from context token + downstream head summaries (conf, nov, rew)
+        # Value head: from context token + per-head landscape stats
+        # (mean, max, std) for confidence, novelty, reward = 9 values
         self.value_head = nn.Sequential(
-            nn.Linear(self.d_model + 3, self.d_model),
+            nn.Linear(self.d_model + 9, self.d_model),
             nn.ReLU(),
             nn.Linear(self.d_model, 1),
         )
@@ -279,13 +280,21 @@ class TransformerActionNetwork(nn.Module):
         ], dim=-1)  # [batch, n_opts, 2*d_model + 2]
         reward_pred = self.reward_head(rew_input).squeeze(-1)  # [batch, n_opts]
 
-        # Value head: ctx + mean head summaries (conf, nov, rew) — all detached.
+        # Value head: ctx + per-head landscape stats (mean, max, std) — all detached.
+        def _head_stats(t):
+            """Compute (mean, max, std) across options dim for value head input."""
+            return torch.cat([
+                t.detach().mean(dim=-1, keepdim=True),
+                t.detach().max(dim=-1, keepdim=True)[0],
+                t.detach().std(dim=-1, keepdim=True).clamp(min=1e-6),
+            ], dim=-1)  # [batch, 3]
+
         val_input = torch.cat([
             ctx_output,
-            opt_confidence.detach().mean(dim=-1, keepdim=True),  # [batch, 1]
-            opt_novelty.detach().mean(dim=-1, keepdim=True),     # [batch, 1]
-            reward_pred.detach().mean(dim=-1, keepdim=True),     # [batch, 1]
-        ], dim=-1)  # [batch, d_model + 3]
+            _head_stats(opt_confidence),  # [batch, 3]
+            _head_stats(opt_novelty),     # [batch, 3]
+            _head_stats(reward_pred),     # [batch, 3]
+        ], dim=-1)  # [batch, d_model + 9]
         value = self.value_head(val_input).squeeze(-1)
 
         if not is_batched_original:

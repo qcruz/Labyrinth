@@ -2,6 +2,94 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 83 — 2026-12-02 | Priority: TokenMath training review, reward tuning, dashboard fixes
+
+**Tasks accomplished:**
+- Fixed dashboard AN tab control token counts — were resetting between training blocks because `_aggregateControls` naively summed cumulative-within-block entries. Now detects block boundaries and sums block-end totals for stable lifetime counts.
+- Added Refresh button on AN tab control token chart
+- Increased TokenMath correct answer reward from +1.0 to +3.0 to strengthen signal through per-round reward redistribution (wrong stays -1.0)
+- Increased MIN_EPISODES_TO_ESCALATE from 3 to 10 (prior session, confirmed working)
+- Created `docs/review_template.md` — standardized review template covering PI, control tokens, head alignment, question types, WM state, period comparison, and review checklist
+- Full training progress review and analysis
+
+**Training Results (TokenMath only, epoch 1-235):**
+
+| Metric | Value |
+|--------|-------|
+| PI | 100.0 (stable since epoch 51) |
+| Current Level | D10 |
+| Running Average | 30.4% (at escalation threshold) |
+| Epochs to D10 | 181 |
+| WM | 13,693 nodes / 108K edges |
+
+**Escalation Timeline:**
+
+| Transition | Epoch | Avg Before | Episodes |
+|------------|-------|-----------|----------|
+| D1 -> D2 | 31 | 72.0% | 30 |
+| D2 -> D3 | 41 | 46.0% | 10 |
+| D3 -> D4 | 51 | 47.7% | 10 |
+| D4 -> D5 | 61 | 40.1% | 10 |
+| D5 -> D6 | 76 | 34.9% | 15 |
+| D6 -> D7 | 86 | 35.7% | 10 |
+| D7 -> D8 | 96 | 32.8% | 10 |
+| D8 -> D9 | 146 | 34.7% | 50 |
+| D9 -> D10 | 181 | 33.2% | 35 |
+
+**D10 Period Comparison (early vs recent):**
+
+| Metric | Early D10 (ep 181-190) | Recent D10 (ep 226-235) | Direction |
+|--------|----------------------|------------------------|-----------|
+| Epoch accuracy | 16.9% | 29.4% | Improving |
+| Running avg | 12.8% | 27.4% | Improving |
+| Reward MAE | 0.2965 | 0.3808 | Worse (harder questions) |
+| Reward Corr | 0.3946 | 0.3614 | Slightly worse |
+| Conf correct | 0.2466 | 0.2678 | Slight improvement |
+| Conf wrong | 0.2422 | 0.2658 | Tracking correct (no gap) |
+| Value EV | 0.0 | 0.0 | Stuck |
+
+**Control Token Usage (epoch 234, 5,519 total):**
+
+| Control | Count | % |
+|---------|-------|---|
+| submit | 1,440 | 26.1% |
+| optionState | 1,375 | 24.9% |
+| evaluate | 232 | 4.2% |
+| dampen | 218 | 3.9% |
+| query_edge | 211 | 3.8% |
+| (19 others) | 2,043 | 37.0% |
+
+optionState/submit ratio: 0.96 (healthy). All 24 controls active.
+
+**Question Type Performance (last 20 epochs, 3,200 attempts):**
+
+| Category | Attempts | Accuracy | vs Random |
+|----------|----------|----------|-----------|
+| single_step | 992 | 22.5% | +2.5pp |
+| two_step | 497 | 28.2% | +8.2pp |
+| nl_arithmetic | 439 | 26.4% | +6.4pp |
+| word_problem | 247 | 25.1% | +5.1pp |
+| three_step | 246 | 25.6% | +5.6pp |
+| logic_chain | 7 | 57.1% | +37.1pp |
+| physics_ohm | 21 | 47.6% | +27.6pp |
+| physics_work | 9 | 0.0% | -20.0pp |
+| physics_density | 11 | 9.1% | -10.9pp |
+
+**Head Alignment Analysis:**
+- Confidence head: No discrimination (0.305 correct vs 0.304 wrong) — biggest gap identified
+- Novelty head: Weak signal (0.85 correct vs 0.82 wrong)
+- Reward prediction: Directionally correct (+0.07 vs -0.02) but weak magnitude
+- Value explained variance: 0.0 — value head not useful
+- **All heads are underperforming. Next priority: investigate head training.**
+
+**Ideas & concepts tested:**
+- Per-round reward redistribution confirmed working correctly
+- Escalation logic confirmed correct — thresholds are `random + 10pp`, properly gated by min 10 episodes
+- `_OPTION_RANDOM` dict keyed by difficulty level (not option count) — means D1-D3 thresholds are higher than necessary for 5-option envs, but this made early escalation harder, not easier
+- +3.0 correct reward showed brief accuracy spike (35% at ep 206-207) before model adapted. Effect unclear — need more epochs.
+
+**Next session:** Investigate head alignment failure. All four heads (confidence, novelty, reward, value) showing minimal useful signal. Need to trace head training targets and loss computation.
+
 ## Session 82 — 2026-11-28 | Priority: Edge metadata signals, _token_sequences migration
 
 **Tasks accomplished:**

@@ -151,19 +151,29 @@ def collect_episodes(wm, an, env, batch_size=5):
                     qtype_agg[qt][0] += 1
                     if info.get("correct"):
                         qtype_agg[qt][1] += 1
-                # Track perplexity: |confidence - actual|
+                # Track perplexity: per-option confidence error
+                # |conf_i - target_i| for each option (target=1 correct, 0 wrong)
                 conf = an.last_confidence
-                if conf is not None:
-                    if conf.dim() == 0:
-                        c = conf.item()
-                    else:
-                        c = conf.mean().item()
-                    ppl_sum += abs(c - actual)
-                    ppl_count += 1
-                # Head alignment at submit: track all heads for correct vs wrong
-                _c = c if conf is not None else 0.5
-                # Novelty prediction on content options at submit time
                 _sd = info.get("submit_data")
+                if conf is not None and _sd is not None and _sd.get("correct_idx", -1) >= 0:
+                    _cidx = _sd["correct_idx"]
+                    if conf.dim() >= 1 and _cidx < conf.shape[-1]:
+                        _targets = torch.zeros_like(conf)
+                        _targets[_cidx] = 1.0
+                        ppl_sum += (conf - _targets).abs().mean().item()
+                        ppl_count += 1
+                        c = conf[_cidx].item()  # confidence on correct option
+                    else:
+                        c = conf.mean().item() if conf.dim() > 0 else conf.item()
+                elif conf is not None:
+                    c = conf.mean().item() if conf.dim() > 0 else conf.item()
+                else:
+                    c = 0.5
+                # Head alignment at submit: track all heads for correct vs wrong
+                _c = c
+                # Novelty prediction on content options at submit time
+                if _sd is None:
+                    _sd = info.get("submit_data")
                 _n = 0.5
                 if _sd is not None and _sd.get("opt_t") is not None:
                     with torch.no_grad():
@@ -197,7 +207,10 @@ def collect_episodes(wm, an, env, batch_size=5):
         if not rews:
             continue
 
-        # ── Per-round reward redistribution ──
+        # Save original rewards for value head (before redistribution)
+        orig_rews = list(rews)
+
+        # ── Per-round reward redistribution (policy only) ──
         # Each round ends at a submit step (corrects[t] >= 0).
         # Sum all rewards in the round, divide equally across its steps.
         # This gives exploration controls (retrieve, decompose, etc.) direct
@@ -213,15 +226,25 @@ def collect_episodes(wm, an, env, batch_size=5):
                 round_start = t + 1
         # Any trailing steps after last submit (timeout) keep their original rewards
 
+        # GAE for policy (redistributed rewards)
         gae, nv = 0.0, 0.0; advs, rets = [], []
         for t in reversed(range(len(rews))):
             delta = rews[t] + 0.99 * nv - vals[t]
             gae = delta + 0.99 * 0.95 * gae
             advs.insert(0, gae); rets.insert(0, gae + vals[t]); nv = vals[t]
+
+        # GAE for value head (original rewards — preserves temporal structure)
+        gae_v, nv_v = 0.0, 0.0; val_rets = []
+        for t in reversed(range(len(orig_rews))):
+            delta = orig_rews[t] + 0.99 * nv_v - vals[t]
+            gae_v = delta + 0.99 * 0.95 * gae_v
+            val_rets.insert(0, gae_v + vals[t]); nv_v = vals[t]
+
         for t in range(len(rews)):
             all_steps.append((ctxs[t], opts_list[t], actions[t],
                               lps[t], advs[t], rets[t], corrects[t],
-                              nov_targets[t], rew_preds[t], rews[t]))
+                              nov_targets[t], rew_preds[t], rews[t],
+                              val_rets[t]))
 
     acc = total_correct / max(total_attempts, 1)
     ppl = ppl_sum / max(ppl_count, 1)
@@ -295,6 +318,7 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
             olp_b = torch.tensor([s[3] for s in steps])
             adv_b = (torch.tensor([s[4] for s in steps]) - adv_mean) / adv_std
             ret_b = torch.tensor([s[5] for s in steps])
+            val_ret_b = torch.tensor([s[10] for s in steps])  # value targets from original rewards
             corr_b = torch.tensor([s[6] for s in steps])
 
             logits, v = an((ctx_b, opt_b))
@@ -307,7 +331,7 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
 
             ppo_loss = (-torch.min(ratio * adv_b,
                         torch.clamp(ratio, 0.8, 1.2) * adv_b).mean()
-                        + 0.5 * F.smooth_l1_loss(v, ret_b)
+                        + 0.5 * F.smooth_l1_loss(v, val_ret_b)
                         - entropy_coeff * dist.entropy().mean())
             batch_loss = ppo_loss
 

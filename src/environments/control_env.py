@@ -84,6 +84,13 @@ CTRL_READ_ACTIVATION = "«readActivation»"  # Build string_buffer from WM activ
 # Phase 8: Edge-aware queries
 CTRL_QUERY_EDGE = "«query_edge»"  # Activate neighbors with high connection_strength + edge_activation
 
+# Phase 10: Combination controls — multi-step activation operations
+CTRL_AMPLIFY = "«amplify»"        # gate + boost: threshold then spread survivors 1 hop
+CTRL_CONTRAST = "«contrast»"      # isolate + dampen: keep peaks, decay non-peaks further
+CTRL_SWEEP = "«sweep»"            # retrieve + suppress: spread then remove option tokens
+CTRL_REFINE = "«refine»"          # prune + gate: decay weak edges then zero weak activations
+CTRL_PROBE = "«probe»"            # query_direct + boost: 2-hop neighbor exploration in one step
+
 # Display names for logging (strip delimiters)
 CTRL_DISPLAY_NAMES = {t: t.strip("«»") for t in [
     CTRL_RETRIEVE, CTRL_GENERATE, CTRL_SUBMIT,
@@ -94,6 +101,7 @@ CTRL_DISPLAY_NAMES = {t: t.strip("«»") for t in [
     CTRL_SHARPEN, CTRL_NORMALIZE, CTRL_GATE, CTRL_ISOLATE,
     CTRL_WRITE_TEXT, CTRL_APPEND_TEXT, CTRL_CLEAR_TEXT,
     CTRL_READ_ACTIVATION, CTRL_QUERY_EDGE,
+    CTRL_AMPLIFY, CTRL_CONTRAST, CTRL_SWEEP, CTRL_REFINE, CTRL_PROBE,
 ]}
 
 ALL_CONTROL_TOKENS = [
@@ -105,6 +113,7 @@ ALL_CONTROL_TOKENS = [
     CTRL_SHARPEN, CTRL_NORMALIZE, CTRL_GATE, CTRL_ISOLATE,
     CTRL_WRITE_TEXT, CTRL_APPEND_TEXT, CTRL_CLEAR_TEXT,
     CTRL_READ_ACTIVATION, CTRL_QUERY_EDGE,
+    CTRL_AMPLIFY, CTRL_CONTRAST, CTRL_SWEEP, CTRL_REFINE, CTRL_PROBE,
 ]
 
 
@@ -249,6 +258,16 @@ class ControlEnv(Environment):
         [CTRL_READ_ACTIVATION, "listen", "look", "gather", "collect", "survey"],
         [CTRL_QUERY_EDGE, "edge", "connection", "strength", "coactivation", "bond"],
         [CTRL_QUERY_EDGE, "linked", "coupled", "associated", "paired", "joined"],
+        [CTRL_AMPLIFY, "threshold", "spread", "strong", "explore", "gate"],
+        [CTRL_AMPLIFY, "amplify", "boost", "filter", "neighborhood", "expand"],
+        [CTRL_CONTRAST, "peak", "decay", "sharpen", "isolate", "dampen"],
+        [CTRL_CONTRAST, "contrast", "separate", "distinguish", "enhance", "reduce"],
+        [CTRL_SWEEP, "spread", "remove", "context", "clean", "suppress"],
+        [CTRL_SWEEP, "sweep", "retrieve", "clear", "options", "expand"],
+        [CTRL_REFINE, "prune", "threshold", "clean", "edge", "activation"],
+        [CTRL_REFINE, "refine", "trim", "gate", "noise", "quality"],
+        [CTRL_PROBE, "neighbor", "hop", "deep", "explore", "spread"],
+        [CTRL_PROBE, "probe", "expand", "query", "two", "reach"],
     ]
 
     def set_tools(self, wm, textgen=None, an=None):
@@ -479,6 +498,16 @@ class ControlEnv(Environment):
             reward = self._do_read_activation(info)
         elif chosen == CTRL_QUERY_EDGE:
             reward = self._do_query_edge(info)
+        elif chosen == CTRL_AMPLIFY:
+            reward = self._do_amplify(info)
+        elif chosen == CTRL_CONTRAST:
+            reward = self._do_contrast(info)
+        elif chosen == CTRL_SWEEP:
+            reward = self._do_sweep(info)
+        elif chosen == CTRL_REFINE:
+            reward = self._do_refine(info)
+        elif chosen == CTRL_PROBE:
+            reward = self._do_probe(info)
         else:
             reward = self._on_control(chosen, info)
 
@@ -1685,6 +1714,282 @@ class ControlEnv(Environment):
 
         info["isolate_peaks"] = len(peaks)
         info["isolate_removed"] = len(to_remove)
+        return 0.0
+
+    # ── Phase 10: Combination controls ──
+
+    def _do_amplify(self, info: dict) -> float:
+        """Gate + boost: threshold at mean, then spread survivors 1 hop.
+
+        Finds strong signals and explores their neighborhoods in one step.
+        """
+        if not self._wm:
+            return 0.0
+
+        wm = self._wm
+        act = wm._ctx_activation
+        if len(act) < 2:
+            info["amplify_skip"] = "too_few"
+            return 0.0
+
+        # Step 1: Gate — remove below mean
+        mean_val = sum(act.values()) / len(act)
+        to_remove = [nid for nid, v in act.items() if v < mean_val]
+        for nid in to_remove:
+            del act[nid]
+            wm._ctx_activation_count.pop(nid, None)
+
+        # Step 2: Boost — spread survivors 1 hop (up to 15 new nodes)
+        new_activations = {}
+        for nid, act_val in list(act.items()):
+            if act_val < 0.01:
+                continue
+            decayed = act_val * 0.5
+            for nb_id in wm._neighbors.get(nid, set()):
+                if nb_id not in act:
+                    if nb_id not in new_activations or new_activations[nb_id] < decayed:
+                        new_activations[nb_id] = decayed
+
+        added = 0
+        if new_activations:
+            sorted_new = sorted(new_activations.items(), key=lambda x: x[1], reverse=True)
+            for nb_id, nb_act in sorted_new[:15]:
+                act[nb_id] = nb_act
+                added += 1
+
+        wm._ctx_emb_dirty = True
+        wm._cached_activation_summary = None
+
+        info["amplify_gated"] = len(to_remove)
+        info["amplify_boosted"] = added
+        info["amplify_remaining"] = len(act)
+        return 0.0
+
+    def _do_contrast(self, info: dict) -> float:
+        """Isolate + dampen: keep local maxima, decay non-peaks further.
+
+        Aggressive landscape sharpening — peaks stay, everything else fades.
+        """
+        if not self._wm:
+            return 0.0
+
+        wm = self._wm
+        act = wm._ctx_activation
+        if len(act) < 2:
+            info["contrast_skip"] = "too_few"
+            return 0.0
+
+        # Step 1: Find local maxima (isolate logic)
+        peaks = set()
+        for nid, val in act.items():
+            neighbors = wm._neighbors.get(nid, set())
+            is_peak = True
+            for nb_id in neighbors:
+                if nb_id in act and act[nb_id] >= val:
+                    is_peak = False
+                    break
+            if is_peak:
+                peaks.add(nid)
+
+        if not peaks:
+            sorted_act = sorted(act.items(), key=lambda x: x[1], reverse=True)
+            peaks = {nid for nid, _ in sorted_act[:5]}
+
+        # Step 2: Dampen non-peaks by 0.5 (stronger than normal dampen's 0.7)
+        to_remove = []
+        dampened = 0
+        for nid in list(act.keys()):
+            if nid not in peaks:
+                act[nid] *= 0.5
+                if act[nid] < 0.01:
+                    to_remove.append(nid)
+                else:
+                    dampened += 1
+
+        for nid in to_remove:
+            del act[nid]
+            wm._ctx_activation_count.pop(nid, None)
+
+        wm._ctx_emb_dirty = True
+        wm._cached_activation_summary = None
+
+        info["contrast_peaks"] = len(peaks)
+        info["contrast_dampened"] = dampened
+        info["contrast_removed"] = len(to_remove)
+        return 0.0
+
+    def _do_sweep(self, info: dict) -> float:
+        """Retrieve + suppress: spread activation, then remove option tokens.
+
+        Explores what connects to context besides the answer options.
+        """
+        if not self._wm:
+            return 0.0
+
+        wm = self._wm
+        if not wm._ctx_activation:
+            info["sweep_skip"] = "no_activation"
+            return 0.0
+
+        # Step 1: Retrieve — spread to neighbors (same as _do_retrieve)
+        _SWEEP_MAX_NEW = 10
+        _SWEEP_CTX_SAMPLE = 20
+
+        act_items = list(wm._ctx_activation.items())
+        if len(act_items) > _SWEEP_CTX_SAMPLE:
+            act_items = sorted(act_items, key=lambda x: x[1], reverse=True)[:_SWEEP_CTX_SAMPLE]
+
+        candidates = {}
+        for nid, act_val in act_items:
+            for nb_id in wm._neighbors.get(nid, set()):
+                if nb_id not in wm._ctx_activation:
+                    ew = wm._get_raw_edge_weight(nid, nb_id)
+                    spread_val = act_val * min(ew, 1.0) * 0.5
+                    if spread_val > candidates.get(nb_id, 0):
+                        candidates[nb_id] = spread_val
+
+        if len(candidates) > _SWEEP_MAX_NEW:
+            top = sorted(candidates.items(), key=lambda x: -x[1])[:_SWEEP_MAX_NEW]
+            candidates = dict(top)
+
+        for nb_id, val in candidates.items():
+            wm._ctx_activation[nb_id] = val
+
+        # Step 2: Suppress — remove option tokens from activation
+        ans = self._pending_answers
+        suppressed = 0
+        if ans:
+            for token in ans.get("candidates", []):
+                nid = wm.vocab.get(token)
+                if nid is not None and nid in wm._ctx_activation:
+                    del wm._ctx_activation[nid]
+                    wm._ctx_activation_count.pop(nid, None)
+                    suppressed += 1
+
+        wm._ctx_emb_dirty = True
+        wm._cached_activation_summary = None
+
+        info["sweep_retrieved"] = len(candidates)
+        info["sweep_suppressed"] = suppressed
+        return 0.0
+
+    def _do_refine(self, info: dict) -> float:
+        """Prune + gate: decay weak edges around activated nodes, then zero weak activations.
+
+        Cleans up noise in both graph structure and activation state.
+        """
+        if not self._wm:
+            return 0.0
+
+        wm = self._wm
+        act = wm._ctx_activation
+        if not act:
+            info["refine_skip"] = "no_activation"
+            return 0.0
+
+        # Step 1: Light prune — decay weak edges around top-15 activated nodes
+        act_items = sorted(act.items(), key=lambda x: x[1], reverse=True)[:15]
+        decayed_count = 0
+
+        for nid, _ in act_items:
+            nbs = wm._neighbors.get(nid, set())
+            if not nbs:
+                continue
+            edge_weights = []
+            for nb_id in nbs:
+                edge = wm._edges.get((nid, nb_id))
+                if edge:
+                    edge_weights.append(edge[0])
+            if not edge_weights:
+                continue
+            median_w = sorted(edge_weights)[len(edge_weights) // 2]
+            for nb_id in nbs:
+                edge = wm._edges.get((nid, nb_id))
+                if edge and edge[0] < median_w * 0.5:
+                    edge_list = list(edge)
+                    edge_list[0] *= 0.8
+                    wm._edges[(nid, nb_id)] = tuple(edge_list)
+                    decayed_count += 1
+
+        # Step 2: Gate — remove below-mean activations
+        if len(act) >= 2:
+            mean_val = sum(act.values()) / len(act)
+            to_remove = [nid for nid, v in act.items() if v < mean_val]
+            for nid in to_remove:
+                del act[nid]
+                wm._ctx_activation_count.pop(nid, None)
+        else:
+            to_remove = []
+
+        wm._ctx_emb_dirty = True
+        wm._cached_activation_summary = None
+
+        info["refine_edges_decayed"] = decayed_count
+        info["refine_gated"] = len(to_remove)
+        info["refine_remaining"] = len(act)
+        return 0.0
+
+    def _do_probe(self, info: dict) -> float:
+        """Query_direct + boost: 2-hop neighbor exploration in one step.
+
+        Finds direct neighbors of string_buffer tokens, then spreads from those.
+        """
+        if not self._wm:
+            return 0.0
+
+        wm = self._wm
+
+        # Step 1: Query direct — activate neighbors of string_buffer addresses
+        address_ids = []
+        for t in self.string_buffer:
+            if t and t not in ALL_CONTROL_TOKENS:
+                tid = wm.vocab.get(t)
+                if tid is not None:
+                    address_ids.append(tid)
+
+        if not address_ids:
+            info["probe_empty"] = True
+            return 0.0
+
+        hop1_activated = {}
+        for nid in address_ids[:8]:
+            nbs = wm._neighbors.get(nid, set())
+            if not nbs:
+                continue
+            nb_scores = []
+            for nb_id in nbs:
+                ew = wm._get_raw_edge_weight(nid, nb_id)
+                nb_scores.append((nb_id, ew))
+            nb_scores.sort(key=lambda x: x[1], reverse=True)
+            for nb_id, ew in nb_scores[:4]:
+                if nb_id not in wm._ctx_activation:
+                    val = min(ew, 1.0) * 0.6
+                    wm._ctx_activation[nb_id] = val
+                    hop1_activated[nb_id] = val
+
+        # Step 2: Boost from hop-1 results — spread to hop-2
+        hop2_added = 0
+        new_activations = {}
+        for nid, act_val in hop1_activated.items():
+            decayed = act_val * 0.4
+            for nb_id in wm._neighbors.get(nid, set()):
+                if nb_id not in wm._ctx_activation:
+                    if nb_id not in new_activations or new_activations[nb_id] < decayed:
+                        new_activations[nb_id] = decayed
+
+        if new_activations:
+            sorted_new = sorted(new_activations.items(), key=lambda x: x[1], reverse=True)
+            for nb_id, nb_act in sorted_new[:10]:
+                wm._ctx_activation[nb_id] = nb_act
+                hop2_added += 1
+
+        if hop1_activated or hop2_added:
+            wm._ctx_emb_dirty = True
+            wm._cached_activation_summary = None
+
+        info["probe_hop1"] = len(hop1_activated)
+        info["probe_hop2"] = hop2_added
+        self._queried_this_round = True
         return 0.0
 
     # ── Subclass hooks ──

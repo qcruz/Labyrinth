@@ -10,5 +10,7 @@
     "corpus": true,
     "taxonomy": true
   },
-  "textgen_retrain": true
+  "textgen_retrain": true,
+  "corpus_replenish_enabled": true,
+  "corpus_replenish_size": 200
 }
