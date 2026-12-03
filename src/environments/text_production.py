@@ -1,31 +1,33 @@
 """
-Text Production — AN learns retrieval policies for quality text generation.
+Text Production — Pure next-token prediction via text buffer output.
 
-Progressive difficulty (all require generate → submit workflow):
-  D1: Correct = generate was called at any point this round.
-  D2: Correct = generate called AND output_buffer non-empty at submit.
-  D3: Correct = output contains ANY target word from topic.
-  D4: Correct = output contains ALL target words from topic.
-  D5: Correct = output contains target words consecutively (phrase).
-  D6+: GenTrain crossover — output must contain the masked answer from
-       a cloze question drawn from the GenTrain question bank.
+The agent sees a token sequence with the final token missing and must
+produce the correct completion using text buffer controls (writeText,
+readActivation, generate, etc.). No multiple choice — output either
+matches or it doesn't.
 
-Multiple rounds per episode — each submit scores and starts a new topic.
+WM activation threading: before and after each control action, the
+current buffer state is activated in the WM alongside the control
+token used, giving the WM a trace of the agent's reasoning process.
+
+Sources: math expressions (from MathDB), cloze passages (from GenTrain),
+all unified into next-token format in TextProdDB.
+
+Actions: Control tokens only. Submit checks buffer against expected token.
 """
 
 import random
 import time
 import torch
 from .control_env import (
-    ControlEnv, CTRL_RETRIEVE, CTRL_GENERATE, CTRL_REVIEW,
-    CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP, CTRL_OPTION_STATE,
+    ControlEnv, CTRL_SUBMIT, CTRL_OPTION_STATE, ALL_CONTROL_TOKENS,
 )
 
 _TEXTPROD_DB_LAST_SAVED: float = 0
-_TEXTPROD_DB_SAVE_INTERVAL = 150  # ~every 5 epochs
+_TEXTPROD_DB_SAVE_INTERVAL = 150
 
 
-def _maybe_save_textprod_db(db):
+def _maybe_save_db(db):
     global _TEXTPROD_DB_LAST_SAVED
     now = time.time()
     if now - _TEXTPROD_DB_LAST_SAVED > _TEXTPROD_DB_SAVE_INTERVAL:
@@ -33,54 +35,14 @@ def _maybe_save_textprod_db(db):
         _TEXTPROD_DB_LAST_SAVED = now
 
 
-TOPICS = [
-    {"context": ["write", "about", "the", "sun", "and", "light"],
-     "seed": ["the", "sun"], "targets": ["sun", "light"]},
-    {"context": ["write", "about", "water", "and", "oceans"],
-     "seed": ["water", "flows"], "targets": ["water", "oceans"]},
-    {"context": ["write", "about", "plants", "and", "growth"],
-     "seed": ["plants", "need"], "targets": ["plants", "growth"]},
-    {"context": ["write", "about", "the", "human", "brain"],
-     "seed": ["the", "brain"], "targets": ["human", "brain"]},
-    {"context": ["write", "about", "gravity", "and", "physics"],
-     "seed": ["gravity", "is"], "targets": ["gravity", "physics"]},
-    {"context": ["write", "about", "history", "and", "civilization"],
-     "seed": ["ancient", "civilizations"], "targets": ["history", "civilization"]},
-    {"context": ["write", "about", "atoms", "and", "molecules"],
-     "seed": ["atoms", "are"], "targets": ["atoms", "molecules"]},
-    {"context": ["write", "about", "weather", "and", "climate"],
-     "seed": ["the", "weather"], "targets": ["weather", "climate"]},
-    {"context": ["write", "about", "animals", "and", "ecosystems"],
-     "seed": ["animals", "live"], "targets": ["animals", "ecosystems"]},
-    {"context": ["write", "about", "energy", "and", "electricity"],
-     "seed": ["energy", "is"], "targets": ["energy", "electricity"]},
-    {"context": ["write", "about", "the", "earth", "and", "geology"],
-     "seed": ["the", "earth"], "targets": ["earth", "geology"]},
-    {"context": ["write", "about", "music", "and", "sound"],
-     "seed": ["sound", "travels"], "targets": ["music", "sound"]},
-    {"context": ["write", "about", "food", "and", "nutrition"],
-     "seed": ["food", "provides"], "targets": ["food", "nutrition"]},
-    {"context": ["write", "about", "space", "and", "stars"],
-     "seed": ["stars", "are"], "targets": ["space", "stars"]},
-    {"context": ["write", "about", "language", "and", "communication"],
-     "seed": ["language", "is"], "targets": ["language", "communication"]},
-]
-
-
 class TextProductionEnv(ControlEnv):
     """
-    AN learns retrieval policies for quality text generation.
+    Pure next-token prediction — text buffer output, no multiple choice.
 
-    All levels require generate → submit workflow. Difficulty controls
-    what correctness check is applied:
-      D1: generate was called (just use the tool)
-      D2: generate called + non-empty output
-      D3: output contains any target word
-      D4: output contains all target words
-      D5: output contains target words consecutively (phrase)
-      D6+: GenTrain crossover — output must contain masked answer from cloze question
+    Each round: token sequence prefix in context → agent uses controls
+    to build answer in string_buffer → submit checks for exact match.
 
-    Requires WM and TextGen via set_tools().
+    +3.0 correct, -1.0 wrong. Requires WM via set_tools().
     """
 
     def __init__(self, difficulty: int = 1, max_rounds: int = 20,
@@ -89,236 +51,274 @@ class TextProductionEnv(ControlEnv):
                          max_steps_per_round=max_steps_per_round)
         self.difficulty = max(1, difficulty)
         self.max_rounds = max_rounds
-        self.max_steps_per_round = max_steps_per_round
 
-        self.current_topic: dict = {}
         self.round_num = 0
-        self.steps_this_round = 0
-        self.total_score = 0.0
-        self.generations = 0
-        self._generated_this_round = False
+        self.correct_count = 0
+        self.total_count = 0
+        self._qtype_stats: dict[str, list[int]] = {}
 
-        # D6+ cloze questions — own DB with independent difficulty tracking
-        self._textprod_db = None
-        self._current_cloze: dict | None = None
-        self._masked_answer: list[str] = []
+        self._expected_answer: str = ""
+        self._current_question: dict | None = None
 
-    def set_tools(self, wm, textgen=None, an=None):
-        super().set_tools(wm, textgen, an)
+        # DB lazy-loaded
+        self._db = None
 
     def _ensure_db(self):
-        """Lazy-load TextProd's own question DB."""
-        if self._textprod_db is None:
+        """Lazy-load the TextProd question DB."""
+        if self._db is None:
             from ..data_generators.textprod_db import TextProdDB
-            self._textprod_db = TextProdDB()
-            self._textprod_db.load()
+            self._db = TextProdDB()
+            self._db.load()
 
     def _on_reset(self):
         self.round_num = 0
-        self.steps_this_round = 0
-        self.total_score = 0.0
-        self.generations = 0
-        self._generated_this_round = False
-        self._current_cloze = None
-        self._masked_answer = []
-        self._new_topic()
+        self.correct_count = 0
+        self.total_count = 0
+        self._qtype_stats = {}
+        self._current_question = None
+        self._expected_answer = ""
+        self._new_question()
 
-    def _new_topic(self):
-        self.working_buffer = []
-        self.output_buffer = []
-        self.steps_this_round = 0
-        self._generated_this_round = False
+    def _new_question(self):
+        """Set up a new next-token prediction round."""
+        self.string_buffer = []
+        self.token_buffer = ""
+        self._steps_this_round = 0
 
-        # Cumulative mix: pick this round's difficulty level
-        self._round_diff = random.randint(1, self.difficulty)
+        self._ensure_db()
+        q = self._db.sample_question(difficulty=self.difficulty)
 
-        if self._round_diff >= 4:
-            # D4+ round: pull cloze question from TextProd's own DB
-            self._ensure_db()
-            q = self._textprod_db.sample_question(difficulty=min(self._round_diff - 1, 10))
-            if q is not None:
-                self._current_cloze = q
-                self._masked_answer = list(q["masked_tokens"])
-                self.current_topic = {
-                    "context": list(q["context_tokens"]),
-                    "seed": list(q["context_tokens"][-3:]),
-                    "targets": list(q["masked_tokens"]),
-                }
-                self.context_tokens = list(q["context_tokens"])
-                return
-            # Fallback to regular topic if DB empty
-        self._current_cloze = None
-        self._masked_answer = []
-        self.current_topic = random.choice(TOPICS)
-        self.context_tokens = list(self.current_topic["context"])
+        if q is not None:
+            self._current_question = q
+            self._expected_answer = q["answer"]
+            self.context_tokens = list(q["context_tokens"])
+        else:
+            # Fallback: simple arithmetic
+            a = random.randint(0, 10)
+            b = random.randint(0, 10)
+            self._expected_answer = str(a + b)
+            self.context_tokens = [str(a), "+", str(b), "="]
+            self._current_question = None
 
     def _get_correct_idx(self) -> int:
+        """No MC options — submit is always the target."""
         for i, opt in enumerate(self.options):
-            if not self._generated_this_round and opt == CTRL_GENERATE:
-                return i
-            if self._generated_this_round and opt == CTRL_SUBMIT:
+            if opt == CTRL_SUBMIT:
                 return i
         return 0
 
-    def _do_retrieve(self, info: dict) -> float:
-        """Retrieve WM neighbors to enrich the prompt buffer."""
+    def _is_control_available(self, token: str) -> bool:
+        """Disable optionState — this env has no MC options."""
+        if token == CTRL_OPTION_STATE:
+            return False
+        return True
+
+    def _activate_buffer_state(self, control_token: str = None):
+        """Activate current string_buffer + control token in WM.
+
+        Called before and after each control dispatch to give the WM
+        a trace of the agent's reasoning process.
+        """
         if not self._wm:
-            return 0.0
+            return
 
-        from .control_env import ALL_CONTROL_TOKENS
-        seed_tokens = self.working_buffer[-3:] if self.working_buffer else self.context_tokens[-3:]
-        exclude = set(self.working_buffer) | set(ALL_CONTROL_TOKENS)
-        new_tokens = []
+        wm = self._wm
+        # Activate buffer tokens (skip control tokens in buffer)
+        tokens_to_activate = [t for t in self.string_buffer
+                              if t and t not in ALL_CONTROL_TOKENS]
+        for t in tokens_to_activate:
+            nid = wm.vocab.get(t)
+            if nid is not None:
+                old = wm._ctx_activation.get(nid, 0.0)
+                wm._ctx_activation[nid] = min(old + 0.3, 1.0)
 
-        # Pivot candidates
-        try:
-            pivots = self._wm.find_pivot_candidates(seed_tokens, k=15)
-            for token, score in pivots:
-                if token not in exclude and len(token) > 1 and not token.startswith("<"):
-                    new_tokens.append(token)
-                    exclude.add(token)
-                if len(new_tokens) >= 4:
-                    break
-        except Exception:
-            pass
+        # Activate control token if provided
+        if control_token:
+            ctrl_nid = wm.vocab.get(control_token)
+            if ctrl_nid is not None:
+                wm._ctx_activation[ctrl_nid] = 1.0
 
-        # Neighbor fallback
-        if len(new_tokens) < 3:
-            for seed in seed_tokens:
-                sid = self._wm.vocab.get(seed)
-                if sid is None:
-                    continue
-                for nb_id in list(self._wm._neighbors.get(sid, set()))[:6]:
-                    nb = self._wm.reverse_vocab.get(nb_id)
-                    if nb and nb not in exclude and len(nb) > 1 and not nb.startswith("<"):
-                        new_tokens.append(nb)
-                        exclude.add(nb)
-                    if len(new_tokens) >= 4:
-                        break
-                if len(new_tokens) >= 4:
-                    break
+        if tokens_to_activate or control_token:
+            wm._ctx_emb_dirty = True
+            wm._cached_activation_summary = None
 
-        self.working_buffer.extend(new_tokens)
-        self.context_tokens = (
-            self.current_topic["context"] + ["prompt:"] + self.working_buffer[-6:]
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        """Override step to thread WM activation around control dispatch."""
+        self.step_count += 1
+        chosen = self.options[action] if action < len(self.options) else self.options[0]
+
+        # Pre-dispatch: activate current buffer state + chosen control
+        self._activate_buffer_state(control_token=chosen)
+
+        # Append chosen control to string_buffer (AN sees history)
+        self.string_buffer.append(chosen)
+
+        info = {"control": chosen, "step": self.step_count,
+                "confidence": self._get_confidence()}
+
+        # Track consecutive same-control usage
+        _FREE = {CTRL_SUBMIT}
+        if chosen == self._last_control and chosen not in _FREE:
+            self._consecutive_count += 1
+        else:
+            self._consecutive_count = 1
+        self._last_control = chosen
+
+        # Dispatch the control
+        reward = self._dispatch_and_get_reward(chosen, info)
+
+        # Post-dispatch: activate updated buffer state
+        self._activate_buffer_state()
+
+        # Per-step cost (non-submit)
+        if chosen != CTRL_SUBMIT:
+            reward -= 0.01
+
+        # Escalating step cost within round
+        self._steps_this_round += 1
+        reward -= 0.08 * self._steps_this_round
+
+        # Round step limit — force submit
+        if self._steps_this_round >= self.max_steps_per_round and not self.submitted:
+            force_info = {}
+            force_reward = self._score_and_advance(force_info)
+            info.update(force_info)
+            info["forced_submit"] = True
+            reward += force_reward
+
+        done = self.submitted or self.step_count >= self.max_steps
+        if done:
+            self._on_done(info)
+
+        self._refresh_options()
+        return torch.zeros(self.OBS_SIZE), reward, done, info
+
+    def _dispatch_and_get_reward(self, chosen: str, info: dict) -> float:
+        """Route control token to handler."""
+        from .control_env import (
+            CTRL_RETRIEVE, CTRL_GENERATE, CTRL_ABSORB, CTRL_SKIP,
+            CTRL_QUERY_DIRECT, CTRL_QUERY_COMPARE, CTRL_QUERY_SEQUENCE,
+            CTRL_DECOMPOSE, CTRL_REPHRASE, CTRL_SUPPRESS, CTRL_BOOST,
+            CTRL_DAMPEN, CTRL_PRUNE, CTRL_GATE, CTRL_ISOLATE,
+            CTRL_WRITE_TEXT, CTRL_APPEND_TEXT, CTRL_CLEAR_TEXT,
+            CTRL_READ_ACTIVATION, CTRL_QUERY_EDGE,
+            CTRL_AMPLIFY, CTRL_CONTRAST, CTRL_SWEEP, CTRL_REFINE, CTRL_PROBE,
         )
-        info["retrieved"] = new_tokens
-        return -0.1
 
-    def _do_generate(self, info: dict) -> float:
-        """Call TextGen with working buffer as prompt."""
-        if not self._textgen or not self._textgen._trained:
-            return -0.1
-
-        # Use context topic words as seed if buffer is empty
-        prompt = self.working_buffer[-8:] if self.working_buffer else self.current_topic["seed"]
-
-        try:
-            gen = self._textgen.generate(
-                prompt, max_tokens=12,
-                temperature=0.8, top_k=30, repetition_penalty=1.3)
-            new_tokens = gen[len(prompt):]
-            self.output_buffer = list(new_tokens)
-            self._generated_this_round = True
-            info["generated"] = new_tokens
-            return 0.1
-        except Exception:
-            return -0.1
+        if chosen == CTRL_RETRIEVE:
+            self._has_retrieved = True
+            return self._do_retrieve(info)
+        elif chosen == CTRL_GENERATE:
+            return self._do_generate(info)
+        elif chosen == CTRL_SUBMIT:
+            return self._score_and_advance(info)
+        elif chosen == CTRL_ABSORB:
+            return self._do_absorb(info)
+        elif chosen == CTRL_SKIP:
+            return self._do_skip(info)
+        elif chosen == CTRL_QUERY_DIRECT:
+            return self._do_query_direct(info)
+        elif chosen == CTRL_QUERY_COMPARE:
+            return self._do_query_compare(info)
+        elif chosen == CTRL_QUERY_SEQUENCE:
+            return self._do_query_sequence(info)
+        elif chosen == CTRL_DECOMPOSE:
+            return self._do_decompose(info)
+        elif chosen == CTRL_REPHRASE:
+            return self._do_rephrase(info)
+        elif chosen == CTRL_SUPPRESS:
+            return self._do_suppress(info)
+        elif chosen == CTRL_BOOST:
+            return self._do_boost(info)
+        elif chosen == CTRL_DAMPEN:
+            return self._do_dampen(info)
+        elif chosen == CTRL_PRUNE:
+            return self._do_prune(info)
+        elif chosen == CTRL_GATE:
+            return self._do_gate(info)
+        elif chosen == CTRL_ISOLATE:
+            return self._do_isolate(info)
+        elif chosen == CTRL_WRITE_TEXT:
+            return self._do_write_text(info)
+        elif chosen == CTRL_APPEND_TEXT:
+            return self._do_append_text(info)
+        elif chosen == CTRL_CLEAR_TEXT:
+            return self._do_clear_text(info)
+        elif chosen == CTRL_READ_ACTIVATION:
+            return self._do_read_activation(info)
+        elif chosen == CTRL_QUERY_EDGE:
+            return self._do_query_edge(info)
+        elif chosen == CTRL_AMPLIFY:
+            return self._do_amplify(info)
+        elif chosen == CTRL_CONTRAST:
+            return self._do_contrast(info)
+        elif chosen == CTRL_SWEEP:
+            return self._do_sweep(info)
+        elif chosen == CTRL_REFINE:
+            return self._do_refine(info)
+        elif chosen == CTRL_PROBE:
+            return self._do_probe(info)
+        else:
+            return self._on_control(chosen, info)
 
     def _score_and_advance(self, info: dict) -> float:
-        """Score the output and advance to next round. Returns reward."""
-        new_tokens = self.output_buffer
-        output_lower = [t.lower() for t in new_tokens]
-        info["output"] = " ".join(new_tokens)
-        info["content_selected"] = "submit"
+        """Check string_buffer against expected answer. Exact match required."""
+        self.total_count += 1
 
-        targets = self.current_topic.get("targets", [])
-        info["targets"] = targets
+        # Build output from string_buffer (non-control tokens only)
+        output_tokens = [t for t in self.string_buffer if t not in ALL_CONTROL_TOKENS]
+        output = " ".join(output_tokens).strip()
+        expected = self._expected_answer.strip()
 
-        # Use the same difficulty roll from _new_topic
-        round_diff = self._round_diff
-        info["round_difficulty"] = round_diff
+        # Exact match (case-insensitive)
+        correct = output.lower() == expected.lower()
 
-        # Correctness depends on round difficulty
-        if round_diff <= 1:
-            # D1: correct if generate was called this round
-            correct = self._generated_this_round
-            reward = 1.0 if correct else -1.0
-
-        elif round_diff <= 2:
-            # D2: correct if generate was called AND submit has output
-            correct = self._generated_this_round and len(new_tokens) > 0
-            reward = 1.0 if correct else -1.0
-
-        elif round_diff <= 3:
-            # D3: output contains ANY target word
-            correct = any(t.lower() in output_lower for t in targets) if targets else False
-            reward = 1.0 if correct else -1.0
-
-        elif round_diff <= 4:
-            # D4: output contains ALL target words
-            correct = all(t.lower() in output_lower for t in targets) if targets else False
-            reward = 1.0 if correct else -1.0
-
-        elif round_diff <= 5:
-            # D5: output contains target words consecutively (phrase match)
-            correct = False
-            if targets and len(new_tokens) >= len(targets):
-                target_lower = [t.lower() for t in targets]
-                for i in range(len(output_lower) - len(target_lower) + 1):
-                    if output_lower[i:i + len(target_lower)] == target_lower:
-                        correct = True
-                        break
-            reward = 1.0 if correct else -1.0
-
-        else:
-            # D6+: GenTrain crossover — output must contain masked answer
-            correct = False
-            if self._masked_answer and new_tokens:
-                masked_lower = [t.lower() for t in self._masked_answer]
-                if len(masked_lower) == 1:
-                    # Single word: just check containment
-                    correct = masked_lower[0] in output_lower
-                else:
-                    # Multi-word: check consecutive match
-                    for i in range(len(output_lower) - len(masked_lower) + 1):
-                        if output_lower[i:i + len(masked_lower)] == masked_lower:
-                            correct = True
-                            break
-            info["expected"] = " ".join(self._masked_answer)
-
-            reward = 1.0 if correct else -1.0
-
-        # Only record attempt when scored with cloze rules (D4+)
-        if round_diff >= 4 and self._current_cloze is not None and self._textprod_db is not None:
-            self._textprod_db.record_attempt(self._current_cloze["id"], correct)
+        # Also accept if the expected token appears anywhere in output
+        if not correct and expected.lower() in [t.lower() for t in output_tokens]:
+            correct = True
 
         info["correct"] = correct
-        self.total_score += reward
-        self.generations += 1
-        self._advance_round()
-        return reward
+        info["selected"] = output
+        info["expected"] = expected
+        info["output_tokens"] = output_tokens
 
-    def _advance_round(self):
-        """Move to next round or end episode."""
+        # Track question type
+        qt = "fallback"
+        if self._current_question is not None:
+            qt = self._current_question.get("q_type", "unknown")
+        info["q_type"] = qt
+        self._qtype_stats[qt] = self._qtype_stats.get(qt, [0, 0])
+        self._qtype_stats[qt][0] += 1
+        if correct:
+            self._qtype_stats[qt][1] += 1
+
+        # Record attempt in DB
+        if self._current_question is not None and self._db is not None:
+            self._db.record_attempt(self._current_question["id"], correct)
+
+        if correct:
+            self.correct_count += 1
+            reward = 3.0
+        else:
+            reward = -1.0
+
+        # Advance round
         self.round_num += 1
+        self._steps_this_round = 0
         if self.round_num < self.max_rounds:
-            self._new_topic()
+            self._new_question()
+            info["new_question"] = True
         else:
             self.submitted = True
 
-    def _on_content_selected(self, idx: int, option: str, info: dict) -> float:
-        return self._score_and_advance(info)
+        return reward
 
     def _on_done(self, info):
-        info["avg_score"] = self.total_score / max(self.generations, 1)
-        info["total_generations"] = self.generations
-        info["rounds_completed"] = self.round_num
-        # Periodic save of TextProd DB
-        if self._textprod_db is not None:
-            _maybe_save_textprod_db(self._textprod_db)
-
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        self.steps_this_round += 1
-        obs, reward, done, info = super().step(action)
-        return obs, reward, done, info
+        accuracy = self.correct_count / max(self.total_count, 1)
+        info["accuracy"] = accuracy
+        info["correct_count"] = self.correct_count
+        info["total_count"] = self.total_count
+        info["score"] = self.correct_count
+        info["qtype_stats"] = dict(self._qtype_stats)
+        if self._db is not None:
+            _maybe_save_db(self._db)

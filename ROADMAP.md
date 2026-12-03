@@ -96,6 +96,7 @@ Stabilize the new buffer-separation + rich-edge architecture, then expand domain
 Core identity. Measured through benchmarks.
 
 ### Next Steps
+- **Spoke signal exploration**: Investigate the "spoke signal" concept — when a WM node is activated, the pattern of its outgoing edges (neighbor count, weight distribution, edge diversity) may carry discriminative signal independent of the neighbor identities. A node with 3 strong spokes to known tokens vs 50 weak spokes to noise tokens looks fundamentally different. Could be a compact per-node feature the AN uses for confidence/novelty estimation. Explore: (1) define spoke fingerprint (degree, mean/max/std edge weight, top-K concentration ratio), (2) test discrimination power on correct-vs-wrong options, (3) if promising, add as WM channel(s).
 - **Novelty head signal redesign**: Predictions still clustered. Needs more training with functional AN at higher difficulties.
 - **Train query→optionState→submit sequence**: AN currently skips queries — goes straight to optionState→submit.
 - **Train AN on SignalRecognitionEnv**: Measure empty-WM accuracy after training — target >30%.
