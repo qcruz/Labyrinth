@@ -278,6 +278,7 @@ class TextProductionEnv(ControlEnv):
             correct = True
 
         info["correct"] = correct
+        info["content_selected"] = output or "submit"
         info["selected"] = output
         info["expected"] = expected
         info["output_tokens"] = output_tokens
