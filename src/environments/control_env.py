@@ -59,9 +59,6 @@ CTRL_QUERY_SEQUENCE = "«query_sequence»"  # Activate sequence co-occurrence ma
 CTRL_DECOMPOSE = "«decompose»"    # Pivot-search string_buffer addresses, activate results
 CTRL_REPHRASE = "«rephrase»"      # Pair-search string_buffer addresses, activate results
 
-# Phase 4: AN-driven evaluation
-CTRL_EVALUATE = "«evaluate»"      # Suppress activation of worst-scored answer option
-
 # Phase 5: Activation manipulation
 CTRL_FOCUS = "«focus»"            # Narrow activation to top-K strongest nodes
 CTRL_SUPPRESS = "«suppress»"      # Remove answer option tokens from activation
@@ -69,6 +66,12 @@ CTRL_BOOST = "«boost»"            # Spread activation one hop outward from cur
 CTRL_DAMPEN = "«dampen»"          # Reduce all activation weights by decay factor
 CTRL_PRUNE = "«prune»"            # Decay weak edges around activated nodes
 CTRL_SCATTER = "«scatter»"        # Lightly activate random WM nodes
+
+# Phase 9: Signal processing — activation filters
+CTRL_SHARPEN = "«sharpen»"        # Square activations: strong get stronger, weak get weaker
+CTRL_NORMALIZE = "«normalize»"    # Rescale all activations to 0-1 range
+CTRL_GATE = "«gate»"              # Hard threshold: zero everything below mean activation
+CTRL_ISOLATE = "«isolate»"        # Keep only local maxima (nodes stronger than all neighbors)
 
 # Phase 6: Text buffer manipulation
 CTRL_WRITE_TEXT = "«writeText»"    # Write most-activated token to token_buffer
@@ -83,21 +86,23 @@ CTRL_QUERY_EDGE = "«query_edge»"  # Activate neighbors with high connection_st
 
 # Display names for logging (strip delimiters)
 CTRL_DISPLAY_NAMES = {t: t.strip("«»") for t in [
-    CTRL_RETRIEVE, CTRL_GENERATE, CTRL_REVIEW, CTRL_SUBMIT,
+    CTRL_RETRIEVE, CTRL_GENERATE, CTRL_SUBMIT,
     CTRL_ABSORB, CTRL_SKIP, CTRL_OPTION_STATE,
     CTRL_QUERY_DIRECT, CTRL_QUERY_COMPARE, CTRL_QUERY_SEQUENCE,
-    CTRL_DECOMPOSE, CTRL_REPHRASE, CTRL_EVALUATE,
+    CTRL_DECOMPOSE, CTRL_REPHRASE,
     CTRL_FOCUS, CTRL_SUPPRESS, CTRL_BOOST, CTRL_DAMPEN, CTRL_PRUNE, CTRL_SCATTER,
+    CTRL_SHARPEN, CTRL_NORMALIZE, CTRL_GATE, CTRL_ISOLATE,
     CTRL_WRITE_TEXT, CTRL_APPEND_TEXT, CTRL_CLEAR_TEXT,
     CTRL_READ_ACTIVATION, CTRL_QUERY_EDGE,
 ]}
 
 ALL_CONTROL_TOKENS = [
-    CTRL_RETRIEVE, CTRL_GENERATE, CTRL_REVIEW,
+    CTRL_RETRIEVE, CTRL_GENERATE,
     CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP, CTRL_OPTION_STATE,
     CTRL_QUERY_DIRECT, CTRL_QUERY_COMPARE, CTRL_QUERY_SEQUENCE,
-    CTRL_DECOMPOSE, CTRL_REPHRASE, CTRL_EVALUATE,
+    CTRL_DECOMPOSE, CTRL_REPHRASE,
     CTRL_FOCUS, CTRL_SUPPRESS, CTRL_BOOST, CTRL_DAMPEN, CTRL_PRUNE, CTRL_SCATTER,
+    CTRL_SHARPEN, CTRL_NORMALIZE, CTRL_GATE, CTRL_ISOLATE,
     CTRL_WRITE_TEXT, CTRL_APPEND_TEXT, CTRL_CLEAR_TEXT,
     CTRL_READ_ACTIVATION, CTRL_QUERY_EDGE,
 ]
@@ -226,8 +231,14 @@ class ControlEnv(Environment):
         [CTRL_DECOMPOSE, "decompose", "parts", "subexpr", "fragment"],
         [CTRL_REPHRASE, "combine", "pair", "merge", "rephrase", "restate"],
         [CTRL_REPHRASE, "synonym", "alternate", "reword", "bridge"],
-        [CTRL_EVALUATE, "score", "rank", "judge", "eliminate", "worst"],
-        [CTRL_EVALUATE, "assess", "grade", "rate", "discard"],
+        [CTRL_SHARPEN, "contrast", "enhance", "square", "intensify", "clarify"],
+        [CTRL_SHARPEN, "accentuate", "distinguish", "separate", "highlight"],
+        [CTRL_NORMALIZE, "scale", "balance", "equalize", "standardize", "calibrate"],
+        [CTRL_NORMALIZE, "level", "adjust", "range", "relative"],
+        [CTRL_GATE, "threshold", "cutoff", "binary", "hard", "clip"],
+        [CTRL_GATE, "floor", "minimum", "zero", "discard", "below"],
+        [CTRL_ISOLATE, "peak", "maximum", "local", "standout", "dominant"],
+        [CTRL_ISOLATE, "apex", "outlier", "extreme", "independent", "unique"],
         [CTRL_WRITE_TEXT, "print", "token", "write", "output", "display"],
         [CTRL_WRITE_TEXT, "text", "character", "symbol", "address"],
         [CTRL_APPEND_TEXT, "append", "add", "push", "concat", "string"],
@@ -420,8 +431,6 @@ class ControlEnv(Environment):
             reward = self._do_retrieve(info)
         elif chosen == CTRL_GENERATE:
             reward = self._do_generate(info)
-        elif chosen == CTRL_REVIEW:
-            reward = self._do_review(info)
         elif chosen == CTRL_SUBMIT:
             reward = self._do_submit(info)
         elif chosen == CTRL_ABSORB:
@@ -440,8 +449,6 @@ class ControlEnv(Environment):
             reward = self._do_decompose(info)
         elif chosen == CTRL_REPHRASE:
             reward = self._do_rephrase(info)
-        elif chosen == CTRL_EVALUATE:
-            reward = self._do_evaluate(info)
         elif chosen == CTRL_FOCUS:
             reward = self._do_focus(info)
         elif chosen == CTRL_SUPPRESS:
@@ -454,6 +461,14 @@ class ControlEnv(Environment):
             reward = self._do_prune(info)
         elif chosen == CTRL_SCATTER:
             reward = self._do_scatter(info)
+        elif chosen == CTRL_SHARPEN:
+            reward = self._do_sharpen(info)
+        elif chosen == CTRL_NORMALIZE:
+            reward = self._do_normalize(info)
+        elif chosen == CTRL_GATE:
+            reward = self._do_gate(info)
+        elif chosen == CTRL_ISOLATE:
+            reward = self._do_isolate(info)
         elif chosen == CTRL_WRITE_TEXT:
             reward = self._do_write_text(info)
         elif chosen == CTRL_APPEND_TEXT:
@@ -1539,6 +1554,137 @@ class ControlEnv(Environment):
 
         info["scatter_added"] = added
         info["scatter_total_activated"] = len(wm._ctx_activation)
+        return 0.0
+
+    def _do_sharpen(self, info: dict) -> float:
+        """Square activations: strong get stronger, weak get weaker (contrast enhancement)."""
+        if not self._wm:
+            return 0.0
+
+        wm = self._wm
+        act = wm._ctx_activation
+        if not act:
+            info["sharpen_skip"] = "no_activation"
+            return 0.0
+
+        # Find max for normalization before squaring
+        max_val = max(act.values())
+        if max_val < 1e-6:
+            return 0.0
+
+        to_remove = []
+        for nid in act:
+            # Normalize to 0-1, square, scale back
+            normalized = act[nid] / max_val
+            act[nid] = (normalized ** 2) * max_val
+            if act[nid] < 0.01:
+                to_remove.append(nid)
+
+        for nid in to_remove:
+            del act[nid]
+            wm._ctx_activation_count.pop(nid, None)
+
+        wm._ctx_emb_dirty = True
+        wm._cached_activation_summary = None
+
+        info["sharpen_pruned"] = len(to_remove)
+        info["sharpen_remaining"] = len(act)
+        return 0.0
+
+    def _do_normalize(self, info: dict) -> float:
+        """Rescale all activations to 0-1 range (remove magnitude bias)."""
+        if not self._wm:
+            return 0.0
+
+        wm = self._wm
+        act = wm._ctx_activation
+        if len(act) < 2:
+            info["normalize_skip"] = "too_few"
+            return 0.0
+
+        min_val = min(act.values())
+        max_val = max(act.values())
+        spread = max_val - min_val
+        if spread < 1e-6:
+            info["normalize_skip"] = "flat"
+            return 0.0
+
+        for nid in act:
+            act[nid] = (act[nid] - min_val) / spread
+
+        wm._ctx_emb_dirty = True
+        wm._cached_activation_summary = None
+
+        info["normalize_min"] = round(min_val, 4)
+        info["normalize_max"] = round(max_val, 4)
+        info["normalize_count"] = len(act)
+        return 0.0
+
+    def _do_gate(self, info: dict) -> float:
+        """Hard threshold: zero everything below mean activation."""
+        if not self._wm:
+            return 0.0
+
+        wm = self._wm
+        act = wm._ctx_activation
+        if len(act) < 2:
+            info["gate_skip"] = "too_few"
+            return 0.0
+
+        mean_val = sum(act.values()) / len(act)
+        before = len(act)
+        to_remove = [nid for nid, v in act.items() if v < mean_val]
+        for nid in to_remove:
+            del act[nid]
+            wm._ctx_activation_count.pop(nid, None)
+
+        wm._ctx_emb_dirty = True
+        wm._cached_activation_summary = None
+
+        info["gate_threshold"] = round(mean_val, 4)
+        info["gate_removed"] = len(to_remove)
+        info["gate_remaining"] = len(act)
+        return 0.0
+
+    def _do_isolate(self, info: dict) -> float:
+        """Keep only local maxima — nodes whose activation exceeds all neighbors."""
+        if not self._wm:
+            return 0.0
+
+        wm = self._wm
+        act = wm._ctx_activation
+        if len(act) < 2:
+            info["isolate_skip"] = "too_few"
+            return 0.0
+
+        # Find local maxima: node is a peak if its activation > all activated neighbors
+        peaks = set()
+        for nid, val in act.items():
+            neighbors = wm._neighbors.get(nid, set())
+            is_peak = True
+            for nb_id in neighbors:
+                if nb_id in act and act[nb_id] >= val:
+                    is_peak = False
+                    break
+            if is_peak:
+                peaks.add(nid)
+
+        if not peaks:
+            # No clear peaks — keep top 5 instead
+            sorted_act = sorted(act.items(), key=lambda x: x[1], reverse=True)
+            peaks = {nid for nid, _ in sorted_act[:5]}
+
+        before = len(act)
+        to_remove = [nid for nid in list(act.keys()) if nid not in peaks]
+        for nid in to_remove:
+            del act[nid]
+            wm._ctx_activation_count.pop(nid, None)
+
+        wm._ctx_emb_dirty = True
+        wm._cached_activation_summary = None
+
+        info["isolate_peaks"] = len(peaks)
+        info["isolate_removed"] = len(to_remove)
         return 0.0
 
     # ── Subclass hooks ──

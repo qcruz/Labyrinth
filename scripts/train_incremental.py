@@ -64,13 +64,15 @@ TEXTGEN_RETRAIN_EPOCHS = 5      # Training epochs per retrain cycle
 ENABLED_CONTROLS = {
     # Core workflow
     "«optionState»", "«submit»", "«retrieve»", "«generate»",
-    "«review»", "«absorb»", "«skip»",
+    "«absorb»", "«skip»",
     # Context enrichment
-    "«decompose»", "«rephrase»", "«evaluate»",
+    "«decompose»", "«rephrase»",
     # Queries
     "«query_direct»", "«query_compare»", "«query_sequence»",
     # Activation manipulation
     "«focus»", "«suppress»", "«boost»", "«dampen»", "«prune»", "«scatter»",
+    # Signal processing filters
+    "«sharpen»", "«normalize»", "«gate»", "«isolate»",
     # Text buffer manipulation
     "«writeText»", "«appendText»", "«clearText»",
     # Activation-to-buffer bridge
@@ -649,7 +651,7 @@ def main():
             if group in DOMAIN_GROUPS:
                 DOMAIN_GROUPS[group] = [restored_name]
 
-    # Auto-escalate: threshold = random_baseline + 10pp, min 3 episodes
+    # Auto-escalate: threshold = random_baseline + 10pp, min 10 episodes
     # D1(2opts)=50%+10%=60%, D2(3opts)=33%+10%=43%, D3(4opts)=25%+10%=35%, D4(5opts)=20%+10%=30%, D5+=30%
     _OPTION_RANDOM = {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20}
     MIN_EPISODES_TO_ESCALATE = 10
