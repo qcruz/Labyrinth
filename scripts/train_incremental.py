@@ -783,17 +783,17 @@ def main():
 
             ep_combined = []
             ep_group_accs = {}  # this epoch's accuracies (3 domains)
-            alpha = 0.3
             for group, members in DOMAIN_GROUPS.items():
                 vals = [ep_raw[m] for m in members if m in ep_raw]
                 if vals:
                     avg = sum(vals) / len(vals)
                     ep_group_accs[group] = avg
                     session_accs[group].append(avg)
-                    episode_counts[group] = episode_counts.get(group, 0) + 1
-                    # Update running average incrementally
-                    old = running_avgs.get(group, avg)
-                    running_avgs[group] = old * (1 - alpha) + avg * alpha
+                    n = episode_counts.get(group, 0)
+                    episode_counts[group] = n + 1
+                    # True cumulative average: total / count
+                    old = running_avgs.get(group, 0)
+                    running_avgs[group] = (old * n + avg) / (n + 1)
                     ep_combined.append(f"{group}={avg:.0%}")
 
             session_controls.update(ep_controls)

@@ -311,16 +311,12 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
                         - entropy_coeff * dist.entropy().mean())
             batch_loss = ppo_loss
 
-            # Confidence BCE — submit steps only (corr_b >= 0).
-            # Non-submit steps have sentinel -1.0 and no meaningful correctness.
-            submit_mask = corr_b >= 0
-            if submit_mask.any():
-                mean_conf = conf.mean(dim=-1) if conf.dim() > 1 else conf
-                bce = F.binary_cross_entropy(mean_conf[submit_mask], corr_b[submit_mask])
-                batch_loss = batch_loss + 0.5 * bce
+            # Confidence trained separately on submit_samples with per-option targets
+            # (correct option -> 1.0, wrong options -> 0.0)
 
             # Reward prediction loss — submit steps only.
             # Non-submit step rewards are small step costs with no content signal.
+            submit_mask = corr_b >= 0
             if reward_pred is not None and reward_pred.dim() > 1 and submit_mask.any():
                 actual_rew_b = torch.tensor([s[9] for s in steps])
                 rp_for_action = reward_pred.gather(1, act_b.unsqueeze(1)).squeeze(1)
@@ -392,6 +388,27 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
                 avg_cs_loss.backward()
                 torch.nn.utils.clip_grad_norm_(scorer.parameters(), 0.5)
                 scorer_opt.step()
+
+        # Confidence head: per-option BCE on submit samples.
+        # Correct option -> 1.0, wrong options -> 0.0.
+        # Uses policy AN (confidence head lives there).
+        if width_batches:
+            conf_loss_total = torch.tensor(0.0)
+            conf_n = 0
+            for width, (ctx_b, opt_b, tgt_b) in width_batches.items():
+                _, _ = an.forward((ctx_b, opt_b))
+                conf = an.last_confidence  # [batch, n_opts]
+                if conf is not None and conf.dim() == 2:
+                    conf_targets = torch.zeros_like(conf)
+                    conf_targets.scatter_(1, tgt_b.unsqueeze(1), 1.0)
+                    conf_loss_total = conf_loss_total + F.binary_cross_entropy(conf, conf_targets) * len(tgt_b)
+                    conf_n += len(tgt_b)
+            if conf_n > 0:
+                avg_conf_loss = 0.5 * conf_loss_total / conf_n
+                optimizer.zero_grad()
+                avg_conf_loss.backward()
+                torch.nn.utils.clip_grad_norm_(an.parameters(), 0.5)
+                optimizer.step()
 
         # Novelty head training on content options at submit time
         # Uses the policy AN (not scorer) since novelty head is on the policy network
