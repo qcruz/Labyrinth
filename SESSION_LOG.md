@@ -2,6 +2,105 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 84 — 2026-12-03 | Priority: Value head, control token evaluation, TextProd rewrite, spoke signal
+
+**Tasks accomplished:**
+- Enriched value head input: 9 stats (mean/max/std for confidence, novelty, reward heads) instead of 3 means. Separate GAE on original (non-redistributed) rewards for value head training.
+- Per-option confidence BCE training on submit samples (replaces mean-pooled).
+- Per-option confidence calibration error metric (replaces old perplexity).
+- Full control token performance evaluation across 5 recent training blocks.
+- Shelved 5 low-usage controls: skip, focus, sharpen, normalize, scatter.
+- Added 5 combination controls: amplify (gate+boost), contrast (isolate+dampen), sweep (retrieve+suppress), refine (prune+gate), probe (query_direct+boost).
+- Fixed tuple edge mutation bug in `activate_context` and `_try_split_edge` (edges from checkpoints are tuples, not lists).
+- Rewrote TextProd as pure next-token prediction (no MC/optionState). Agent produces answer via text buffer controls. Exact match scoring (+3.0/-1.0).
+- WM activation threading in TextProd: buffer state + control token activated in WM before/after each dispatch.
+- TextProdDB unified format: merged MathDB (1,307 questions) + GenTrain cloze (5,512 questions) = 6,819 total. Same tier/rerank/sampling as MathDB.
+- Added spoke signal exploration concept to P4 roadmap.
+- Spoke signal analysis: detailed breakout of existing channels vs. the missing convergent completion signal.
+
+**Control Token Evaluation (ep 641-690, TokenMath D9):**
+
+| Control | Avg/ep | % non-submit | Status |
+|---------|--------|--------------|--------|
+| optionState | 107 | 23.6% | Core — keep |
+| submit | 160 | (forced) | Core — keep |
+| isolate | 63 | 13.9% | High usage — keep |
+| generate | 23 | 5.1% | Unique function — keep |
+| dampen | 16 | 3.5% | Stable — keep |
+| prune | 19 | 4.2% | Stable — keep |
+| writeText | 21 | 4.6% | Stable — keep |
+| suppress | 22 | 4.9% | Variable — keep |
+| query_compare | 18 | 4.0% | Stable — keep |
+| decompose | 11 | 2.4% | Stable — keep |
+| rephrase | 15 | 3.3% | Stable — keep |
+| clearText | 15 | 3.3% | Stable — keep |
+| boost | 10 | 2.2% | Stable — keep |
+| appendText | 11 | 2.4% | Stable — keep |
+| query_sequence | 12 | 2.6% | Stable — keep |
+| query_direct | 10 | 2.2% | Stable — keep |
+| gate | 8 | 1.8% | Low but distinct — keep |
+| **sharpen** | 8 | 1.8% | Shelved — overlaps gate |
+| **normalize** | 1-27 | variable | Shelved — unstable, no convergent role |
+| **focus** | 11 | 2.4% | Shelved — overlaps suppress+isolate |
+| **skip** | 7 | 1.5% | Shelved — step cost already penalizes inaction |
+| **scatter** | 0-12 | variable | Shelved — random noise injection not helping |
+
+Replacement combination controls (26 total, same count as before):
+
+| New Control | Combines | Function |
+|-------------|----------|----------|
+| amplify | gate + boost | Threshold at mean, spread survivors 1 hop (15 nodes) |
+| contrast | isolate + dampen | Keep local maxima, decay non-peaks by 0.5 |
+| sweep | retrieve + suppress | Spread activation then remove option tokens |
+| refine | prune + gate | Decay weak edges on top-15 nodes then zero weak activations |
+| probe | query_direct + boost | 2-hop neighbor exploration from string_buffer addresses |
+
+**TextProd Rewrite:**
+- Pure next-token prediction — no MC, no optionState
+- Agent uses text buffer controls (writeText, readActivation, generate, etc.) to produce answer
+- Submit checks string_buffer non-control tokens against expected answer (exact match, case-insensitive)
+- Also accepts if expected token appears anywhere in output tokens
+- +3.0 correct, -1.0 wrong (matches TokenMath)
+- WM activation threading: `_activate_buffer_state(control_token)` called before and after every control dispatch — buffer tokens get +0.3 activation (capped at 1.0), control token gets 1.0 activation
+- DB sources: 1,307 math (stripped trailing "?" from MathDB context_tokens), 5,512 cloze (first masked token from GenTrain), 6,819 total
+
+**Spoke Signal Analysis — Existing Channels vs. Missing Signal:**
+
+The spoke concept: a token that completes multiple WM sequences from the current context is a strong "wheel" with many confirming "spokes." This gives instant internal verification — multiple independent lines of WM evidence converge on the same answer.
+
+Existing channels that partially capture this:
+
+| Channel | Signal | What it measures | Spoke coverage |
+|---------|--------|-----------------|----------------|
+| ch5 | neighbor_overlap | Fraction of option neighbors also in context neighborhoods | Structural spoke overlap, but no quality or count |
+| ch8 | pivot_affinity | Multi-hop reachability through intermediate pivots | 2-hop convergence paths, closest but limited to discovered pivots |
+| ch9 | opt_coverage | Fraction of WM sequences containing option token | Raw spoke count (total sequences), but not filtered to current context |
+| ch12 | seq_cooccurrence | Sequences containing BOTH context AND option tokens | Direct sequence convergence — joint context+option count |
+| ch13/14 | sliding_window | Forward/backward chain continuity in WM sequences | Positional spoke — extends a known chain? |
+| ch16 | edge_count | Number of context→option edges | Raw edge spoke count, not weighted by quality |
+| ch24 | neighbor_count_ratio | Option neighbor count / max (hub vs leaf) | Pure structural degree, context-independent |
+
+What's MISSING — the core spoke signal:
+
+None of these measure: **"How many distinct WM sequences does this token complete when inserted into the current context?"**
+
+Key gaps:
+- `seq_cooccurrence` (ch12) counts sequences with both context+option but doesn't check if option **completes** the sequence (fills a gap at the end)
+- `sliding_window` (ch13/14) checks chain extension but only consecutive positions, one direction
+- `neighbor_overlap` (ch5) is structural, doesn't track sequence completion
+- `pivot_affinity` (ch8) finds convergence through pivots, not direct completion
+
+The missing spoke signal would be a **convergent completion count**:
+1. For each option token, look at all activated context tokens
+2. For each (context_token, option_token) pair, check how many WM sequences contain both in adjacent or near-adjacent positions where the option is the terminal/completing token
+3. Count distinct such sequences = spoke count
+4. Weight by edge strength / connection_strength = spoke quality
+5. Token completing the most sequences with highest quality = strongest wheel
+
+This is fundamentally different from existing signals because it specifically measures **completion** (the option fills the final slot in known sequences) rather than mere co-occurrence or adjacency. A correct math answer like "10" for "3+7=" would have spokes from the "3+7=10" sequence, the "7+3=10" commutative sequence, potentially "2+8=10" or "5+5=10" if the WM has those — multiple independent confirmations converging on the same answer.
+
+**Next session:** Prototype `compute_spoke_convergence()` — count distinct WM sequences where option token is the terminal completion of a context-anchored chain. Test discrimination power on correct-vs-wrong options across TokenMath and other domains. If signal is strong, add as new WM channel.
+
 ## Session 83 — 2026-12-02 | Priority: TokenMath training review, reward tuning, dashboard fixes
 
 **Tasks accomplished:**
