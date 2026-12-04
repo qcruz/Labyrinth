@@ -164,10 +164,11 @@ class TextProdDB:
         return imported
 
     def _import_from_gentrain(self):
-        """Import GenTrain cloze questions as next-token prediction.
+        """Import GenTrain cloze questions as last-token prediction.
 
-        Cloze: context with [BLANK] or ?, masked_tokens = answer
-        → TextProd: context (up to blank), answer = first masked token
+        GenTrain format: context with ? at mask position, masked_tokens = answer.
+        Conversion: context = everything before the ?, answer = first masked token.
+        This makes it true last-token prediction (predict what comes next).
         """
         if not os.path.exists(GENTRAIN_DB_PATH):
             return 0
@@ -193,7 +194,7 @@ class TextProdDB:
             if not masked:
                 continue
 
-            # Answer is the first masked token (single-token prediction)
+            # Answer is the first masked token
             answer = masked[0]
             if not answer or len(answer) < 2:
                 continue
@@ -201,19 +202,19 @@ class TextProdDB:
             if answer_counts.get(answer, 0) >= MAX_PER_ANSWER:
                 continue
 
-            # Context is everything before the blank
-            ctx = list(gq.get("context_tokens", []))
-            # Remove trailing blank markers
-            while ctx and ctx[-1] in ("?", "[BLANK]", "_"):
-                ctx.pop()
+            # Context = everything before the first ? (true last-token format)
+            full_ctx = list(gq.get("context_tokens", []))
+            ctx = []
+            for t in full_ctx:
+                if t in ("?", "[BLANK]", "_"):
+                    break
+                ctx.append(t)
 
-            if len(ctx) < 2:
+            if len(ctx) < 3:
                 continue
 
             # Build distractors from other masked tokens in the DB
             distractors = []
-            # Try to find plausible wrong answers from same domain
-            domain_tags = gq.get("domain_tags", [])
             for other in random.sample(gt_questions, min(50, len(gt_questions))):
                 if other is gq:
                     continue
