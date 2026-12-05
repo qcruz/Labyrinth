@@ -46,7 +46,7 @@ class TextProductionEnv(ControlEnv):
     """
 
     def __init__(self, difficulty: int = 1, max_rounds: int = 20,
-                 max_steps_per_round: int = 6):
+                 max_steps_per_round: int = 12):
         super().__init__(max_steps=max_rounds * max_steps_per_round,
                          max_steps_per_round=max_steps_per_round)
         self.difficulty = max(1, difficulty)
@@ -203,6 +203,7 @@ class TextProductionEnv(ControlEnv):
             CTRL_WRITE_TEXT, CTRL_APPEND_TEXT, CTRL_CLEAR_TEXT,
             CTRL_READ_ACTIVATION, CTRL_QUERY_EDGE,
             CTRL_AMPLIFY, CTRL_CONTRAST, CTRL_SWEEP, CTRL_REFINE, CTRL_PROBE,
+            CTRL_CONVERGE, CTRL_WRITE_TOP, CTRL_READ_FILTERED,
         )
 
         if chosen == CTRL_RETRIEVE:
@@ -258,6 +259,12 @@ class TextProductionEnv(ControlEnv):
             return self._do_refine(info)
         elif chosen == CTRL_PROBE:
             return self._do_probe(info)
+        elif chosen == CTRL_CONVERGE:
+            return self._do_converge(info)
+        elif chosen == CTRL_WRITE_TOP:
+            return self._do_write_top(info)
+        elif chosen == CTRL_READ_FILTERED:
+            return self._do_read_filtered(info)
         else:
             return self._on_control(chosen, info)
 

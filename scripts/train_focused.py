@@ -71,6 +71,7 @@ def collect_episodes(wm, an, env, batch_size=5):
     """Collect episodes with novelty targets and submit training data."""
     all_steps = []
     submit_samples = []  # (ctx_t, opt_t, correct_idx) for channel weight training
+    binary_conf_samples = []  # (ctx_t, opt_t, correct_bool) for text-output confidence training
     total_correct = 0
     total_attempts = 0
     ppl_sum = 0.0  # sum of |confidence - actual| for perplexity tracking
@@ -151,22 +152,25 @@ def collect_episodes(wm, an, env, batch_size=5):
                     qtype_agg[qt][0] += 1
                     if info.get("correct"):
                         qtype_agg[qt][1] += 1
-                # Track perplexity: per-option confidence error
-                # |conf_i - target_i| for each option (target=1 correct, 0 wrong)
+                # Track perplexity: confidence calibration error
                 conf = an.last_confidence
                 _sd = info.get("submit_data")
                 if conf is not None and _sd is not None and _sd.get("correct_idx", -1) >= 0:
+                    # MC mode: per-option |conf_i - target_i| (target=1 correct, 0 wrong)
                     _cidx = _sd["correct_idx"]
                     if conf.dim() >= 1 and _cidx < conf.shape[-1]:
                         _targets = torch.zeros_like(conf)
                         _targets[_cidx] = 1.0
                         ppl_sum += (conf - _targets).abs().mean().item()
                         ppl_count += 1
-                        c = conf[_cidx].item()  # confidence on correct option
+                        c = conf[_cidx].item()
                     else:
                         c = conf.mean().item() if conf.dim() > 0 else conf.item()
                 elif conf is not None:
+                    # Text-output mode: |mean_confidence - actual_correctness|
                     c = conf.mean().item() if conf.dim() > 0 else conf.item()
+                    ppl_sum += abs(c - actual)
+                    ppl_count += 1
                 else:
                     c = 0.5
                 # Head alignment at submit: track all heads for correct vs wrong
@@ -196,6 +200,10 @@ def collect_episodes(wm, an, env, batch_size=5):
                 sd = info["submit_data"]
                 submit_samples.append((sd["ctx_t"], sd["opt_t"], sd["correct_idx"],
                                        sd.get("novelty_targets")))
+            elif info.get("content_selected") is not None:
+                # Text-output mode: collect binary confidence sample
+                binary_conf_samples.append((ctxs[-1].clone(), opts_list[-1].clone() if opts_list[-1] is not None else None,
+                                            1.0 if info.get("correct") else 0.0))
 
             # Re-activate on new question (context changes per round)
             if info.get("new_question"):
@@ -294,11 +302,12 @@ def collect_episodes(wm, an, env, batch_size=5):
         "n_correct": len(head_conf_correct),
         "n_wrong": len(head_conf_wrong),
     }
-    return all_steps, acc, control_counts, combo_counts, submit_samples, ppl, rew_pred_mae, rew_pred_corr, head_alignment, qtype_agg
+    return all_steps, acc, control_counts, combo_counts, submit_samples, ppl, rew_pred_mae, rew_pred_corr, head_alignment, qtype_agg, binary_conf_samples
 
 
 def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
-               submit_samples=None, scoring_an=None, scoring_optimizer=None):
+               submit_samples=None, scoring_an=None, scoring_optimizer=None,
+               binary_conf_samples=None):
     if not all_steps:
         return
     by_width = {}
@@ -369,16 +378,12 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
     scorer_opt = scoring_optimizer or optimizer
     if submit_samples:
         by_width_s = {}
-        by_width_nov = {}  # novelty training on content options at submit time
         for sample in submit_samples:
             ctx_t, opt_t, cidx = sample[0], sample[1], sample[2]
-            nov_tgt = sample[3] if len(sample) > 3 else None
             if cidx < 0 or cidx >= opt_t.shape[0]:
-                continue  # skip invalid (e.g., empty submit)
+                continue
             n = opt_t.shape[0]
             by_width_s.setdefault(n, []).append((ctx_t, opt_t, cidx))
-            if nov_tgt is not None and nov_tgt.shape[0] == n:
-                by_width_nov.setdefault(n, []).append((ctx_t, opt_t, nov_tgt))
 
         # Pre-stack tensors once (reused across passes)
         width_batches = {}
@@ -387,15 +392,6 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
                 torch.stack([s[0] for s in samples]),
                 torch.stack([s[1] for s in samples]),
                 torch.tensor([s[2] for s in samples], dtype=torch.long),
-            )
-
-        # Pre-stack novelty batches
-        nov_batches = {}
-        for width, samples in by_width_nov.items():
-            nov_batches[width] = (
-                torch.stack([s[0] for s in samples]),
-                torch.stack([s[1] for s in samples]),
-                torch.stack([s[2] for s in samples]),
             )
 
         for _ce_pass in range(CE_PASSES):
@@ -434,14 +430,68 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
                 torch.nn.utils.clip_grad_norm_(an.parameters(), 0.5)
                 optimizer.step()
 
-        # Novelty head training on content options at submit time
-        # Uses the policy AN (not scorer) since novelty head is on the policy network
+    # Binary confidence training for text-output mode (no MC options).
+    # Train confidence head: mean confidence -> target (1.0 correct, 0.0 wrong).
+    if binary_conf_samples:
+        # Group by opt width for batching
+        by_width_bc = {}
+        for ctx_t, opt_t, target in binary_conf_samples:
+            if opt_t is None:
+                continue
+            n = opt_t.shape[0]
+            by_width_bc.setdefault(n, []).append((ctx_t, opt_t, target))
+
+        for _ce_pass in range(CE_PASSES):
+            bc_loss_total = torch.tensor(0.0)
+            bc_n = 0
+            for width, samples in by_width_bc.items():
+                ctx_b = torch.stack([s[0] for s in samples])
+                opt_b = torch.stack([s[1] for s in samples])
+                tgt_b = torch.tensor([s[2] for s in samples])
+                _, _ = an.forward((ctx_b, opt_b))
+                conf = an.last_confidence
+                if conf is not None:
+                    # Mean confidence across options -> binary target
+                    if conf.dim() == 2:
+                        mean_conf = conf.mean(dim=1)
+                    elif conf.dim() == 1:
+                        mean_conf = conf
+                    else:
+                        continue
+                    bc_loss_total = bc_loss_total + F.binary_cross_entropy(mean_conf, tgt_b) * len(tgt_b)
+                    bc_n += len(tgt_b)
+            if bc_n > 0:
+                avg_bc_loss = 0.5 * bc_loss_total / bc_n
+                optimizer.zero_grad()
+                avg_bc_loss.backward()
+                torch.nn.utils.clip_grad_norm_(an.parameters(), 0.5)
+                optimizer.step()
+
+    # Novelty head training on content options at submit time
+    # Uses the policy AN (not scorer) since novelty head is on the policy network
+    if submit_samples:
+        nov_batches = {}
+        for sample in submit_samples:
+            ctx_t, opt_t = sample[0], sample[1]
+            nov_tgt = sample[3] if len(sample) > 3 else None
+            if nov_tgt is not None:
+                n = opt_t.shape[0]
+                if nov_tgt.shape[0] == n:
+                    nov_batches.setdefault(n, []).append((ctx_t, opt_t, nov_tgt))
         if nov_batches:
+            # Pre-stack
+            stacked = {}
+            for width, samples in nov_batches.items():
+                stacked[width] = (
+                    torch.stack([s[0] for s in samples]),
+                    torch.stack([s[1] for s in samples]),
+                    torch.stack([s[2] for s in samples]),
+                )
             nov_loss_total = torch.tensor(0.0)
             nov_n = 0
-            for width, (ctx_b, opt_b, tgt_b) in nov_batches.items():
+            for width, (ctx_b, opt_b, tgt_b) in stacked.items():
                 _, _ = an.forward((ctx_b, opt_b))
-                nov_pred = an.last_novelty  # per-content-option novelty predictions
+                nov_pred = an.last_novelty
                 if nov_pred is not None and nov_pred.shape == tgt_b.shape:
                     nov_loss_total = nov_loss_total + F.mse_loss(nov_pred, tgt_b) * len(tgt_b)
                     nov_n += len(tgt_b)

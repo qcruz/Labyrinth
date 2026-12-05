@@ -81,6 +81,11 @@ ENABLED_CONTROLS = {
     "«readActivation»",
     # Edge-aware queries
     "«query_edge»",
+    # Spoke signal primitive
+    "«converge»",
+    # Direct buffer controls
+    "«writeTop»",
+    "«readFiltered»",
 }
 # Shelved controls (S83): skip, focus, sharpen, normalize, scatter
 # — low usage, overlapping functions. Code retained in control_env.py.
@@ -759,12 +764,13 @@ def main():
             ep_qtype_agg = {}  # aggregate question-type stats across domains
             for di, (name, env) in enumerate(domains):
                 dt0 = time.time()
-                steps, acc, counts, combos, sub_samples, ppl, rew_mae, rew_corr, head_align, qtype_stats = collect_episodes(wm, an, env, batch_size=8, )
+                steps, acc, counts, combos, sub_samples, ppl, rew_mae, rew_corr, head_align, qtype_stats, bin_conf = collect_episodes(wm, an, env, batch_size=8, )
                 # Entropy decay: high early (explore), low later (exploit)
                 ent_coeff = max(0.02, 0.15 - 0.005 * ep)
                 ppo_update(an, steps, optimizer, entropy_coeff=ent_coeff,
                            submit_samples=sub_samples,
-                           scoring_an=scoring_an, scoring_optimizer=scoring_optimizer)
+                           scoring_an=scoring_an, scoring_optimizer=scoring_optimizer,
+                           binary_conf_samples=bin_conf)
                 ep_raw[name] = acc
                 ep_ppls.append(ppl)
                 ep_rew_maes.append(rew_mae)

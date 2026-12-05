@@ -114,10 +114,13 @@ class TextProdDB:
             if not correct:
                 continue
 
-            # Strip trailing "?" from context to make it a pure prefix
-            ctx = list(mq.get("context_tokens", []))
-            while ctx and ctx[-1] == "?":
-                ctx.pop()
+            # Truncate at first "?" to make it a pure prefix (last-token format)
+            full_ctx = list(mq.get("context_tokens", []))
+            ctx = []
+            for t in full_ctx:
+                if t == "?":
+                    break
+                ctx.append(t)
 
             if not ctx:
                 continue
@@ -267,8 +270,8 @@ class TextProdDB:
     def sample_question(self, difficulty: int = 1) -> dict | None:
         """Sample a question using tier-weighted difficulty.
 
-        Same system as MathDB: D1-D10 uniform across tiers 1..D,
-        D11+ weighted toward harder tiers.
+        D1-D10: primarily from tiers 1..D, with 15% random from full pool.
+        D11+: weighted toward harder tiers.
         """
         pool = self.active_questions()
         if not pool:
@@ -279,8 +282,11 @@ class TextProdDB:
         if untested and random.random() < 0.10:
             return random.choice(untested)
 
+        # 15% chance: random from full pool (prevents tier lock-in)
+        if random.random() < 0.15:
+            target_tier = random.randint(1, NUM_TIERS)
         # Pick target tier
-        if difficulty <= NUM_TIERS:
+        elif difficulty <= NUM_TIERS:
             target_tier = random.randint(1, difficulty)
         else:
             excess = difficulty - NUM_TIERS

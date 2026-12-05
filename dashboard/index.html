@@ -178,7 +178,7 @@
 
 <div class="charts">
   <div class="chart-box full">
-    <h3>Average Composite Score Over Time</h3>
+    <h3>Epoch Composite Score Over Time</h3>
     <div class="chart-wrap"><canvas id="piChart"></canvas></div>
   </div>
   <div class="chart-box full">
@@ -554,34 +554,50 @@ function renderKPIs(history) {
   const maxLevel = Math.max(...Object.values(levels), 1);
   const latestDomains = Object.keys(avgs);
   const avgComposite = latestDomains.length ? latestDomains.reduce((s, d) => s + compositeScore(avgs[d] || 0, levels[d] || 1), 0) / latestDomains.length : 0;
-  let prevComposite = 0;
-  if (prev) {
-    const pa = prev.running_avgs || {}; const pl = prev.domain_levels || {};
-    const pd = Object.keys(pa);
-    prevComposite = pd.length ? pd.reduce((s, d) => s + compositeScore(pa[d] || 0, pl[d] || 1), 0) / pd.length : 0;
+  // Compute highest composite score across all history
+  let highestComposite = avgComposite;
+  let highestEpoch = latest.epoch;
+  for (const h of history) {
+    const ha = h.running_avgs || {};
+    const hl = h.domain_levels || {};
+    const hd = Object.keys(ha);
+    if (hd.length) {
+      const hc = hd.reduce((s, d) => s + compositeScore(ha[d] || 0, hl[d] || 1), 0) / hd.length;
+      if (hc > highestComposite) { highestComposite = hc; highestEpoch = h.epoch; }
+    }
   }
-  const piDelta = prev ? (avgComposite - prevComposite).toFixed(1) : '';
+  const epochsSinceHighest = latest.epoch - highestEpoch;
   const piClass = avgComposite > 100 ? 'green' : avgComposite > 30 ? 'yellow' : 'red';
   const ppl = latest.perplexity;
   const pplStr = ppl != null ? ppl.toFixed(3) : '—';
   const pplClass = ppl != null ? (ppl < 0.2 ? 'green' : ppl < 0.4 ? 'yellow' : 'red') : '';
-  const prevPpl = prev ? prev.perplexity : null;
-  const pplDelta = (ppl != null && prevPpl != null) ? (ppl - prevPpl).toFixed(3) : '';
+  // Running averages for head metrics (computed from full history)
+  const _runAvg = (arr) => arr.length ? arr.reduce((a,b) => a+b, 0) / arr.length : null;
+  const pplHistory = history.map(h => h.perplexity).filter(v => v != null && v > 0);
+  const pplRunAvg = _runAvg(pplHistory);
+  const maeHistory = history.map(h => h.reward_mae).filter(v => v != null);
+  const maeRunAvg = _runAvg(maeHistory);
+  const corrHistory = history.map(h => h.reward_corr).filter(v => v != null);
+  const corrRunAvg = _runAvg(corrHistory);
+  const confGapHistory = history.map(h => h.head_alignment ? h.head_alignment.conf_correct - h.head_alignment.conf_wrong : null).filter(v => v != null);
+  const confGapRunAvg = _runAvg(confGapHistory);
+  const rewGapHistory = history.map(h => h.head_alignment ? h.head_alignment.rew_correct - h.head_alignment.rew_wrong : null).filter(v => v != null);
+  const rewGapRunAvg = _runAvg(rewGapHistory);
   document.getElementById('kpiRow').innerHTML = `
     <div class="kpi"><div class="label">Epoch</div><div class="value">${latest.epoch}</div>${latest.max_epoch ? `<div class="sub">/ ${latest.max_epoch}</div>` : ''}</div>
-    <div class="kpi"><div class="label">Avg Composite Score</div><div class="value ${piClass}">${avgComposite.toFixed(1)}</div><div class="sub">${piDelta ? (piDelta > 0 ? '+' : '') + piDelta + ' from prev' : ''}</div></div>
-    <div class="kpi"><div class="label">Perplexity</div><div class="value ${pplClass}">${pplStr}</div><div class="sub">${pplDelta ? (pplDelta > 0 ? '+' : '') + pplDelta + ' from prev' : 'target: 0'}</div></div>
+    <div class="kpi"><div class="label">Avg Composite Score</div><div class="value ${piClass}">${avgComposite.toFixed(3)}</div><div class="sub">highest: ${highestComposite.toFixed(3)} (${epochsSinceHighest === 0 ? 'current' : epochsSinceHighest + ' epochs ago'})</div></div>
+    <div class="kpi"><div class="label">Perplexity</div><div class="value ${pplClass}">${pplStr}</div><div class="sub">avg: ${pplRunAvg != null ? pplRunAvg.toFixed(3) : '—'}</div></div>
     <div class="kpi"><div class="label">Above Random</div><div class="value">${nAboveRandom}/${nDomains}</div></div>
     <div class="kpi"><div class="label">Escalated (>D1)</div><div class="value">${nEscalated}/${nDomains}</div></div>
     <div class="kpi"><div class="label">Max Difficulty</div><div class="value">D${maxLevel}</div></div>
     <div class="kpi"><div class="label">History Points</div><div class="value">${history.length}</div></div>
-    <div class="kpi"><div class="label">Reward Head MAE</div><div class="value ${latest.reward_mae != null ? (latest.reward_mae < 0.2 ? 'green' : latest.reward_mae < 0.4 ? 'yellow' : 'red') : ''}">${latest.reward_mae != null ? latest.reward_mae.toFixed(3) : '—'}</div><div class="sub">corr: ${latest.reward_corr != null ? (latest.reward_corr > 0 ? '+' : '') + latest.reward_corr.toFixed(3) : '—'}</div></div>
+    <div class="kpi"><div class="label">Reward Head MAE</div><div class="value ${latest.reward_mae != null ? (latest.reward_mae < 0.2 ? 'green' : latest.reward_mae < 0.4 ? 'yellow' : 'red') : ''}">${latest.reward_mae != null ? latest.reward_mae.toFixed(3) : '—'}</div><div class="sub">avg: ${maeRunAvg != null ? maeRunAvg.toFixed(3) : '—'} · corr avg: ${corrRunAvg != null ? (corrRunAvg >= 0 ? '+' : '') + corrRunAvg.toFixed(3) : '—'}</div></div>
     ${latest.head_alignment ? (() => {
       const a = latest.head_alignment;
       const cg = (a.conf_correct - a.conf_wrong);
       const rg = (a.rew_correct - a.rew_wrong);
-      return `<div class="kpi"><div class="label">Conf Gap (C-W)</div><div class="value ${cg > 0 ? 'green' : cg < -0.01 ? 'red' : ''}">${cg >= 0 ? '+' : ''}${cg.toFixed(3)}</div><div class="sub">${a.n_correct}C / ${a.n_wrong}W</div></div>
-      <div class="kpi"><div class="label">Rew Gap (C-W)</div><div class="value ${rg > 0 ? 'green' : rg < -0.01 ? 'red' : ''}">${rg >= 0 ? '+' : ''}${rg.toFixed(3)}</div></div>`;
+      return `<div class="kpi"><div class="label">Conf Gap (C-W)</div><div class="value ${cg > 0 ? 'green' : cg < -0.01 ? 'red' : ''}">${cg >= 0 ? '+' : ''}${cg.toFixed(3)}</div><div class="sub">avg: ${confGapRunAvg != null ? (confGapRunAvg >= 0 ? '+' : '') + confGapRunAvg.toFixed(3) : '—'} · ${a.n_correct}C/${a.n_wrong}W</div></div>
+      <div class="kpi"><div class="label">Rew Gap (C-W)</div><div class="value ${rg > 0 ? 'green' : rg < -0.01 ? 'red' : ''}">${rg >= 0 ? '+' : ''}${rg.toFixed(3)}</div><div class="sub">avg: ${rewGapRunAvg != null ? (rewGapRunAvg >= 0 ? '+' : '') + rewGapRunAvg.toFixed(3) : '—'}</div></div>`;
     })() : ''}
   `;
 }
@@ -589,12 +605,13 @@ function renderKPIs(history) {
 function renderPIChart(history) {
   const labels = history.map(h => h.epoch);
   const data = history.map(h => {
-    const avgs = h.running_avgs || {};
+    // Use epoch_accs (actual per-epoch performance) if available, else fall back to running_avgs
+    const accs = h.epoch_accs || h.running_avgs || {};
     const levels = h.domain_levels || {};
-    const domains = Object.keys(avgs);
+    const domains = Object.keys(accs);
     if (!domains.length) return h.pi || 0;
     let sum = 0;
-    domains.forEach(d => { sum += compositeScore(avgs[d] || 0, levels[d] || 1); });
+    domains.forEach(d => { sum += compositeScore(accs[d] || 0, levels[d] || 1); });
     return sum / domains.length;
   });
   const pplData = history.map(h => h.perplexity != null ? h.perplexity : null);
@@ -606,13 +623,13 @@ function renderPIChart(history) {
   piChartInst = new Chart(ctx, {
     type: 'line',
     data: { labels, datasets: [
-      { label: 'Avg Composite', data, borderColor: '#58a6ff', backgroundColor: 'rgba(88,166,255,0.1)', fill: true, tension: 0.3, pointRadius: 2, yAxisID: 'y' },
+      { label: 'Epoch Composite', data, borderColor: '#58a6ff', backgroundColor: 'rgba(88,166,255,0.1)', fill: true, tension: 0.3, pointRadius: 2, yAxisID: 'y' },
       { label: 'Perplexity', data: pplData, borderColor: '#f0883e', borderDash: [5, 3], borderWidth: 2, tension: 0.3, pointRadius: 2, fill: false, yAxisID: 'y1', spanGaps: true }
     ] },
     options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
       plugins: { legend: { labels: { color: '#8b949e', font: { size: 11 }, boxWidth: 12 } },
         tooltip: { backgroundColor: '#1c2128', titleColor: '#e6edf3', bodyColor: '#e6edf3', borderColor: '#30363d', borderWidth: 1,
-          callbacks: { label: ctx => ctx.dataset.label === 'Perplexity' ? `Ppl: ${ctx.parsed.y.toFixed(3)}` : `Avg: ${ctx.parsed.y.toFixed(1)}` } } },
+          callbacks: { label: ctx => ctx.dataset.label === 'Perplexity' ? `Ppl: ${ctx.parsed.y.toFixed(3)}` : `Epoch: ${ctx.parsed.y.toFixed(1)}` } } },
       scales: {
         x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
         y: { position: 'left', min: 0, max: yMax, grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },

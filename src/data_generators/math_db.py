@@ -898,8 +898,11 @@ class MathDB:
         if untested and random.random() < 0.10:
             return random.choice(untested)
 
+        # 15% chance: random from full pool (prevents tier lock-in)
+        if random.random() < 0.15:
+            target_tier = random.randint(1, NUM_TIERS)
         # Pick target tier
-        if difficulty <= NUM_TIERS:
+        elif difficulty <= NUM_TIERS:
             # D1-D10: uniform across tiers 1..D
             target_tier = random.randint(1, difficulty)
         else:

@@ -90,6 +90,9 @@ CTRL_CONTRAST = "«contrast»"      # isolate + dampen: keep peaks, decay non-pe
 CTRL_SWEEP = "«sweep»"            # retrieve + suppress: spread then remove option tokens
 CTRL_REFINE = "«refine»"          # prune + gate: decay weak edges then zero weak activations
 CTRL_PROBE = "«probe»"            # query_direct + boost: 2-hop neighbor exploration in one step
+CTRL_CONVERGE = "«converge»"      # re-weight activations by fan-in from other activated nodes
+CTRL_WRITE_TOP = "«writeTop»"     # write top-1 activation directly to string_buffer (single step)
+CTRL_READ_FILTERED = "«readFiltered»"  # read only convergent nodes (fan-in >= 2 from active set)
 
 # Display names for logging (strip delimiters)
 CTRL_DISPLAY_NAMES = {t: t.strip("«»") for t in [
@@ -102,6 +105,7 @@ CTRL_DISPLAY_NAMES = {t: t.strip("«»") for t in [
     CTRL_WRITE_TEXT, CTRL_APPEND_TEXT, CTRL_CLEAR_TEXT,
     CTRL_READ_ACTIVATION, CTRL_QUERY_EDGE,
     CTRL_AMPLIFY, CTRL_CONTRAST, CTRL_SWEEP, CTRL_REFINE, CTRL_PROBE,
+    CTRL_CONVERGE, CTRL_WRITE_TOP, CTRL_READ_FILTERED,
 ]}
 
 ALL_CONTROL_TOKENS = [
@@ -114,6 +118,7 @@ ALL_CONTROL_TOKENS = [
     CTRL_WRITE_TEXT, CTRL_APPEND_TEXT, CTRL_CLEAR_TEXT,
     CTRL_READ_ACTIVATION, CTRL_QUERY_EDGE,
     CTRL_AMPLIFY, CTRL_CONTRAST, CTRL_SWEEP, CTRL_REFINE, CTRL_PROBE,
+    CTRL_CONVERGE, CTRL_WRITE_TOP, CTRL_READ_FILTERED,
 ]
 
 
@@ -268,6 +273,12 @@ class ControlEnv(Environment):
         [CTRL_REFINE, "refine", "trim", "gate", "noise", "quality"],
         [CTRL_PROBE, "neighbor", "hop", "deep", "explore", "spread"],
         [CTRL_PROBE, "probe", "expand", "query", "two", "reach"],
+        [CTRL_CONVERGE, "converge", "fan", "count", "incoming", "hub"],
+        [CTRL_CONVERGE, "spoke", "overlap", "confirm", "multiple", "paths"],
+        [CTRL_WRITE_TOP, "write", "top", "best", "highest", "pick"],
+        [CTRL_WRITE_TOP, "select", "output", "answer", "strongest", "emit"],
+        [CTRL_READ_FILTERED, "read", "converged", "filtered", "hub", "discovered"],
+        [CTRL_READ_FILTERED, "connected", "shared", "multiple", "paths", "gather"],
     ]
 
     def set_tools(self, wm, textgen=None, an=None):
@@ -508,6 +519,12 @@ class ControlEnv(Environment):
             reward = self._do_refine(info)
         elif chosen == CTRL_PROBE:
             reward = self._do_probe(info)
+        elif chosen == CTRL_CONVERGE:
+            reward = self._do_converge(info)
+        elif chosen == CTRL_WRITE_TOP:
+            reward = self._do_write_top(info)
+        elif chosen == CTRL_READ_FILTERED:
+            reward = self._do_read_filtered(info)
         else:
             reward = self._on_control(chosen, info)
 
@@ -1990,6 +2007,129 @@ class ControlEnv(Environment):
         info["probe_hop1"] = len(hop1_activated)
         info["probe_hop2"] = hop2_added
         self._queried_this_round = True
+        return 0.0
+
+    def _do_converge(self, info: dict) -> float:
+        """Re-weight each activated node by fan-in from other activated nodes.
+
+        For each activated node, count how many OTHER activated nodes it shares
+        an edge with (fan-in from active set). Multiply activation by
+        (1 + log2(fan_in)). Nodes connected to many active nodes get boosted;
+        isolated nodes stay flat. This surfaces "hub" tokens that multiple
+        context paths converge on — the spoke signal.
+        """
+        if not self._wm:
+            return 0.0
+
+        wm = self._wm
+        act = wm._ctx_activation
+        if len(act) < 3:
+            info["converge_skip"] = "too_few"
+            return 0.0
+
+        import math
+
+        active_set = set(act.keys())
+
+        # Count fan-in: for each activated node, how many other activated nodes
+        # share an edge with it?
+        fan_in = {}
+        total_weight = {}
+        for nid in active_set:
+            nbs = wm._neighbors.get(nid, set())
+            active_nbs = nbs & active_set
+            count = len(active_nbs)
+            fan_in[nid] = count
+            # Also sum edge weights from active neighbors
+            if count > 0:
+                w_sum = 0.0
+                for nb_id in active_nbs:
+                    w_sum += wm._get_raw_edge_weight(nb_id, nid)
+                total_weight[nid] = w_sum
+
+        # Re-weight: activation *= (1 + log2(fan_in)) for fan_in >= 2
+        # fan_in 0-1: no boost (lonely node)
+        # fan_in 2: 2x, fan_in 4: 3x, fan_in 8: 4x, etc.
+        boosted = 0
+        for nid in active_set:
+            fi = fan_in.get(nid, 0)
+            if fi >= 2:
+                multiplier = 1.0 + math.log2(fi)
+                act[nid] *= multiplier
+                boosted += 1
+
+        if boosted:
+            wm._ctx_emb_dirty = True
+            wm._cached_activation_summary = None
+
+        info["converge_boosted"] = boosted
+        info["converge_total"] = len(active_set)
+        info["converge_max_fanin"] = max(fan_in.values()) if fan_in else 0
+        return 0.0
+
+    def _do_write_top(self, info: dict) -> float:
+        """Write the highest-activation WM token directly to string_buffer.
+
+        Single-step equivalent of writeText + appendText. Skips the
+        token_buffer staging area — puts the top activated token straight
+        into string_buffer for immediate use by submit.
+        """
+        if not self._wm or not self._wm._ctx_activation:
+            info["write_top_empty"] = True
+            return 0.0
+
+        act = self._wm._ctx_activation
+        best_id = max(act, key=act.get)
+        best_token = self._wm.reverse_vocab.get(best_id, "")
+
+        if not best_token or best_token in ALL_CONTROL_TOKENS:
+            info["write_top_empty"] = True
+            return 0.0
+
+        self.string_buffer.append(best_token)
+        info["write_top_token"] = best_token
+        info["write_top_activation"] = act[best_id]
+        return 0.0
+
+    def _do_read_filtered(self, info: dict) -> float:
+        """Read only convergent WM nodes into string_buffer.
+
+        Filters activated nodes to those with fan-in >= 2 from the active
+        set (connected to multiple other activated nodes). This surfaces
+        tokens that multiple activation paths converge on — discovered
+        hub tokens rather than directly activated ones.
+        """
+        if not self._wm:
+            return 0.0
+
+        wm = self._wm
+        act = wm._ctx_activation
+        if len(act) < 3:
+            info["read_filtered_empty"] = True
+            return 0.0
+
+        active_set = set(act.keys())
+
+        # Find nodes with fan-in >= 2 from active set
+        convergent = []
+        for nid in active_set:
+            nbs = wm._neighbors.get(nid, set())
+            fan_in = len(nbs & active_set)
+            if fan_in >= 2:
+                token_text = wm.reverse_vocab.get(nid)
+                if token_text and token_text not in ALL_CONTROL_TOKENS:
+                    convergent.append((nid, act[nid], fan_in, token_text))
+
+        if not convergent:
+            info["read_filtered_empty"] = True
+            return 0.0
+
+        # Sort by activation descending
+        convergent.sort(key=lambda x: x[1], reverse=True)
+
+        self.string_buffer = [token_text for _, _, _, token_text in convergent]
+        info["read_filtered_count"] = len(convergent)
+        info["read_filtered_max_fanin"] = max(fi for _, _, fi, _ in convergent)
         return 0.0
 
     # ── Subclass hooks ──
