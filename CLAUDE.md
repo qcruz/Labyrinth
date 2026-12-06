@@ -124,6 +124,21 @@
 - Control token usage distribution should be reported for any training that involves control tokens
 - Keep prose concise — tables carry the data, bullets carry the narrative
 
+## Evaluation Rubric
+
+After every training block, produce a review following `docs/review_template.md`. The rubric defines the standard format and section order. **Always report sections in this order:**
+
+1. **Head Performance** — All 5 heads with trend direction. This is the most important section. If heads aren't learning, nothing else matters.
+2. **Closed-Loop Readiness** — WM growth rate, mean intrinsic reward, conf verification %. Tracks progress toward self-sufficient operation.
+3. **Composite Scores** — PI, avg composite, per-domain breakdown with status for every active domain.
+4. **Control Token Usage** — Full table sorted by count, key ratios, dead control check, top combo sequences.
+5. **Per-Domain Accuracy** — Full table with level, running avg, random baseline, pp above random, episode count, status.
+6. **Behavioral Metrics** — Steps per round, buffer hit rate, control diversity.
+7. **WM State** — Nodes, edges, growth rate, epoch time.
+8. **Period Comparison** — Current vs previous window for key metrics.
+
+**This is the default 'review' action.** When asked to review progress, produce this rubric. No abbreviated tables — always provide full breakdowns.
+
 ## Run Types — Definitions & Naming
 
 All experiments fall into one of these categories. Use the naming conventions consistently in session logs, scripts, and discussion.

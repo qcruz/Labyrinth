@@ -93,7 +93,7 @@ Sequence of `[context_token, option_0, ..., option_N]`:
 - Learned type embeddings (context vs option) via `type_embedding`
 - Sinusoidal positional encoding for options (variable-width, not learned)
 
-### Heads — Dependency Chain (S78)
+### Heads — Dependency Chain (S78, updated S85)
 
 The AN has 5 output heads arranged in a dependency chain. Upstream head outputs are fed (detached) as inputs to downstream heads. Each head trains against its own independent target — no gradient leaks between heads.
 
@@ -104,20 +104,40 @@ transformer output
     │                                           ▼ (detached)
     ├── [ctx, opt, conf, nov] ──→ reward_head → rew ──┐
     │                                                   ▼ (detached)
-    └── [ctx, mean(conf), mean(nov), mean(rew)] ──→ value_head → V(s)
+    └── [ctx, conf, nov, rew_stats(3), wm_growth] ──→ value_head → V(s)
 ```
 
 | Head | Input | Output | Target | Training |
 |------|-------|--------|--------|----------|
 | **Policy** | opt_output | 1 logit per option | Advantage | PPO (clipped ratio) |
-| **Confidence** | opt_output | per-option sigmoid | Correctness | BCE vs ground truth |
-| **Novelty** | opt_output | per-option sigmoid | WM familiarity of content options at submit | MSE (content options only, not control tokens) |
+| **Confidence** | context token | scalar sigmoid | Transition confidence (will next state be more familiar?) | BCE vs familiarity(t+1) > familiarity(t) |
+| **Novelty** | context token | scalar sigmoid | State familiarity (how familiar is current WM state?) | MSE vs WM.compute_familiarity() |
 | **Reward** | ctx + opt + conf + nov (all detached) | per-option scalar | Actual step reward | MSE (action-conditioned) |
-| **Value** | ctx + mean(conf, nov, rew) (all detached) | scalar | Discounted returns | PPO (smooth L1) |
+| **Value** | ctx + conf + nov + rew_stats(mean,max,std) + wm_growth (all detached) | scalar | Discounted returns | PPO (smooth L1) |
+
+**Value head input (d_model + 6):**
+| Component | Dims | Source |
+|-----------|------|--------|
+| Context output | d_model (64) | Transformer context token |
+| Confidence | 1 | Confidence head (detached) |
+| Novelty | 1 | Novelty head (detached) |
+| Reward pred mean | 1 | Reward head across options (detached) |
+| Reward pred max | 1 | Reward head across options (detached) |
+| Reward pred std | 1 | Reward head across options (detached) |
+| WM growth rate | 1 | WM.compute_growth_rate() (detached) |
+
+**Closed-loop architecture (S85):** The head chain is designed for eventual self-sufficient operation:
+- Confidence head predicts state transitions (will familiarity increase?)
+- Novelty head tracks current state familiarity
+- Reward head learns to predict rewards conditioned on conf + nov
+- Value head estimates long-term returns using all head outputs + WM growth rate
+- `compute_intrinsic_reward()` combines confidence verification + exploration bonus
+- Intrinsic reward can be blended with environment reward via `intrinsic_blend` (currently 0.0 — observe only)
+- Training acts as guardrail: environment rewards correct the reward head when intrinsic estimation is wrong
+
+**WM growth as long-term value signal (S85):** The WM tracks node/edge growth over a sliding window of 50 snapshots. Growth rate is sigmoid-normalized to 0-1. A growing WM (>0.5) signals exploration and new knowledge acquisition. A stagnant WM (0.5) signals the agent is stuck in familiar territory. This gives the value head a long-term signal: short-term reward comes from navigating familiar space correctly, but long-term value requires growing the WM into unfamiliar territory.
 
 **Design rationale (S78):** The chain enables emergent reward-from-heads behavior. Confidence and novelty provide informative inputs for reward prediction. All three inform the value estimate. Detachment ensures each head maintains its own training objective while reading upstream signals.
-
-**Novelty training (S78):** The novelty head trains on content options at submit time, not on control tokens. Control tokens have near-zero WM familiarity (~1.0 targets), giving no gradient. Content options at submit time have real WM signal variation, enabling the head to learn content discrimination.
 
 **Head independence principle (S49):** Each head trains against its own distinct target signal. Heads must never reproduce the AN's final action decisions.
 
@@ -156,31 +176,26 @@ Same trained network handles 2, 3, 5, 10+ options. Option count inferred from in
 
 AN interacts with environments through control tokens only. Content never competes with controls.
 
-### Control Token Vocabulary (19 defined, 14 active in training)
+### Control Token Vocabulary (40 defined, 32 active)
 
-| Token | Purpose | Active |
-|-------|---------|--------|
-| `optionState` | Present content options, AN selects answer | Yes |
-| `submit` | Commit output to environment for grading | Yes |
-| `skip` | Pass without acting | Yes (implicit) |
-| `retrieve` | Pull WM neighbors into context | Yes |
-| `generate` | Call TextGen with buffer as prompt | Yes |
-| `review` | Remove noise tokens from context | Yes |
-| `evaluate` | AN forward pass on options, remove lowest-scored | Yes |
-| `decompose` | Split context, resolve via pivot search | Yes |
-| `absorb` | Write context to WM (confidence-weighted) | Yes |
-| `focus` | Narrow activation to top-K strongest nodes | Yes |
-| `suppress` | Remove option tokens from activation | Yes |
-| `boost` | Spread activation one hop outward | Yes |
-| `dampen` | Reduce all activation weights by decay | Yes |
-| `prune` | Decay weak edges around activated nodes | Yes |
-| `scatter` | Lightly activate random WM nodes | Yes |
-| `rephrase` | Pair sampling + pivot search | No |
-| `query_direct` | WM top-K neighbors for a token | No |
-| `query_compare` | WM equivalence test between two tokens | No |
-| `query_sequence` | WM positional co-occurrence continuations | No |
+See `docs/CONTROL_TOKENS.md` for the full registry with usage stats, shelved controls, and design rules.
 
-**Note (S77):** 14 active controls is likely too many. The activation manipulation tokens (boost, dampen, prune, scatter, focus, suppress) consume steps without clear discriminable effects. Pruning to ~7-8 core controls is a priority.
+**Active controls (32) by category:**
+
+| Category | Tokens |
+|----------|--------|
+| **Workflow** | `optionState`, `submit`, `absorb`, `generate` |
+| **Queries** | `query_direct`, `query_compare`, `query_sequence`, `query_edge`, `query_rank` |
+| **Context enrichment** | `decompose`, `rephrase` |
+| **Activation manipulation** | `suppress`, `dampen` |
+| **Signal processing** | `gate`, `isolate` |
+| **Text buffer** | `writeTop`, `writeText`, `appendText`, `readActivation`, `readFiltered` |
+| **Combination** | `converge`, `contrast`, `probe` |
+| **Variants (S84)** | `absorbSelective`, `absorbWeak`, `writePivot`, `writeSequence`, `generateConstrained` |
+| **New (S84)** | `rewind`, `sampleBuffer` |
+| **Text output** | `clearText` |
+
+**Shelved (S83-84):** `skip`, `focus`, `sharpen`, `normalize`, `scatter`, `retrieve`, `amplify`, `sweep`, `prune`, `refine`, `boost`
 
 ### Reward Structure
 

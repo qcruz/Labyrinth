@@ -55,17 +55,18 @@ receive input → [retrieve]* → [optionState] → [evaluate]* → [submit]
                      └── [decompose] / [review] ────┘
 ```
 
-**19 control tokens defined**, 14 currently active in training:
+**40 control tokens defined**, 32 currently active in training. See `docs/CONTROL_TOKENS.md` for the full registry.
 
 | Category | Tokens | Purpose |
 |----------|--------|---------|
-| **Workflow** | `optionState`, `submit`, `skip` | Core MC selection loop |
-| **Retrieval** | `retrieve` | Pull WM neighbors into context |
-| **Generation** | `generate` | Call TextGen with buffer as prompt |
-| **Context** | `decompose`, `review`, `evaluate` | Enrich, filter, or narrow options |
-| **Learning** | `absorb` | Write context to WM (confidence-weighted) |
-| **Activation** | `focus`, `suppress`, `boost`, `dampen`, `prune`, `scatter` | Manipulate WM activation state |
-| **Query** | `query_direct`, `query_compare`, `query_sequence` | AN-directed WM retrieval |
+| **Workflow** | `optionState`, `submit`, `absorb`, `generate` | Core loop |
+| **Queries** | `query_direct`, `query_compare`, `query_sequence`, `query_edge`, `query_rank` | AN-directed WM retrieval |
+| **Context** | `decompose`, `rephrase` | Enrich context via pivot/pair search |
+| **Activation** | `suppress`, `dampen`, `gate`, `isolate` | Manipulate WM activation state |
+| **Text buffer** | `writeTop`, `writeText`, `appendText`, `readActivation`, `readFiltered`, `clearText` | Buffer manipulation |
+| **Combination** | `converge`, `contrast`, `probe` | Multi-step combos |
+| **Variants** | `absorbSelective`, `absorbWeak`, `writePivot`, `writeSequence`, `generateConstrained` | Specialized variants of high-usage controls |
+| **New** | `rewind`, `sampleBuffer` | Undo and random exploration |
 
 ### Head Dependency Chain
 
@@ -78,16 +79,18 @@ transformer output
     │                                           ▼ (detached)
     ├── [ctx, opt, conf, nov] ──→ reward_head → rew ──┐
     │                                                   ▼ (detached)
-    └── [ctx, mean(conf), mean(nov), mean(rew)] ──→ value_head → V(s)
+    └── [ctx, conf, nov, rew_stats(3), wm_growth] ──→ value_head → V(s)
 ```
 
 | Head | Input | Target | Purpose |
 |------|-------|--------|---------|
-| **Confidence** | opt_output | BCE vs correctness | P(correct) per option |
-| **Novelty** | opt_output | MSE vs WM familiarity (content options at submit) | P(novel) per option |
+| **Confidence** | context token | BCE vs transition direction | Predicts whether next state will be more familiar |
+| **Novelty** | context token | MSE vs WM familiarity | Predicts how familiar the current WM state is |
 | **Reward** | ctx + opt + conf + nov (all detached) | MSE vs actual step reward | Predicted reward per option |
-| **Value** | ctx + mean(conf, nov, rew) (detached) | PPO returns | Expected cumulative return |
+| **Value** | ctx + conf + nov + rew_stats + wm_growth (detached) | PPO returns | Expected cumulative return (d_model+6 input) |
 | **Policy** | opt_output | PPO advantage | Action selection logits |
+
+**Closed-loop target:** The head chain is designed for eventual self-sufficient operation. Confidence verification + novelty tracking generates intrinsic reward via `compute_intrinsic_reward()`. WM growth provides the long-term value signal. Training acts as a guardrail correcting reward estimation errors. Intrinsic blend (currently 0.0) can increase as heads become accurate.
 
 ### Key Properties
 
@@ -183,9 +186,10 @@ Activation-based band fingerprint WM encoding. Split scoring: policy AN (PPO) + 
 
 Web-based training dashboard at `dashboard/`. Start with `python3 dashboard/serve.py`.
 
-- **Training tab**: Real-time accuracy charts, per-domain breakdown, control token usage, epoch time with WM size overlay
+- **Training tab**: Real-time accuracy charts, per-domain breakdown, control token usage, epoch time with WM size overlay, head alignment (conf separation, value MAE, conf verification %), reward prediction, behavioral metrics (steps/round, buffer hit rate, control diversity), closed-loop KPIs (WM growth, intrinsic reward)
 - **Action Network tab**: Policy + scoring head parameters, weight stats, control token distribution
-- **World Model tab**: Node/edge stats, top tokens, feed source toggles (math, facts, kinship, equivalence, word relations, causal, sequential, corpus, taxonomy)
+- **World Model tab**: Node/edge stats, top tokens, feed source toggles
+- **Sandbox tab**: Start/stop sandbox sessions, real-time step log, control usage + page visit charts, confidence/novelty/familiarity trends, value/reward prediction overlay
 - **Controls**: Domain picker, start/stop training, sleepstate toggle, max epoch limit
 
 ---
