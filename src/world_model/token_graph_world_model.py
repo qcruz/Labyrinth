@@ -2993,6 +2993,47 @@ class TokenGraphWorldModel(nn.Module):
     _cached_activation_summary: list[float] | None = None
     _cached_familiarity: float | None = None
 
+    # Growth tracking — sliding window for growth rate computation
+    _growth_snapshots: list[tuple[int, int]] = []  # [(nodes, edges), ...]
+    _GROWTH_WINDOW: int = 50  # number of snapshots to keep
+
+    def record_growth_snapshot(self):
+        """Record current node/edge counts for growth rate computation.
+
+        Call once per episode/step boundary. The growth rate is computed
+        over the sliding window of snapshots.
+        """
+        self._growth_snapshots.append((len(self.vocab), len(self._edges)))
+        if len(self._growth_snapshots) > self._GROWTH_WINDOW:
+            self._growth_snapshots = self._growth_snapshots[-self._GROWTH_WINDOW:]
+
+    def compute_growth_rate(self) -> float:
+        """Compute normalized WM growth rate over the sliding window.
+
+        Returns 0-1 value. 0 = no growth (stagnant), 1 = rapid growth.
+        Uses sigmoid-like normalization so it's scale-invariant.
+
+        Growth is measured as (current - earliest) / earliest for both
+        nodes and edges, then combined and squashed.
+        """
+        import math
+        if len(self._growth_snapshots) < 2:
+            return 0.0
+
+        old_nodes, old_edges = self._growth_snapshots[0]
+        new_nodes, new_edges = self._growth_snapshots[-1]
+
+        # Relative growth rates
+        node_growth = (new_nodes - old_nodes) / max(old_nodes, 1)
+        edge_growth = (new_edges - old_edges) / max(old_edges, 1)
+
+        # Combined growth (edges weighted more — they carry more information)
+        raw_growth = 0.4 * node_growth + 0.6 * edge_growth
+
+        # Sigmoid normalization: 0 at no growth, approaches 1 at high growth
+        # Scale factor 10 means ~5% growth → ~0.38, ~20% growth → ~0.88
+        return 1.0 / (1.0 + math.exp(-10.0 * raw_growth))
+
     def compute_familiarity(self) -> float:
         """Compute a 0-1 scalar measuring how familiar the current WM state is.
 

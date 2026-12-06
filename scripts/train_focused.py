@@ -26,6 +26,7 @@ from src.data_generators.equivalence_generator import (
     generate_equivalence_chains, generate_proof_sequences,
     generate_property_sequences,
 )
+from src.environments.control_env import compute_intrinsic_reward
 
 
 def build_wm():
@@ -67,8 +68,13 @@ def make_domains(wm, an, enabled_controls, difficulties=(1,)):
 
 
 
-def collect_episodes(wm, an, env, batch_size=5):
-    """Collect episodes with per-step familiarity/transition tracking."""
+def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
+    """Collect episodes with per-step familiarity/transition tracking.
+
+    Args:
+        intrinsic_blend: 0.0 = pure environment reward, 1.0 = pure intrinsic reward.
+            Training starts at 0.0 and increases as heads become accurate.
+    """
     all_steps = []
     submit_samples = []  # (ctx_t, opt_t, correct_idx) for channel weight training
     # Per-step head training samples: (ctx_t, opt_t, familiarity_target, transition_target)
@@ -89,6 +95,18 @@ def collect_episodes(wm, an, env, batch_size=5):
     all_round_steps = []      # steps per round (before submit)
     all_buffer_hits = []      # 1 if buffer had content at submit, else 0
     all_round_diversity = []  # unique controls per round
+    # Confidence verification tracking
+    conf_correct_count = 0    # times confidence correctly predicted direction
+    conf_total_count = 0      # total transition steps evaluated
+    # Value prediction tracking
+    all_value_preds = []      # value estimates at each step
+    all_value_actuals = []    # actual returns (computed after episode)
+    # Intrinsic reward tracking
+    all_intrinsic_rewards = []
+
+    # Set WM growth rate on AN for value head input
+    growth_rate = wm.compute_growth_rate() if hasattr(wm, 'compute_growth_rate') else 0.5
+    an._wm_growth_rate = growth_rate
 
     for _ in range(batch_size):
         ctxs, opts_list, actions, lps, vals, rews, corrects, rew_preds = \
@@ -224,9 +242,29 @@ def collect_episodes(wm, an, env, batch_size=5):
             all_conf_preds.append(step_conf_preds[t])
             all_conf_targets.append(transition_target)
 
+            # Confidence verification: did confidence correctly predict direction?
+            conf_pred_dir = step_conf_preds[t] > 0.5  # predicted more familiar
+            actual_dir = fam_after > fam_before         # actually more familiar
+            conf_total_count += 1
+            if conf_pred_dir == actual_dir:
+                conf_correct_count += 1
+
+            # Compute intrinsic reward for this step
+            ir = compute_intrinsic_reward(
+                step_conf_preds[t], fam_before, fam_after, growth_rate)
+            all_intrinsic_rewards.append(ir)
+
+            # Blend intrinsic reward with environment reward
+            if intrinsic_blend > 0.0:
+                rews[t] = (1.0 - intrinsic_blend) * rews[t] + intrinsic_blend * ir
+
             # Collect training sample for head updates
             ctx_t, opt_t = step_ctx_opts[t]
             head_train_samples.append((ctx_t, opt_t, nov_target, transition_target))
+
+        # Record WM growth snapshot at episode boundary
+        if hasattr(wm, 'record_growth_snapshot'):
+            wm.record_growth_snapshot()
 
         # Save original rewards for value head (before redistribution)
         orig_rews = list(rews)
@@ -261,6 +299,9 @@ def collect_episodes(wm, an, env, batch_size=5):
                               lps[t], advs[t], rets[t], corrects[t],
                               None, rew_preds[t], rews[t],
                               val_rets[t]))
+            # Track value predictions vs actual returns
+            all_value_preds.append(vals[t])
+            all_value_actuals.append(val_rets[t])
 
     acc = total_correct / max(total_attempts, 1)
 
@@ -329,12 +370,19 @@ def collect_episodes(wm, an, env, batch_size=5):
                     head_nov_at_wrong.append(all_nov_preds[_step_idx])
         _step_idx += 1
 
+    # Value MAE: how well value head predicts actual returns
+    value_mae = _mean([abs(p - a) for p, a in zip(all_value_preds, all_value_actuals)]) if all_value_actuals else 0.0
+
+    # Confidence verification accuracy
+    conf_verification_acc = conf_correct_count / max(conf_total_count, 1)
+
     head_alignment = {
         "conf_correct": _mean(head_conf_at_correct),
         "conf_wrong": _mean(head_conf_at_wrong),
         "nov_correct": _mean(head_nov_at_correct),
         "nov_wrong": _mean(head_nov_at_wrong),
         "value_explained_var": value_expl_var,
+        "value_mae": value_mae,
         "rew_correct": _mean(head_rew_correct),
         "rew_wrong": _mean(head_rew_wrong),
         "n_correct": len(head_conf_at_correct),
@@ -342,6 +390,10 @@ def collect_episodes(wm, an, env, batch_size=5):
         "mean_familiarity": _mean(all_nov_targets),
         "mean_transition": _mean(all_conf_targets),
         "nov_mae": _mean([abs(p - t) for p, t in zip(all_nov_preds, all_nov_targets)]) if all_nov_targets else 0.0,
+        "conf_verification_acc": conf_verification_acc,
+        "wm_growth_rate": growth_rate,
+        "mean_intrinsic_reward": _mean(all_intrinsic_rewards),
+        "intrinsic_blend": intrinsic_blend,
     }
     return all_steps, acc, control_counts, combo_counts, submit_samples, ppl, rew_pred_mae, rew_pred_corr, head_alignment, qtype_agg, head_train_samples, behavior
 

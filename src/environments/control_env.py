@@ -138,6 +138,54 @@ ALL_CONTROL_TOKENS = [
 ]
 
 
+def compute_intrinsic_reward(conf_pred: float, nov_before: float, nov_after: float,
+                             growth_rate: float = 0.5) -> float:
+    """Compute intrinsic reward from head predictions and WM state.
+
+    This is the core of the self-sufficient reward loop. The reward
+    combines two signals:
+
+    1. Confidence verification: did the confidence head correctly predict
+       the transition direction? Rewards accurate self-knowledge.
+       - conf_pred > 0.5 predicted "moving to more familiar"
+       - If novelty actually decreased (more familiar), that's correct → positive
+       - If novelty increased (less familiar), confidence was wrong → negative
+
+    2. Exploration bonus: small positive signal proportional to WM growth rate.
+       Prevents the agent from staying in familiar territory forever.
+
+    Args:
+        conf_pred: Confidence head output [0,1]. >0.5 = predicted more familiar.
+        nov_before: Novelty (familiarity) of state before action.
+        nov_after: Novelty (familiarity) of state after action.
+        growth_rate: WM growth rate [0,1] from wm.compute_growth_rate().
+
+    Returns:
+        Intrinsic reward in roughly [-1, 1] range.
+    """
+    # Direction: positive = moved to more familiar state
+    actual_delta = nov_after - nov_before  # positive = more familiar
+    predicted_more_familiar = conf_pred > 0.5
+
+    # Confidence verification reward
+    # Agreement between prediction and reality
+    if predicted_more_familiar and actual_delta > 0:
+        # Correctly predicted move to familiar → reward proportional to both
+        conf_reward = 0.5 * conf_pred * actual_delta
+    elif not predicted_more_familiar and actual_delta <= 0:
+        # Correctly predicted move to unfamiliar → smaller reward
+        conf_reward = 0.2 * (1.0 - conf_pred) * abs(actual_delta)
+    else:
+        # Wrong prediction → negative reward proportional to error magnitude
+        conf_reward = -0.3 * abs(actual_delta)
+
+    # Exploration bonus: reward WM growth (diminishes as growth slows)
+    # growth_rate is 0.5 when stagnant (sigmoid neutral), >0.5 when growing
+    exploration_bonus = 0.1 * max(0.0, growth_rate - 0.5)
+
+    return conf_reward + exploration_bonus
+
+
 # Default step limit before forced end
 DEFAULT_MAX_STEPS = 30
 

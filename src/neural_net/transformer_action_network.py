@@ -110,10 +110,10 @@ class TransformerActionNetwork(nn.Module):
         if self.num_extra_actions > 0:
             self.extra_action_head = nn.Linear(self.d_model, self.num_extra_actions)
 
-        # Value head: from context token + scalar heads + reward pred stats
-        # confidence(1) + novelty(1) + reward_pred (mean, max, std) = 5 values
+        # Value head: from context token + scalar heads + reward pred stats + growth
+        # confidence(1) + novelty(1) + reward_pred (mean, max, std)(3) + wm_growth(1) = 6
         self.value_head = nn.Sequential(
-            nn.Linear(self.d_model + 5, self.d_model),
+            nn.Linear(self.d_model + 6, self.d_model),
             nn.ReLU(),
             nn.Linear(self.d_model, 1),
         )
@@ -299,12 +299,17 @@ class TransformerActionNetwork(nn.Module):
                 t.detach().std(dim=-1, keepdim=True).clamp(min=1e-6),
             ], dim=-1)  # [batch, 3]
 
+        # WM growth rate — set externally by training loop, default 0.5 (neutral)
+        growth_rate = getattr(self, '_wm_growth_rate', 0.5)
+        growth_t = torch.full((batch_size, 1), growth_rate, device=device)
+
         val_input = torch.cat([
             ctx_output,
             scalar_confidence.detach().unsqueeze(-1),  # [batch, 1]
             scalar_novelty.detach().unsqueeze(-1),      # [batch, 1]
             _head_stats(reward_pred),                   # [batch, 3]
-        ], dim=-1)  # [batch, d_model + 5]
+            growth_t,                                    # [batch, 1]
+        ], dim=-1)  # [batch, d_model + 6]
         value = self.value_head(val_input).squeeze(-1)
 
         if not is_batched_original:
