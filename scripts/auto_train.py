@@ -16,6 +16,7 @@ GenTrain DB refresh runs every GENTRAIN_REFRESH_INTERVAL cycles.
 import sys
 import os
 import time
+import json
 import subprocess
 import argparse
 from datetime import datetime
@@ -24,11 +25,15 @@ from datetime import datetime
 GENTRAIN_REFRESH_INTERVAL = 5   # Refresh GenTrain DB every N cycles
 GENTRAIN_FETCH_COUNT = 30       # Passages to fetch each refresh
 PAUSE_BETWEEN_CYCLES = 5        # Seconds to pause between cycles (cool-down)
+SANDBOX_EPOCH_INTERVAL = 50     # Run sandbox snapshot every N epochs
+SANDBOX_BASE_STEPS = 100        # Starting action steps for sandbox
+SANDBOX_STEP_INCREMENT = 25     # Increase steps by this each snapshot
 
 _TRAIN_EXTRA_ARGS = []  # Set by main() from --only flag
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TRAIN_SCRIPT = os.path.join(PROJECT_ROOT, "scripts", "train_incremental.py")
 FETCH_SCRIPT = os.path.join(PROJECT_ROOT, "scripts", "fetch_general_train.py")
+SANDBOX_SCRIPT = os.path.join(PROJECT_ROOT, "scripts", "run_sandbox_snapshot.py")
 LOG_DIR = os.path.join(PROJECT_ROOT, "logs")
 LOG_FILE = os.path.join(LOG_DIR, "auto_train.log")
 
@@ -62,6 +67,49 @@ def run_training_cycle():
         return "max_epoch_reached"
     else:
         return "failed"
+
+
+def get_current_epoch():
+    """Read current epoch from training history."""
+    history_path = os.path.join(PROJECT_ROOT, "checkpoints", "training_history.json")
+    if not os.path.exists(history_path):
+        return 0
+    try:
+        with open(history_path) as f:
+            history = json.load(f)
+        return history[-1]["epoch"] if history else 0
+    except (json.JSONDecodeError, KeyError, IndexError):
+        return 0
+
+
+def get_sandbox_session_count():
+    """Count existing sandbox snapshots to calculate step progression."""
+    index_path = os.path.join(PROJECT_ROOT, "data", "sandbox_snapshots", "index.json")
+    if not os.path.exists(index_path):
+        return 0
+    try:
+        with open(index_path) as f:
+            return len(json.load(f))
+    except (json.JSONDecodeError, IOError):
+        return 0
+
+
+def run_sandbox_snapshot(epoch):
+    """Run a sandbox snapshot with progressively increasing steps."""
+    session_num = get_sandbox_session_count()
+    steps = SANDBOX_BASE_STEPS + session_num * SANDBOX_STEP_INCREMENT
+    log(f"Running sandbox snapshot #{session_num + 1} at epoch {epoch} ({steps} steps)...")
+    result = subprocess.run(
+        [sys.executable, "-u", SANDBOX_SCRIPT, "--steps", str(steps)],
+        cwd=PROJECT_ROOT,
+        capture_output=False,
+        text=True,
+    )
+    if result.returncode == 0:
+        log(f"Sandbox snapshot complete ({steps} steps).")
+    else:
+        log(f"Sandbox snapshot failed (exit {result.returncode}) — continuing anyway.")
+    return result.returncode == 0
 
 
 def run_gentrain_refresh():
@@ -105,6 +153,8 @@ def main():
                         help=f"Refresh GenTrain DB every N cycles (default: {GENTRAIN_REFRESH_INTERVAL})")
     parser.add_argument("--no-gentrain", action="store_true",
                         help="Skip GenTrain DB refreshes")
+    parser.add_argument("--no-sandbox", action="store_true",
+                        help="Skip periodic sandbox snapshots")
     parser.add_argument("--only", type=str, default="",
                         help="Comma-separated domain groups to train (passed to train_incremental.py)")
     parser.add_argument("--max-epoch", type=int, default=0,
@@ -122,6 +172,7 @@ def main():
     log(f"Auto-train starting — {'indefinite' if args.cycles == 0 else f'{args.cycles} cycles'}")
     log(f"  Train script: {TRAIN_SCRIPT}")
     log(f"  GenTrain refresh: every {gentrain_interval} cycles ({GENTRAIN_FETCH_COUNT} passages)" if not args.no_gentrain else "  GenTrain refresh: disabled")
+    log(f"  Sandbox snapshots: every {SANDBOX_EPOCH_INTERVAL} epochs (base={SANDBOX_BASE_STEPS} steps, +{SANDBOX_STEP_INCREMENT}/session)" if not args.no_sandbox else "  Sandbox snapshots: disabled")
     log(f"  Log file: {LOG_FILE}")
 
     if args.dry_run:
@@ -133,6 +184,7 @@ def main():
     cycle_num = 0
     cycle_times = []
     total_start = time.time()
+    _last_sandbox_epoch = 0  # Track last sandbox epoch to avoid duplicates
 
     try:
         while True:
@@ -164,6 +216,18 @@ def main():
                 break
 
             log(f"Cycle {cycle_num} complete in {cycle_time/60:.1f} min")
+
+            # Sandbox snapshot every N epochs
+            if not args.no_sandbox:
+                current_epoch = get_current_epoch()
+                if current_epoch > 0 and current_epoch % SANDBOX_EPOCH_INTERVAL < 10:
+                    # Within 10 epochs of a multiple of 50 — check if we already
+                    # snapshotted at this epoch range
+                    last_snap_epoch = _last_sandbox_epoch
+                    if current_epoch - last_snap_epoch >= SANDBOX_EPOCH_INTERVAL:
+                        run_sandbox_snapshot(current_epoch)
+                        _last_sandbox_epoch = current_epoch
+
             print_summary(cycle_num, time.time() - total_start, cycle_times)
 
             # Brief pause between cycles
