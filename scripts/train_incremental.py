@@ -858,6 +858,12 @@ def main():
                 ep_head_align["mean_transition"] = round(sum(trans_vals)/len(trans_vals), 4) if trans_vals else 0.0
                 nov_mae_vals = [a.get("nov_mae", 0) for a in ep_head_aligns]
                 ep_head_align["nov_mae"] = round(sum(nov_mae_vals)/len(nov_mae_vals), 4) if nov_mae_vals else 0.0
+                # Closed-loop metrics (S85)
+                for ckey in ("value_mae", "conf_verification_acc", "wm_growth_rate",
+                             "mean_intrinsic_reward", "intrinsic_blend"):
+                    cvals = [a[ckey] for a in ep_head_aligns if ckey in a]
+                    if cvals:
+                        ep_head_align[ckey] = round(sum(cvals)/len(cvals), 4)
             # Aggregate behavioral metrics across domains
             ep_behavior = None
             if ep_behavs:
