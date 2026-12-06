@@ -20,10 +20,11 @@ Sequence layout: [context_token, option_0, option_1, ..., option_N]
 - context_token: context embeddings (2x32d) + meta (4d) + coverage (1d) = 69d
 - option_i: per-option signals (12 channels x 1d each) = 12d
 
-Outputs: forward(state) -> (logits, value) or (logits, value, confidence)
+Outputs: forward(state) -> (logits, value)
   - logits: per-option action scores
   - value: estimated return (PPO critic)
-  - confidence: P(correct) estimate, trained via BCE against ground truth
+  - last_confidence: scalar transition confidence (will next state be more familiar?)
+  - last_novelty: scalar state familiarity (how well-known is current WM state?)
 """
 
 import torch
@@ -47,13 +48,15 @@ def _sinusoidal_pe(n_positions: int, d_model: int, device: torch.device) -> torc
 
 class TransformerActionNetwork(nn.Module):
     """
-    Transformer-based Actor-Critic with confidence head.
+    Transformer-based Actor-Critic with state-level confidence and novelty heads.
 
     forward(state) -> (logits, value)           — backward compatible
-    forward_with_confidence(state) -> (logits, value, confidence)
-    an.last_confidence                          — cached from last forward()
+    an.last_confidence                          — scalar transition confidence
+    an.last_novelty                             — scalar state familiarity
 
-    Confidence head: P(correct) trained via BCE against ground truth.
+    Confidence head: Predicts whether next state will be more familiar (transition confidence).
+    Novelty head: Predicts how familiar the current WM activation state is (state familiarity).
+    Both are scalar outputs from the context token, active in ALL environments every step.
     Supports variable option counts via structured (context, options) input.
     """
 
@@ -107,17 +110,18 @@ class TransformerActionNetwork(nn.Module):
         if self.num_extra_actions > 0:
             self.extra_action_head = nn.Linear(self.d_model, self.num_extra_actions)
 
-        # Value head: from context token + per-head landscape stats
-        # (mean, max, std) for confidence, novelty, reward = 9 values
+        # Value head: from context token + scalar heads + reward pred stats
+        # confidence(1) + novelty(1) + reward_pred (mean, max, std) = 5 values
         self.value_head = nn.Sequential(
-            nn.Linear(self.d_model + 9, self.d_model),
+            nn.Linear(self.d_model + 5, self.d_model),
             nn.ReLU(),
             nn.Linear(self.d_model, 1),
         )
 
-        # Confidence head: per-option P(correct) from each option token output.
-        # Each option attends to context + all other options via transformer,
-        # so its output carries contrastive information for discrimination.
+        # Confidence head: scalar transition confidence from context token.
+        # Predicts whether the next action will move to a more familiar WM state.
+        # Trained via BCE against familiarity(t+1) > familiarity(t).
+        # Active every step in ALL environments.
         self.confidence_head = nn.Sequential(
             nn.Linear(self.d_model, self.d_model),
             nn.ReLU(),
@@ -125,9 +129,10 @@ class TransformerActionNetwork(nn.Module):
             nn.Sigmoid(),
         )
 
-        # Novelty head: per-option P(new_tokens) from each option token output.
-        # Predicts how likely selecting this option is to surface rare/new tokens
-        # in the world model. Trained on actual discovery outcomes.
+        # Novelty head: scalar state familiarity from context token.
+        # Predicts how familiar the current WM activation state is.
+        # Trained via MSE against WM.compute_familiarity().
+        # Active every step in ALL environments.
         self.novelty_head = nn.Sequential(
             nn.Linear(self.d_model, self.d_model),
             nn.ReLU(),
@@ -257,30 +262,35 @@ class TransformerActionNetwork(nn.Module):
         else:
             logits = option_logits
 
-        # Context token output (used by value head below, after other heads compute)
+        # Context token output — used by scalar heads and value head
         ctx_output = output[:, 0, :]
 
-        # Per-option confidence: P(correct) from each option token output.
-        # Each option token has attended to context + all other options,
-        # giving contrastive signal for discrimination.
-        opt_confidence = self.confidence_head(opt_output).squeeze(-1)
+        # Scalar confidence: transition confidence from context token.
+        # Predicts if next action moves to more familiar WM state.
+        scalar_confidence = self.confidence_head(ctx_output).squeeze(-1)  # [batch]
 
-        # Per-option novelty: P(new_tokens) from each option token output.
-        opt_novelty = self.novelty_head(opt_output).squeeze(-1)
+        # Scalar novelty: state familiarity from context token.
+        # Predicts how familiar the current WM activation state is.
+        scalar_novelty = self.novelty_head(ctx_output).squeeze(-1)  # [batch]
 
         # Reward prediction: per-option, conditioned on (detached_ctx, option, conf, nov).
         # All inputs detached so reward head trains independently.
         ctx_detached = ctx_output.detach()  # [batch, d_model]
         ctx_expanded = ctx_detached.unsqueeze(1).expand_as(opt_output)  # [batch, n_opts, d_model]
+        # Expand scalar heads to per-option for reward input
+        conf_expanded = scalar_confidence.detach().unsqueeze(-1).unsqueeze(-1).expand(
+            batch_size, num_options, 1)  # [batch, n_opts, 1]
+        nov_expanded = scalar_novelty.detach().unsqueeze(-1).unsqueeze(-1).expand(
+            batch_size, num_options, 1)  # [batch, n_opts, 1]
         rew_input = torch.cat([
             ctx_expanded,
             opt_output.detach(),
-            opt_confidence.detach().unsqueeze(-1),  # [batch, n_opts, 1]
-            opt_novelty.detach().unsqueeze(-1),      # [batch, n_opts, 1]
+            conf_expanded,
+            nov_expanded,
         ], dim=-1)  # [batch, n_opts, 2*d_model + 2]
         reward_pred = self.reward_head(rew_input).squeeze(-1)  # [batch, n_opts]
 
-        # Value head: ctx + per-head landscape stats (mean, max, std) — all detached.
+        # Value head: ctx + scalar heads + reward pred stats — all detached.
         def _head_stats(t):
             """Compute (mean, max, std) across options dim for value head input."""
             return torch.cat([
@@ -291,27 +301,28 @@ class TransformerActionNetwork(nn.Module):
 
         val_input = torch.cat([
             ctx_output,
-            _head_stats(opt_confidence),  # [batch, 3]
-            _head_stats(opt_novelty),     # [batch, 3]
-            _head_stats(reward_pred),     # [batch, 3]
-        ], dim=-1)  # [batch, d_model + 9]
+            scalar_confidence.detach().unsqueeze(-1),  # [batch, 1]
+            scalar_novelty.detach().unsqueeze(-1),      # [batch, 1]
+            _head_stats(reward_pred),                   # [batch, 3]
+        ], dim=-1)  # [batch, d_model + 5]
         value = self.value_head(val_input).squeeze(-1)
 
         if not is_batched_original:
             logits = logits.squeeze(0)
             value = value.squeeze(0)
-            opt_confidence = opt_confidence.squeeze(0)
-            opt_novelty = opt_novelty.squeeze(0)
+            scalar_confidence = scalar_confidence.squeeze(0)
+            scalar_novelty = scalar_novelty.squeeze(0)
             reward_pred = reward_pred.squeeze(0)
 
-        self.last_confidence = opt_confidence
-        self.last_novelty = opt_novelty
+        self.last_confidence = scalar_confidence
+        self.last_novelty = scalar_novelty
         self.last_reward_pred = reward_pred
         return logits, value
 
     def forward_with_confidence(self, world_state, option_tensor=None
                                 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Returns (logits, value, confidence) — explicit 3-tuple version."""
+        """Returns (logits, value, confidence) — explicit 3-tuple version.
+        Confidence is now a scalar (transition confidence), not per-option."""
         logits, value = self.forward(world_state, option_tensor)
         return logits, value, self.last_confidence
 

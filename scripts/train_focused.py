@@ -68,34 +68,47 @@ def make_domains(wm, an, enabled_controls, difficulties=(1,)):
 
 
 def collect_episodes(wm, an, env, batch_size=5):
-    """Collect episodes with novelty targets and submit training data."""
+    """Collect episodes with per-step familiarity/transition tracking."""
     all_steps = []
     submit_samples = []  # (ctx_t, opt_t, correct_idx) for channel weight training
-    binary_conf_samples = []  # (ctx_t, opt_t, correct_bool) for text-output confidence training
+    # Per-step head training samples: (ctx_t, opt_t, familiarity_target, transition_target)
+    head_train_samples = []
     total_correct = 0
     total_attempts = 0
-    ppl_sum = 0.0  # sum of |confidence - actual| for perplexity tracking
-    ppl_count = 0
     control_counts = Counter()
     combo_counts = Counter()
-    # Head alignment tracking at submit time
-    head_conf_correct = []   # confidence when correct
-    head_conf_wrong = []     # confidence when wrong
-    head_nov_correct = []    # novelty when correct
-    head_nov_wrong = []      # novelty when wrong
-    head_rew_correct = []    # reward pred when correct
-    head_rew_wrong = []      # reward pred when wrong
+    # Head tracking (every step, all environments)
+    all_conf_preds = []       # confidence predictions (transition confidence)
+    all_conf_targets = []     # transition targets (did familiarity increase?)
+    all_nov_preds = []        # novelty predictions (state familiarity)
+    all_nov_targets = []      # familiarity targets from WM
+    head_rew_correct = []     # reward pred when correct
+    head_rew_wrong = []       # reward pred when wrong
     qtype_agg = {}  # {q_type: [attempts, correct]} aggregated across episodes
+    # Behavioral metrics
+    all_round_steps = []      # steps per round (before submit)
+    all_buffer_hits = []      # 1 if buffer had content at submit, else 0
+    all_round_diversity = []  # unique controls per round
 
     for _ in range(batch_size):
-        ctxs, opts_list, actions, lps, vals, rews, corrects, nov_targets, rew_preds = \
-            [], [], [], [], [], [], [], [], []
+        ctxs, opts_list, actions, lps, vals, rews, corrects, rew_preds = \
+            [], [], [], [], [], [], [], []
+        # Per-step familiarity for transition targets
+        step_familiarities = []
+        step_conf_preds = []
+        step_nov_preds = []
+        step_ctx_opts = []  # (ctx_t, opt_t) for head training
         current_combo = []  # track control sequence per submit cycle
+        _round_step_count = 0
+        _round_controls = set()
         env.reset(); wm.reset_memory(); done = False
 
         ctx_tokens = env.get_initial_context()
         wm.activate_context(ctx_tokens)
         skip_decay = True  # don't decay the first step after activation
+
+        # Record initial familiarity
+        step_familiarities.append(wm.compute_familiarity())
 
         while not done:
             tokens = env.get_problem_tokens()
@@ -113,12 +126,19 @@ def collect_episodes(wm, an, env, batch_size=5):
                 logits, value = an((ctx_t, opt_t))
                 dist = torch.distributions.Categorical(F.softmax(logits, dim=-1))
                 action = dist.sample()
+
+            # Capture scalar head predictions (every step)
+            _conf_pred = an.last_confidence.item() if an.last_confidence is not None else 0.5
+            _nov_pred = an.last_novelty.item() if an.last_novelty is not None else 0.5
+            step_conf_preds.append(_conf_pred)
+            step_nov_preds.append(_nov_pred)
+            step_ctx_opts.append((ctx_t.clone(), opt_t.clone() if opt_t is not None else None))
+
             ctxs.append(ctx_t.clone())
             opts_list.append(opt_t.clone() if opt_t is not None else opt_t)
             actions.append(action.item())
             lps.append(dist.log_prob(action).item())
             vals.append(value.item())
-            nov_targets.append(None)  # control-token novelty targets are meaningless; train on content at submit
             rp = getattr(an, 'last_reward_pred', None)
             if rp is not None and rp.dim() > 0:
                 rew_preds.append(rp[action.item()].item())
@@ -126,6 +146,10 @@ def collect_episodes(wm, an, env, batch_size=5):
                 rew_preds.append(rp.item() if rp is not None else 0.0)
             obs, reward, done, info = env.step(action.item())
             rews.append(reward)
+
+            # Record familiarity AFTER action (for transition target)
+            step_familiarities.append(wm.compute_familiarity())
+
             # Mark submit steps with actual correctness; non-submit steps get -1 sentinel
             if info.get("content_selected") is not None:
                 corrects.append(1.0 if info.get("correct", False) else 0.0)
@@ -136,14 +160,22 @@ def collect_episodes(wm, an, env, batch_size=5):
                 ctrl = info["control"]
                 control_counts[ctrl] += 1
                 current_combo.append(ctrl)
+                _round_step_count += 1
+                _round_controls.add(ctrl)
                 if ctrl == "«submit»":
                     combo_counts["→".join(current_combo)] += 1
                     current_combo = []
             if info.get("content_selected") is not None:
                 total_attempts += 1
-                actual = 1.0 if info.get("correct") else 0.0
                 if info.get("correct"):
                     total_correct += 1
+                # Behavioral metrics at submit
+                all_round_steps.append(_round_step_count)
+                out_toks = info.get("output_tokens", [])
+                all_buffer_hits.append(1 if out_toks else 0)
+                all_round_diversity.append(len(_round_controls))
+                _round_step_count = 0
+                _round_controls = set()
                 # Aggregate per-question-type stats
                 qt = info.get("q_type")
                 if qt:
@@ -152,58 +184,17 @@ def collect_episodes(wm, an, env, batch_size=5):
                     qtype_agg[qt][0] += 1
                     if info.get("correct"):
                         qtype_agg[qt][1] += 1
-                # Track perplexity: confidence calibration error
-                conf = an.last_confidence
-                _sd = info.get("submit_data")
-                if conf is not None and _sd is not None and _sd.get("correct_idx", -1) >= 0:
-                    # MC mode: per-option |conf_i - target_i| (target=1 correct, 0 wrong)
-                    _cidx = _sd["correct_idx"]
-                    if conf.dim() >= 1 and _cidx < conf.shape[-1]:
-                        _targets = torch.zeros_like(conf)
-                        _targets[_cidx] = 1.0
-                        ppl_sum += (conf - _targets).abs().mean().item()
-                        ppl_count += 1
-                        c = conf[_cidx].item()
-                    else:
-                        c = conf.mean().item() if conf.dim() > 0 else conf.item()
-                elif conf is not None:
-                    # Text-output mode: |mean_confidence - actual_correctness|
-                    c = conf.mean().item() if conf.dim() > 0 else conf.item()
-                    ppl_sum += abs(c - actual)
-                    ppl_count += 1
-                else:
-                    c = 0.5
-                # Head alignment at submit: track all heads for correct vs wrong
-                _c = c
-                # Novelty prediction on content options at submit time
-                if _sd is None:
-                    _sd = info.get("submit_data")
-                _n = 0.5
-                if _sd is not None and _sd.get("opt_t") is not None:
-                    with torch.no_grad():
-                        _, _ = an((_sd["ctx_t"].unsqueeze(0), _sd["opt_t"].unsqueeze(0)))
-                        _np = an.last_novelty
-                    if _np is not None:
-                        _np = _np.squeeze(0)
-                        _n = _np.mean().item()  # mean over content options
+                # Reward prediction (works for all modes — predicts control reward)
                 _rp = rew_preds[-1] if rew_preds else 0.0
                 if info.get("correct"):
-                    head_conf_correct.append(_c)
-                    head_nov_correct.append(_n)
                     head_rew_correct.append(_rp)
                 else:
-                    head_conf_wrong.append(_c)
-                    head_nov_wrong.append(_n)
                     head_rew_wrong.append(_rp)
             # Collect submit training data for channel weight head
             if "submit_data" in info:
                 sd = info["submit_data"]
                 submit_samples.append((sd["ctx_t"], sd["opt_t"], sd["correct_idx"],
                                        sd.get("novelty_targets")))
-            elif info.get("content_selected") is not None:
-                # Text-output mode: collect binary confidence sample
-                binary_conf_samples.append((ctxs[-1].clone(), opts_list[-1].clone() if opts_list[-1] is not None else None,
-                                            1.0 if info.get("correct") else 0.0))
 
             # Re-activate on new question (context changes per round)
             if info.get("new_question"):
@@ -211,18 +202,36 @@ def collect_episodes(wm, an, env, batch_size=5):
                 wm.clear_context_activation()
                 wm.activate_context(new_ctx)
                 skip_decay = True
+                # Update familiarity after re-activation
+                step_familiarities[-1] = wm.compute_familiarity()
 
         if not rews:
             continue
+
+        # Compute per-step head targets from familiarity trajectory
+        # step_familiarities has len(rews)+1 entries: [before_step0, after_step0, after_step1, ...]
+        for t in range(len(rews)):
+            fam_before = step_familiarities[t]
+            fam_after = step_familiarities[t + 1]
+            # Novelty target = current state familiarity (before action)
+            nov_target = fam_before
+            # Transition target = clamp(delta_familiarity + 0.5, 0, 1)
+            # 0.5 = neutral, >0.5 = moved to more familiar, <0.5 = less familiar
+            transition_target = max(0.0, min(1.0, (fam_after - fam_before) + 0.5))
+
+            all_nov_preds.append(step_nov_preds[t])
+            all_nov_targets.append(nov_target)
+            all_conf_preds.append(step_conf_preds[t])
+            all_conf_targets.append(transition_target)
+
+            # Collect training sample for head updates
+            ctx_t, opt_t = step_ctx_opts[t]
+            head_train_samples.append((ctx_t, opt_t, nov_target, transition_target))
 
         # Save original rewards for value head (before redistribution)
         orig_rews = list(rews)
 
         # ── Per-round reward redistribution (policy only) ──
-        # Each round ends at a submit step (corrects[t] >= 0).
-        # Sum all rewards in the round, divide equally across its steps.
-        # This gives exploration controls (retrieve, decompose, etc.) direct
-        # credit for the round's outcome instead of relying on GAE propagation.
         round_start = 0
         for t in range(len(rews)):
             if corrects[t] >= 0:  # submit step = round boundary
@@ -232,7 +241,6 @@ def collect_episodes(wm, an, env, batch_size=5):
                 for s in range(round_start, t + 1):
                     rews[s] = per_step
                 round_start = t + 1
-        # Any trailing steps after last submit (timeout) keep their original rewards
 
         # GAE for policy (redistributed rewards)
         gae, nv = 0.0, 0.0; advs, rets = [], []
@@ -251,11 +259,24 @@ def collect_episodes(wm, an, env, batch_size=5):
         for t in range(len(rews)):
             all_steps.append((ctxs[t], opts_list[t], actions[t],
                               lps[t], advs[t], rets[t], corrects[t],
-                              nov_targets[t], rew_preds[t], rews[t],
+                              None, rew_preds[t], rews[t],
                               val_rets[t]))
 
     acc = total_correct / max(total_attempts, 1)
-    ppl = ppl_sum / max(ppl_count, 1)
+
+    # Perplexity = confidence calibration error (all environments, every step)
+    # |confidence_pred - transition_actual| averaged across all steps
+    if all_conf_targets:
+        ppl = sum(abs(p - t) for p, t in zip(all_conf_preds, all_conf_targets)) / len(all_conf_targets)
+    else:
+        ppl = None
+
+    # Behavioral metrics
+    behavior = {
+        "steps_per_round": sum(all_round_steps) / len(all_round_steps) if all_round_steps else 1.0,
+        "buffer_hit_rate": sum(all_buffer_hits) / len(all_buffer_hits) if all_buffer_hits else 0.0,
+        "control_diversity": sum(all_round_diversity) / len(all_round_diversity) if all_round_diversity else 1.0,
+    }
 
     # Reward prediction diagnostics — submit steps only (corr sentinel >= 0)
     submit_steps = [s for s in all_steps if len(s) > 9 and s[6] >= 0]
@@ -275,8 +296,7 @@ def collect_episodes(wm, an, env, batch_size=5):
         rew_pred_mae = 0.0
         rew_pred_corr = 0.0
 
-    # Value head explained variance: 1 - Var(returns - V(s)) / Var(returns)
-    # V(s) = return - advantage (since return = advantage + V(s) in GAE)
+    # Value head explained variance
     if all_steps:
         vals_all = [s[5] - s[4] for s in all_steps]
         rets_all = [s[5] for s in all_steps]
@@ -289,25 +309,46 @@ def collect_episodes(wm, an, env, batch_size=5):
     else:
         value_expl_var = 0.0
 
-    # Head alignment: mean per-head value for correct vs wrong at submit
+    # Head alignment: confidence and novelty across all steps (not just submit)
     def _mean(lst): return sum(lst) / len(lst) if lst else 0.0
+    # Split by submit correctness for conf/nov reporting
+    head_conf_at_correct = []  # confidence pred at correct submit steps
+    head_conf_at_wrong = []
+    head_nov_at_correct = []   # novelty pred at correct submit steps
+    head_nov_at_wrong = []
+    # Walk through steps and find submit moments
+    _step_idx = 0
+    for s in all_steps:
+        if s[6] >= 0:  # submit step (corrects >= 0)
+            if _step_idx < len(all_conf_preds):
+                if s[6] > 0.5:  # correct
+                    head_conf_at_correct.append(all_conf_preds[_step_idx])
+                    head_nov_at_correct.append(all_nov_preds[_step_idx])
+                else:  # wrong
+                    head_conf_at_wrong.append(all_conf_preds[_step_idx])
+                    head_nov_at_wrong.append(all_nov_preds[_step_idx])
+        _step_idx += 1
+
     head_alignment = {
-        "conf_correct": _mean(head_conf_correct),
-        "conf_wrong": _mean(head_conf_wrong),
-        "nov_correct": _mean(head_nov_correct),
-        "nov_wrong": _mean(head_nov_wrong),
+        "conf_correct": _mean(head_conf_at_correct),
+        "conf_wrong": _mean(head_conf_at_wrong),
+        "nov_correct": _mean(head_nov_at_correct),
+        "nov_wrong": _mean(head_nov_at_wrong),
         "value_explained_var": value_expl_var,
         "rew_correct": _mean(head_rew_correct),
         "rew_wrong": _mean(head_rew_wrong),
-        "n_correct": len(head_conf_correct),
-        "n_wrong": len(head_conf_wrong),
+        "n_correct": len(head_conf_at_correct),
+        "n_wrong": len(head_conf_at_wrong),
+        "mean_familiarity": _mean(all_nov_targets),
+        "mean_transition": _mean(all_conf_targets),
+        "nov_mae": _mean([abs(p - t) for p, t in zip(all_nov_preds, all_nov_targets)]) if all_nov_targets else 0.0,
     }
-    return all_steps, acc, control_counts, combo_counts, submit_samples, ppl, rew_pred_mae, rew_pred_corr, head_alignment, qtype_agg, binary_conf_samples
+    return all_steps, acc, control_counts, combo_counts, submit_samples, ppl, rew_pred_mae, rew_pred_corr, head_alignment, qtype_agg, head_train_samples, behavior
 
 
 def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
                submit_samples=None, scoring_an=None, scoring_optimizer=None,
-               binary_conf_samples=None):
+               head_train_samples=None):
     if not all_steps:
         return
     by_width = {}
@@ -409,96 +450,46 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
                 torch.nn.utils.clip_grad_norm_(scorer.parameters(), 0.5)
                 scorer_opt.step()
 
-        # Confidence head: per-option BCE on submit samples.
-        # Correct option -> 1.0, wrong options -> 0.0.
-        # Uses policy AN (confidence head lives there).
-        if width_batches:
-            conf_loss_total = torch.tensor(0.0)
-            conf_n = 0
-            for width, (ctx_b, opt_b, tgt_b) in width_batches.items():
-                _, _ = an.forward((ctx_b, opt_b))
-                conf = an.last_confidence  # [batch, n_opts]
-                if conf is not None and conf.dim() == 2:
-                    conf_targets = torch.zeros_like(conf)
-                    conf_targets.scatter_(1, tgt_b.unsqueeze(1), 1.0)
-                    conf_loss_total = conf_loss_total + F.binary_cross_entropy(conf, conf_targets) * len(tgt_b)
-                    conf_n += len(tgt_b)
-            if conf_n > 0:
-                avg_conf_loss = 0.5 * conf_loss_total / conf_n
-                optimizer.zero_grad()
-                avg_conf_loss.backward()
-                torch.nn.utils.clip_grad_norm_(an.parameters(), 0.5)
-                optimizer.step()
-
-    # Binary confidence training for text-output mode (no MC options).
-    # Train confidence head: mean confidence -> target (1.0 correct, 0.0 wrong).
-    if binary_conf_samples:
-        # Group by opt width for batching
-        by_width_bc = {}
-        for ctx_t, opt_t, target in binary_conf_samples:
+    # Confidence + Novelty head training (universal, every step, all environments)
+    # Confidence: BCE on transition targets (did familiarity increase?)
+    # Novelty: MSE on familiarity targets (how familiar is current WM state?)
+    if head_train_samples:
+        # Group by option width for batching
+        by_width_h = {}
+        for ctx_t, opt_t, nov_tgt, conf_tgt in head_train_samples:
             if opt_t is None:
                 continue
             n = opt_t.shape[0]
-            by_width_bc.setdefault(n, []).append((ctx_t, opt_t, target))
+            by_width_h.setdefault(n, []).append((ctx_t, opt_t, nov_tgt, conf_tgt))
 
-        for _ce_pass in range(CE_PASSES):
-            bc_loss_total = torch.tensor(0.0)
-            bc_n = 0
-            for width, samples in by_width_bc.items():
+        HEAD_PASSES = 3
+        for _pass in range(HEAD_PASSES):
+            conf_loss_total = torch.tensor(0.0)
+            nov_loss_total = torch.tensor(0.0)
+            head_n = 0
+            for width, samples in by_width_h.items():
                 ctx_b = torch.stack([s[0] for s in samples])
                 opt_b = torch.stack([s[1] for s in samples])
-                tgt_b = torch.tensor([s[2] for s in samples])
-                _, _ = an.forward((ctx_b, opt_b))
-                conf = an.last_confidence
-                if conf is not None:
-                    # Mean confidence across options -> binary target
-                    if conf.dim() == 2:
-                        mean_conf = conf.mean(dim=1)
-                    elif conf.dim() == 1:
-                        mean_conf = conf
-                    else:
-                        continue
-                    bc_loss_total = bc_loss_total + F.binary_cross_entropy(mean_conf, tgt_b) * len(tgt_b)
-                    bc_n += len(tgt_b)
-            if bc_n > 0:
-                avg_bc_loss = 0.5 * bc_loss_total / bc_n
-                optimizer.zero_grad()
-                avg_bc_loss.backward()
-                torch.nn.utils.clip_grad_norm_(an.parameters(), 0.5)
-                optimizer.step()
+                nov_tgt_b = torch.tensor([s[2] for s in samples])
+                conf_tgt_b = torch.tensor([s[3] for s in samples])
 
-    # Novelty head training on content options at submit time
-    # Uses the policy AN (not scorer) since novelty head is on the policy network
-    if submit_samples:
-        nov_batches = {}
-        for sample in submit_samples:
-            ctx_t, opt_t = sample[0], sample[1]
-            nov_tgt = sample[3] if len(sample) > 3 else None
-            if nov_tgt is not None:
-                n = opt_t.shape[0]
-                if nov_tgt.shape[0] == n:
-                    nov_batches.setdefault(n, []).append((ctx_t, opt_t, nov_tgt))
-        if nov_batches:
-            # Pre-stack
-            stacked = {}
-            for width, samples in nov_batches.items():
-                stacked[width] = (
-                    torch.stack([s[0] for s in samples]),
-                    torch.stack([s[1] for s in samples]),
-                    torch.stack([s[2] for s in samples]),
-                )
-            nov_loss_total = torch.tensor(0.0)
-            nov_n = 0
-            for width, (ctx_b, opt_b, tgt_b) in stacked.items():
                 _, _ = an.forward((ctx_b, opt_b))
-                nov_pred = an.last_novelty
-                if nov_pred is not None and nov_pred.shape == tgt_b.shape:
-                    nov_loss_total = nov_loss_total + F.mse_loss(nov_pred, tgt_b) * len(tgt_b)
-                    nov_n += len(tgt_b)
-            if nov_n > 0:
-                avg_nov_loss = 0.3 * nov_loss_total / nov_n
+                # Confidence: scalar transition confidence
+                conf_pred = an.last_confidence  # [batch]
+                if conf_pred is not None and conf_pred.shape == conf_tgt_b.shape:
+                    conf_loss_total = conf_loss_total + F.binary_cross_entropy(
+                        conf_pred, conf_tgt_b) * len(conf_tgt_b)
+                # Novelty: scalar state familiarity
+                nov_pred = an.last_novelty  # [batch]
+                if nov_pred is not None and nov_pred.shape == nov_tgt_b.shape:
+                    nov_loss_total = nov_loss_total + F.mse_loss(
+                        nov_pred, nov_tgt_b) * len(nov_tgt_b)
+                head_n += len(samples)
+
+            if head_n > 0:
+                avg_head_loss = (0.5 * conf_loss_total + 0.3 * nov_loss_total) / head_n
                 optimizer.zero_grad()
-                avg_nov_loss.backward()
+                avg_head_loss.backward()
                 torch.nn.utils.clip_grad_norm_(an.parameters(), 0.5)
                 optimizer.step()
 

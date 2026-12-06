@@ -2988,8 +2988,41 @@ class TokenGraphWorldModel(nn.Module):
         self._ctx_emb_centroid = None
         self._ctx_emb_dirty = True
         self._baseline_fp_cache = None
+        self._cached_familiarity = None
 
     _cached_activation_summary: list[float] | None = None
+    _cached_familiarity: float | None = None
+
+    def compute_familiarity(self) -> float:
+        """Compute a 0-1 scalar measuring how familiar the current WM state is.
+
+        Combines three signals from the activation summary:
+          - n_activated_norm (feature 0): how many nodes are activated
+          - edge_density (feature 4): how interconnected activated nodes are
+          - n_sequences_norm (feature 5): training sequence coverage
+          - mean_degree_norm (feature 3): connectivity of activated nodes
+
+        Returns 0.0 when no nodes are activated (completely unfamiliar),
+        approaches 1.0 when activation is in well-connected, well-trained territory.
+
+        Cached — only recomputed when activation state changes.
+        """
+        if self._cached_familiarity is not None and not self._ctx_emb_dirty:
+            return self._cached_familiarity
+
+        if not self._ctx_activation:
+            self._cached_familiarity = 0.0
+            return 0.0
+
+        summary = self._compute_activation_summary()
+        # Weighted combination: coverage(0.3) + density(0.3) + seq_coverage(0.3) + degree(0.1)
+        fam = (0.3 * summary[0]    # n_activated_norm
+             + 0.3 * summary[4]    # edge_density
+             + 0.3 * summary[5]    # n_sequences_norm
+             + 0.1 * summary[3])   # mean_degree_norm
+        fam = max(0.0, min(1.0, fam))
+        self._cached_familiarity = fam
+        return fam
 
     def _compute_activation_summary(self, node_filter: set | None = None) -> list[float]:
         """Compute 8 high-level features describing the current activation landscape.

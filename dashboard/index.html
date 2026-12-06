@@ -165,6 +165,7 @@
   <button class="tab-btn" data-tab="an" onclick="switchTab('an')">Action Network</button>
   <button class="tab-btn" data-tab="wm" onclick="switchTab('wm')">World Model</button>
   <button class="tab-btn" data-tab="questions" onclick="switchTab('questions')">Questions</button>
+  <button class="tab-btn" data-tab="sandbox" onclick="switchTab('sandbox')">Sandbox</button>
 </div>
 
 <!-- ═══════════════════ TRAINING TAB ═══════════════════ -->
@@ -479,6 +480,66 @@
 
 </div><!-- /tab-questions -->
 
+<!-- ═══════════════════ SANDBOX TAB ═══════════════════ -->
+<div class="tab-panel" id="tab-sandbox">
+
+<div style="padding: 12px 24px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+  <label style="color:var(--muted); font-size: 13px; font-weight: 600;">Rounds:
+    <input id="sbRounds" type="number" value="20" min="1" max="100" style="background:var(--surface);color:var(--accent);border:1px solid var(--border);padding:5px 10px;border-radius:4px;font-family:inherit;font-size:13px;width:60px;">
+  </label>
+  <label style="color:var(--muted); font-size: 13px;">
+    <input id="sbGreedy" type="checkbox" style="margin-right:4px;">Greedy
+  </label>
+  <button id="sbStartBtn" class="train-btn start" onclick="sandboxStart()">Start Sandbox</button>
+  <button id="sbStopBtn" class="train-btn stop" onclick="sandboxStop()" style="display:none;">Stop</button>
+  <span id="sbStatus" class="train-status stopped">idle</span>
+  <span id="sbInfo" style="color:var(--muted); font-size: 12px;"></span>
+</div>
+
+<!-- KPIs -->
+<div class="kpi-row" id="sbKpiRow">
+  <div class="kpi"><div class="label">Steps</div><div class="value" id="sbSteps">0</div></div>
+  <div class="kpi"><div class="label">Rounds</div><div class="value" id="sbRoundsVal">0</div></div>
+  <div class="kpi"><div class="label">Familiarity</div><div class="value" id="sbFamiliarity">-</div><div class="sub">WM state familiarity</div></div>
+  <div class="kpi"><div class="label">Confidence</div><div class="value" id="sbConfidence">-</div><div class="sub">transition confidence</div></div>
+  <div class="kpi"><div class="label">Novelty</div><div class="value" id="sbNovelty">-</div><div class="sub">state familiarity pred</div></div>
+  <div class="kpi"><div class="label">Absorptions</div><div class="value" id="sbAbsorptions">0</div></div>
+  <div class="kpi"><div class="label">Games</div><div class="value" id="sbGames">-</div><div class="sub">correct / attempts</div></div>
+</div>
+
+<!-- Charts row -->
+<div class="charts">
+  <div class="chart-box">
+    <h3>Control Token Usage</h3>
+    <div class="chart-wrap"><canvas id="sbControlChart"></canvas></div>
+  </div>
+  <div class="chart-box">
+    <h3>Page Visits</h3>
+    <div class="chart-wrap"><canvas id="sbPageChart"></canvas></div>
+  </div>
+  <div class="chart-box">
+    <h3>Confidence / Novelty / Familiarity Over Steps</h3>
+    <div class="chart-wrap"><canvas id="sbHeadChart"></canvas></div>
+  </div>
+  <div class="chart-box">
+    <h3>Value Estimates Over Steps</h3>
+    <div class="chart-wrap"><canvas id="sbValueChart"></canvas></div>
+  </div>
+</div>
+
+<!-- Step log -->
+<div class="log-box">
+  <h3>
+    <span>Step Log</span>
+    <span style="font-size:11px;color:var(--muted);font-weight:400;" id="sbStepCount">0 steps</span>
+  </h3>
+  <div id="sbLog" style="max-height:500px; overflow-y:auto; padding: 8px 16px; font-size: 12px; line-height: 1.6;">
+    <div style="color:var(--muted);">Start a sandbox session to see step-by-step actions.</div>
+  </div>
+</div>
+
+</div><!-- /tab-sandbox -->
+
 <script>
 // ═══════════════════ TAB SWITCHING ═══════════════════
 
@@ -487,6 +548,7 @@ function switchTab(tabId) {
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + tabId));
   if (tabId === 'an') loadANData();
   if (tabId === 'questions') loadQuestionsData();
+  if (tabId === 'sandbox') loadSandboxData();
 }
 
 // ═══════════════════ SHARED STATE ═══════════════════
@@ -510,7 +572,7 @@ function randomForDiff(d) {
 
 function compositeScore(ra, level) {
   if (ra == null) return null;
-  return (level - 1) * 100 + ra * 100;
+  return ra * 100;
 }
 
 function esc(s) {
@@ -583,10 +645,15 @@ function renderKPIs(history) {
   const confGapRunAvg = _runAvg(confGapHistory);
   const rewGapHistory = history.map(h => h.head_alignment ? h.head_alignment.rew_correct - h.head_alignment.rew_wrong : null).filter(v => v != null);
   const rewGapRunAvg = _runAvg(rewGapHistory);
+  // Familiarity + novelty MAE from head_alignment
+  const famHistory = history.map(h => h.head_alignment ? h.head_alignment.mean_familiarity : null).filter(v => v != null);
+  const famRunAvg = _runAvg(famHistory);
+  const novMaeHistory = history.map(h => h.head_alignment ? h.head_alignment.nov_mae : null).filter(v => v != null);
+  const novMaeRunAvg = _runAvg(novMaeHistory);
   document.getElementById('kpiRow').innerHTML = `
     <div class="kpi"><div class="label">Epoch</div><div class="value">${latest.epoch}</div>${latest.max_epoch ? `<div class="sub">/ ${latest.max_epoch}</div>` : ''}</div>
     <div class="kpi"><div class="label">Avg Composite Score</div><div class="value ${piClass}">${avgComposite.toFixed(3)}</div><div class="sub">highest: ${highestComposite.toFixed(3)} (${epochsSinceHighest === 0 ? 'current' : epochsSinceHighest + ' epochs ago'})</div></div>
-    <div class="kpi"><div class="label">Perplexity</div><div class="value ${pplClass}">${pplStr}</div><div class="sub">avg: ${pplRunAvg != null ? pplRunAvg.toFixed(3) : '—'}</div></div>
+    <div class="kpi"><div class="label">Conf Calibration</div><div class="value ${pplClass}">${pplStr}</div><div class="sub">|conf_pred - transition_actual| · avg: ${pplRunAvg != null ? pplRunAvg.toFixed(3) : '—'}</div></div>
     <div class="kpi"><div class="label">Above Random</div><div class="value">${nAboveRandom}/${nDomains}</div></div>
     <div class="kpi"><div class="label">Escalated (>D1)</div><div class="value">${nEscalated}/${nDomains}</div></div>
     <div class="kpi"><div class="label">Max Difficulty</div><div class="value">D${maxLevel}</div></div>
@@ -596,9 +663,25 @@ function renderKPIs(history) {
       const a = latest.head_alignment;
       const cg = (a.conf_correct - a.conf_wrong);
       const rg = (a.rew_correct - a.rew_wrong);
-      return `<div class="kpi"><div class="label">Conf Gap (C-W)</div><div class="value ${cg > 0 ? 'green' : cg < -0.01 ? 'red' : ''}">${cg >= 0 ? '+' : ''}${cg.toFixed(3)}</div><div class="sub">avg: ${confGapRunAvg != null ? (confGapRunAvg >= 0 ? '+' : '') + confGapRunAvg.toFixed(3) : '—'} · ${a.n_correct}C/${a.n_wrong}W</div></div>
+      const fam = a.mean_familiarity != null ? a.mean_familiarity.toFixed(3) : '—';
+      const novMae = a.nov_mae != null ? a.nov_mae.toFixed(3) : '—';
+      return `<div class="kpi"><div class="label">Conf Gap (C-W)</div><div class="value ${cg > 0 ? 'green' : cg < -0.01 ? 'red' : ''}">${cg >= 0 ? '+' : ''}${cg.toFixed(3)}</div><div class="sub">transition conf · avg: ${confGapRunAvg != null ? (confGapRunAvg >= 0 ? '+' : '') + confGapRunAvg.toFixed(3) : '—'} · ${a.n_correct}C/${a.n_wrong}W</div></div>
+      <div class="kpi"><div class="label">Familiarity</div><div class="value ${a.mean_familiarity > 0.3 ? 'green' : a.mean_familiarity > 0.1 ? 'yellow' : ''}">${fam}</div><div class="sub">WM state · nov MAE: ${novMae} · avg: ${famRunAvg != null ? famRunAvg.toFixed(3) : '—'}</div></div>
       <div class="kpi"><div class="label">Rew Gap (C-W)</div><div class="value ${rg > 0 ? 'green' : rg < -0.01 ? 'red' : ''}">${rg >= 0 ? '+' : ''}${rg.toFixed(3)}</div><div class="sub">avg: ${rewGapRunAvg != null ? (rewGapRunAvg >= 0 ? '+' : '') + rewGapRunAvg.toFixed(3) : '—'}</div></div>`;
     })() : ''}
+    ${(() => {
+      const b = latest.behavior;
+      if (!b) return '';
+      const sprHist = history.map(h => h.behavior ? h.behavior.steps_per_round : null).filter(v => v != null);
+      const bufHist = history.map(h => h.behavior ? h.behavior.buffer_hit_rate : null).filter(v => v != null);
+      const divHist = history.map(h => h.behavior ? h.behavior.control_diversity : null).filter(v => v != null);
+      const sprAvg = _runAvg(sprHist);
+      const bufAvg = _runAvg(bufHist);
+      const divAvg = _runAvg(divHist);
+      return `<div class="kpi"><div class="label">Steps/Round</div><div class="value">${b.steps_per_round.toFixed(1)}</div><div class="sub">avg: ${sprAvg != null ? sprAvg.toFixed(1) : '—'}</div></div>
+      <div class="kpi"><div class="label">Buffer Hit Rate</div><div class="value ${b.buffer_hit_rate > 0.3 ? 'green' : b.buffer_hit_rate > 0.05 ? 'yellow' : ''}">${(b.buffer_hit_rate * 100).toFixed(1)}%</div><div class="sub">avg: ${bufAvg != null ? (bufAvg * 100).toFixed(1) + '%' : '—'}</div></div>
+      <div class="kpi"><div class="label">Ctrl Diversity</div><div class="value ${b.control_diversity > 3 ? 'green' : b.control_diversity > 1.5 ? 'yellow' : ''}">${b.control_diversity.toFixed(1)}</div><div class="sub">avg: ${divAvg != null ? divAvg.toFixed(1) : '—'}</div></div>`;
+    })()}
   `;
 }
 
@@ -830,7 +913,7 @@ function renderHeadAlignChart(history) {
   if (!allPts.length) return;
   const pts = allPts.slice(-30);  // trailing 30 epochs only
   const labels = pts.map(h => h.epoch);
-  // Confidence gap: correct - wrong (positive = head prefers correct answers)
+  // Confidence gap: correct - wrong (positive = head is more confident on correct submits)
   const confGap = pts.map(h => {
     const a = h.head_alignment;
     return a.conf_correct - a.conf_wrong;
@@ -840,24 +923,30 @@ function renderHeadAlignChart(history) {
     const a = h.head_alignment;
     return a.rew_correct - a.rew_wrong;
   });
-  // Novelty gap
-  const novGap = pts.map(h => {
+  // Familiarity (mean WM state familiarity across all steps)
+  const famData = pts.map(h => {
     const a = h.head_alignment;
-    return a.nov_correct - a.nov_wrong;
+    return a.mean_familiarity != null ? a.mean_familiarity : null;
+  });
+  // Novelty MAE (prediction error of familiarity head)
+  const novMaeData = pts.map(h => {
+    const a = h.head_alignment;
+    return a.nov_mae != null ? a.nov_mae : null;
   });
   // Value explained variance (1.0 = perfect, 0.0 = useless, negative = harmful)
   const valEV = pts.map(h => {
     const a = h.head_alignment;
-    return a.value_explained_var != null ? a.value_explained_var : (a.val_correct != null ? 0 : 0);
+    return a.value_explained_var != null ? a.value_explained_var : 0;
   });
   const ctx = document.getElementById('headAlignChart').getContext('2d');
   if (headAlignChartInst) headAlignChartInst.destroy();
   headAlignChartInst = new Chart(ctx, {
     type: 'line',
     data: { labels, datasets: [
-      { label: 'Confidence gap', data: confGap, borderColor: '#6cb6ff', tension: 0.3, pointRadius: 2, fill: false },
-      { label: 'Reward pred gap', data: rewGap, borderColor: '#f85149', tension: 0.3, pointRadius: 2, fill: false },
-      { label: 'Novelty gap', data: novGap, borderColor: '#e3b341', tension: 0.3, pointRadius: 2, fill: false },
+      { label: 'Conf gap (C-W)', data: confGap, borderColor: '#6cb6ff', tension: 0.3, pointRadius: 2, fill: false },
+      { label: 'Reward gap', data: rewGap, borderColor: '#f85149', tension: 0.3, pointRadius: 2, fill: false },
+      { label: 'Familiarity', data: famData, borderColor: '#e3b341', tension: 0.3, pointRadius: 2, fill: false },
+      { label: 'Nov MAE', data: novMaeData, borderColor: '#f0883e', borderDash: [5, 3], tension: 0.3, pointRadius: 2, fill: false },
       { label: 'Value expl. var', data: valEV, borderColor: '#57ab5a', tension: 0.3, pointRadius: 2, fill: false },
     ] },
     options: { responsive: true, maintainAspectRatio: false,
@@ -1937,6 +2026,227 @@ function renderQTable() {
 function qShowMore() {
   qDisplayCount += 200;
   renderQTable();
+}
+
+// ═══════════════════ SANDBOX ═══════════════════
+
+let sbControlChartInst = null, sbPageChartInst = null, sbHeadChartInst = null, sbValueChartInst = null;
+let sbPollTimer = null;
+let sbLastStepCount = 0;
+
+function sandboxStart() {
+  const rounds = parseInt(document.getElementById('sbRounds').value) || 20;
+  const greedy = document.getElementById('sbGreedy').checked ? 1 : 0;
+  sbLastStepCount = 0;
+  document.getElementById('sbLog').innerHTML = '<div style="color:var(--muted);">Starting sandbox...</div>';
+  fetch(`/sandbox/start?rounds=${rounds}&greedy=${greedy}`)
+    .then(r => r.json())
+    .then(d => {
+      if (d.ok) {
+        document.getElementById('sbStartBtn').style.display = 'none';
+        document.getElementById('sbStopBtn').style.display = '';
+        document.getElementById('sbStatus').className = 'train-status running';
+        document.getElementById('sbStatus').textContent = 'running';
+        // Start polling
+        if (sbPollTimer) clearInterval(sbPollTimer);
+        sbPollTimer = setInterval(loadSandboxData, 2000);
+      } else {
+        document.getElementById('sbLog').innerHTML = `<div style="color:var(--red);">${esc(d.error || 'Failed')}</div>`;
+      }
+    });
+}
+
+function sandboxStop() {
+  fetch('/sandbox/stop').then(r => r.json()).then(() => {
+    if (sbPollTimer) { clearInterval(sbPollTimer); sbPollTimer = null; }
+    document.getElementById('sbStartBtn').style.display = '';
+    document.getElementById('sbStopBtn').style.display = 'none';
+    document.getElementById('sbStatus').className = 'train-status stopped';
+    document.getElementById('sbStatus').textContent = 'stopped';
+  });
+}
+
+function loadSandboxData() {
+  fetch('/sandbox/data').then(r => r.json()).then(d => {
+    if (d.error) {
+      document.getElementById('sbLog').innerHTML = `<div style="color:var(--red);">${esc(d.error)}</div>`;
+      return;
+    }
+
+    const steps = d.steps || [];
+    const summary = d.summary;
+    const info = d.info;
+    const running = d.running;
+
+    // Update status
+    if (!running && sbPollTimer) {
+      clearInterval(sbPollTimer);
+      sbPollTimer = null;
+      document.getElementById('sbStartBtn').style.display = '';
+      document.getElementById('sbStopBtn').style.display = 'none';
+      document.getElementById('sbStatus').className = 'train-status stopped';
+      document.getElementById('sbStatus').textContent = summary ? 'done' : 'idle';
+    } else if (running) {
+      document.getElementById('sbStartBtn').style.display = 'none';
+      document.getElementById('sbStopBtn').style.display = '';
+      document.getElementById('sbStatus').className = 'train-status running';
+      document.getElementById('sbStatus').textContent = 'running';
+      if (!sbPollTimer) sbPollTimer = setInterval(loadSandboxData, 2000);
+    }
+
+    // Info line
+    if (info) {
+      document.getElementById('sbInfo').textContent =
+        `Epoch ${info.epoch} | WM: ${info.wm_nodes} nodes, ${info.wm_edges} edges`;
+    }
+
+    // KPIs
+    document.getElementById('sbSteps').textContent = steps.length;
+    const maxRound = steps.length > 0 ? Math.max(...steps.map(s => s.round || 0)) : 0;
+    document.getElementById('sbRoundsVal').textContent = maxRound;
+
+    if (steps.length > 0) {
+      const last = steps[steps.length - 1];
+      const avgFam = (steps.reduce((s, x) => s + (x.familiarity || 0), 0) / steps.length);
+      const avgConf = (steps.reduce((s, x) => s + (x.confidence || 0), 0) / steps.length);
+      const avgNov = (steps.reduce((s, x) => s + (x.novelty || 0), 0) / steps.length);
+      document.getElementById('sbFamiliarity').textContent = avgFam.toFixed(3);
+      document.getElementById('sbConfidence').textContent = avgConf.toFixed(3);
+      document.getElementById('sbNovelty').textContent = avgNov.toFixed(3);
+    }
+
+    // Absorptions and games from summary or count from steps
+    if (summary) {
+      document.getElementById('sbAbsorptions').textContent = summary.absorptions || 0;
+      const ga = summary.game_attempts || 0;
+      const gc = summary.game_correct || 0;
+      document.getElementById('sbGames').textContent = ga > 0 ? `${gc}/${ga}` : '-';
+    } else {
+      const absorbs = steps.filter(s => s.control === 'absorb').length;
+      document.getElementById('sbAbsorptions').textContent = absorbs;
+    }
+
+    document.getElementById('sbStepCount').textContent = `${steps.length} steps`;
+
+    // Control chart
+    const controlCounts = {};
+    steps.forEach(s => { controlCounts[s.control] = (controlCounts[s.control] || 0) + 1; });
+    renderSBBarChart('sbControlChart', controlCounts, 'sbControlChartInst');
+
+    // Page chart
+    const pageCounts = {};
+    steps.forEach(s => { pageCounts[s.page] = (pageCounts[s.page] || 0) + 1; });
+    renderSBBarChart('sbPageChart', pageCounts, 'sbPageChartInst');
+
+    // Head chart (line)
+    renderSBLineChart('sbHeadChart', steps, 'sbHeadChartInst',
+      [{key: 'confidence', label: 'Confidence', color: '#58a6ff'},
+       {key: 'novelty', label: 'Novelty', color: '#bc8cff'},
+       {key: 'familiarity', label: 'Familiarity', color: '#3fb950'}]);
+
+    // Value chart
+    renderSBLineChart('sbValueChart', steps, 'sbValueChartInst',
+      [{key: 'value', label: 'Value', color: '#d29922'},
+       {key: 'reward_pred', label: 'Reward Pred', color: '#f85149'}]);
+
+    // Step log — only add new steps
+    if (steps.length > sbLastStepCount) {
+      const logDiv = document.getElementById('sbLog');
+      if (sbLastStepCount === 0) logDiv.innerHTML = '';
+
+      const newSteps = steps.slice(sbLastStepCount);
+      const fragment = document.createDocumentFragment();
+
+      for (const s of newSteps) {
+        const div = document.createElement('div');
+        div.style.borderBottom = '1px solid var(--border)';
+        div.style.padding = '3px 0';
+
+        const ctrlColor = s.control === 'submit' ? 'var(--green)' :
+                          s.control === 'absorb' ? 'var(--purple)' :
+                          s.control === 'skip' ? 'var(--muted)' :
+                          s.control === 'generate' ? 'var(--yellow)' :
+                          s.control === 'optionState' ? 'var(--accent)' :
+                          'var(--text)';
+
+        let line = `<span style="color:var(--muted);">[${s.step}]</span> ` +
+          `<span style="color:var(--muted);">${s.page}</span> ` +
+          `<span style="color:${ctrlColor};font-weight:600;">${esc(s.control)}</span>` +
+          `  <span style="color:var(--muted);font-size:11px;">` +
+          `conf=${s.confidence.toFixed(2)} nov=${s.novelty.toFixed(2)} fam=${s.familiarity.toFixed(2)} val=${s.value.toFixed(2)}</span>`;
+
+        if (s.text_output) {
+          line += ` <span style="color:var(--accent);">"${esc(s.text_output)}"</span>`;
+        }
+
+        div.innerHTML = line;
+        fragment.appendChild(div);
+      }
+
+      logDiv.appendChild(fragment);
+      logDiv.scrollTop = logDiv.scrollHeight;
+      sbLastStepCount = steps.length;
+    }
+  }).catch(() => {});
+}
+
+function renderSBBarChart(canvasId, counts, instVar) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  const labels = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+  const data = labels.map(l => counts[l]);
+
+  if (window[instVar]) window[instVar].destroy();
+  window[instVar] = new Chart(canvas, {
+    type: 'bar',
+    data: {
+      labels: labels,
+      datasets: [{
+        data: data,
+        backgroundColor: labels.map((_, i) => COLORS[i % COLORS.length]),
+        borderWidth: 0,
+        borderRadius: 3,
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { ticks: { color: '#8b949e', font: { size: 10 } }, grid: { display: false } },
+        y: { ticks: { color: '#8b949e' }, grid: { color: '#30363d' }, beginAtZero: true },
+      }
+    }
+  });
+}
+
+function renderSBLineChart(canvasId, steps, instVar, series) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  const labels = steps.map(s => s.step);
+  const datasets = series.map(s => ({
+    label: s.label,
+    data: steps.map(st => st[s.key] || 0),
+    borderColor: s.color,
+    backgroundColor: s.color + '20',
+    borderWidth: 1.5,
+    pointRadius: 0,
+    tension: 0.3,
+    fill: false,
+  }));
+
+  if (window[instVar]) window[instVar].destroy();
+  window[instVar] = new Chart(canvas, {
+    type: 'line',
+    data: { labels, datasets },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { labels: { color: '#8b949e', font: { size: 11 } } } },
+      scales: {
+        x: { ticks: { color: '#8b949e', maxTicksLimit: 20 }, grid: { color: '#30363d' } },
+        y: { ticks: { color: '#8b949e' }, grid: { color: '#30363d' } },
+      }
+    }
+  });
 }
 
 // ═══════════════════ INIT ═══════════════════

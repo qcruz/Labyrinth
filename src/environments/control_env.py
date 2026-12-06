@@ -94,6 +94,16 @@ CTRL_CONVERGE = "«converge»"      # re-weight activations by fan-in from other
 CTRL_WRITE_TOP = "«writeTop»"     # write top-1 activation directly to string_buffer (single step)
 CTRL_READ_FILTERED = "«readFiltered»"  # read only convergent nodes (fan-in >= 2 from active set)
 
+# Phase 11: Variants & new controls (S84)
+CTRL_ABSORB_SELECTIVE = "«absorbSelective»"  # absorb only top-K activated tokens from buffer
+CTRL_ABSORB_WEAK = "«absorbWeak»"            # absorb at fixed low weight (0.1), ignoring confidence
+CTRL_QUERY_RANK = "«query_rank»"             # pick 1 token, write top-K neighbors to string_buffer
+CTRL_WRITE_PIVOT = "«writePivot»"            # write token with most shared neighbors with context
+CTRL_WRITE_SEQUENCE = "«writeSequence»"      # write next token from best-matching WM sequence
+CTRL_GENERATE_CONSTRAINED = "«generateConstrained»"  # generate filtered to WM-known tokens
+CTRL_REWIND = "«rewind»"                     # restore string_buffer to previous state
+CTRL_SAMPLE_BUFFER = "«sampleBuffer»"        # sample random buffer token, activate in WM
+
 # Display names for logging (strip delimiters)
 CTRL_DISPLAY_NAMES = {t: t.strip("«»") for t in [
     CTRL_RETRIEVE, CTRL_GENERATE, CTRL_SUBMIT,
@@ -106,6 +116,9 @@ CTRL_DISPLAY_NAMES = {t: t.strip("«»") for t in [
     CTRL_READ_ACTIVATION, CTRL_QUERY_EDGE,
     CTRL_AMPLIFY, CTRL_CONTRAST, CTRL_SWEEP, CTRL_REFINE, CTRL_PROBE,
     CTRL_CONVERGE, CTRL_WRITE_TOP, CTRL_READ_FILTERED,
+    CTRL_ABSORB_SELECTIVE, CTRL_ABSORB_WEAK, CTRL_QUERY_RANK,
+    CTRL_WRITE_PIVOT, CTRL_WRITE_SEQUENCE, CTRL_GENERATE_CONSTRAINED,
+    CTRL_REWIND, CTRL_SAMPLE_BUFFER,
 ]}
 
 ALL_CONTROL_TOKENS = [
@@ -119,6 +132,9 @@ ALL_CONTROL_TOKENS = [
     CTRL_READ_ACTIVATION, CTRL_QUERY_EDGE,
     CTRL_AMPLIFY, CTRL_CONTRAST, CTRL_SWEEP, CTRL_REFINE, CTRL_PROBE,
     CTRL_CONVERGE, CTRL_WRITE_TOP, CTRL_READ_FILTERED,
+    CTRL_ABSORB_SELECTIVE, CTRL_ABSORB_WEAK, CTRL_QUERY_RANK,
+    CTRL_WRITE_PIVOT, CTRL_WRITE_SEQUENCE, CTRL_GENERATE_CONSTRAINED,
+    CTRL_REWIND, CTRL_SAMPLE_BUFFER,
 ]
 
 
@@ -298,27 +314,20 @@ class ControlEnv(Environment):
         """AN confidence as absorption weight."""
         if self._an is not None and hasattr(self._an, 'last_confidence'):
             c = self._an.last_confidence
-            val = c.item() if c.dim() == 0 else c.mean().item()
+            if c is None:
+                return 1.0
+            val = c.item() if isinstance(c, torch.Tensor) else float(c)
             return max(0.1, val)
         return 1.0
 
     def _get_confidence(self) -> float:
-        """Current AN confidence value (mean across options)."""
+        """Current AN confidence value (scalar transition confidence)."""
         if self._an is not None and hasattr(self._an, 'last_confidence'):
             c = self._an.last_confidence
-            if c.dim() == 0:
-                return c.item()
-            return c.mean().item()
+            if c is None:
+                return 0.5
+            return c.item() if isinstance(c, torch.Tensor) else float(c)
         return 0.5
-
-    def _get_per_option_confidence(self) -> list[float]:
-        """Per-option confidence values from last AN forward pass."""
-        if self._an is not None and hasattr(self._an, 'last_confidence'):
-            c = self._an.last_confidence
-            if c.dim() == 0:
-                return [c.item()]
-            return c.tolist()
-        return []
 
     def _compute_context_weights(self, confidence: float,
                                   context: list[str] | None = None,
@@ -397,6 +406,7 @@ class ControlEnv(Environment):
         self._steps_this_round = 0
         self._per_control_cost = {}
         self._decompose_count = 0
+        self._buffer_history: list[list[str]] = []  # for rewind control
         self._on_reset()
         # Capture context for WM activation, then clear string_buffer.
         # Environment input activates the WM but does NOT fill the buffer.
@@ -454,6 +464,16 @@ class ControlEnv(Environment):
 
         if chosen != CTRL_SUBMIT:
             self._controls_before_submit += 1
+
+        # Save buffer snapshot for rewind (cap history at 10)
+        _BUFFER_MODIFY = {CTRL_GENERATE, CTRL_WRITE_TOP, CTRL_WRITE_TEXT,
+                          CTRL_APPEND_TEXT, CTRL_CLEAR_TEXT, CTRL_READ_ACTIVATION,
+                          CTRL_READ_FILTERED, CTRL_WRITE_PIVOT, CTRL_WRITE_SEQUENCE,
+                          CTRL_GENERATE_CONSTRAINED, CTRL_QUERY_RANK}
+        if chosen in _BUFFER_MODIFY:
+            self._buffer_history.append(list(self.string_buffer))
+            if len(self._buffer_history) > 10:
+                self._buffer_history = self._buffer_history[-10:]
 
         # ── Dispatch control tokens ──
         if chosen == CTRL_RETRIEVE:
@@ -525,6 +545,22 @@ class ControlEnv(Environment):
             reward = self._do_write_top(info)
         elif chosen == CTRL_READ_FILTERED:
             reward = self._do_read_filtered(info)
+        elif chosen == CTRL_ABSORB_SELECTIVE:
+            reward = self._do_absorb_selective(info)
+        elif chosen == CTRL_ABSORB_WEAK:
+            reward = self._do_absorb_weak(info)
+        elif chosen == CTRL_QUERY_RANK:
+            reward = self._do_query_rank(info)
+        elif chosen == CTRL_WRITE_PIVOT:
+            reward = self._do_write_pivot(info)
+        elif chosen == CTRL_WRITE_SEQUENCE:
+            reward = self._do_write_sequence(info)
+        elif chosen == CTRL_GENERATE_CONSTRAINED:
+            reward = self._do_generate_constrained(info)
+        elif chosen == CTRL_REWIND:
+            reward = self._do_rewind(info)
+        elif chosen == CTRL_SAMPLE_BUFFER:
+            reward = self._do_sample_buffer(info)
         else:
             reward = self._on_control(chosen, info)
 
@@ -2265,6 +2301,342 @@ class ControlEnv(Environment):
             if opt == CTRL_SUBMIT:
                 return i
         return 0
+
+    # ── Phase 11: Variants & new controls (S84) ──
+
+    def _do_absorb_selective(self, info: dict) -> float:
+        """Absorb only the top-K most-activated tokens from string_buffer.
+
+        Unlike full absorb which takes the entire buffer, this filters to
+        tokens that have strong WM activation — the AN is saying "remember
+        only the parts I'm confident about."
+        """
+        self._absorb_count += 1
+        if self._absorb_count > self._MAX_ABSORB_PER_EPISODE:
+            info["absorb_selective_capped"] = True
+            return 0.0
+
+        if not self._wm:
+            return 0.0
+
+        content = [t for t in self.string_buffer if t and t not in ALL_CONTROL_TOKENS]
+        if not content:
+            return 0.0
+
+        # Score each token by its current WM activation
+        wm = self._wm
+        scored = []
+        for t in content:
+            tid = wm.vocab.get(t)
+            if tid is not None:
+                act_val = wm._ctx_activation.get(tid, 0.0)
+                scored.append((t, act_val))
+            else:
+                scored.append((t, 0.0))
+
+        # Keep top-5 by activation
+        scored.sort(key=lambda x: x[1], reverse=True)
+        selected = [t for t, _ in scored[:5]]
+
+        if not selected:
+            return 0.0
+
+        w = self._get_absorb_weight()
+        wm.observe_sequence(selected, weight_multiplier=w, edge_sample_rate=0.25)
+        wm.activate_context(selected)
+        wm._ctx_emb_dirty = True
+
+        info["absorb_selective_tokens"] = selected
+        info["absorb_selective_weight"] = w
+        return self._on_absorb(selected, w, info)
+
+    def _do_absorb_weak(self, info: dict) -> float:
+        """Absorb string_buffer at a fixed low weight, ignoring confidence.
+
+        Always uses weight=0.1 regardless of confidence head output.
+        Lets the AN deliberately store uncertain material.
+        """
+        self._absorb_count += 1
+        if self._absorb_count > self._MAX_ABSORB_PER_EPISODE:
+            info["absorb_weak_capped"] = True
+            return 0.0
+
+        if not self._wm:
+            return 0.0
+
+        content = [t for t in self.string_buffer if t and t not in ALL_CONTROL_TOKENS]
+        if not content:
+            return 0.0
+
+        import random as _rng
+        if len(content) > 15:
+            content = _rng.sample(content, 15)
+
+        FIXED_WEIGHT = 0.1
+        self._wm.observe_sequence(content, weight_multiplier=FIXED_WEIGHT,
+                                  edge_sample_rate=0.25)
+        self._wm.activate_context(content)
+        self._wm._ctx_emb_dirty = True
+
+        info["absorb_weak_tokens"] = content
+        info["absorb_weak_weight"] = FIXED_WEIGHT
+        return self._on_absorb(content, FIXED_WEIGHT, info)
+
+    def _do_query_rank(self, info: dict) -> float:
+        """Pick the most-activated buffer token, write its top-K neighbors to string_buffer.
+
+        Bridges querying and writing in one step. The AN gets WM neighbor
+        information directly in the buffer for subsequent writeTop/submit.
+        """
+        if not self._wm:
+            return 0.0
+
+        wm = self._wm
+        content = [t for t in self.string_buffer
+                   if t and t not in ALL_CONTROL_TOKENS and t in wm.vocab]
+        if not content:
+            info["query_rank_empty"] = True
+            return 0.0
+
+        # Pick the most-activated token from buffer
+        best_token = None
+        best_act = -1.0
+        for t in content:
+            tid = wm.vocab[t]
+            act_val = wm._ctx_activation.get(tid, 0.0)
+            if act_val > best_act:
+                best_act = act_val
+                best_token = t
+
+        if best_token is None:
+            info["query_rank_empty"] = True
+            return 0.0
+
+        # Get top-K neighbors by edge weight
+        tid = wm.vocab[best_token]
+        neighbors = wm._get_top_neighbors(tid)
+        neighbors.sort(key=lambda x: x[1], reverse=True)
+
+        written = 0
+        for nb_id, weight in neighbors[:5]:
+            nb_token = wm.reverse_vocab.get(nb_id, "")
+            if nb_token and nb_token not in ALL_CONTROL_TOKENS:
+                self.string_buffer.append(nb_token)
+                # Also activate the neighbor
+                wm._ctx_activation[nb_id] = min(
+                    wm._ctx_activation.get(nb_id, 0) + 0.3, 1.0)
+                written += 1
+
+        if written:
+            wm._ctx_emb_dirty = True
+            wm._cached_activation_summary = None
+
+        info["query_rank_seed"] = best_token
+        info["query_rank_written"] = written
+        self._queried_this_round = True
+        return 0.0
+
+    def _do_write_pivot(self, info: dict) -> float:
+        """Write the token with most shared neighbors with current context.
+
+        Instead of raw activation (writeTop), picks the node that best
+        bridges the currently activated concepts — the pivot node.
+        """
+        if not self._wm or not self._wm._ctx_activation:
+            info["write_pivot_empty"] = True
+            return 0.0
+
+        wm = self._wm
+        act = wm._ctx_activation
+        active_set = set(act.keys())
+
+        if len(active_set) < 2:
+            info["write_pivot_empty"] = True
+            return 0.0
+
+        # Score each activated node by how many other activated nodes are neighbors
+        best_id = None
+        best_fan_in = -1
+        for nid in active_set:
+            nbs = wm._neighbors.get(nid, set())
+            fan_in = len(nbs & active_set)
+            if fan_in > best_fan_in:
+                best_fan_in = fan_in
+                best_id = nid
+
+        if best_id is None:
+            info["write_pivot_empty"] = True
+            return 0.0
+
+        token = wm.reverse_vocab.get(best_id, "")
+        if not token or token in ALL_CONTROL_TOKENS:
+            info["write_pivot_empty"] = True
+            return 0.0
+
+        self.string_buffer.append(token)
+        info["write_pivot_token"] = token
+        info["write_pivot_fan_in"] = best_fan_in
+        return 0.0
+
+    def _do_write_sequence(self, info: dict) -> float:
+        """Write the next token from the best-matching WM sequence.
+
+        Looks at the string_buffer as a partial sequence, finds WM sequences
+        that match it, and writes the next token in the best match.
+        Leverages WM sequential knowledge for text production.
+        """
+        if not self._wm:
+            info["write_sequence_empty"] = True
+            return 0.0
+
+        wm = self._wm
+        content = [t for t in self.string_buffer
+                   if t and t not in ALL_CONTROL_TOKENS and t in wm.vocab]
+        if not content:
+            info["write_sequence_empty"] = True
+            return 0.0
+
+        # Use last 3 tokens as search context
+        search_ctx = content[-3:]
+        ctx_ids = [wm.vocab[t] for t in search_ctx]
+
+        # Find sequences containing the last token at various positions
+        last_id = ctx_ids[-1]
+        candidate_seqs = wm._token_sequences.get(last_id, set())
+        if not candidate_seqs:
+            info["write_sequence_empty"] = True
+            return 0.0
+
+        # For each candidate sequence, check if the context matches
+        # by looking for the token at consecutive positions
+        from collections import Counter
+        next_token_votes: Counter = Counter()
+
+        for seq_id in list(candidate_seqs)[:50]:  # Cap search
+            # Find positions of last_id in this sequence
+            for pos in range(wm._max_seq_pos + 1):
+                if seq_id in wm._token_pos_sequences.get((last_id, pos), set()):
+                    # Check if preceding tokens match context
+                    match_count = 1
+                    for offset, cid in enumerate(reversed(ctx_ids[:-1]), 1):
+                        check_pos = pos - offset
+                        if check_pos < 0:
+                            break
+                        if seq_id in wm._token_pos_sequences.get((cid, check_pos), set()):
+                            match_count += 1
+                        else:
+                            break
+
+                    # Look for next token at pos+1
+                    next_pos = pos + 1
+                    for nid in wm.reverse_vocab:
+                        if seq_id in wm._token_pos_sequences.get((nid, next_pos), set()):
+                            next_token_votes[nid] += match_count
+                            break  # One token per position per seq
+
+        if not next_token_votes:
+            info["write_sequence_empty"] = True
+            return 0.0
+
+        # Pick the most-voted next token
+        best_id = next_token_votes.most_common(1)[0][0]
+        token = wm.reverse_vocab.get(best_id, "")
+        if not token or token in ALL_CONTROL_TOKENS:
+            info["write_sequence_empty"] = True
+            return 0.0
+
+        self.string_buffer.append(token)
+        info["write_sequence_token"] = token
+        info["write_sequence_votes"] = next_token_votes.most_common(1)[0][1]
+        return 0.0
+
+    def _do_generate_constrained(self, info: dict) -> float:
+        """Call TextGen but filter output to WM-known tokens only.
+
+        Like generate, but each output token must exist in WM vocabulary.
+        Forces generation to stay within known territory.
+        """
+        if not self._textgen or not self._textgen._trained:
+            return 0.0
+        if not self._wm:
+            return 0.0
+
+        prompt = self.string_buffer[-15:] if self.string_buffer else []
+        if not prompt:
+            return 0.0
+
+        try:
+            gen = self._textgen.generate(
+                prompt, max_tokens=15, temperature=0.8,
+                top_k=30, repetition_penalty=1.3)
+            new_tokens = gen[len(prompt):]
+
+            # Filter to WM-known tokens
+            wm_vocab = self._wm.vocab
+            filtered = [t for t in new_tokens
+                        if t in wm_vocab and t not in ALL_CONTROL_TOKENS]
+
+            if filtered:
+                self.string_buffer.extend(filtered)
+                info["generate_constrained"] = filtered
+                info["generate_constrained_filtered"] = len(new_tokens) - len(filtered)
+            else:
+                info["generate_constrained_all_filtered"] = True
+
+            return 0.0
+        except Exception:
+            return 0.0
+
+    def _do_rewind(self, info: dict) -> float:
+        """Restore string_buffer to its state before the last buffer-modifying control.
+
+        Gives the AN an undo capability. If no history exists, does nothing.
+        """
+        if not self._buffer_history:
+            info["rewind_empty"] = True
+            return 0.0
+
+        old_buffer = self._buffer_history.pop()
+        info["rewind_from_len"] = len(self.string_buffer)
+        info["rewind_to_len"] = len(old_buffer)
+        self.string_buffer = old_buffer
+        return 0.0
+
+    def _do_sample_buffer(self, info: dict) -> float:
+        """Sample a random token from string_buffer and activate it in WM.
+
+        Creates a feedback loop: generate text -> sample from it ->
+        activate WM context from own output -> generate more.
+        """
+        import random as _rng
+
+        if not self._wm:
+            return 0.0
+
+        content = [t for t in self.string_buffer
+                   if t and t not in ALL_CONTROL_TOKENS]
+        if not content:
+            info["sample_buffer_empty"] = True
+            return 0.0
+
+        sampled = _rng.choice(content)
+        wm = self._wm
+
+        # Activate the sampled token and its neighbors
+        tid = wm.vocab.get(sampled)
+        if tid is not None:
+            wm._ctx_activation[tid] = min(
+                wm._ctx_activation.get(tid, 0) + 0.5, 1.0)
+            # Light spread to immediate neighbors
+            nbs = wm._neighbors.get(tid, set())
+            for nb_id in list(nbs)[:5]:
+                wm._ctx_activation[nb_id] = min(
+                    wm._ctx_activation.get(nb_id, 0) + 0.15, 1.0)
+            wm._ctx_emb_dirty = True
+            wm._cached_activation_summary = None
+
+        info["sample_buffer_token"] = sampled
+        return 0.0
 
     def _get_absorbable_content(self) -> list[str]:
         """Return tokens that would be absorbed."""

@@ -877,17 +877,11 @@ class MathDB:
         return [q for q in self.questions if not q.get("retired", False)]
 
     def sample_question(self, difficulty: int = 1) -> dict | None:
-        """Sample a question using tier-weighted difficulty.
+        """Sample a question randomly from the full active pool.
 
-        D1-D10: Pick a tier uniformly from 1..D, then sample from that tier.
-          D1 = 100% tier 1. D5 = 20% each tier 1-5. D10 = 10% each tier 1-10.
-
-        D11+: All 10 tiers remain drawable, but probability shifts toward
-        harder tiers. Weight for tier t = 1 + (D-10) * (t-1) / 9.
-          D11: tier 1 weight=1.0, tier 10 weight=2.0 (mild skew)
-          D20: tier 1 weight=1.0, tier 10 weight=11.0 (strong skew)
-          D30: tier 1 weight=1.0, tier 10 weight=21.0 (very strong skew)
-        Every tier always has weight >= 1.0, so all tiers stay reachable.
+        Flat random selection with freshness weighting (less-seen questions
+        are more likely to be sampled). Difficulty level is tracked for
+        progress indication only — it does not filter questions.
         """
         pool = self.active_questions()
         if not pool:
@@ -898,33 +892,7 @@ class MathDB:
         if untested and random.random() < 0.10:
             return random.choice(untested)
 
-        # 15% chance: random from full pool (prevents tier lock-in)
-        if random.random() < 0.15:
-            target_tier = random.randint(1, NUM_TIERS)
-        # Pick target tier
-        elif difficulty <= NUM_TIERS:
-            # D1-D10: uniform across tiers 1..D
-            target_tier = random.randint(1, difficulty)
-        else:
-            # D11+: weighted across all 10 tiers, skewing harder
-            excess = difficulty - NUM_TIERS
-            weights = [1.0 + excess * (t - 1) / (NUM_TIERS - 1)
-                       for t in range(1, NUM_TIERS + 1)]
-            total_w = sum(weights)
-            r = random.random() * total_w
-            cumul = 0.0
-            target_tier = NUM_TIERS
-            for t, w in enumerate(weights, 1):
-                cumul += w
-                if cumul >= r:
-                    target_tier = t
-                    break
-
-        tier_pool = [q for q in pool if q.get("difficulty_tier", 1) == target_tier]
-        if tier_pool:
-            pool = tier_pool
-
-        # Freshness weighting
+        # Freshness weighting across full pool
         weights = []
         for q in pool:
             attempts = q.get("attempts", 0)

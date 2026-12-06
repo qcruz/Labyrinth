@@ -63,18 +63,18 @@ TEXTGEN_RETRAIN_EPOCHS = 5      # Training epochs per retrain cycle
 # ── Configure these between runs ──
 ENABLED_CONTROLS = {
     # Core workflow
-    "«optionState»", "«submit»", "«retrieve»", "«generate»",
+    "«optionState»", "«submit»", "«generate»",
     "«absorb»",
     # Context enrichment
     "«decompose»", "«rephrase»",
     # Queries
     "«query_direct»", "«query_compare»", "«query_sequence»",
     # Activation manipulation
-    "«suppress»", "«boost»", "«dampen»", "«prune»",
+    "«suppress»", "«dampen»",
     # Signal processing filters (kept)
     "«gate»", "«isolate»",
     # Combination controls
-    "«amplify»", "«contrast»", "«sweep»", "«refine»", "«probe»",
+    "«contrast»", "«refine»", "«probe»",
     # Text buffer manipulation
     "«writeText»", "«appendText»", "«clearText»",
     # Activation-to-buffer bridge
@@ -86,9 +86,16 @@ ENABLED_CONTROLS = {
     # Direct buffer controls
     "«writeTop»",
     "«readFiltered»",
+    # Variants & new controls (S84)
+    "«absorbSelective»", "«absorbWeak»",
+    "«query_rank»",
+    "«writePivot»", "«writeSequence»",
+    "«generateConstrained»",
+    "«rewind»", "«sampleBuffer»",
 }
 # Shelved controls (S83): skip, focus, sharpen, normalize, scatter
-# — low usage, overlapping functions. Code retained in control_env.py.
+# Shelved controls (S84): retrieve, amplify, sweep, prune, boost
+# — low/zero recent usage. Code retained in control_env.py.
 # All domains — 3 random per epoch, no fixed
 ALL_DOMAINS = [
     ("FactsQA_lv1", FactsQAEnv, 1),
@@ -169,7 +176,7 @@ HISTORY_PATH = "checkpoints/training_history.json"
 def _random_for_diff(d):
     return {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20}.get(d, 0.20)
 
-def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_controls_snapshot=None, epoch_time_s=None, epoch_accs=None, max_epoch=0, wm_nodes=0, wm_edges=0, perplexity=None, reward_mae=None, reward_corr=None, head_alignment=None, qtype_stats=None):
+def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_controls_snapshot=None, epoch_time_s=None, epoch_accs=None, max_epoch=0, wm_nodes=0, wm_edges=0, perplexity=None, reward_mae=None, reward_corr=None, head_alignment=None, qtype_stats=None, behavior=None):
     """Append a snapshot to the training history JSON file."""
     # Compute PI
     pi_scores = []
@@ -219,6 +226,8 @@ def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_co
                  "accuracy": round(cor / att, 4) if att > 0 else 0.0}
             for qt, (att, cor) in qtype_stats.items()
         }
+    if behavior is not None:
+        entry["behavior"] = behavior
 
     # Load existing history or start fresh
     history = []
@@ -760,24 +769,28 @@ def main():
             ep_rew_maes = []
             ep_rew_corrs = []
             ep_head_aligns = []
+            ep_behavs = []
             ep_controls = Counter()
             ep_qtype_agg = {}  # aggregate question-type stats across domains
             for di, (name, env) in enumerate(domains):
                 dt0 = time.time()
-                steps, acc, counts, combos, sub_samples, ppl, rew_mae, rew_corr, head_align, qtype_stats, bin_conf = collect_episodes(wm, an, env, batch_size=8, )
+                steps, acc, counts, combos, sub_samples, ppl, rew_mae, rew_corr, head_align, qtype_stats, head_samples, behav = collect_episodes(wm, an, env, batch_size=8, )
                 # Entropy decay: high early (explore), low later (exploit)
                 ent_coeff = max(0.02, 0.15 - 0.005 * ep)
                 ppo_update(an, steps, optimizer, entropy_coeff=ent_coeff,
                            submit_samples=sub_samples,
                            scoring_an=scoring_an, scoring_optimizer=scoring_optimizer,
-                           binary_conf_samples=bin_conf)
+                           head_train_samples=head_samples)
                 ep_raw[name] = acc
-                ep_ppls.append(ppl)
+                if ppl is not None:
+                    ep_ppls.append(ppl)
                 ep_rew_maes.append(rew_mae)
                 ep_rew_corrs.append(rew_corr)
                 ep_head_aligns.append(head_align)
+                ep_behavs.append(behav)
+                ppl_tag = f" ppl={ppl:.3f}" if ppl is not None else ""
                 rew_tag = f" rew_mae={rew_mae:.3f} corr={rew_corr:+.2f}" if rew_mae > 0 else ""
-                print(f"    {name}: {acc:.0%} ppl={ppl:.3f}{rew_tag} ({time.time()-dt0:.0f}s)", flush=True)
+                print(f"    {name}: {acc:.0%}{ppl_tag}{rew_tag} spr={behav['steps_per_round']:.1f} buf={behav['buffer_hit_rate']:.0%} div={behav['control_diversity']:.1f} ({time.time()-dt0:.0f}s)", flush=True)
 
                 ep_controls.update(counts)
                 session_combos.update(combos)
@@ -809,9 +822,10 @@ def main():
                     ep_combined.append(f"{group}={avg:.0%}")
 
             session_controls.update(ep_controls)
-            ep_ppl = sum(ep_ppls) / len(ep_ppls) if ep_ppls else 0.5
+            ep_ppl = sum(ep_ppls) / len(ep_ppls) if ep_ppls else None
             ctrl_str = " ".join(f"{k}={v}" for k, v in sorted(ep_controls.items()))
-            print(f"  ep {ep+1:3d}: {' '.join(ep_combined)} ppl={ep_ppl:.3f} | {ctrl_str} [{time.time()-ep_t0:.0f}s]", flush=True)
+            ppl_str = f" ppl={ep_ppl:.3f}" if ep_ppl is not None else ""
+            print(f"  ep {ep+1:3d}: {' '.join(ep_combined)}{ppl_str} | {ctrl_str} [{time.time()-ep_t0:.0f}s]", flush=True)
 
             # Append history every epoch so dashboard has per-epoch accuracy
             epoch_num = ep + 1
@@ -837,6 +851,20 @@ def main():
                 n_w = sum(a.get("n_wrong",0) for a in ep_head_aligns)
                 ep_head_align["n_correct"] = n_c
                 ep_head_align["n_wrong"] = n_w
+                # New universal head metrics
+                fam_vals = [a.get("mean_familiarity", 0) for a in ep_head_aligns]
+                ep_head_align["mean_familiarity"] = round(sum(fam_vals)/len(fam_vals), 4) if fam_vals else 0.0
+                trans_vals = [a.get("mean_transition", 0) for a in ep_head_aligns]
+                ep_head_align["mean_transition"] = round(sum(trans_vals)/len(trans_vals), 4) if trans_vals else 0.0
+                nov_mae_vals = [a.get("nov_mae", 0) for a in ep_head_aligns]
+                ep_head_align["nov_mae"] = round(sum(nov_mae_vals)/len(nov_mae_vals), 4) if nov_mae_vals else 0.0
+            # Aggregate behavioral metrics across domains
+            ep_behavior = None
+            if ep_behavs:
+                ep_behavior = {}
+                for k in ("steps_per_round", "buffer_hit_rate", "control_diversity"):
+                    vals_k = [b[k] for b in ep_behavs]
+                    ep_behavior[k] = round(sum(vals_k) / len(vals_k), 3)
             append_history(epoch_num, running_avgs, episode_counts, _ep_levels,
                            domain_controls, epoch_time_s=time.time()-ep_t0,
                            epoch_accs=ep_group_accs, max_epoch=max_epoch,
@@ -845,7 +873,8 @@ def main():
                            perplexity=ep_ppl,
                            reward_mae=ep_rew_mae, reward_corr=ep_rew_corr,
                            head_alignment=ep_head_align,
-                           qtype_stats=ep_qtype_agg if ep_qtype_agg else None)
+                           qtype_stats=ep_qtype_agg if ep_qtype_agg else None,
+                           behavior=ep_behavior)
 
             # Periodic auto-escalation + checkpoint save during long runs
             if SAVE_EVERY > 0 and n_epochs > SAVE_EVERY and epoch_num % SAVE_EVERY == 0:

@@ -1,0 +1,129 @@
+# Control Token Registry
+
+All control tokens tested, active, shelved, and planned. Updated each session.
+
+## Status Key
+
+- **ACTIVE** — Currently enabled in training
+- **SHELVED** — Code retained in control_env.py, removed from ENABLED_CONTROLS
+- **PLANNED** — Designed but not yet implemented
+- **VARIANT** — Derivative of an existing control
+
+---
+
+## Active Controls
+
+### Core Workflow
+| Token | Introduced | Description | Recent Usage (50ep) | All-Time Usage |
+|-------|-----------|-------------|--------------------:|---------------:|
+| `submit` | S40 | Commit answer/output to environment | 46.7% (41,835) | 32.3% (479,700) |
+| `optionState` | S40 | Present content options, AN selects | — (implicit) | — |
+| `absorb` | S40 | Observe string_buffer tokens into WM, weighted by confidence | 16.1% (14,457) | 10.4% (154,628) |
+| `generate` | S40 | Call TextGen with current buffer as prompt | 4.6% (4,140) | 7.5% (111,683) |
+
+### Queries
+| Token | Introduced | Description | Recent Usage (50ep) | All-Time Usage |
+|-------|-----------|-------------|--------------------:|---------------:|
+| `query_compare` | S45 | Pick 2 tokens, return comparison vector (shared seqs, neighbor overlap, edge strength) | 9.7% (8,735) | 5.3% (79,233) |
+| `query_direct` | S45 | Activate top-K neighbors of string_buffer tokens | 0.2% (152) | 0.7% (10,226) |
+| `query_sequence` | S45 | Activate sequence co-occurrence matches | 0.2% (218) | 2.7% (39,754) |
+| `query_edge` | S48 | Activate neighbors with high connection_strength + edge_activation | 0.1% (53) | 1.6% (23,152) |
+
+### Context Enrichment
+| Token | Introduced | Description | Recent Usage (50ep) | All-Time Usage |
+|-------|-----------|-------------|--------------------:|---------------:|
+| `decompose` | S43 | Pivot-search string_buffer addresses, activate results | 2.3% (2,105) | 2.0% (29,477) |
+| `rephrase` | S48 | Pair-search string_buffer addresses, activate results | 2.3% (2,043) | 1.7% (25,038) |
+
+### Activation Manipulation
+| Token | Introduced | Description | Recent Usage (50ep) | All-Time Usage |
+|-------|-----------|-------------|--------------------:|---------------:|
+| `suppress` | S43 | Remove answer option tokens from activation | 0.8% (686) | 1.2% (17,884) |
+| `dampen` | S43 | Reduce all activation weights by decay factor | 1.0% (881) | 2.0% (30,249) |
+
+### Signal Processing
+| Token | Introduced | Description | Recent Usage (50ep) | All-Time Usage |
+|-------|-----------|-------------|--------------------:|---------------:|
+| `gate` | S48 | Hard threshold: zero everything below mean activation | 2.2% (1,986) | 1.3% (19,835) |
+| `isolate` | S48 | Keep only local maxima (nodes stronger than all neighbors) | 0.7% (658) | 1.0% (15,077) |
+
+### Text Buffer
+| Token | Introduced | Description | Recent Usage (50ep) | All-Time Usage |
+|-------|-----------|-------------|--------------------:|---------------:|
+| `writeTop` | S61 | Write top-1 activated WM token directly to string_buffer | 7.8% (7,000) | 4.9% (72,957) |
+| `writeText` | S48 | Write most-activated token to token_buffer | 0.4% (395) | 1.0% (14,508) |
+| `appendText` | S48 | Move token_buffer to string_buffer | 0.3% (236) | 1.0% (14,715) |
+| `readActivation` | S48 | Build string_buffer from WM activation state | 0.2% (155) | 2.9% (43,309) |
+| `readFiltered` | S61 | Read only convergent nodes (fan-in >= 2 from active set) | 1.7% (1,522) | 1.2% (18,487) |
+
+### Combination Controls
+| Token | Introduced | Description | Recent Usage (50ep) | All-Time Usage |
+|-------|-----------|-------------|--------------------:|---------------:|
+| `converge` | S61 | Re-weight activations by fan-in from other activated nodes | 2.2% (1,949) | 5.5% (82,015) |
+| `contrast` | S61 | isolate + dampen: keep peaks, decay non-peaks further | 0.3% (259) | 1.3% (18,833) |
+| `probe` | S61 | query_direct + boost: 2-hop neighbor exploration | 0.1% (63) | 0.8% (12,314) |
+
+---
+
+## Shelved Controls
+
+### Shelved S83 (low usage, overlapping functions)
+| Token | Description | Peak Usage | Reason |
+|-------|-------------|-----------|--------|
+| `skip` | Pass without acting | — | Overlaps with submit; no unique signal |
+| `focus` | Narrow activation to top-K strongest nodes | — | Overlaps with gate/isolate |
+| `sharpen` | Square activations: strong stronger, weak weaker | — | Overlaps with gate |
+| `normalize` | Rescale all activations to 0-1 range | — | No clear learning signal |
+| `scatter` | Lightly activate random WM nodes | — | Random noise, no learning signal |
+
+### Shelved S84 (near-zero recent usage)
+| Token | Description | Recent Usage | All-Time | Reason |
+|-------|-------------|-------------|----------|--------|
+| `prune` | Decay weak edges around activated nodes | 0.0% (6) | 0.5% (7,742) | Dead in TextProd-only training |
+| `sweep` | retrieve + suppress combo | 0.0% (10) | 1.5% (22,649) | Dead recently despite historical use |
+| `amplify` | gate + boost combo | 0.0% (16) | 0.9% (13,986) | Dead recently |
+| `retrieve` | Spread activation to WM neighbors | 0.0% (22) | 6.3% (93,667) | Was core; collapsed in TextProd-only. Reactivate when multi-domain resumes |
+
+### Shelved S48+ (code exists, never enabled)
+| Token | Description | Reason |
+|-------|-------------|--------|
+| `refine` | prune + gate combo | Never gained traction; 0.6% all-time |
+
+---
+
+## Testing (S84) — Enabled, Not Yet Trained
+
+### Variants of High-Usage Controls
+| Token | Parent | Description | Status |
+|-------|--------|-------------|--------|
+| `absorbSelective` | absorb | Absorb only top-K most-activated tokens from buffer | ACTIVE — testing S84 |
+| `absorbWeak` | absorb | Always absorb at fixed low weight (0.1), ignoring confidence | ACTIVE — testing S84 |
+| `query_rank` | query_compare | Pick most-activated buffer token, write its top-K neighbors to buffer | ACTIVE — testing S84 |
+| `writePivot` | writeTop | Write token with most shared neighbors with current context (highest fan-in) | ACTIVE — testing S84 |
+| `writeSequence` | writeTop | Write next token from best-matching WM positional sequence | ACTIVE — testing S84 |
+| `generateConstrained` | generate | TextGen output filtered to WM-known tokens only | ACTIVE — testing S84 |
+
+### New Controls
+| Token | Description | Status |
+|-------|-------------|--------|
+| `rewind` | Restore string_buffer to state before last buffer-modifying control (undo) | ACTIVE — testing S84 |
+| `sampleBuffer` | Sample random buffer token, activate it + neighbors in WM | ACTIVE — testing S84 |
+
+---
+
+## Usage Snapshots
+
+### S84 — TextProd-only (epochs 498-541, 50 epochs)
+Single domain. 89,633 total actions. Top 5: submit 46.7%, absorb 16.1%, query_compare 9.7%, writeTop 7.8%, generate 4.6%.
+
+### All-Time (epochs 0-541, 585 epochs)
+Multi-domain + TextProd. 1,483,907 total actions. Top 5: submit 32.3%, absorb 10.4%, generate 7.5%, retrieve 6.3%, converge 5.5%.
+
+---
+
+## Design Rules
+- Control tokens are **never domain-specific** — every token must be useful across multiple environments
+- Introduce **one new control at a time** with scaffolding, then reduce scaffolding as AN learns
+- **Confidence flows through absorb** — AN confidence head value becomes WM edge weight_multiplier
+- Track usage per session; shelve controls that drop below 0.1% over 50+ epochs
+- Variants inherit the parent's WM channel (ctrl_id) range unless behavior is fundamentally different

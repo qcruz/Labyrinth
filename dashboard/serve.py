@@ -23,9 +23,12 @@ DASHBOARD_DIR = os.path.join(ROOT, "dashboard")
 HISTORY_PATH = os.path.join(ROOT, "checkpoints", "training_history.json")
 AUTOTRAIN_SCRIPT = os.path.join(ROOT, "scripts", "auto_train.py")
 AUTOTRAIN_LOG = os.path.join(ROOT, "logs", "auto_train.log")
+SANDBOX_SCRIPT = os.path.join(ROOT, "scripts", "run_sandbox_dashboard.py")
+SANDBOX_LOG = os.path.join(ROOT, "logs", "sandbox_live.jsonl")
 
-# Global process handle
+# Global process handles
 _autotrain_proc = None
+_sandbox_proc = None
 
 
 def _is_running():
@@ -121,6 +124,97 @@ def _new_checkpoint():
     return {"ok": True, "msg": "Fresh checkpoint created, history cleared"}
 
 
+def _is_sandbox_running():
+    global _sandbox_proc
+    if _sandbox_proc is None:
+        return False
+    poll = _sandbox_proc.poll()
+    if poll is not None:
+        _sandbox_proc = None
+        return False
+    return True
+
+
+def _start_sandbox(rounds=20, greedy=False):
+    global _sandbox_proc
+    if _is_sandbox_running():
+        return {"ok": False, "error": "Sandbox already running"}
+    # Stop training first if running
+    if _is_running():
+        _stop_autotrain()
+    os.makedirs(os.path.dirname(SANDBOX_LOG), exist_ok=True)
+    cmd = [sys.executable, "-u", SANDBOX_SCRIPT, "--rounds", str(rounds)]
+    if greedy:
+        cmd.append("--greedy")
+    _sandbox_proc = subprocess.Popen(
+        cmd, cwd=ROOT,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    return {"ok": True, "pid": _sandbox_proc.pid, "rounds": rounds, "greedy": greedy}
+
+
+def _stop_sandbox():
+    global _sandbox_proc
+    if not _is_sandbox_running():
+        return {"ok": True, "msg": "Not running"}
+    pid = _sandbox_proc.pid
+    try:
+        os.killpg(os.getpgid(pid), signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        _sandbox_proc.terminate()
+    try:
+        _sandbox_proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(os.getpgid(pid), signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            _sandbox_proc.kill()
+    _sandbox_proc = None
+    return {"ok": True, "pid": pid, "msg": "Stopped"}
+
+
+def _read_sandbox_data():
+    """Read sandbox JSONL output for the dashboard."""
+    if not os.path.exists(SANDBOX_LOG):
+        return {"running": False, "steps": [], "header": None, "summary": None}
+    try:
+        lines = []
+        with open(SANDBOX_LOG) as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    lines.append(json.loads(line))
+    except (json.JSONDecodeError, OSError):
+        return {"running": _is_sandbox_running(), "steps": [], "header": None, "summary": None}
+
+    header = None
+    info = None
+    steps = []
+    summary = None
+    for entry in lines:
+        t = entry.get("type")
+        if t == "header":
+            header = entry
+        elif t == "info":
+            info = entry
+        elif t == "step":
+            steps.append(entry)
+        elif t == "summary":
+            summary = entry
+        elif t == "error":
+            return {"running": False, "steps": [], "header": header,
+                    "summary": None, "error": entry.get("msg")}
+
+    return {
+        "running": _is_sandbox_running(),
+        "header": header,
+        "info": info,
+        "steps": steps,
+        "summary": summary,
+    }
+
+
 def _run_sleepstate():
     """Run sleepstate on the WM in the current checkpoint."""
     if _is_running():
@@ -197,6 +291,16 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             self._json_response(self._read_math_db())
         elif self.path.startswith("/wikicomp-db"):
             self._json_response(self._read_wikicomp_db())
+        elif self.path.startswith("/sandbox/start"):
+            from urllib.parse import urlparse, parse_qs
+            qs = parse_qs(urlparse(self.path).query)
+            rounds = int(qs["rounds"][0]) if "rounds" in qs else 20
+            greedy = qs.get("greedy", ["0"])[0] == "1"
+            self._json_response(_start_sandbox(rounds=rounds, greedy=greedy))
+        elif self.path.startswith("/sandbox/stop"):
+            self._json_response(_stop_sandbox())
+        elif self.path.startswith("/sandbox/data"):
+            self._json_response(_read_sandbox_data())
         else:
             super().do_GET()
 

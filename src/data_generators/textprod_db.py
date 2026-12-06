@@ -268,10 +268,11 @@ class TextProdDB:
         return [q for q in self.questions if not q.get("retired", False)]
 
     def sample_question(self, difficulty: int = 1) -> dict | None:
-        """Sample a question using tier-weighted difficulty.
+        """Sample a question randomly from the full active pool.
 
-        D1-D10: primarily from tiers 1..D, with 15% random from full pool.
-        D11+: weighted toward harder tiers.
+        Flat random selection with freshness weighting (less-seen questions
+        are more likely to be sampled). Difficulty level is tracked for
+        progress indication only — it does not filter questions.
         """
         pool = self.active_questions()
         if not pool:
@@ -282,31 +283,7 @@ class TextProdDB:
         if untested and random.random() < 0.10:
             return random.choice(untested)
 
-        # 15% chance: random from full pool (prevents tier lock-in)
-        if random.random() < 0.15:
-            target_tier = random.randint(1, NUM_TIERS)
-        # Pick target tier
-        elif difficulty <= NUM_TIERS:
-            target_tier = random.randint(1, difficulty)
-        else:
-            excess = difficulty - NUM_TIERS
-            weights = [1.0 + excess * (t - 1) / (NUM_TIERS - 1)
-                       for t in range(1, NUM_TIERS + 1)]
-            total_w = sum(weights)
-            r = random.random() * total_w
-            cumul = 0.0
-            target_tier = NUM_TIERS
-            for t, w in enumerate(weights, 1):
-                cumul += w
-                if cumul >= r:
-                    target_tier = t
-                    break
-
-        tier_pool = [q for q in pool if q.get("difficulty_tier", 1) == target_tier]
-        if tier_pool:
-            pool = tier_pool
-
-        # Freshness weighting
+        # Freshness weighting across full pool
         weights = []
         for q in pool:
             attempts = q.get("attempts", 0)
