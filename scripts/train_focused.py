@@ -77,7 +77,7 @@ def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
     """
     all_steps = []
     submit_samples = []  # (ctx_t, opt_t, correct_idx) for channel weight training
-    # Per-step head training samples: (ctx_t, opt_t, familiarity_target, transition_target)
+    # Per-step head training samples: (ctx_t, opt_t, familiarity_target, conf_target)
     head_train_samples = []
     total_correct = 0
     total_attempts = 0
@@ -85,7 +85,7 @@ def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
     combo_counts = Counter()
     # Head tracking (every step, all environments)
     all_conf_preds = []       # confidence predictions (transition confidence)
-    all_conf_targets = []     # transition targets (did familiarity increase?)
+    all_conf_targets = []     # activation confidence targets (edge connectivity)
     all_nov_preds = []        # novelty predictions (state familiarity)
     all_nov_targets = []      # familiarity targets from WM
     head_rew_correct = []     # reward pred when correct
@@ -113,6 +113,7 @@ def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
             [], [], [], [], [], [], [], []
         # Per-step familiarity for transition targets
         step_familiarities = []
+        step_act_confs = []   # activation confidence per step (new conf target)
         step_conf_preds = []
         step_nov_preds = []
         step_ctx_opts = []  # (ctx_t, opt_t) for head training
@@ -165,8 +166,10 @@ def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
             obs, reward, done, info = env.step(action.item())
             rews.append(reward)
 
-            # Record familiarity AFTER action (for transition target)
+            # Record familiarity AFTER action (for novelty target)
             step_familiarities.append(wm.compute_familiarity())
+            # Record activation confidence (new confidence target)
+            step_act_confs.append(wm.compute_activation_confidence())
 
             # Mark submit steps with actual correctness; non-submit steps get -1 sentinel
             if info.get("content_selected") is not None:
@@ -220,33 +223,34 @@ def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
                 wm.clear_context_activation()
                 wm.activate_context(new_ctx)
                 skip_decay = True
-                # Update familiarity after re-activation
+                # Update familiarity and activation confidence after re-activation
                 step_familiarities[-1] = wm.compute_familiarity()
+                step_act_confs[-1] = wm.compute_activation_confidence()
 
         if not rews:
             continue
 
         # Compute per-step head targets from familiarity trajectory
         # step_familiarities has len(rews)+1 entries: [before_step0, after_step0, after_step1, ...]
+        # step_act_confs has len(rews) entries: one per action step
         for t in range(len(rews)):
             fam_before = step_familiarities[t]
             fam_after = step_familiarities[t + 1]
-            # Novelty target = current state familiarity (before action)
-            nov_target = fam_before
-            # Transition target = clamp(delta_familiarity + 0.5, 0, 1)
-            # 0.5 = neutral, >0.5 = moved to more familiar, <0.5 = less familiar
-            transition_target = max(0.0, min(1.0, (fam_after - fam_before) + 0.5))
+            # Confidence target = activation connectivity (how well-known is current state)
+            conf_target = step_act_confs[t]
+            # Novelty target = inverse of confidence + WM growth blend
+            # High novelty = unfamiliar state (low edge connectivity) + growing WM
+            nov_target = 0.8 * (1.0 - conf_target) + 0.2 * growth_rate
 
             all_nov_preds.append(step_nov_preds[t])
             all_nov_targets.append(nov_target)
             all_conf_preds.append(step_conf_preds[t])
-            all_conf_targets.append(transition_target)
+            all_conf_targets.append(conf_target)
 
-            # Confidence verification: did confidence correctly predict direction?
-            conf_pred_dir = step_conf_preds[t] > 0.5  # predicted more familiar
-            actual_dir = fam_after > fam_before         # actually more familiar
+            # Confidence verification: does confidence correctly identify well-known states?
+            # Both pred and target are 0-1 continuous; "correct" = within 0.15 of target
             conf_total_count += 1
-            if conf_pred_dir == actual_dir:
+            if abs(step_conf_preds[t] - conf_target) < 0.15:
                 conf_correct_count += 1
 
             # Compute intrinsic reward for this step
@@ -260,14 +264,15 @@ def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
 
             # Collect training sample for head updates
             ctx_t, opt_t = step_ctx_opts[t]
-            head_train_samples.append((ctx_t, opt_t, nov_target, transition_target))
+            head_train_samples.append((ctx_t, opt_t, nov_target, conf_target))
 
         # Record WM growth snapshot at episode boundary
         if hasattr(wm, 'record_growth_snapshot'):
             wm.record_growth_snapshot()
 
         # Save original rewards for value head (before redistribution)
-        orig_rews = list(rews)
+        # Add WM growth as a per-step reward bonus for value head targets
+        orig_rews = [r + 0.1 * growth_rate for r in rews]
 
         # ── Per-round reward redistribution (policy only) ──
         round_start = 0
@@ -388,7 +393,7 @@ def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
         "n_correct": len(head_conf_at_correct),
         "n_wrong": len(head_conf_at_wrong),
         "mean_familiarity": _mean(all_nov_targets),
-        "mean_transition": _mean(all_conf_targets),
+        "mean_act_conf": _mean(all_conf_targets),
         "nov_mae": _mean([abs(p - t) for p, t in zip(all_nov_preds, all_nov_targets)]) if all_nov_targets else 0.0,
         "conf_verification_acc": conf_verification_acc,
         "wm_growth_rate": growth_rate,
@@ -526,10 +531,10 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
                 conf_tgt_b = torch.tensor([s[3] for s in samples])
 
                 _, _ = an.forward((ctx_b, opt_b))
-                # Confidence: scalar transition confidence
+                # Confidence: activation connectivity (MSE, continuous 0-1 target)
                 conf_pred = an.last_confidence  # [batch]
                 if conf_pred is not None and conf_pred.shape == conf_tgt_b.shape:
-                    conf_loss_total = conf_loss_total + F.binary_cross_entropy(
+                    conf_loss_total = conf_loss_total + F.mse_loss(
                         conf_pred, conf_tgt_b) * len(conf_tgt_b)
                 # Novelty: scalar state familiarity
                 nov_pred = an.last_novelty  # [batch]

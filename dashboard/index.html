@@ -679,7 +679,7 @@ function renderKPIs(history) {
   const novMaeRunAvg = _runAvg(novMaeHistory);
   document.getElementById('kpiRow').innerHTML = `
     <div class="kpi"><div class="label">Epoch</div><div class="value">${latest.epoch}</div>${latest.max_epoch ? `<div class="sub">/ ${latest.max_epoch}</div>` : ''}</div>
-    <div class="kpi"><div class="label">Avg Composite Score</div><div class="value ${piClass}">${avgComposite.toFixed(3)}</div><div class="sub">highest: ${highestComposite.toFixed(3)} (${epochsSinceHighest === 0 ? 'current' : epochsSinceHighest + ' epochs ago'})</div></div>
+    <div class="kpi"><div class="label">Avg Composite Score</div><div class="value ${piClass}">${avgComposite.toFixed(3)}</div><div class="sub">high: ${highestComposite.toFixed(3)} · ${epochsSinceHighest === 0 ? 'current' : epochsSinceHighest + ' ep'}</div></div>
     <div class="kpi"><div class="label">Conf Calibration</div><div class="value ${pplClass}">${pplStr}</div><div class="sub">|conf_pred - transition_actual| · avg: ${pplRunAvg != null ? pplRunAvg.toFixed(3) : '—'}</div></div>
     <div class="kpi"><div class="label">Above Random</div><div class="value">${nAboveRandom}/${nDomains}</div></div>
     <div class="kpi"><div class="label">Escalated (>D1)</div><div class="value">${nEscalated}/${nDomains}</div></div>

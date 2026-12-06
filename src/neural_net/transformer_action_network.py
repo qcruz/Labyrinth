@@ -304,7 +304,7 @@ class TransformerActionNetwork(nn.Module):
         growth_t = torch.full((batch_size, 1), growth_rate, device=device)
 
         val_input = torch.cat([
-            ctx_output,
+            ctx_output.detach(),                         # [batch, d_model]
             scalar_confidence.detach().unsqueeze(-1),  # [batch, 1]
             scalar_novelty.detach().unsqueeze(-1),      # [batch, 1]
             _head_stats(reward_pred),                   # [batch, 3]

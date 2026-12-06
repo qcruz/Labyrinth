@@ -854,8 +854,8 @@ def main():
                 # New universal head metrics
                 fam_vals = [a.get("mean_familiarity", 0) for a in ep_head_aligns]
                 ep_head_align["mean_familiarity"] = round(sum(fam_vals)/len(fam_vals), 4) if fam_vals else 0.0
-                trans_vals = [a.get("mean_transition", 0) for a in ep_head_aligns]
-                ep_head_align["mean_transition"] = round(sum(trans_vals)/len(trans_vals), 4) if trans_vals else 0.0
+                act_conf_vals = [a.get("mean_act_conf", 0) for a in ep_head_aligns]
+                ep_head_align["mean_act_conf"] = round(sum(act_conf_vals)/len(act_conf_vals), 4) if act_conf_vals else 0.0
                 nov_mae_vals = [a.get("nov_mae", 0) for a in ep_head_aligns]
                 ep_head_align["nov_mae"] = round(sum(nov_mae_vals)/len(nov_mae_vals), 4) if nov_mae_vals else 0.0
                 # Closed-loop metrics (S85)

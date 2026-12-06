@@ -132,6 +132,10 @@ class TokenGraphWorldModel(nn.Module):
         self._ctx_emb_centroid: torch.Tensor | None = None
         self._ctx_emb_dirty: bool = True
         self._baseline_fp_cache: list[float] | None = None
+        # EMA for activation confidence normalization
+        self._act_conf_ema: float = 0.0
+        self._act_conf_ema_var: float = 1e-4  # running variance
+        self._act_conf_ema_count: int = 0
 
         # ── Sequence inverted index ──
         # token_id → set of sequence IDs that contained this token
@@ -3064,6 +3068,44 @@ class TokenGraphWorldModel(nn.Module):
         fam = max(0.0, min(1.0, fam))
         self._cached_familiarity = fam
         return fam
+
+    def compute_activation_confidence(self) -> float:
+        """Compute 0-1 confidence based on activated edge fraction.
+
+        Raw signal: count of edges touching at least one activated node / total edges.
+        This fraction is small and changes subtly step-to-step, so we maintain a
+        running EMA mean+variance and output a sigmoid-normalized z-score.
+        Result: 0.5 = average activation coverage, >0.5 = above average, <0.5 = below.
+
+        Returns 0.0 when no nodes are activated.
+        """
+        if not self._ctx_activation:
+            return 0.0
+        total_edges = len(self._edges)
+        if total_edges == 0:
+            return 0.0
+        # Count edges with at least one activated endpoint
+        activated_set = set(self._ctx_activation.keys())
+        activated_edges = 0
+        for n in activated_set:
+            activated_edges += len(self._neighbors.get(n, set()))
+        # Raw fraction
+        frac = activated_edges / total_edges
+        # Update running EMA (alpha=0.05 for smooth baseline)
+        alpha = 0.05
+        self._act_conf_ema_count += 1
+        if self._act_conf_ema_count == 1:
+            self._act_conf_ema = frac
+            self._act_conf_ema_var = 1e-4
+        else:
+            delta = frac - self._act_conf_ema
+            self._act_conf_ema += alpha * delta
+            self._act_conf_ema_var = (1 - alpha) * self._act_conf_ema_var + alpha * delta * delta
+        # Z-score relative to running stats, then sigmoid to 0-1
+        std = max(math.sqrt(self._act_conf_ema_var), 1e-6)
+        z = (frac - self._act_conf_ema) / std
+        # Sigmoid with steepness 1.0 on z-score: ±2 std → 0.12/0.88
+        return 1.0 / (1.0 + math.exp(-z))
 
     def _compute_activation_summary(self, node_filter: set | None = None) -> list[float]:
         """Compute 8 high-level features describing the current activation landscape.

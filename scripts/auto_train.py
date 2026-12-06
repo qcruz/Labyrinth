@@ -220,13 +220,9 @@ def main():
             # Sandbox snapshot every N epochs
             if not args.no_sandbox:
                 current_epoch = get_current_epoch()
-                if current_epoch > 0 and current_epoch % SANDBOX_EPOCH_INTERVAL < 10:
-                    # Within 10 epochs of a multiple of 50 — check if we already
-                    # snapshotted at this epoch range
-                    last_snap_epoch = _last_sandbox_epoch
-                    if current_epoch - last_snap_epoch >= SANDBOX_EPOCH_INTERVAL:
-                        run_sandbox_snapshot(current_epoch)
-                        _last_sandbox_epoch = current_epoch
+                if current_epoch > 0 and current_epoch - _last_sandbox_epoch >= SANDBOX_EPOCH_INTERVAL:
+                    run_sandbox_snapshot(current_epoch)
+                    _last_sandbox_epoch = current_epoch
 
             print_summary(cycle_num, time.time() - total_start, cycle_times)
 
