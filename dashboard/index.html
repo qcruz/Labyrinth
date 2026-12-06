@@ -605,6 +605,33 @@ function render(history) {
   document.getElementById('statusText').innerHTML = `<span class="live">&#9679;</span> Epoch ${latest.epoch} &middot; ${agoStr} &middot; ${history.length} pts`;
 }
 
+// ── Chart smoothing helpers ──
+// EMA smooth: reduces noise on line charts with many datapoints.
+// Returns new array of same length. Nulls are preserved (spanGaps handles them).
+function emaSmooth(arr, alpha) {
+  if (!arr || arr.length < 2) return arr;
+  const out = new Array(arr.length);
+  let prev = null;
+  for (let i = 0; i < arr.length; i++) {
+    if (arr[i] == null) { out[i] = null; continue; }
+    if (prev == null) { prev = arr[i]; out[i] = arr[i]; continue; }
+    prev = alpha * arr[i] + (1 - alpha) * prev;
+    out[i] = prev;
+  }
+  return out;
+}
+// Auto-smooth: picks alpha based on data length. <50 = no smooth, 50-200 = light, 200+ = heavy.
+function autoSmooth(arr) {
+  if (!arr || arr.length < 50) return arr;
+  const alpha = arr.length > 200 ? 0.15 : 0.3;
+  return emaSmooth(arr, alpha);
+}
+// Auto point radius: hide points when too many datapoints.
+function autoRadius(arr) {
+  if (!arr) return 2;
+  return arr.length > 80 ? 0 : 2;
+}
+
 function renderKPIs(history) {
   const latest = history[history.length - 1];
   const prev = history.length > 1 ? history[history.length - 2] : null;
@@ -701,7 +728,8 @@ function renderPIChart(history) {
     domains.forEach(d => { sum += compositeScore(accs[d] || 0, levels[d] || 1); });
     return sum / domains.length;
   });
-  const pplData = history.map(h => h.perplexity != null ? h.perplexity : null);
+  const pplData = autoSmooth(history.map(h => h.perplexity != null ? h.perplexity : null));
+  const pr = autoRadius(data);
   let maxVal = 100;
   data.forEach(v => { if (v > maxVal) maxVal = v; });
   const yMax = Math.ceil(maxVal / 50) * 50;
@@ -710,8 +738,8 @@ function renderPIChart(history) {
   piChartInst = new Chart(ctx, {
     type: 'line',
     data: { labels, datasets: [
-      { label: 'Epoch Composite', data, borderColor: '#58a6ff', backgroundColor: 'rgba(88,166,255,0.1)', fill: true, tension: 0.3, pointRadius: 2, yAxisID: 'y' },
-      { label: 'Perplexity', data: pplData, borderColor: '#f0883e', borderDash: [5, 3], borderWidth: 2, tension: 0.3, pointRadius: 2, fill: false, yAxisID: 'y1', spanGaps: true }
+      { label: 'Epoch Composite', data: autoSmooth(data), borderColor: '#58a6ff', backgroundColor: 'rgba(88,166,255,0.1)', fill: true, tension: 0.3, pointRadius: pr, yAxisID: 'y' },
+      { label: 'Perplexity', data: pplData, borderColor: '#f0883e', borderDash: [5, 3], borderWidth: 2, tension: 0.3, pointRadius: pr, fill: false, yAxisID: 'y1', spanGaps: true }
     ] },
     options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
       plugins: { legend: { labels: { color: '#8b949e', font: { size: 11 }, boxWidth: 12 } },
@@ -736,7 +764,7 @@ function renderDomainChart(history) {
   const hidden = getHiddenDomains();
   const datasets = allDomains.map((dom, i) => ({
     label: dom,
-    data: history.map(h => compositeScore((h.running_avgs || {})[dom], (h.domain_levels || {})[dom] || 1)),
+    data: autoSmooth(history.map(h => compositeScore((h.running_avgs || {})[dom], (h.domain_levels || {})[dom] || 1))),
     borderColor: COLORS[i % COLORS.length],
     borderWidth: 1.5, pointRadius: 0, tension: 0.3, spanGaps: true,
     hidden: hidden.includes(dom),
@@ -853,12 +881,13 @@ function renderEpochTimeChart(history) {
   const hasWM = nodeData.some(v => v !== null);
   const ctx = document.getElementById('epochTimeChart').getContext('2d');
   if (epochTimeChartInst) epochTimeChartInst.destroy();
+  const pr = autoRadius(timeData);
   const datasets = [
-    { label: 'Epoch Time (s)', data: timeData, borderColor: '#d29922', backgroundColor: 'rgba(210,153,34,0.1)', fill: true, tension: 0.3, pointRadius: 2, yAxisID: 'y' }
+    { label: 'Epoch Time (s)', data: autoSmooth(timeData), borderColor: '#d29922', backgroundColor: 'rgba(210,153,34,0.1)', fill: true, tension: 0.3, pointRadius: pr, yAxisID: 'y' }
   ];
   if (hasWM) {
-    datasets.push({ label: 'WM Nodes', data: nodeData, borderColor: '#58a6ff', backgroundColor: 'transparent', borderDash: [4,2], tension: 0.3, pointRadius: 1, yAxisID: 'y1' });
-    datasets.push({ label: 'WM Edges', data: edgeData, borderColor: '#7ee787', backgroundColor: 'transparent', borderDash: [2,2], tension: 0.3, pointRadius: 1, yAxisID: 'y2' });
+    datasets.push({ label: 'WM Nodes', data: nodeData, borderColor: '#58a6ff', backgroundColor: 'transparent', borderDash: [4,2], tension: 0.3, pointRadius: 0, yAxisID: 'y1' });
+    datasets.push({ label: 'WM Edges', data: edgeData, borderColor: '#7ee787', backgroundColor: 'transparent', borderDash: [2,2], tension: 0.3, pointRadius: 0, yAxisID: 'y2' });
   }
   const scales = {
     x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
@@ -894,8 +923,8 @@ function renderRewardHeadChart(history) {
   rewardHeadChartInst = new Chart(ctx, {
     type: 'line',
     data: { labels, datasets: [
-      { label: 'MAE', data: maeData, borderColor: '#f85149', backgroundColor: 'rgba(248,81,73,0.1)', fill: true, tension: 0.3, pointRadius: 2, yAxisID: 'y' },
-      { label: 'Correlation', data: corrData, borderColor: '#3fb950', borderDash: [5, 3], borderWidth: 2, tension: 0.3, pointRadius: 2, fill: false, yAxisID: 'y1', spanGaps: true }
+      { label: 'MAE', data: autoSmooth(maeData), borderColor: '#f85149', backgroundColor: 'rgba(248,81,73,0.1)', fill: true, tension: 0.3, pointRadius: autoRadius(maeData), yAxisID: 'y' },
+      { label: 'Correlation', data: autoSmooth(corrData), borderColor: '#3fb950', borderDash: [5, 3], borderWidth: 2, tension: 0.3, pointRadius: autoRadius(corrData), fill: false, yAxisID: 'y1', spanGaps: true }
     ] },
     options: { responsive: true, maintainAspectRatio: false,
       interaction: { mode: 'index', intersect: false },
@@ -1519,10 +1548,10 @@ function renderScoringAccChart(history) {
   const labels = history.map(h => h.epoch);
   const datasets = allDomains.map((dom, i) => ({
     label: dom,
-    data: history.map(h => {
+    data: autoSmooth(history.map(h => {
       const acc = (h.epoch_accs || {})[dom];
       return acc != null ? acc * 100 : null;
-    }),
+    })),
     borderColor: COLORS[i % COLORS.length],
     borderWidth: 1.5, pointRadius: 0, tension: 0.3, spanGaps: false,
   }));
