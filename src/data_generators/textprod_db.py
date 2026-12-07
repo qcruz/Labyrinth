@@ -817,6 +817,7 @@ class TextProdDB:
                 prob = min(attempts / 100.0, 1.0)
                 if random.random() < prob:
                     q["retired"] = True
+                    q["retire_reason"] = "hopeless"
                     retired += 1
 
         if retired:
