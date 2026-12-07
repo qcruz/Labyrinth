@@ -71,7 +71,7 @@ ENABLED_CONTROLS = {
     "«query_direct»", "«query_compare»", "«query_sequence»",
     # Activation manipulation
     "«suppress»", "«dampen»",
-    # Signal processing filters (kept)
+    # Signal processing filters
     "«gate»", "«isolate»",
     # Combination controls
     "«contrast»", "«refine»", "«probe»",
@@ -86,16 +86,19 @@ ENABLED_CONTROLS = {
     # Direct buffer controls
     "«writeTop»",
     "«readFiltered»",
-    # Variants & new controls (S84)
-    "«absorbSelective»", "«absorbWeak»",
+    # Variants (S84)
+    "«absorbWeak»",
     "«query_rank»",
     "«writePivot»", "«writeSequence»",
     "«generateConstrained»",
-    "«rewind»", "«sampleBuffer»",
+    "«rewind»",
+    # Data-transform controls (S86 A/B test — replacing absorbSelective + sampleBuffer)
+    "«equilibrate»", "«spread»",
 }
 # Shelved controls (S83): skip, focus, sharpen, normalize, scatter
 # Shelved controls (S84): retrieve, amplify, sweep, prune, boost
-# — low/zero recent usage. Code retained in control_env.py.
+# Shelved controls (S86): absorbSelective, sampleBuffer
+#   — bottom 2 by all-time usage (0.2% each). Replaced by equilibrate + spread.
 # All domains — 3 random per epoch, no fixed
 ALL_DOMAINS = [
     ("FactsQA_lv1", FactsQAEnv, 1),

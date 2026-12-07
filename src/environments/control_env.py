@@ -104,6 +104,10 @@ CTRL_GENERATE_CONSTRAINED = "«generateConstrained»"  # generate filtered to WM
 CTRL_REWIND = "«rewind»"                     # restore string_buffer to previous state
 CTRL_SAMPLE_BUFFER = "«sampleBuffer»"        # sample random buffer token, activate in WM
 
+# Phase 12: Data-transform controls (S86 A/B test)
+CTRL_EQUILIBRATE = "«equilibrate»"           # rescale activations by mean edge weight to active set
+CTRL_SPREAD = "«spread»"                     # 1-hop spread from top-K peaks only, edge-weighted
+
 # Display names for logging (strip delimiters)
 CTRL_DISPLAY_NAMES = {t: t.strip("«»") for t in [
     CTRL_RETRIEVE, CTRL_GENERATE, CTRL_SUBMIT,
@@ -119,6 +123,7 @@ CTRL_DISPLAY_NAMES = {t: t.strip("«»") for t in [
     CTRL_ABSORB_SELECTIVE, CTRL_ABSORB_WEAK, CTRL_QUERY_RANK,
     CTRL_WRITE_PIVOT, CTRL_WRITE_SEQUENCE, CTRL_GENERATE_CONSTRAINED,
     CTRL_REWIND, CTRL_SAMPLE_BUFFER,
+    CTRL_EQUILIBRATE, CTRL_SPREAD,
 ]}
 
 ALL_CONTROL_TOKENS = [
@@ -135,6 +140,7 @@ ALL_CONTROL_TOKENS = [
     CTRL_ABSORB_SELECTIVE, CTRL_ABSORB_WEAK, CTRL_QUERY_RANK,
     CTRL_WRITE_PIVOT, CTRL_WRITE_SEQUENCE, CTRL_GENERATE_CONSTRAINED,
     CTRL_REWIND, CTRL_SAMPLE_BUFFER,
+    CTRL_EQUILIBRATE, CTRL_SPREAD,
 ]
 
 
@@ -609,6 +615,10 @@ class ControlEnv(Environment):
             reward = self._do_rewind(info)
         elif chosen == CTRL_SAMPLE_BUFFER:
             reward = self._do_sample_buffer(info)
+        elif chosen == CTRL_EQUILIBRATE:
+            reward = self._do_equilibrate(info)
+        elif chosen == CTRL_SPREAD:
+            reward = self._do_spread(info)
         else:
             reward = self._on_control(chosen, info)
 
@@ -2684,6 +2694,108 @@ class ControlEnv(Environment):
             wm._cached_activation_summary = None
 
         info["sample_buffer_token"] = sampled
+        return 0.0
+
+    def _do_equilibrate(self, info: dict) -> float:
+        """Rescale each activated node's activation by its mean edge weight to the active set.
+
+        For each activated node, compute the average edge weight to other activated
+        nodes it shares an edge with. Multiply activation by (mean_edge_weight / global_mean).
+        Nodes that are strongly connected to the current active set get boosted;
+        weakly connected nodes get reduced. This is an edge-weight normalization
+        of the activation landscape.
+        """
+        if not self._wm:
+            return 0.0
+
+        wm = self._wm
+        act = wm._ctx_activation
+        if len(act) < 3:
+            info["equilibrate_skip"] = "too_few"
+            return 0.0
+
+        active_set = set(act.keys())
+
+        # Global mean edge weight: sample up to 200 edges for efficiency
+        edges_list = list(wm._edges.values())
+        if not edges_list:
+            return 0.0
+        import random as _rng
+        sample = _rng.sample(edges_list, min(200, len(edges_list)))
+        global_mean = max(sum(e[1] for e in sample) / len(sample), 0.01)
+
+        # Per-node: mean edge weight to active neighbors
+        adjusted = 0
+        for nid in list(active_set):
+            nbs = wm._neighbors.get(nid, set())
+            active_nbs = nbs & active_set
+            if not active_nbs:
+                continue
+            w_sum = 0.0
+            for nb_id in active_nbs:
+                w_sum += wm._get_raw_edge_weight(nid, nb_id)
+            mean_w = w_sum / len(active_nbs)
+            # Scale activation: mean_w / global_mean, clamped to [0.2, 3.0]
+            scale = max(0.2, min(3.0, mean_w / global_mean))
+            act[nid] = min(act[nid] * scale, 1.0)
+            adjusted += 1
+
+        if adjusted:
+            wm._ctx_emb_dirty = True
+            wm._cached_activation_summary = None
+
+        info["equilibrate_adjusted"] = adjusted
+        info["equilibrate_total"] = len(active_set)
+        return 0.0
+
+    def _do_spread(self, info: dict) -> float:
+        """Activate 1-hop neighbors of the top-K strongest activated nodes only.
+
+        Unlike the shelved 'retrieve' (spread from ALL activated nodes) or
+        'boost' (spread from ALL equally), spread is targeted: only the top 5
+        strongest activations propagate, weighted by edge strength. This builds
+        on the isolate pattern — find peaks, then expand from them.
+        """
+        if not self._wm:
+            return 0.0
+
+        wm = self._wm
+        act = wm._ctx_activation
+        if not act:
+            info["spread_empty"] = True
+            return 0.0
+
+        # Find top-5 strongest activations
+        sorted_act = sorted(act.items(), key=lambda x: x[1], reverse=True)
+        peaks = sorted_act[:5]
+
+        spread_count = 0
+        for nid, peak_val in peaks:
+            nbs = wm._neighbors.get(nid, set())
+            if not nbs:
+                continue
+            # Score neighbors by edge weight
+            nb_scores = []
+            for nb_id in nbs:
+                if nb_id not in act:  # only spread to inactive nodes
+                    ew = wm._get_raw_edge_weight(nid, nb_id)
+                    nb_scores.append((nb_id, ew))
+            nb_scores.sort(key=lambda x: x[1], reverse=True)
+            # Activate top 4 neighbors per peak, scaled by edge weight and peak activation
+            for nb_id, ew in nb_scores[:4]:
+                new_val = min(ew, 1.0) * peak_val * 0.5
+                if nb_id in act:
+                    act[nb_id] = max(act[nb_id], new_val)
+                else:
+                    act[nb_id] = new_val
+                    spread_count += 1
+
+        if spread_count:
+            wm._ctx_emb_dirty = True
+            wm._cached_activation_summary = None
+
+        info["spread_peaks"] = len(peaks)
+        info["spread_new_nodes"] = spread_count
         return 0.0
 
     def _get_absorbable_content(self) -> list[str]:

@@ -266,7 +266,7 @@
 
   <div class="charts">
     <div class="chart-box full">
-      <h3>Total Control Token Usage (%) <button onclick="refreshControlTokens()" style="font-size:11px;padding:2px 8px;margin-left:8px;cursor:pointer;">Refresh</button></h3>
+      <h3>Total Control Token Usage (%) <button onclick="refreshControlTokens()" style="font-size:11px;padding:2px 8px;margin-left:8px;cursor:pointer;">Refresh</button> <button onclick="clearControlTotals()" style="font-size:11px;padding:2px 8px;margin-left:4px;cursor:pointer;">Clear</button> <span id="ctrlClearLabel" style="font-size:10px;color:var(--muted);margin-left:6px;"></span></h3>
       <div id="ctrlTokenTotals"></div>
     </div>
     <div class="chart-box full">
@@ -643,19 +643,19 @@ function renderKPIs(history) {
   const maxLevel = Math.max(...Object.values(levels), 1);
   const latestDomains = Object.keys(avgs);
   const avgComposite = latestDomains.length ? latestDomains.reduce((s, d) => s + compositeScore(avgs[d] || 0, levels[d] || 1), 0) / latestDomains.length : 0;
-  // Compute highest composite score across all history
-  let highestComposite = avgComposite;
-  let highestEpoch = latest.epoch;
+  // Compute highest composite score and how long it has held
+  let highestComposite = 0;
+  let highestFirstEpoch = latest.epoch;
   for (const h of history) {
     const ha = h.running_avgs || {};
     const hl = h.domain_levels || {};
     const hd = Object.keys(ha);
     if (hd.length) {
       const hc = hd.reduce((s, d) => s + compositeScore(ha[d] || 0, hl[d] || 1), 0) / hd.length;
-      if (hc > highestComposite) { highestComposite = hc; highestEpoch = h.epoch; }
+      if (hc > highestComposite) { highestComposite = hc; highestFirstEpoch = h.epoch; }
     }
   }
-  const epochsSinceHighest = latest.epoch - highestEpoch;
+  const highScoreDuration = latest.epoch - highestFirstEpoch;
   const piClass = avgComposite > 100 ? 'green' : avgComposite > 30 ? 'yellow' : 'red';
   const ppl = latest.perplexity;
   const pplStr = ppl != null ? ppl.toFixed(3) : '—';
@@ -679,7 +679,7 @@ function renderKPIs(history) {
   const novMaeRunAvg = _runAvg(novMaeHistory);
   document.getElementById('kpiRow').innerHTML = `
     <div class="kpi"><div class="label">Epoch</div><div class="value">${latest.epoch}</div>${latest.max_epoch ? `<div class="sub">/ ${latest.max_epoch}</div>` : ''}</div>
-    <div class="kpi"><div class="label">Avg Composite Score</div><div class="value ${piClass}">${avgComposite.toFixed(3)}</div><div class="sub">high: ${highestComposite.toFixed(3)} · ${epochsSinceHighest === 0 ? 'current' : epochsSinceHighest + ' ep'}</div></div>
+    <div class="kpi"><div class="label">Avg Composite Score</div><div class="value ${piClass}">${avgComposite.toFixed(3)}</div><div class="sub">high: ${highestComposite.toFixed(3)} · ${highScoreDuration} ep</div></div>
     <div class="kpi"><div class="label">Conf Calibration</div><div class="value ${pplClass}">${pplStr}</div><div class="sub">|conf_pred - transition_actual| · avg: ${pplRunAvg != null ? pplRunAvg.toFixed(3) : '—'}</div></div>
     <div class="kpi"><div class="label">Above Random</div><div class="value">${nAboveRandom}/${nDomains}</div></div>
     <div class="kpi"><div class="label">Escalated (>D1)</div><div class="value">${nEscalated}/${nDomains}</div></div>
@@ -1450,21 +1450,30 @@ function renderWeightTable(tbodyId, weights) {
   }).join('');
 }
 
+let ctrlClearEpoch = 0;  // Filter: only count epochs after this
+
+function clearControlTotals() {
+  if (!cachedHistory || !cachedHistory.length) return;
+  ctrlClearEpoch = cachedHistory[cachedHistory.length - 1].epoch;
+  renderControlTokenTotals(cachedHistory);
+  renderControlTokenCharts(cachedHistory);
+  document.getElementById('ctrlClearLabel').textContent = `(cleared at ep ${ctrlClearEpoch})`;
+}
+
 function _aggregateControls(history) {
   // Controls are cumulative within training blocks but reset at block boundaries.
   // Sum the last entry of each block to get lifetime totals.
+  // Respects ctrlClearEpoch — only counts epochs after the clear point.
   const controls = {};
-  const prev = {};  // previous entry's controls per domain
   for (let i = 0; i < history.length; i++) {
     const entry = history[i];
-    if (!entry.controls) continue;
+    if (!entry.controls || entry.epoch <= ctrlClearEpoch) continue;
     const next = history[i + 1];
     for (const [dom, ctrl] of Object.entries(entry.controls)) {
-      // Check if next entry is a block reset for this domain (total drops)
       const currTotal = Object.values(ctrl).reduce((s, v) => s + v, 0);
       const nextCtrl = next && next.controls && next.controls[dom];
       const nextTotal = nextCtrl ? Object.values(nextCtrl).reduce((s, v) => s + v, 0) : 0;
-      const isBlockEnd = !next || !nextCtrl || nextTotal < currTotal;
+      const isBlockEnd = !next || !nextCtrl || nextTotal < currTotal || (next && next.epoch <= ctrlClearEpoch);
       if (isBlockEnd) {
         if (!controls[dom]) controls[dom] = {};
         for (const [tok, count] of Object.entries(ctrl)) {
@@ -1493,9 +1502,14 @@ function renderControlTokenTotals(history) {
   const grand = Object.values(totals).reduce((s, v) => s + v, 0);
   if (grand === 0) { container.innerHTML = '<p style="color:var(--muted)">No actions recorded</p>'; return; }
   const sorted = Object.entries(totals).sort((a, b) => b[1] - a[1]);
-  const latest = history[history.length - 1];
-  const rows = sorted.map(([tok, count], i) => {
-    const pct = (count / grand * 100);
+  // Shelved controls — code retained but removed from training
+  const SHELVED = new Set([
+    'skip','focus','sharpen','normalize','scatter',
+    'retrieve','amplify','sweep','prune','boost',
+    'absorbSelective','sampleBuffer',
+  ]);
+  const makeRow = ([tok, count], i, total) => {
+    const pct = (count / total * 100);
     const cleanName = tok.replace(/[^a-zA-Z_]/g, '');
     const barW = Math.max(2, pct * 2.5);
     const color = COLORS[i % COLORS.length];
@@ -1504,9 +1518,15 @@ function renderControlTokenTotals(history) {
       <div style="width:${barW}px;height:14px;background:${color};border-radius:2px;"></div>
       <div style="font-size:11px;color:var(--muted)">${pct.toFixed(1)}% <span style="font-size:10px">(${count.toLocaleString()})</span></div>
     </div>`;
-  }).join('');
-  container.innerHTML = `<div style="padding:8px 0;">${rows}</div>
-    <div style="font-size:11px;color:var(--muted);margin-top:4px;">Total: ${grand.toLocaleString()} actions across ${Object.keys(controls).length} domains (${history.length} epochs)</div>`;
+  };
+  const active = sorted.filter(([t]) => !SHELVED.has(t.replace(/[^a-zA-Z_]/g, '')));
+  const shelved = sorted.filter(([t]) => SHELVED.has(t.replace(/[^a-zA-Z_]/g, '')));
+  const activeRows = active.map((e, i) => makeRow(e, i, grand)).join('');
+  const shelvedRows = shelved.map((e, i) => makeRow(e, i, grand)).join('');
+  const epochCount = history.filter(h => h.epoch > ctrlClearEpoch && h.controls).length;
+  container.innerHTML = `<div style="padding:8px 0;">${activeRows}</div>
+    <div style="font-size:11px;color:var(--muted);margin-top:4px;">Total: ${grand.toLocaleString()} actions across ${Object.keys(controls).length} domains (${epochCount} epochs${ctrlClearEpoch > 0 ? ', since ep ' + ctrlClearEpoch : ''})</div>
+    ${shelved.length ? `<details style="margin-top:8px;"><summary style="font-size:11px;color:var(--muted);cursor:pointer;">Shelved controls (${shelved.length})</summary><div style="padding:4px 0;opacity:0.6;">${shelvedRows}</div></details>` : ''}`;
 }
 
 function renderControlTokenCharts(history) {
