@@ -48,7 +48,7 @@ class TextProdDB:
         self._loaded = False
 
     def load(self):
-        """Load DB from disk. Import from sources if empty."""
+        """Load DB from disk. Import from sources if empty, refresh on every load."""
         if os.path.exists(self.db_path):
             try:
                 with open(self.db_path) as f:
@@ -62,6 +62,9 @@ class TextProdDB:
 
         if not self.questions:
             self._import_all_sources()
+        else:
+            # Check for new sources on every load
+            self.refresh()
 
     def save(self):
         """Save DB to disk (retires hopeless, reranks tiers before saving)."""
