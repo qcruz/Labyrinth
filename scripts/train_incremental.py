@@ -54,6 +54,8 @@ MIGRATE_FROM = ""  # Fresh start
 EPOCHS_PER_RUN = 10
 SAVE_EVERY = 5           # Save checkpoint every N epochs during long runs
 SLEEPSTATE_ENABLED = True
+SANDBOX_INTERVAL = 50           # Run sandbox observation every N epochs (0 = disabled)
+SANDBOX_MAX_STEPS = 100         # Max steps per sandbox session
 USE_SPARSE_WM = False           # Persistent WM — saves/loads from checkpoint
 CORPUS_REPLENISH_INTERVAL = 15  # Feed corpus to WM every N epochs
 CORPUS_SEQS_PER_REPLENISH = 200  # Random sequences to feed
@@ -270,6 +272,151 @@ def replenish_wm(wm, n_seqs=200):
     after = len(wm._edges)
     print(f"  Replenished WM: fed {len(sample)} seqs, edges {before}→{after} (+{after-before})")
     return after - before
+
+
+def run_sandbox_observation(wm, an, scoring_an=None, textgen=None, epoch=0,
+                            max_steps=100, greedy=False):
+    """Run sandbox observation inline and log to sandbox_live.jsonl.
+
+    Called automatically every SANDBOX_INTERVAL epochs after sleepstate.
+    Uses the same wm/an already in memory — no checkpoint reload needed.
+    Logs step-by-step data for the dashboard sandbox tab.
+    """
+    from src.environments.sandbox import SandboxEnv
+    from src.environments.control_env import CTRL_DISPLAY_NAMES
+
+    log_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                            "logs", "sandbox_live.jsonl")
+    os.makedirs(os.path.dirname(log_path), exist_ok=True)
+
+    def write_line(entry):
+        with open(log_path, "a") as f:
+            f.write(json.dumps(entry) + "\n")
+
+    # Clear previous and write header
+    with open(log_path, "w") as f:
+        f.write(json.dumps({"type": "header", "status": "running",
+                            "rounds": max_steps, "greedy": greedy,
+                            "started": time.time(), "epoch": epoch,
+                            "auto": True}) + "\n")
+
+    write_line({"type": "info", "epoch": epoch,
+                "wm_nodes": len(wm.vocab), "wm_edges": len(wm._edges)})
+
+    sandbox = SandboxEnv(max_rounds=max_steps, textgen=textgen)
+    sandbox.set_tools(wm, textgen=textgen, an=an)
+    if scoring_an is not None:
+        sandbox._scoring_an = scoring_an
+
+    # Save WM activation state to restore after sandbox
+    saved_activation = dict(wm._ctx_activation) if wm._ctx_activation else {}
+    saved_dirty = wm._ctx_emb_dirty
+
+    sandbox.reset()
+    wm.reset_memory()
+
+    ctx_tokens = sandbox.get_initial_context()
+    if ctx_tokens:
+        wm.activate_context(ctx_tokens)
+
+    done = False
+    t0 = time.time()
+    skip_decay = True
+    step_num = 0
+
+    while not done and step_num < max_steps:
+        if time.time() - t0 > 120:  # 2 min hard limit for auto-run
+            write_line({"type": "timeout"})
+            break
+
+        tokens = sandbox.get_problem_tokens()
+        if tokens:
+            wm.observe_tokens(tokens, read_only=True)
+
+        if not skip_decay:
+            wm.step_decay_activation()
+        skip_decay = False
+
+        ctx_t, opt_t = wm.get_compact_state_activated(sandbox.get_option_tokens())
+
+        with torch.no_grad():
+            logits, value = an((ctx_t, opt_t))
+            probs = F.softmax(logits, dim=-1)
+            if greedy:
+                action = probs.argmax().item()
+            else:
+                action = torch.distributions.Categorical(probs).sample().item()
+
+        conf = getattr(an, 'last_confidence', None)
+        conf_val = conf.item() if conf is not None and conf.dim() == 0 else (
+            conf.mean().item() if conf is not None else 0.5)
+        nov = getattr(an, 'last_novelty', None)
+        nov_val = nov.item() if nov is not None and nov.dim() == 0 else (
+            nov.mean().item() if nov is not None else 0.5)
+        rew_pred = getattr(an, 'last_reward_pred', None)
+        if rew_pred is not None and rew_pred.dim() > 0:
+            rew_pred_val = rew_pred[action].item()
+        else:
+            rew_pred_val = rew_pred.item() if rew_pred is not None else 0.0
+
+        familiarity = wm.compute_familiarity()
+        chosen_option = sandbox.options[action] if action < len(sandbox.options) else "?"
+        display_name = CTRL_DISPLAY_NAMES.get(chosen_option, chosen_option)
+
+        obs, reward, done, info = sandbox.step(action)
+        step_num += 1
+
+        text_output = ""
+        if info.get("generated_text"):
+            text_output = " ".join(info["generated_text"])
+        elif info.get("content_selected"):
+            text_output = info["content_selected"]
+
+        write_line({
+            "type": "step", "step": step_num,
+            "round": sandbox.round_num,
+            "page": sandbox._current_page,
+            "control": display_name,
+            "confidence": round(conf_val, 4),
+            "novelty": round(nov_val, 4),
+            "familiarity": round(familiarity, 4),
+            "value": round(value.item(), 4),
+            "reward_pred": round(rew_pred_val, 4),
+            "reward": round(reward, 4),
+            "text_output": text_output,
+        })
+
+        if info.get("new_question"):
+            new_ctx = sandbox.get_initial_context()
+            wm.clear_context_activation()
+            wm.activate_context(new_ctx)
+            skip_decay = True
+
+    # Write summary
+    summary = sandbox._compute_summary()
+    elapsed = time.time() - t0
+    write_line({
+        "type": "summary", "status": "done",
+        "control_counts": summary.get("control_counts", {}),
+        "page_visits": summary.get("page_visits", {}),
+        "absorptions": summary.get("absorptions", 0),
+        "game_attempts": summary.get("game_attempts", 0),
+        "game_correct": summary.get("game_correct", 0),
+        "rounds_completed": summary.get("rounds_completed", 0),
+        "total_steps": step_num,
+        "elapsed_sec": round(elapsed, 1),
+        "epoch": epoch,
+    })
+
+    # Restore WM activation state (sandbox shouldn't affect training)
+    wm._ctx_activation = saved_activation
+    wm._ctx_emb_dirty = saved_dirty
+    wm._cached_activation_summary = None
+    wm._cached_familiarity = None
+
+    print(f"  Sandbox observation: {step_num} steps, {elapsed:.1f}s, "
+          f"controls: {summary.get('control_counts', {})}")
+    return step_num
 
 
 def build_wm_enriched():
@@ -1038,6 +1185,16 @@ def main():
               f"-{removed} forgotten [{n_passes} passes], {tombed} tombstoned)")
         print(f"    pressure={pressure} size_scale={size_scale} "
               f"eff_weight<{eff_w:.3f} eff_prob={eff_p:.2f}")
+
+    # ── Sandbox observation (auto, every SANDBOX_INTERVAL epochs) ──
+    if (SANDBOX_INTERVAL > 0 and start_epoch > 0
+            and start_epoch % SANDBOX_INTERVAL == 0):
+        try:
+            run_sandbox_observation(
+                wm, an, scoring_an=scoring_an, textgen=textgen,
+                epoch=start_epoch, max_steps=SANDBOX_MAX_STEPS, greedy=False)
+        except Exception as e:
+            print(f"  Sandbox observation failed: {e}")
 
     # ── Question DBs: rerank tiers + save ──
     import importlib

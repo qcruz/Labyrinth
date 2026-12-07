@@ -27,6 +27,7 @@ from scripts.train_focused import build_wm, build_an
 def load_checkpoint():
     """Load AN + WM from checkpoint."""
     candidates = [
+        os.path.join(ROOT, "checkpoints", "incremental_v44_rewhead.pt"),
         os.path.join(ROOT, "checkpoints", "incremental_v43_ctx_only.pt"),
         os.path.join(ROOT, "checkpoints", "leading_model.pt"),
     ]
