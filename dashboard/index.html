@@ -1953,20 +1953,13 @@ function renderQKPIs() {
     qData.questions.filter(q => !q.retired && q.attempts > 0)
       .reduce((sum, q) => sum + q.rate, 0) /
     Math.max(qData.questions.filter(q => !q.retired && q.attempts > 0).length, 1) : 0;
-  const reasons = s.retire_reasons || {};
-  const mastered = reasons.mastered || 0;
-  const broken = reasons.broken || 0;
-  const hopeless = reasons.hopeless || reasons.unknown || 0;
   const passagesText = s.passages ? `${s.passages} passages` : `${Object.keys(s.types || s.tiers || {}).length} types`;
-  const retireLabel = hopeless > 0
-    ? `<span class="red">${hopeless}</span> hopeless`
-    : `<span class="green">${mastered}</span> mastered / <span class="red">${broken}</span> broken`;
 
   document.getElementById('qKpiRow').innerHTML = `
     <div class="kpi"><div class="label">Active Questions</div><div class="value">${s.active}</div><div class="sub">${s.total} total, ${s.retired} retired</div></div>
     <div class="kpi"><div class="label">Total Attempts</div><div class="value">${totalAtt.toLocaleString()}</div><div class="sub">${passagesText}</div></div>
     <div class="kpi"><div class="label">Avg Success Rate</div><div class="value ${avgRate >= 0.4 ? 'green' : avgRate >= 0.25 ? 'yellow' : 'red'}">${(avgRate * 100).toFixed(1)}%</div><div class="sub">random ≈ 20%</div></div>
-    <div class="kpi"><div class="label">Retired Reasons</div><div class="value">${retireLabel}</div><div class="sub">retirement: auto + manual</div></div>
+    <div class="kpi"><div class="label">Retired</div><div class="value">${s.retired}</div><div class="sub">of ${s.total} total</div></div>
   `;
 }
 
