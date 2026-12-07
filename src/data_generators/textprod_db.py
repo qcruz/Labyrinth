@@ -25,6 +25,9 @@ MATH_DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__fi
 GENTRAIN_DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
                                  "data", "gentrain_db.json")
 
+WIKICOMP_DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
+                                 "data", "wikicomp_db.json")
+
 RERANK_MIN_ATTEMPTS = 1
 NUM_TIERS = 10
 MAX_PER_ANSWER = 5
@@ -61,7 +64,9 @@ class TextProdDB:
             self._import_all_sources()
 
     def save(self):
-        """Save DB to disk (reranks tiers before saving)."""
+        """Save DB to disk (retires hopeless, reranks tiers before saving)."""
+        self.retire_hopeless()
+        self.unretire_sample()
         self.rerank_questions()
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
         data = {
@@ -73,9 +78,14 @@ class TextProdDB:
             json.dump(data, f)
 
     def _import_all_sources(self):
-        """Import from all sources: MathDB + GenTrain."""
+        """Import from all sources."""
         self._import_from_math_db()
         self._import_from_gentrain()
+        self._import_from_wikicomp()
+        self._import_from_facts()
+        self._import_from_analogies()
+        self._import_from_sequences()
+        self._import_from_word_relations()
         if self.questions:
             self.save()
 
@@ -255,11 +265,481 @@ class TextProdDB:
 
         return imported
 
+    def _import_from_wikicomp(self):
+        """Import WikiCompletion cloze questions as next-token prediction."""
+        if not os.path.exists(WIKICOMP_DB_PATH):
+            return 0
+
+        try:
+            with open(WIKICOMP_DB_PATH) as f:
+                wc_data = json.load(f)
+        except (json.JSONDecodeError, IOError):
+            return 0
+
+        wc_questions = wc_data.get("questions", [])
+        existing_ids = {q.get("id") for q in self.questions}
+        answer_counts: dict[str, int] = {}
+        for q in self.questions:
+            answer_counts[q["answer"]] = answer_counts.get(q["answer"], 0) + 1
+
+        imported = 0
+        for wq in wc_questions:
+            if wq.get("retired", False):
+                continue
+
+            answer = wq.get("correct", "")
+            if not answer or len(answer) < 2:
+                continue
+
+            if answer_counts.get(answer, 0) >= MAX_PER_ANSWER:
+                continue
+
+            # Context = everything before "?"
+            full_ctx = list(wq.get("context_tokens", []))
+            ctx = []
+            for t in full_ctx:
+                if t in ("?", "[BLANK]", "_"):
+                    break
+                ctx.append(t)
+
+            if len(ctx) < 3:
+                continue
+
+            # Use existing distractors from WikiComp
+            distractors = list(wq.get("distractors", []))[:4]
+            while len(distractors) < 4:
+                distractors.append(f"wrong_{len(distractors)}")
+
+            q_id = _make_id("wc_" + " ".join(ctx[-5:]) + "|" + answer)
+            if q_id in existing_ids:
+                continue
+
+            self.questions.append({
+                "id": q_id,
+                "context_tokens": ctx,
+                "answer": answer,
+                "distractors": distractors[:4],
+                "q_type": "wikicomp",
+                "source": "wikicomp",
+                "difficulty_tier": 1,
+                "attempts": 0,
+                "correct_count": 0,
+                "last_used": None,
+                "retired": False,
+            })
+            existing_ids.add(q_id)
+            answer_counts[answer] = answer_counts.get(answer, 0) + 1
+            imported += 1
+
+        return imported
+
+    def _import_from_facts(self):
+        """Import fact completion questions from facts_generator.
+
+        Format: ["France", "has_capital"] → "Paris"
+        """
+        try:
+            from .facts_generator import CAPITALS, CONTINENTS, ELEMENTS, CATEGORIES, DAYS, MONTHS
+        except ImportError:
+            return 0
+
+        existing_ids = {q.get("id") for q in self.questions}
+        answer_counts: dict[str, int] = {}
+        for q in self.questions:
+            answer_counts[q["answer"]] = answer_counts.get(q["answer"], 0) + 1
+
+        imported = 0
+        questions_to_add = []
+
+        # Capital facts: "France has_capital" → "Paris"
+        capitals_list = list(CAPITALS.items())
+        for country, capital in capitals_list:
+            if answer_counts.get(capital, 0) >= MAX_PER_ANSWER:
+                continue
+            distractor_pool = [c for _, c in capitals_list if c != capital]
+            distractors = random.sample(distractor_pool, min(4, len(distractor_pool)))
+            questions_to_add.append((
+                [country, "has_capital"], capital, distractors, "fact_capital"
+            ))
+            # Reverse: "Paris is_capital_of" → "France"
+            if answer_counts.get(country, 0) < MAX_PER_ANSWER:
+                rev_dist = [c for c, _ in capitals_list if c != country]
+                questions_to_add.append((
+                    [capital, "is_capital_of"], country,
+                    random.sample(rev_dist, min(4, len(rev_dist))), "fact_capital"
+                ))
+
+        # Continent membership: "Europe includes" → "France"
+        for continent, countries in CONTINENTS.items():
+            all_countries = [c for cs in CONTINENTS.values() for c in cs]
+            for country in countries:
+                if answer_counts.get(country, 0) >= MAX_PER_ANSWER:
+                    continue
+                dist = [c for c in all_countries if c != country]
+                questions_to_add.append((
+                    [continent, "includes"], country,
+                    random.sample(dist, min(4, len(dist))), "fact_continent"
+                ))
+
+        # Element properties: "hydrogen has_symbol" → "H"
+        for elem, props in ELEMENTS.items():
+            for prop_name, prop_val in props.items():
+                if answer_counts.get(prop_val, 0) >= MAX_PER_ANSWER:
+                    continue
+                dist = [p[prop_name] for e, p in ELEMENTS.items()
+                        if e != elem and prop_name in p and p[prop_name] != prop_val]
+                if len(dist) < 2:
+                    continue
+                questions_to_add.append((
+                    [elem, f"has_{prop_name}"], prop_val,
+                    random.sample(dist, min(4, len(dist))), "fact_element"
+                ))
+
+        # Category membership: "mammal includes" → "cat"
+        all_members = [m for ms in CATEGORIES.values() for m in ms]
+        for cat, members in CATEGORIES.items():
+            for member in members:
+                if answer_counts.get(member, 0) >= MAX_PER_ANSWER:
+                    continue
+                dist = [m for m in all_members if m != member]
+                questions_to_add.append((
+                    [cat, "includes"], member,
+                    random.sample(dist, min(4, len(dist))), "fact_category"
+                ))
+
+        # Day/month sequences: "Monday followed_by" → "Tuesday"
+        for i in range(len(DAYS)):
+            day = DAYS[i]
+            nxt = DAYS[(i + 1) % len(DAYS)]
+            if answer_counts.get(nxt, 0) >= MAX_PER_ANSWER:
+                continue
+            dist = [d for d in DAYS if d != nxt]
+            questions_to_add.append((
+                [day, "followed_by"], nxt,
+                random.sample(dist, min(4, len(dist))), "fact_sequence"
+            ))
+
+        for i in range(len(MONTHS)):
+            month = MONTHS[i]
+            nxt = MONTHS[(i + 1) % len(MONTHS)]
+            if answer_counts.get(nxt, 0) >= MAX_PER_ANSWER:
+                continue
+            dist = [m for m in MONTHS if m != nxt]
+            questions_to_add.append((
+                [month, "followed_by"], nxt,
+                random.sample(dist, min(4, len(dist))), "fact_sequence"
+            ))
+
+        for ctx, answer, distractors, q_type in questions_to_add:
+            q_id = _make_id("fact_" + " ".join(ctx) + "|" + answer)
+            if q_id in existing_ids:
+                continue
+            while len(distractors) < 4:
+                distractors.append(f"wrong_{len(distractors)}")
+            self.questions.append({
+                "id": q_id,
+                "context_tokens": ctx,
+                "answer": answer,
+                "distractors": distractors[:4],
+                "q_type": q_type,
+                "source": "facts",
+                "difficulty_tier": 1,
+                "attempts": 0,
+                "correct_count": 0,
+                "last_used": None,
+                "retired": False,
+            })
+            existing_ids.add(q_id)
+            answer_counts[answer] = answer_counts.get(answer, 0) + 1
+            imported += 1
+
+        return imported
+
+    def _import_from_analogies(self):
+        """Import analogy questions: A relation B :: C relation → D.
+
+        Uses facts_generator data to build cross-entity analogies.
+        """
+        try:
+            from .facts_generator import CAPITALS, CONTINENTS, ELEMENTS, CATEGORIES
+        except ImportError:
+            return 0
+
+        existing_ids = {q.get("id") for q in self.questions}
+        answer_counts: dict[str, int] = {}
+        for q in self.questions:
+            answer_counts[q["answer"]] = answer_counts.get(q["answer"], 0) + 1
+
+        imported = 0
+        pairs_by_relation: dict[str, list[tuple[str, str]]] = {}
+
+        # Build relation→pairs mapping
+        for country, capital in CAPITALS.items():
+            pairs_by_relation.setdefault("has_capital", []).append((country, capital))
+        for continent, countries in CONTINENTS.items():
+            for country in countries:
+                pairs_by_relation.setdefault("is_in", []).append((country, continent))
+        for elem, props in ELEMENTS.items():
+            if "symbol" in props:
+                pairs_by_relation.setdefault("has_symbol", []).append((elem, props["symbol"]))
+        for cat, members in CATEGORIES.items():
+            for member in members:
+                pairs_by_relation.setdefault("is_a", []).append((member, cat))
+
+        for relation, pairs in pairs_by_relation.items():
+            if len(pairs) < 3:
+                continue
+            for i, (a, b) in enumerate(pairs):
+                for j, (c, d) in enumerate(pairs):
+                    if i == j:
+                        continue
+                    if answer_counts.get(d, 0) >= MAX_PER_ANSWER:
+                        continue
+                    ctx = [a, relation, b, "::", c, relation]
+                    dist = [p[1] for k, p in enumerate(pairs) if k != j and p[1] != d]
+                    if len(dist) < 2:
+                        continue
+                    distractors = random.sample(dist, min(4, len(dist)))
+                    while len(distractors) < 4:
+                        distractors.append(f"wrong_{len(distractors)}")
+
+                    q_id = _make_id("ana_" + " ".join(ctx) + "|" + d)
+                    if q_id in existing_ids:
+                        continue
+
+                    self.questions.append({
+                        "id": q_id,
+                        "context_tokens": ctx,
+                        "answer": d,
+                        "distractors": distractors[:4],
+                        "q_type": "analogy",
+                        "source": "analogy",
+                        "difficulty_tier": 1,
+                        "attempts": 0,
+                        "correct_count": 0,
+                        "last_used": None,
+                        "retired": False,
+                    })
+                    existing_ids.add(q_id)
+                    answer_counts[d] = answer_counts.get(d, 0) + 1
+                    imported += 1
+
+        return imported
+
+    def _import_from_sequences(self):
+        """Import sequence completion questions.
+
+        Format: ["2", "4", "6"] → "8"
+        """
+        try:
+            from .facts_generator import DAYS, MONTHS
+        except ImportError:
+            DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday",
+                    "Friday", "Saturday", "Sunday"]
+            MONTHS = ["January", "February", "March", "April", "May", "June",
+                      "July", "August", "September", "October", "November", "December"]
+
+        existing_ids = {q.get("id") for q in self.questions}
+        answer_counts: dict[str, int] = {}
+        for q in self.questions:
+            answer_counts[q["answer"]] = answer_counts.get(q["answer"], 0) + 1
+
+        imported = 0
+        sequences = []
+
+        # Number sequences (counting by 1, 2, 3, 5)
+        for step in [1, 2, 3, 5]:
+            for start in range(0, 20, max(1, step)):
+                seq = [str(start + i * step) for i in range(4)]
+                answer = str(start + 4 * step)
+                sequences.append((seq, answer, "sequence_arithmetic"))
+
+        # Alphabet sequences
+        alpha = list("abcdefghijklmnopqrstuvwxyz")
+        for i in range(len(alpha) - 3):
+            seq = alpha[i:i+3]
+            answer = alpha[i+3]
+            sequences.append((seq, answer, "sequence_alpha"))
+
+        # Day sequences (windows of 3→next)
+        for i in range(len(DAYS)):
+            seq = [DAYS[(i+j) % len(DAYS)] for j in range(3)]
+            answer = DAYS[(i+3) % len(DAYS)]
+            sequences.append((seq, answer, "sequence_days"))
+
+        # Month sequences (windows of 3→next)
+        for i in range(len(MONTHS)):
+            seq = [MONTHS[(i+j) % len(MONTHS)] for j in range(3)]
+            answer = MONTHS[(i+3) % len(MONTHS)]
+            sequences.append((seq, answer, "sequence_months"))
+
+        for ctx, answer, q_type in sequences:
+            if answer_counts.get(answer, 0) >= MAX_PER_ANSWER:
+                continue
+            # Distractors: nearby values
+            if q_type == "sequence_arithmetic":
+                try:
+                    val = int(answer)
+                    dist = [str(val + d) for d in [-3, -1, 1, 3] if str(val + d) != answer]
+                except ValueError:
+                    dist = []
+            elif q_type == "sequence_alpha":
+                idx = alpha.index(answer) if answer in alpha else -1
+                dist = [alpha[max(0, min(25, idx + d))] for d in [-2, -1, 1, 2]
+                        if 0 <= idx + d < 26 and alpha[idx + d] != answer]
+            elif q_type == "sequence_days":
+                dist = [d for d in DAYS if d != answer]
+            elif q_type == "sequence_months":
+                dist = [m for m in MONTHS if m != answer]
+            else:
+                dist = []
+
+            distractors = dist[:4]
+            while len(distractors) < 4:
+                distractors.append(f"wrong_{len(distractors)}")
+
+            q_id = _make_id("seq_" + " ".join(ctx) + "|" + answer)
+            if q_id in existing_ids:
+                continue
+
+            self.questions.append({
+                "id": q_id,
+                "context_tokens": ctx,
+                "answer": answer,
+                "distractors": distractors[:4],
+                "q_type": q_type,
+                "source": "sequence",
+                "difficulty_tier": 1,
+                "attempts": 0,
+                "correct_count": 0,
+                "last_used": None,
+                "retired": False,
+            })
+            existing_ids.add(q_id)
+            answer_counts[answer] = answer_counts.get(answer, 0) + 1
+            imported += 1
+
+        return imported
+
+    def _import_from_word_relations(self):
+        """Import word relation questions (synonyms, antonyms, definitions).
+
+        Format: ["synonym", "of", "happy"] → "joyful"
+        """
+        try:
+            from ..environments.word_relations import (
+                SYNONYMS, ANTONYMS, DEFINITIONS, PART_WHOLE,
+            )
+        except ImportError:
+            return 0
+
+        existing_ids = {q.get("id") for q in self.questions}
+        answer_counts: dict[str, int] = {}
+        for q in self.questions:
+            answer_counts[q["answer"]] = answer_counts.get(q["answer"], 0) + 1
+
+        imported = 0
+        questions_to_add = []
+
+        # All answer tokens for distractor pool
+        all_words = set()
+        for a, b in SYNONYMS:
+            all_words.update([a, b])
+        for a, b in ANTONYMS:
+            all_words.update([a, b])
+        for defn, word in DEFINITIONS:
+            all_words.add(word)
+        for part, whole in PART_WHOLE:
+            all_words.update([part, whole])
+
+        all_words_list = list(all_words)
+
+        # Synonyms: "synonym of happy" → "joyful"
+        for a, b in SYNONYMS:
+            if answer_counts.get(b, 0) < MAX_PER_ANSWER:
+                dist = [w for w in all_words_list if w != b and w != a]
+                questions_to_add.append((
+                    ["synonym", "of", a], b,
+                    random.sample(dist, min(4, len(dist))), "synonym"
+                ))
+            # Reverse
+            if answer_counts.get(a, 0) < MAX_PER_ANSWER:
+                dist = [w for w in all_words_list if w != a and w != b]
+                questions_to_add.append((
+                    ["synonym", "of", b], a,
+                    random.sample(dist, min(4, len(dist))), "synonym"
+                ))
+
+        # Antonyms: "opposite of hot" → "cold"
+        for a, b in ANTONYMS:
+            if answer_counts.get(b, 0) < MAX_PER_ANSWER:
+                dist = [w for w in all_words_list if w != b and w != a]
+                questions_to_add.append((
+                    ["opposite", "of", a], b,
+                    random.sample(dist, min(4, len(dist))), "antonym"
+                ))
+            if answer_counts.get(a, 0) < MAX_PER_ANSWER:
+                dist = [w for w in all_words_list if w != a and w != b]
+                questions_to_add.append((
+                    ["opposite", "of", b], a,
+                    random.sample(dist, min(4, len(dist))), "antonym"
+                ))
+
+        # Definitions: "a large body of salt water" → "ocean"
+        for defn_text, word in DEFINITIONS:
+            if answer_counts.get(word, 0) >= MAX_PER_ANSWER:
+                continue
+            ctx = defn_text.split()
+            dist = [w for _, w in DEFINITIONS if w != word]
+            questions_to_add.append((
+                ctx, word,
+                random.sample(dist, min(4, len(dist))), "definition"
+            ))
+
+        # Part-whole: "wheel is_part_of" → "car"
+        for part, whole in PART_WHOLE:
+            if answer_counts.get(whole, 0) < MAX_PER_ANSWER:
+                dist = [w for _, w in PART_WHOLE if w != whole]
+                questions_to_add.append((
+                    [part, "is_part_of"], whole,
+                    random.sample(dist, min(4, len(dist))), "part_whole"
+                ))
+
+        for ctx, answer, distractors, q_type in questions_to_add:
+            q_id = _make_id("wr_" + " ".join(ctx) + "|" + answer)
+            if q_id in existing_ids:
+                continue
+            while len(distractors) < 4:
+                distractors.append(f"wrong_{len(distractors)}")
+            self.questions.append({
+                "id": q_id,
+                "context_tokens": ctx,
+                "answer": answer,
+                "distractors": distractors[:4],
+                "q_type": q_type,
+                "source": "word_relations",
+                "difficulty_tier": 1,
+                "attempts": 0,
+                "correct_count": 0,
+                "last_used": None,
+                "retired": False,
+            })
+            existing_ids.add(q_id)
+            answer_counts[answer] = answer_counts.get(answer, 0) + 1
+            imported += 1
+
+        return imported
+
     def refresh(self):
         """Re-import any new questions from all sources."""
         added = 0
         added += self._import_from_math_db() or 0
         added += self._import_from_gentrain() or 0
+        added += self._import_from_wikicomp() or 0
+        added += self._import_from_facts() or 0
+        added += self._import_from_analogies() or 0
+        added += self._import_from_sequences() or 0
+        added += self._import_from_word_relations() or 0
         if added:
             self.save()
         return added
@@ -311,6 +791,59 @@ class TextProdDB:
                 q["last_used"] = int(time.time())
                 self.stats["total_attempts"] = self.stats.get("total_attempts", 0) + 1
                 break
+
+    def retire_hopeless(self):
+        """Retire a sample of questions that have never been answered correctly.
+
+        Checks ~2% of active questions per call. For each with 0 correct and
+        attempts > 0: retirement probability = attempts / 100 (capped at 1.0).
+        Called inside save() so it runs periodically during training.
+        """
+        active = self.active_questions()
+        if not active:
+            return 0
+
+        sample_size = max(1, len(active) // 50)  # ~2%
+        sample = random.sample(active, min(sample_size, len(active)))
+
+        retired = 0
+        for q in sample:
+            attempts = q.get("attempts", 0)
+            correct = q.get("correct_count", 0)
+            if attempts > 0 and correct == 0:
+                prob = min(attempts / 100.0, 1.0)
+                if random.random() < prob:
+                    q["retired"] = True
+                    retired += 1
+
+        if retired:
+            self.stats["retired_hopeless"] = self.stats.get("retired_hopeless", 0) + retired
+        return retired
+
+    def unretire_sample(self):
+        """Give a small number of retired questions a second chance.
+
+        Each save, ~1% of retired questions are checked. Each checked
+        question has a 10% chance of being unretired (attempts/correct reset).
+        """
+        retired = [q for q in self.questions if q.get("retired", False)]
+        if not retired:
+            return 0
+
+        sample_size = max(1, len(retired) // 100)  # ~1%
+        sample = random.sample(retired, min(sample_size, len(retired)))
+
+        unretired = 0
+        for q in sample:
+            if random.random() < 0.10:
+                q["retired"] = False
+                q["attempts"] = 0
+                q["correct_count"] = 0
+                unretired += 1
+
+        if unretired:
+            self.stats["unretired"] = self.stats.get("unretired", 0) + unretired
+        return unretired
 
     def rerank_questions(self):
         """Re-rank by percentile into 10 tiers."""
