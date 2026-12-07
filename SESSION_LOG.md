@@ -2,6 +2,93 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 87 — 2026-12-07 | Priority: Head retargeting, control token design philosophy, graph algorithm controls
+
+**Tasks accomplished:**
+
+- **Predictive head retargeting** — Confidence and novelty heads were broken (zero separation, derived targets). Redesigned both as self-supervised predictive heads:
+  - **Confidence head**: Now predicts direction of familiarity change. Target = `sigmoid(fam_delta * 10.0)`. >0.5 = "action moves to more familiar state". Trains on prediction vs. actual WM familiarity transition — no teacher labels.
+  - **Novelty head**: Now predicts magnitude of activation landscape change. Target = `sigmoid(L1(fingerprint_before, fingerprint_after) / 8 * 8.0 - 2.0)`. Completely independent from confidence (magnitude vs. direction). Uses 8-dim activation summary fingerprint.
+  - Added `compute_activation_fingerprint()` to WM — public wrapper for `_compute_activation_summary()`.
+  - Confidence verification now uses binary direction match (pred > 0.5 vs target > 0.5) instead of within-0.15 threshold.
+  - Value head expected to improve as conf/novelty inputs carry real signal.
+  - Previous broken targets: confidence trained on static edge connectivity metric (same for correct/wrong), novelty was `0.8*(1-conf) + 0.2*growth` (zero independence).
+
+- **Control token design philosophy** — Established two-purpose framework:
+  1. **Functional tokens**: Ensure the model has action ability to interact with environments (submit, generate, absorb, buffer I/O)
+  2. **Algorithmic tokens**: Classical data analysis algorithms adapted to WM activation graph, providing composable transforms
+
+- **Full control token audit** — Mapped all 31 active controls against classical graph algorithm families. Identified 4 algorithmic gaps: community detection, shortest path, RANSAC consensus, histogram equalization, connectivity sorting.
+
+- **5 new graph algorithm controls implemented**:
+  - **bridge** (Enrichment) — BFS shortest path between two distant activated peaks. Activates intermediate nodes, writes path to buffer. Use case: analogies, multi-step reasoning.
+  - **cluster** (Re-weighting) — Local clustering coefficient per activated node. Boost nodes in tight triangles (0.3-1.7x scale). Use case: separating mixed concept clusters.
+  - **sortByEdge** (Re-weighting) — Rewrite activations proportional to rank by active-edge-count. Most-connected → highest activation. Use case: connectivity-based ranking.
+  - **consensus** (Removal) — RANSAC-style: sample random triads, keep nodes frequently in triangles (inliers), deactivate outliers. Use case: noise filtering via graph structure.
+  - **histogram** (Re-weighting) — Histogram equalization on activations by mean edge weight to active set. Removes magnitude bias. Use case: normalize before scoring.
+
+- All 5 controls enabled in ENABLED_CONTROLS (train_incremental.py). Total active controls: 36.
+
+- **Dashboard update** — Control token usage display now groups by Functional vs Algorithmic with separate totals and collapsible sections.
+
+- **TextProdDB** (from earlier this session):
+  - Added probabilistic retirement (`retire_hopeless()`) and unretirement (`unretire_sample()`)
+  - Added 5 new question importers from existing environments (wikicomp, facts, analogies, sequences, word_relations)
+  - Fixed dashboard retired count display
+
+**Head status before retargeting:**
+
+| Head | Status | Root Cause |
+|------|--------|------------|
+| Reward | Working (corr 0.43) | Trains on actual env reward |
+| Confidence | Broken (no separation) | Target was edge connectivity — same for correct/wrong |
+| Novelty | Broken (no discrimination) | Target = 0.8*(1-conf) + 0.2*growth — just inverted confidence |
+| Value | Broken (MAE 4.7) | Broken conf/novelty as inputs + noisy GAE returns |
+| Scoring | Working (CE on correctness) | Trains on ground truth |
+
+**TextProd progress review (epoch 1692):**
+
+| Metric | Value | Trend |
+|--------|-------|-------|
+| Running avg | 1.93% | Slight ↑ |
+| Reward corr | 0.43 | ↑ improving |
+| Conf verification | 68% | ↑ toward 70% |
+| Steps/round | 1.76 | Stable |
+| Buffer hit rate | 93.1% | Stable |
+| WM nodes | 71,697 | Growing |
+| TextProdDB active | 12,334 | After retirement |
+| TextProdDB retired | 1,383 | Probabilistic |
+
+**Per-qtype accuracy (last 100 epochs, top performers):**
+
+| Type | Attempts | Correct | Accuracy |
+|------|----------|---------|----------|
+| logic_set | 8 | 7 | 87.5% |
+| logic_syllogism | 15 | 13 | 86.7% |
+| percentage | 27 | 5 | 18.5% |
+| fraction | 40 | 6 | 15.0% |
+| basic | 115 | 13 | 11.3% |
+| math_statement | 1,473 | 129 | 8.8% |
+
+**Control token audit — algorithm coverage:**
+
+| Algorithm Family | WM Adaptation | Controls |
+|-----------------|---------------|----------|
+| BFS/Traversal | 1-hop, 2-hop expansion | probe, decompose, bridge (NEW) |
+| PageRank/Centrality | Degree-based boosting | converge, writePivot |
+| Community Detection | Clustering coefficient | cluster (NEW) |
+| Shortest Path | BFS between clusters | bridge (NEW) |
+| RANSAC/Consensus | Triad sampling, outlier removal | consensus (NEW) |
+| Graph Diffusion | Propagation with decay | spread |
+| Sorting/Ranking | Rank by connectivity | sortByEdge (NEW) |
+| Histogram Eq. | Equalize by edge weight bins | histogram (NEW) |
+| Differential Analysis | Compare option sets | contrast |
+| Filtering/Selection | Threshold, peak extraction | suppress, gate, isolate, dampen |
+| Set Intersection | Shared neighbors | query_compare |
+| Sequence Matching | Positional co-occurrence | query_sequence |
+
+**Next session:** Monitor head retargeting results — expect conf separation to appear, nov discrimination to emerge, value MAE to decrease. Confirm new graph algorithm controls get usage. Run sandbox after heads stabilize.
+
 ## Session 84 — 2026-12-03 | Priority: Value head, control token evaluation, TextProd rewrite, spoke signal
 
 **Tasks accomplished:**

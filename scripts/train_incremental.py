@@ -92,6 +92,9 @@ ENABLED_CONTROLS = {
     "«writePivot»", "«writeSequence»",
     "«generateConstrained»",
     "«rewind»",
+    # Graph algorithm controls (S87)
+    "«bridge»", "«cluster»", "«sortByEdge»",
+    "«consensus»", "«histogram»",
     # Data-transform controls (S86 A/B test — replacing absorbSelective + sampleBuffer)
     "«equilibrate»", "«spread»",
 }

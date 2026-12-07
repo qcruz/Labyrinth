@@ -96,8 +96,9 @@ Stabilize the new buffer-separation + rich-edge architecture, then expand domain
 Core identity. Measured through benchmarks.
 
 ### Next Steps
+- **Control token design philosophy (S87)**: Controls serve two purposes: (1) **Functionality** — ensure the model has the action ability to interact with environments (submit, generate, absorb, buffer I/O), and (2) **Data analysis** — algorithms for parsing WM node/edge data that output either activation state changes, buffer writes, or environment actions. Audit both categories regularly: are all functional needs covered? Are the most useful graph algorithms represented?
 - **Spoke signal exploration**: Investigate the "spoke signal" concept — when a WM node is activated, the pattern of its outgoing edges (neighbor count, weight distribution, edge diversity) may carry discriminative signal independent of the neighbor identities. A node with 3 strong spokes to known tokens vs 50 weak spokes to noise tokens looks fundamentally different. Could be a compact per-node feature the AN uses for confidence/novelty estimation. Explore: (1) define spoke fingerprint (degree, mean/max/std edge weight, top-K concentration ratio), (2) test discrimination power on correct-vs-wrong options, (3) if promising, add as WM channel(s).
-- **Novelty head signal redesign**: Predictions still clustered. Needs more training with functional AN at higher difficulties.
+- **Predictive head retargeting (S87)**: Confidence head now predicts familiarity direction (sigmoid of fam_delta). Novelty head now predicts state change magnitude (sigmoid of L1 fingerprint delta). Both self-supervised — no teacher labels. Monitor: conf separation should appear, nov discrimination should appear, value MAE should decrease as inputs improve.
 - **Train query→optionState→submit sequence**: AN currently skips queries — goes straight to optionState→submit.
 - **Train AN on SignalRecognitionEnv**: Measure empty-WM accuracy after training — target >30%.
 - **Rephrase/format via TextGen**: Control token that passes context to TextGen for cleaning.

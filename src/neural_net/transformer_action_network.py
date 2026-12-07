@@ -118,9 +118,10 @@ class TransformerActionNetwork(nn.Module):
             nn.Linear(self.d_model, 1),
         )
 
-        # Confidence head: scalar transition confidence from context token.
-        # Predicts whether the next action will move to a more familiar WM state.
-        # Trained via BCE against familiarity(t+1) > familiarity(t).
+        # Confidence head: predicts direction of familiarity change.
+        # >0.5 = "this action will move to more familiar WM state"
+        # <0.5 = "this action will move to less familiar WM state"
+        # Trained via MSE against sigmoid(fam_delta * scale).
         # Active every step in ALL environments.
         self.confidence_head = nn.Sequential(
             nn.Linear(self.d_model, self.d_model),
@@ -129,9 +130,11 @@ class TransformerActionNetwork(nn.Module):
             nn.Sigmoid(),
         )
 
-        # Novelty head: scalar state familiarity from context token.
-        # Predicts how familiar the current WM activation state is.
-        # Trained via MSE against WM.compute_familiarity().
+        # Novelty head: predicts magnitude of activation landscape change.
+        # High = "this action will cause a big state transition"
+        # Low = "state will stay similar after this action"
+        # Trained via MSE against sigmoid(L1_fingerprint_delta * scale).
+        # Independent from confidence (magnitude vs direction).
         # Active every step in ALL environments.
         self.novelty_head = nn.Sequential(
             nn.Linear(self.d_model, self.d_model),

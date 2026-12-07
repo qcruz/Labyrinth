@@ -8,9 +8,9 @@ Every control token is an identifiable transformation on node activation and/or 
 
 | Category | Transform | Active Controls | Shelved |
 |----------|-----------|----------------|---------|
-| **Removal** | Zero/reduce specific node activations | suppress, dampen, gate, isolate | focus, prune |
-| **Enrichment** | Activate new nodes via edge traversal | decompose, rephrase, probe, spread | retrieve, boost, amplify |
-| **Re-weighting** | Rescale activations based on edge/topology | converge, equilibrate, contrast | sharpen, normalize |
+| **Removal** | Zero/reduce specific node activations | suppress, dampen, gate, isolate, consensus | focus, prune |
+| **Enrichment** | Activate new nodes via edge traversal | decompose, rephrase, probe, spread, bridge | retrieve, boost, amplify |
+| **Re-weighting** | Rescale activations based on edge/topology | converge, equilibrate, contrast, cluster, sortByEdge, histogram | sharpen, normalize |
 | **Propagation** | Spread activation to neighbors | spread | retrieve, boost, sweep |
 | **Query** | Read WM state into buffer/activation | query_direct, query_compare, query_sequence, query_edge | query_rank |
 | **Buffer I/O** | Move data between buffer and activation | writeTop, writeText, appendText, clearText, readActivation, readFiltered | writePivot, writeSequence, sampleBuffer |
@@ -18,6 +18,7 @@ Every control token is an identifiable transformation on node activation and/or 
 | **Generation** | Call TextGen | generate | generateConstrained |
 | **Workflow** | Control flow | submit, optionState | skip, rewind |
 | **Combo** | Multi-step operations | refine, probe, contrast | amplify, sweep |
+| **Graph Algorithms** | Classical algorithms on activation graph | bridge, cluster, sortByEdge, consensus, histogram | — |
 
 ## A/B Testing Protocol
 
@@ -74,11 +75,28 @@ For A/B testing, swap controls in matched pairs:
 | absorbSelective | S86 | 0.2% | Absorb variant, never differentiated from absorb |
 | sampleBuffer | S86 | 0.2% | Random exploration, no targeted value |
 
+#### S87: Graph algorithm controls (bridge, cluster, sortByEdge, consensus, histogram)
+
+**Hypothesis:** The AN benefits from having classical data analysis algorithms available as control tokens, adapted to the activation graph format. These provide fundamental composable transforms the AN can chain together.
+
+**bridge** — BFS shortest path between two distant activated peaks. Writes intermediate path tokens to buffer. Category: Enrichment. Use case: analogies, multi-step reasoning.
+
+**cluster** — Local clustering coefficient per activated node. Boost nodes in tight clusters (triangles), reduce isolated nodes. Category: Re-weighting. Use case: separating mixed concept clusters.
+
+**sortByEdge** — Rewrite activation values proportional to rank by active edge count. Most-connected → highest activation. Category: Re-weighting. Use case: connectivity-based ranking.
+
+**consensus** — RANSAC-style: sample random triads, keep nodes that frequently appear in triangles (inliers), deactivate nodes that don't (outliers). Category: Removal. Use case: noise filtering via graph structure.
+
+**histogram** — Histogram equalization: bin by mean edge weight to active set, redistribute activations uniformly across bins. Removes magnitude bias. Category: Re-weighting. Use case: normalize before scoring.
+
+**Tracking:** Add to ENABLED_CONTROLS. Compare all-time % after 200 epochs. Success = any exceeds 1.0%.
+
 ## Future Candidates
 
 Controls to consider when gaps are identified:
 
 - **Invert** — Activate well-connected but currently-inactive nodes. Explores "what the AN hasn't looked at yet." Category: Enrichment.
-- **Rank-compress** — Replace activation values with rank order (uniform spacing). Removes magnitude bias. Category: Re-weighting.
 - **compareOptions** — Run scoring head on content options, write top-scored to buffer. Bridges evaluate-then-decide. Category: Query.
 - **anchor** — Lock specific activated nodes so they survive decay/suppress. Category: Removal (inverse).
+- **walk** — Random walk from peak activation, N steps weighted by edge strength, activate visited nodes with decay. Category: Propagation. Stochastic exploration complement to deterministic spread.
+- **diff** — Save/compare activation snapshots, write changed nodes to buffer. Category: Query. Meta-analysis of own actions.

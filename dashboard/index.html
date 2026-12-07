@@ -1502,29 +1502,89 @@ function renderControlTokenTotals(history) {
   const grand = Object.values(totals).reduce((s, v) => s + v, 0);
   if (grand === 0) { container.innerHTML = '<p style="color:var(--muted)">No actions recorded</p>'; return; }
   const sorted = Object.entries(totals).sort((a, b) => b[1] - a[1]);
+
   // Shelved controls — code retained but removed from training
   const SHELVED = new Set([
     'skip','focus','sharpen','normalize','scatter',
     'retrieve','amplify','sweep','prune','boost',
     'absorbSelective','sampleBuffer',
   ]);
+
+  // Category mapping: Functional vs Algorithmic
+  const FUNCTIONAL = new Set([
+    'submit','optionState','generate','generateConstrained',
+    'absorb','absorbWeak','rewind',
+    'writeText','appendText','clearText','readActivation','readFiltered',
+    'writeTop','writePivot','writeSequence',
+  ]);
+  const ALGORITHMIC = new Set([
+    'converge','equilibrate','contrast','cluster','sortByEdge','histogram',
+    'spread','decompose','rephrase','probe','refine',
+    'suppress','dampen','gate','isolate','consensus',
+    'queryDirect','queryCompare','querySequence','queryEdge','queryRank',
+    'bridge',
+  ]);
+  // Normalize control name for category lookup
+  const normName = (tok) => tok.replace(/[^a-zA-Z_]/g, '').replace(/_/g, '');
+  const getCategory = (tok) => {
+    const n = normName(tok);
+    // Try exact and common variants
+    for (const name of [n, n.charAt(0).toLowerCase() + n.slice(1)]) {
+      if (FUNCTIONAL.has(name)) return 'functional';
+      if (ALGORITHMIC.has(name)) return 'algorithmic';
+    }
+    // Fallback: check partial matches
+    const lower = n.toLowerCase();
+    if (FUNCTIONAL.has(lower)) return 'functional';
+    if (ALGORITHMIC.has(lower)) return 'algorithmic';
+    return 'other';
+  };
+
   const makeRow = ([tok, count], i, total) => {
     const pct = (count / total * 100);
     const cleanName = tok.replace(/[^a-zA-Z_]/g, '');
     const barW = Math.max(2, pct * 2.5);
     const color = COLORS[i % COLORS.length];
     return `<div style="display:flex;align-items:center;gap:8px;margin:3px 0;">
-      <div style="width:120px;font-size:11px;text-align:right;color:var(--text);font-family:monospace">${cleanName}</div>
+      <div style="width:130px;font-size:11px;text-align:right;color:var(--text);font-family:monospace">${cleanName}</div>
       <div style="width:${barW}px;height:14px;background:${color};border-radius:2px;"></div>
       <div style="font-size:11px;color:var(--muted)">${pct.toFixed(1)}% <span style="font-size:10px">(${count.toLocaleString()})</span></div>
     </div>`;
   };
+
   const active = sorted.filter(([t]) => !SHELVED.has(t.replace(/[^a-zA-Z_]/g, '')));
   const shelved = sorted.filter(([t]) => SHELVED.has(t.replace(/[^a-zA-Z_]/g, '')));
-  const activeRows = active.map((e, i) => makeRow(e, i, grand)).join('');
+
+  // Split active into functional vs algorithmic
+  const funcTokens = active.filter(([t]) => getCategory(t) === 'functional');
+  const algoTokens = active.filter(([t]) => getCategory(t) === 'algorithmic');
+  const otherTokens = active.filter(([t]) => getCategory(t) === 'other');
+
+  const funcTotal = funcTokens.reduce((s, [, c]) => s + c, 0);
+  const algoTotal = algoTokens.reduce((s, [, c]) => s + c, 0);
+  const funcPct = grand > 0 ? (funcTotal / grand * 100).toFixed(1) : '0';
+  const algoPct = grand > 0 ? (algoTotal / grand * 100).toFixed(1) : '0';
+
+  const funcRows = funcTokens.map((e, i) => makeRow(e, i, grand)).join('');
+  const algoRows = algoTokens.map((e, i) => makeRow(e, i + funcTokens.length, grand)).join('');
+  const otherRows = otherTokens.map((e, i) => makeRow(e, i, grand)).join('');
   const shelvedRows = shelved.map((e, i) => makeRow(e, i, grand)).join('');
   const epochCount = history.filter(h => h.epoch > ctrlClearEpoch && h.controls).length;
-  container.innerHTML = `<div style="padding:8px 0;">${activeRows}</div>
+
+  container.innerHTML = `
+    <div style="display:flex;gap:24px;margin-bottom:8px;">
+      <div style="font-size:12px;"><span style="color:var(--accent);font-weight:600;">Functional</span> <span style="color:var(--muted)">${funcPct}% (${funcTotal.toLocaleString()})</span></div>
+      <div style="font-size:12px;"><span style="color:var(--purple);font-weight:600;">Algorithmic</span> <span style="color:var(--muted)">${algoPct}% (${algoTotal.toLocaleString()})</span></div>
+    </div>
+    <details open style="margin-bottom:8px;">
+      <summary style="font-size:11px;color:var(--accent);cursor:pointer;font-weight:600;">Functional — workflow, buffer I/O, generation, WM write (${funcTokens.length})</summary>
+      <div style="padding:4px 0;">${funcRows}</div>
+    </details>
+    <details open style="margin-bottom:8px;">
+      <summary style="font-size:11px;color:var(--purple);cursor:pointer;font-weight:600;">Algorithmic — graph analysis, re-weighting, removal, enrichment, query (${algoTokens.length})</summary>
+      <div style="padding:4px 0;">${algoRows}</div>
+    </details>
+    ${otherTokens.length ? `<details style="margin-bottom:8px;"><summary style="font-size:11px;color:var(--muted);cursor:pointer;">Other (${otherTokens.length})</summary><div style="padding:4px 0;">${otherRows}</div></details>` : ''}
     <div style="font-size:11px;color:var(--muted);margin-top:4px;">Total: ${grand.toLocaleString()} actions across ${Object.keys(controls).length} domains (${epochCount} epochs${ctrlClearEpoch > 0 ? ', since ep ' + ctrlClearEpoch : ''})</div>
     ${shelved.length ? `<details style="margin-top:8px;"><summary style="font-size:11px;color:var(--muted);cursor:pointer;">Shelved controls (${shelved.length})</summary><div style="padding:4px 0;opacity:0.6;">${shelvedRows}</div></details>` : ''}`;
 }

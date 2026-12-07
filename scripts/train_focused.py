@@ -113,7 +113,7 @@ def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
             [], [], [], [], [], [], [], []
         # Per-step familiarity for transition targets
         step_familiarities = []
-        step_act_confs = []   # activation confidence per step (new conf target)
+        step_fingerprints = []  # 8-dim activation summary before each step
         step_conf_preds = []
         step_nov_preds = []
         step_ctx_opts = []  # (ctx_t, opt_t) for head training
@@ -126,8 +126,9 @@ def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
         wm.activate_context(ctx_tokens)
         skip_decay = True  # don't decay the first step after activation
 
-        # Record initial familiarity
+        # Record initial familiarity and fingerprint
         step_familiarities.append(wm.compute_familiarity())
+        step_fingerprints.append(wm.compute_activation_fingerprint())
 
         while not done:
             tokens = env.get_problem_tokens()
@@ -166,10 +167,9 @@ def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
             obs, reward, done, info = env.step(action.item())
             rews.append(reward)
 
-            # Record familiarity AFTER action (for novelty target)
+            # Record familiarity and fingerprint AFTER action
             step_familiarities.append(wm.compute_familiarity())
-            # Record activation confidence (new confidence target)
-            step_act_confs.append(wm.compute_activation_confidence())
+            step_fingerprints.append(wm.compute_activation_fingerprint())
 
             # Mark submit steps with actual correctness; non-submit steps get -1 sentinel
             if info.get("content_selected") is not None:
@@ -223,34 +223,48 @@ def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
                 wm.clear_context_activation()
                 wm.activate_context(new_ctx)
                 skip_decay = True
-                # Update familiarity and activation confidence after re-activation
+                # Update familiarity and fingerprint after re-activation
                 step_familiarities[-1] = wm.compute_familiarity()
-                step_act_confs[-1] = wm.compute_activation_confidence()
+                step_fingerprints[-1] = wm.compute_activation_fingerprint()
 
         if not rews:
             continue
 
-        # Compute per-step head targets from familiarity trajectory
-        # step_familiarities has len(rews)+1 entries: [before_step0, after_step0, after_step1, ...]
-        # step_act_confs has len(rews) entries: one per action step
+        # Compute per-step head targets from familiarity + fingerprint trajectories
+        # step_familiarities has len(rews)+1 entries: [before_step0, after_step0, ...]
+        # step_fingerprints has len(rews)+1 entries: 8-dim activation summary before/after
+        import math as _math
+        CONF_SCALE = 10.0   # sigmoid steepness for familiarity delta
+        NOV_SCALE = 8.0     # sigmoid steepness for change magnitude
+        NOV_SHIFT = 2.0     # shift so small changes → low novelty
+
         for t in range(len(rews)):
             fam_before = step_familiarities[t]
             fam_after = step_familiarities[t + 1]
-            # Confidence target = activation connectivity (how well-known is current state)
-            conf_target = step_act_confs[t]
-            # Novelty target = inverse of confidence + WM growth blend
-            # High novelty = unfamiliar state (low edge connectivity) + growing WM
-            nov_target = 0.8 * (1.0 - conf_target) + 0.2 * growth_rate
+
+            # Confidence target: predict direction of familiarity change
+            # >0.5 = moved to more familiar, <0.5 = moved to less familiar
+            fam_delta = fam_after - fam_before
+            conf_target = 1.0 / (1.0 + _math.exp(-fam_delta * CONF_SCALE))
+
+            # Novelty target: predict magnitude of activation landscape change
+            # High = big state change, Low = state stayed similar
+            fp_before = step_fingerprints[t]
+            fp_after = step_fingerprints[t + 1]
+            raw_magnitude = sum(abs(a - b) for a, b in zip(fp_before, fp_after)) / 8.0
+            nov_target = 1.0 / (1.0 + _math.exp(-(raw_magnitude * NOV_SCALE - NOV_SHIFT)))
 
             all_nov_preds.append(step_nov_preds[t])
             all_nov_targets.append(nov_target)
             all_conf_preds.append(step_conf_preds[t])
             all_conf_targets.append(conf_target)
 
-            # Confidence verification: does confidence correctly identify well-known states?
-            # Both pred and target are 0-1 continuous; "correct" = within 0.15 of target
+            # Confidence verification: did head correctly predict transition direction?
+            # pred > 0.5 means "predicted more familiar"; target > 0.5 means "actually more familiar"
             conf_total_count += 1
-            if abs(step_conf_preds[t] - conf_target) < 0.15:
+            pred_direction = step_conf_preds[t] > 0.5
+            actual_direction = conf_target > 0.5
+            if pred_direction == actual_direction:
                 conf_correct_count += 1
 
             # Compute intrinsic reward for this step
@@ -508,8 +522,8 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
                 scorer_opt.step()
 
     # Confidence + Novelty head training (universal, every step, all environments)
-    # Confidence: BCE on transition targets (did familiarity increase?)
-    # Novelty: MSE on familiarity targets (how familiar is current WM state?)
+    # Confidence: MSE on familiarity direction (predict whether familiarity increases/decreases)
+    # Novelty: MSE on state change magnitude (predict how much activation landscape changes)
     if head_train_samples:
         # Group by option width for batching
         by_width_h = {}
@@ -531,12 +545,12 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
                 conf_tgt_b = torch.tensor([s[3] for s in samples])
 
                 _, _ = an.forward((ctx_b, opt_b))
-                # Confidence: activation connectivity (MSE, continuous 0-1 target)
+                # Confidence: predict familiarity direction (MSE, 0-1 sigmoid target)
                 conf_pred = an.last_confidence  # [batch]
                 if conf_pred is not None and conf_pred.shape == conf_tgt_b.shape:
                     conf_loss_total = conf_loss_total + F.mse_loss(
                         conf_pred, conf_tgt_b) * len(conf_tgt_b)
-                # Novelty: scalar state familiarity
+                # Novelty: predict state change magnitude (MSE, 0-1 sigmoid target)
                 nov_pred = an.last_novelty  # [batch]
                 if nov_pred is not None and nov_pred.shape == nov_tgt_b.shape:
                     nov_loss_total = nov_loss_total + F.mse_loss(

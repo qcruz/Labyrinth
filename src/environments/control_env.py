@@ -107,6 +107,11 @@ CTRL_SAMPLE_BUFFER = "«sampleBuffer»"        # sample random buffer token, act
 # Phase 12: Data-transform controls (S86 A/B test)
 CTRL_EQUILIBRATE = "«equilibrate»"           # rescale activations by mean edge weight to active set
 CTRL_SPREAD = "«spread»"                     # 1-hop spread from top-K peaks only, edge-weighted
+CTRL_BRIDGE = "«bridge»"                     # BFS shortest path between two activated clusters
+CTRL_CLUSTER = "«cluster»"                   # boost nodes in tight local clusters, reduce isolates
+CTRL_SORT_EDGE = "«sortByEdge»"              # rewrite activations proportional to active edge count
+CTRL_CONSENSUS = "«consensus»"               # RANSAC-style consensus: keep inlier core, deactivate outliers
+CTRL_HISTOGRAM = "«histogram»"               # histogram equalization on activations by edge weight bins
 
 # Display names for logging (strip delimiters)
 CTRL_DISPLAY_NAMES = {t: t.strip("«»") for t in [
@@ -124,6 +129,7 @@ CTRL_DISPLAY_NAMES = {t: t.strip("«»") for t in [
     CTRL_WRITE_PIVOT, CTRL_WRITE_SEQUENCE, CTRL_GENERATE_CONSTRAINED,
     CTRL_REWIND, CTRL_SAMPLE_BUFFER,
     CTRL_EQUILIBRATE, CTRL_SPREAD,
+    CTRL_BRIDGE, CTRL_CLUSTER, CTRL_SORT_EDGE, CTRL_CONSENSUS, CTRL_HISTOGRAM,
 ]}
 
 ALL_CONTROL_TOKENS = [
@@ -141,6 +147,7 @@ ALL_CONTROL_TOKENS = [
     CTRL_WRITE_PIVOT, CTRL_WRITE_SEQUENCE, CTRL_GENERATE_CONSTRAINED,
     CTRL_REWIND, CTRL_SAMPLE_BUFFER,
     CTRL_EQUILIBRATE, CTRL_SPREAD,
+    CTRL_BRIDGE, CTRL_CLUSTER, CTRL_SORT_EDGE, CTRL_CONSENSUS, CTRL_HISTOGRAM,
 ]
 
 
@@ -619,6 +626,16 @@ class ControlEnv(Environment):
             reward = self._do_equilibrate(info)
         elif chosen == CTRL_SPREAD:
             reward = self._do_spread(info)
+        elif chosen == CTRL_BRIDGE:
+            reward = self._do_bridge(info)
+        elif chosen == CTRL_CLUSTER:
+            reward = self._do_cluster(info)
+        elif chosen == CTRL_SORT_EDGE:
+            reward = self._do_sort_edge(info)
+        elif chosen == CTRL_CONSENSUS:
+            reward = self._do_consensus(info)
+        elif chosen == CTRL_HISTOGRAM:
+            reward = self._do_histogram(info)
         else:
             reward = self._on_control(chosen, info)
 
@@ -2796,6 +2813,324 @@ class ControlEnv(Environment):
 
         info["spread_peaks"] = len(peaks)
         info["spread_new_nodes"] = spread_count
+        return 0.0
+
+    def _do_bridge(self, info: dict) -> float:
+        """BFS shortest path between two distant activated peaks.
+
+        Finds the two highest-activation nodes that do NOT share a direct edge,
+        then runs BFS to find the shortest path between them through the WM graph.
+        Activates all intermediate path nodes and writes the path tokens to buffer.
+        Useful for analogies, multi-step reasoning, and discovering relational chains.
+        """
+        if not self._wm:
+            return 0.0
+
+        wm = self._wm
+        act = wm._ctx_activation
+        if len(act) < 2:
+            info["bridge_skip"] = "too_few"
+            return 0.0
+
+        # Find two strongest activated nodes that aren't direct neighbors
+        sorted_act = sorted(act.items(), key=lambda x: x[1], reverse=True)
+        source, target = None, None
+        for i, (nid_a, _) in enumerate(sorted_act):
+            for nid_b, _ in sorted_act[i + 1:]:
+                nbs_a = wm._neighbors.get(nid_a, set())
+                if nid_b not in nbs_a:
+                    source, target = nid_a, nid_b
+                    break
+            if source is not None:
+                break
+
+        if source is None:
+            # All top nodes are directly connected — no bridge needed
+            info["bridge_skip"] = "all_connected"
+            return 0.0
+
+        # BFS from source to target, max depth 6
+        from collections import deque
+        visited = {source: None}
+        queue = deque([(source, 0)])
+        found = False
+        while queue:
+            current, depth = queue.popleft()
+            if depth >= 6:
+                continue
+            for nb in wm._neighbors.get(current, set()):
+                if nb not in visited:
+                    visited[nb] = current
+                    if nb == target:
+                        found = True
+                        break
+                    queue.append((nb, depth + 1))
+            if found:
+                break
+
+        if not found:
+            info["bridge_skip"] = "no_path"
+            return 0.0
+
+        # Reconstruct path
+        path = []
+        node = target
+        while node is not None:
+            path.append(node)
+            node = visited[node]
+        path.reverse()
+
+        # Activate intermediate path nodes, write path tokens to buffer
+        intermediates = path[1:-1]  # exclude source and target (already active)
+        activated = 0
+        path_tokens = []
+        rev_vocab = {v: k for k, v in wm.vocab.items()} if hasattr(wm, 'vocab') else {}
+        for nid in path:
+            token = rev_vocab.get(nid, f"#{nid}")
+            path_tokens.append(token)
+        for nid in intermediates:
+            if nid not in act:
+                act[nid] = 0.5
+                activated += 1
+            else:
+                act[nid] = min(act[nid] + 0.3, 1.0)
+
+        if activated:
+            wm._ctx_emb_dirty = True
+            wm._cached_activation_summary = None
+
+        # Write path to buffer
+        if path_tokens:
+            self.string_buffer = path_tokens
+
+        info["bridge_path_len"] = len(path)
+        info["bridge_activated"] = activated
+        return 0.0
+
+    def _do_cluster(self, info: dict) -> float:
+        """Compute local clustering coefficient per activated node. Boost clustered, reduce isolated.
+
+        For each activated node, measure what fraction of its activated neighbors
+        are also neighbors of each other (triangle density). Nodes in tight clusters
+        get boosted; nodes whose neighbors don't connect to each other get reduced.
+        This is the graph-theoretic clustering coefficient adapted to the active set.
+        """
+        if not self._wm:
+            return 0.0
+
+        wm = self._wm
+        act = wm._ctx_activation
+        if len(act) < 4:
+            info["cluster_skip"] = "too_few"
+            return 0.0
+
+        active_set = set(act.keys())
+
+        # Compute local clustering coefficient for each activated node
+        coefficients = {}
+        for nid in active_set:
+            nbs = wm._neighbors.get(nid, set())
+            active_nbs = list(nbs & active_set)
+            k = len(active_nbs)
+            if k < 2:
+                coefficients[nid] = 0.0
+                continue
+            # Count edges among active neighbors (sample if too many)
+            import random as _rng
+            if k <= 15:
+                triangle_edges = 0
+                for i, a in enumerate(active_nbs):
+                    a_nbs = wm._neighbors.get(a, set())
+                    for b in active_nbs[i + 1:]:
+                        if b in a_nbs:
+                            triangle_edges += 1
+                possible = k * (k - 1) // 2
+                coefficients[nid] = triangle_edges / possible if possible > 0 else 0.0
+            else:
+                # Sample 50 pairs
+                hits = 0
+                samples = 50
+                for _ in range(samples):
+                    a, b = _rng.sample(active_nbs, 2)
+                    a_nbs = wm._neighbors.get(a, set())
+                    if b in a_nbs:
+                        hits += 1
+                coefficients[nid] = hits / samples
+
+        if not coefficients:
+            return 0.0
+
+        # Rescale activations: multiply by (0.3 + 1.4 * cc)
+        # cc=0 → 0.3x (reduced), cc=0.5 → 1.0x (neutral), cc=1.0 → 1.7x (boosted)
+        adjusted = 0
+        for nid in active_set:
+            cc = coefficients.get(nid, 0.0)
+            scale = 0.3 + 1.4 * cc
+            act[nid] = min(act[nid] * scale, 1.0)
+            adjusted += 1
+
+        if adjusted:
+            wm._ctx_emb_dirty = True
+            wm._cached_activation_summary = None
+
+        mean_cc = sum(coefficients.values()) / len(coefficients) if coefficients else 0.0
+        info["cluster_adjusted"] = adjusted
+        info["cluster_mean_cc"] = round(mean_cc, 4)
+        return 0.0
+
+    def _do_sort_edge(self, info: dict) -> float:
+        """Sort activations by connectivity: rewrite values proportional to active edge count.
+
+        For each activated node, count how many edges it has to other activated nodes.
+        Then rewrite activation values so the most-connected node gets the highest
+        activation and the least-connected gets the lowest, preserving relative ordering
+        by connectivity. This is a rank-based transform — activation magnitude becomes
+        a pure function of local connectivity structure.
+        """
+        if not self._wm:
+            return 0.0
+
+        wm = self._wm
+        act = wm._ctx_activation
+        if len(act) < 3:
+            info["sort_edge_skip"] = "too_few"
+            return 0.0
+
+        active_set = set(act.keys())
+
+        # Count active edges per node
+        edge_counts = {}
+        for nid in active_set:
+            nbs = wm._neighbors.get(nid, set())
+            edge_counts[nid] = len(nbs & active_set)
+
+        # Sort by edge count, assign linearly spaced activation values
+        sorted_nodes = sorted(edge_counts.items(), key=lambda x: x[1])
+        n = len(sorted_nodes)
+        for rank, (nid, _) in enumerate(sorted_nodes):
+            # Linear map: rank 0 → 0.1, rank n-1 → 1.0
+            act[nid] = 0.1 + 0.9 * (rank / max(n - 1, 1))
+
+        wm._ctx_emb_dirty = True
+        wm._cached_activation_summary = None
+
+        info["sort_edge_nodes"] = n
+        info["sort_edge_max_edges"] = sorted_nodes[-1][1] if sorted_nodes else 0
+        return 0.0
+
+    def _do_consensus(self, info: dict) -> float:
+        """RANSAC-style consensus detection among activated nodes.
+
+        Samples random triads of activated nodes. A triad is "consistent" if all
+        three pairs share edges (triangle). Count how often each node appears in
+        consistent triads. Nodes that frequently appear in triangles are "inliers"
+        (part of the consensus). Nodes that rarely appear are "outliers" (noise).
+        Deactivate outlier nodes that fall below the consensus threshold.
+        """
+        if not self._wm:
+            return 0.0
+
+        wm = self._wm
+        act = wm._ctx_activation
+        if len(act) < 5:
+            info["consensus_skip"] = "too_few"
+            return 0.0
+
+        import random as _rng
+
+        active_list = list(act.keys())
+        n = len(active_list)
+
+        # Sample triads: min(100, n*3) random samples
+        n_samples = min(100, n * 3)
+        inlier_count = {nid: 0 for nid in active_list}
+        total_appearances = {nid: 0 for nid in active_list}
+
+        for _ in range(n_samples):
+            triad = _rng.sample(active_list, min(3, n))
+            if len(triad) < 3:
+                continue
+            a, b, c = triad
+            # Check if all three pairs share edges (complete triangle)
+            nbs_a = wm._neighbors.get(a, set())
+            nbs_b = wm._neighbors.get(b, set())
+            is_triangle = (b in nbs_a and c in nbs_a and c in nbs_b)
+
+            for nid in triad:
+                total_appearances[nid] += 1
+                if is_triangle:
+                    inlier_count[nid] += 1
+
+        # Compute consensus ratio per node
+        deactivated = 0
+        for nid in active_list:
+            total = total_appearances[nid]
+            if total < 3:
+                continue  # too few samples to judge
+            ratio = inlier_count[nid] / total
+            if ratio < 0.1:
+                # Outlier: appears in very few triangles — deactivate
+                del act[nid]
+                deactivated += 1
+            elif ratio < 0.3:
+                # Weak: reduce activation
+                act[nid] *= 0.4
+
+        if deactivated:
+            wm._ctx_emb_dirty = True
+            wm._cached_activation_summary = None
+
+        info["consensus_sampled"] = n_samples
+        info["consensus_deactivated"] = deactivated
+        info["consensus_survived"] = len(act)
+        return 0.0
+
+    def _do_histogram(self, info: dict) -> float:
+        """Histogram equalization on activations using edge weight distribution.
+
+        Bins activated nodes by their mean edge weight to the active set. Then
+        redistributes activation values so that each bin gets equal representation
+        in the activation spectrum. Nodes in sparse edge-weight bins get boosted,
+        nodes in dense bins get compressed. This removes magnitude bias and spreads
+        information evenly across the activation range — analogous to histogram
+        equalization in image processing.
+        """
+        if not self._wm:
+            return 0.0
+
+        wm = self._wm
+        act = wm._ctx_activation
+        if len(act) < 4:
+            info["histogram_skip"] = "too_few"
+            return 0.0
+
+        active_set = set(act.keys())
+
+        # Compute mean edge weight per node to active neighbors
+        edge_means = {}
+        for nid in active_set:
+            nbs = wm._neighbors.get(nid, set())
+            active_nbs = nbs & active_set
+            if not active_nbs:
+                edge_means[nid] = 0.0
+                continue
+            w_sum = sum(wm._get_raw_edge_weight(nid, nb) for nb in active_nbs)
+            edge_means[nid] = w_sum / len(active_nbs)
+
+        if not edge_means:
+            return 0.0
+
+        # Sort by edge mean, assign equalized activations
+        sorted_nodes = sorted(edge_means.items(), key=lambda x: x[1])
+        n = len(sorted_nodes)
+        for rank, (nid, _) in enumerate(sorted_nodes):
+            # CDF mapping: rank → uniform [0.1, 1.0]
+            act[nid] = 0.1 + 0.9 * (rank / max(n - 1, 1))
+
+        wm._ctx_emb_dirty = True
+        wm._cached_activation_summary = None
+
+        info["histogram_nodes"] = n
         return 0.0
 
     def _get_absorbable_content(self) -> list[str]:

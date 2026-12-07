@@ -3107,6 +3107,14 @@ class TokenGraphWorldModel(nn.Module):
         # Sigmoid with steepness 1.0 on z-score: ±2 std → 0.12/0.88
         return 1.0 / (1.0 + math.exp(-z))
 
+    def compute_activation_fingerprint(self) -> list[float]:
+        """Return 8-dim activation landscape fingerprint for head training.
+
+        Public wrapper around _compute_activation_summary(). Used to measure
+        state change magnitude between steps (before/after action).
+        """
+        return list(self._compute_activation_summary())
+
     def _compute_activation_summary(self, node_filter: set | None = None) -> list[float]:
         """Compute 8 high-level features describing the current activation landscape.
 
