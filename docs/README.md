@@ -25,6 +25,8 @@ Earlier records include the [Session 18 snapshot](archive/current_state_s18.md),
 
 ## Session coverage through Session 87
 
+Read the [chronological review](SESSION_REVIEW.md) for decisions, benchmark changes and unresolved questions.
+
 The [archive](session_archive.md) covers Sessions 1–50. The [main log](../SESSION_LOG.md) begins with Session 51 and displays the newest entry first. Sessions 60 and 61 share an entry.
 
-Sessions 67, 68, 71, 85 and 86 are retrospective reconstructions. Each entry links to its sources. Commits name Sessions 67, 68 and 71 directly. Project notes identify Sessions 85 and 86, whose dates are inferred from the corresponding commits. The Session 86 experiment outcome remains unverified.
+Sessions 67, 68, 71, 73, 85 and 86 are retrospective reconstructions. Each entry links to its sources. Commits name Sessions 67, 68 and 71 directly. Session 73 had only a commit pointer. Its entry retains the discrepancy between the heading and commit dates. Project notes identify Sessions 85 and 86, whose dates are inferred from the corresponding commits. The Session 86 experiment outcome remains unverified.

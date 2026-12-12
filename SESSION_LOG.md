@@ -889,7 +889,10 @@ Root cause: AWE measures "how common is this token in math expressions" not "is 
 
 ## Session 73 — 2026-11-17 | Priority: Performance, dashboard, cleanup
 
-(Session 73 entry was committed as part of d974e7c but not logged here — see commit for details)
+**Reconstructed from commits.** The original heading gives November 17. Both commits below are dated November 20. The exact work date remains uncertain.
+
+- The [commit labeled S73](https://github.com/qcruz/Labyrinth/commit/c27848088f4a0eb14d29d148ffc11b4365248c74) restored unreachable neighbor processing in `_compute_band_stats`. Several edge statistics had been zero. Limiting one-hop simulation to the 50 strongest neighbors reduced the reported time per call from 24.6 ms to 6.4 ms on a 9,000-node graph. The dashboard also corrected epoch timing and added per-domain history.
+- The [cleanup commit cited by the original log](https://github.com/qcruz/Labyrinth/commit/d974e7cc2b89a1ca20cc3d4d595570b9b99a6f47) moved evaluation and scoring onto activation-based fingerprints and archived older paths. Session 74 also discusses the scoring fix. Count it once.
 
 ## Session 72 — 2026-11-17 | Priority: WikiComp investigation, WM signal expansion
 
