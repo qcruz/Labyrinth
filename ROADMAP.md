@@ -1,17 +1,19 @@
 # Labyrinth roadmap
 
-**Start here · 12 December 2026 · Session 88 · E100**
+**Start here · 12 December 2026 · Session 88 · E100 review and E105 sandbox trial**
 
 **Next decision — can the model earn reliable intrinsic reward when graph growth slows?** Keep the blend at zero while testing this. Continue the current run. No reset, training pause or TextGen retraining is required for the review.
 
-The goal is a self-contained continual learner. Success means that a fixed action network benefits measurably from experience, retains earlier capabilities and can keep learning within a memory budget. Immediate reward and long-term value are measured per action across task boundaries. Test questions provide an external check on that learning.
+The goal is a self-contained continual learner. Success means the model benefits measurably from experience, retains earlier capabilities and keeps learning within a memory budget. The fixed-network benchmark isolates memory gains. The online sandbox measures combined memory and weight changes. Immediate reward and long-term value are measured per action across task boundaries. Test questions provide an external check on that learning.
 
-[Latest evidence](docs/reviews/E100-S88.md) · [Session log](SESSION_LOG.md) · [Milestones](MILESTONES.md) · [Review rubric](docs/review_template.md) · [Control registry](docs/CONTROL_TOKENS.md)
+[Online sandbox trial](docs/reviews/E105-sandbox.md) · [Head review](docs/reviews/E100-S88.md) · [Session log](SESSION_LOG.md) · [Milestones](MILESTONES.md) · [Review rubric](docs/review_template.md) · [Control registry](docs/CONTROL_TOKENS.md)
+
+**E105 online trial** — 5/100 before and 3/100 after 320 actions and five updates. No gains and two losses. In the last 64 actions the generated reward averaged +0.0563 against −0.0077 measured feedback. Repeat on a fresh panel at E150 and check whether this sign disagreement and the retention loss recur. Leave the experimental updates isolated.
 
 ## Resume in order
 
 1. Check the latest session, loaded checkpoint, active domains, head targets and local changes. Identify which code the trainer actually loaded. A new process may pick up changes mid-run.
-2. Run `python3 scripts/review_progress.py` from the repository root. The report reads history and logs without changing them. Compare the latest two complete ten-epoch windows. Use `--end 100` to repeat this review in the same lineage. If an exposure panel is pending, refresh after both rows arrive.
+2. Run `python3 scripts/review_progress.py` from the repository root. The report reads history and logs without changing them. Compare the latest two complete ten-epoch windows. Use `--end 100` to repeat this review in the same lineage. If an exposure panel is pending, refresh after the matched retest completes.
 3. Select one item from the queue below. Address invalid measurements, data loss or training faults first. Otherwise choose the unresolved dependency closest to the next milestone. Write the hypothesis, comparison, action budget, success criterion and stopping rule before implementation.
 4. After the test, record the result, the decision it changes and one next action. Update the first paragraph and evidence link. Carry incomplete work forward with a reason and a revisit condition. Keep the trainer, model checkpoint, database checkpoint and project board independent.
 
@@ -30,7 +32,7 @@ The goal is a self-contained continual learner. Success means that a fixed actio
 
 E81–90 included 7,754 actions at growth ≤0.5 with estimated direction reward +0.00094 per action. All 14,150 actions in E91–100 were in epochs above 0.5, so persistence under low growth remains open.
 
-At E100, both sandbox modes scored 2/32 before and after exposure, with no gains, losses or newly available target vocabulary. E50 was 1/32 before and after. The between-checkpoint change cannot be attributed to exposure.
+Historical frozen protocol. At E100, both sandbox modes scored 2/32 before and after exposure, with no gains, losses or newly available target vocabulary. E50 was 1/32 before and after. The between-checkpoint change cannot be attributed to exposure.
 
 Both transition heads reduce squared error versus the same context without action effects. Value explained variance remains negative. The current intrinsic calculation uses direction agreement and growth. Novelty prediction quality is a candidate for a controlled test. No increase in blend follows automatically from these readings.
 
@@ -42,7 +44,7 @@ Both transition heads reduce squared error versus the same context without actio
 | 2 · P1 | Explain immediate reward error. Compare predictions with observed step costs on ordinary actions, explicit submits and forced outcomes. Compare against a constant cost and a trailing reward predictor. | Check whether rising forced endings explain the change. Compare equal action budgets and keep outcome labels out of model inputs. Track net/action, exact output, empty rate and extra characters. |
 | 3 · P4 | Verify forward value over two more blocks. Compare the 64/256-action forecast with the trailing 256-action rate on identical mature samples. Inspect bias, explained variance and trend sign. | Replicate the MAE win. If variance stays negative, test whether predictions follow changes beyond a constant offset. Overlapping windows are dependent. |
 | 4 · P2/P11 | Test reward from novelty prediction accuracy offline. Compare the current formula with a version that rewards accurate change magnitude. Include repeated low-change actions and productive exploration. | Reject a score that favors inactivity, extra output or growth alone. After A and B, propose a small reversible blend experiment against a zero-blend control. |
-| 5 · P11 | Measure sandbox transfer. Compare greedy and sampled exposure on isolated graphs against no exposure with frozen weights and matched prompts. Add an independent panel with known opportunities to acquire missing information. | Report gains, losses, retention, vocabulary coverage and repeated paired deltas. A zero-opportunity panel cannot establish failure to learn. |
+| 5 · P11 | Measure sandbox transfer. Score 100 random active TextProd questions. Run one sandbox session where the reward head drives online updates and the WM can absorb. Retest the identical questions. See the [protocol](docs/review_template.md#matched-sandbox-comparison). | Report gains, losses, retention, vocabulary coverage and repeated paired deltas. A zero-opportunity panel cannot establish failure to learn. |
 | 6 · P4/P5 | Test the seven option slots. Log occupied slots, origin, repeated drafts, overflow, selected position and forced endings. Compare enabled and disabled conditions at equal cost. | Determine whether storing alternatives improves precision or only extends episodes. Check encoder-provided choices and model drafts through the same interface. |
 
 ## Capability map
@@ -68,7 +70,7 @@ The original eleven areas remain a coverage checklist. The [archived roadmap](do
 | Trigger | Existing automation | Review and write-back |
 |---|---|---|
 | Each completed block | Trainer records history. The review command generates a Markdown report on demand | Compare against the preceding block, flag regressions and check five-block control counts. Update the decision if evidence changes |
-| Every 50 epochs | Trainer runs isolated paired sandbox exposure | Confirm both modes, matching IDs and retention. Separate these results from dashboard snapshots |
+| Every 50 epochs | Trainer runs the before, learning and retest sequence on a copy | Confirm 100 matching IDs, updates, gains, losses and retention. Separate these results from dashboard snapshots |
 | Every session | Dashboard tracks progress. Its task board is browser-local | Reconcile active cards with this queue. Put decisions and evidence in the session log. Sync changed docs to GitHub and verify content hashes |
 | Model, reward, data or control change | Target tags and independent checkpoints exist | Record effective epoch, configuration and rollback point. Update rubric, registry, architecture notes and tests where affected. Mark incompatible windows |
 | Every five sessions, next S93, or major change | Manual review | Check all eleven areas, blocked dependencies, test coverage, stale docs and automation failures. Promote one item and explain why |
@@ -76,7 +78,7 @@ The original eleven areas remain a coverage checklist. The [archived roadmap](do
 ### Automation backlog
 
 1. Record a run ID, code revision, enabled controls, data checkpoint and reward formula in each block and paired result. Use those keys to reject mixed comparisons.
-2. Run the read-only review after block completion and both sandbox rows. Save one versioned report per run and block. Repeating it should produce no duplicate entries.
+2. Run the read-only review after block completion and the sandbox retest. Save one versioned report per run and block. Repeating it should produce no duplicate entries.
 3. Add checks for broken document links, stale KPI definitions and roadmap items without evidence or a next test. Surface failures in the dashboard. Leave trainer control and reward changes manual.
 
 ### Handoff format

@@ -89,6 +89,12 @@ def report(history, end=None):
     print(f"# TextProd progress · epochs {e-19}–{e}")
     print(f"\nLineage starts at Unix time {history[0]['timestamp']}. D{last['domain_levels']['TextProd']} at close. Open text production with containment and exact-match tracking.")
     print("\nTargets and inputs", ", ".join(last[k] for k in ("head_target","head_inputs","reward_target")), last["head_alignment"]["value_target"])
+    versions = [(r["epoch"],r.get("reward_inputs","encoded_v1")) for r in rows[-20:]]
+    if any(v != "encoded_v1" for _,v in versions):
+        print("\nReward inputs by effective epoch", ", ".join(
+            f"E{ep} {v}" for i,(ep,v) in enumerate(versions) if not i or v!=versions[i-1][1]))
+        if len(set(v for _,v in versions)) > 1:
+            print("\nInput change within the comparison. Treat trends as descriptive.")
     print("\nTransition metrics use action counts. Outcome averages use class counts. Rate errors use matured samples. Correlation and explained variance are means of defined epoch statistics. Dashes indicate unavailable data.")
     def table(title, fields):
         print(f"\n## {title}\n\n| Measure | E{e-19}–{e-10} | E{e-9}–{e} | Change |\n|---|---:|---:|---:|")
@@ -148,7 +154,7 @@ def report(history, end=None):
     table("6. Behavior", "steps_per_round buffer_hit_rate control_diversity unique_outputs empty_submits forced_submits output_chars extra_chars collapse_streak")
     table("7. World model", "wm_nodes wm_edges wm_growth_rate epoch_time_s")
     table("8. Decision metrics", "accuracy conf_verification_acc conf_baseline nov_mae step_reward_mae reward_corr rate_model_mae rate_baseline_mae net_per_action steps_per_round wm_growth_rate")
-    print("\n### Paired sandbox exposure\n\nEach arm uses a graph copy and greedy evaluation on active prompts. These are small paired panels.\n")
+    print("\n### Paired sandbox exposure\n\nEach comparison uses the same prompts before and after exposure. Online sessions draw a fresh random sample and update a model copy. Earlier frozen observations are labeled separately.\n")
     path = ROOT/"logs/sandbox_comparisons.jsonl"
     panels = {}
     for line in path.read_text().splitlines() if path.exists() else []:
@@ -159,6 +165,14 @@ def report(history, end=None):
         if history[0]["timestamp"] <= p["timestamp"] and p["epoch"] <= e:
             panels[p["epoch"],p["greedy"]] = p
     for epoch in range(50,e+1,50):
+        online = panels.get((epoch,False),{})
+        if online.get("protocol") == "reward_head_online_v1":
+            fields = ("n","pre","post","delta_pp","pre_exact","post_exact","gained","lost",
+                      "retention","actions","updates","timed_out","absorption_count","generated_per_action",
+                      "net_reward_mae","value_mae","value_rate_samples","conf_mae","nov_mae")
+            print(f"- E{epoch} online learning · panel {online['panel_id'][:12]} · "+
+                  ", ".join(k+" "+show(online.get(k)) for k in fields))
+            continue
         common = []
         for mode in (True,False):
             p = panels.get((epoch,mode))
@@ -169,6 +183,8 @@ def report(history, end=None):
             common.append(set(p["ids"]))
             keys = "n pre post delta_pp gained lost retention newly_available newly_used buffer_before buffer_after mean_intrinsic_reward conf_mae nov_mae"
             print(f"- E{epoch} {name} · "+", ".join(k+" "+show(p.get(k)) for k in keys.split()))
+            if p.get("panel_id"):
+                print(f"  - Panel {p['panel_id'][:12]}, actions {p.get('actions')}, external reward MAE {show(p.get('external_reward_mae'))}, net reward MAE {show(p.get('net_reward_mae'))}")
         if len(common)==2:
             print(f"- E{epoch} panel overlap {len(common[0]&common[1])} IDs")
 

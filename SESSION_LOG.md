@@ -2,6 +2,12 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 88 follow-up — Online sandbox evaluation
+
+- Replaced the proposed frozen panel and separate cost comparisons with one [before and after test](docs/reviews/E105-sandbox.md). Sample 100 distinct active TextProd items per session. Only the sandbox can update the working model.
+- On an isolated E105 checkpoint, the reward head drove policy and value learning during 320 actions. The model recorded one absorption and five updates. Accuracy moved from 5% to 3%, with no gained answers and two losses. No experimental weights were applied to the live trainer.
+- Next check at E150. Compare the generated reward against independently measured feedback, inspect retention and repeat with a fresh random panel. The active training and sandbox implementations remain local.
+
 ## Session 88 — 2026-12-12 | Transition forecasts, E100 review and roadmap reset
 
 [Next decision](ROADMAP.md) · [Full E81–100 review](docs/reviews/E100-S88.md) · [Previous backlog](docs/archive/ROADMAP_S81-S87.md)

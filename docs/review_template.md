@@ -146,9 +146,14 @@ Compare two epoch windows (e.g., last 10 vs previous 10, or early vs late within
 
 ### Matched sandbox comparison
 
-At positive multiples of 50 epochs, the next training block evaluates greedy and sampled sandbox sessions on separate graph copies. Read `logs/sandbox_comparisons.jsonl`. Each row compares greedy TextProd performance on up to 32 matching prompts with and without sandbox exposure. No optimizer step occurs. The training graph stays isolated.
+At each 50-epoch milestone, use one trained model copy and one session-specific benchmark. Read `logs/sandbox_comparisons.jsonl` and check the protocol. The original E50 and E100 rows are frozen 32-question observations. Keep those separate from `reward_head_online_v1`.
 
-Report panel IDs or overlap, pre/post accuracy, change in percentage points, gains, losses, retention among earlier successes, new vocabulary matches, buffer coverage, mean intrinsic reward and prediction errors for each mode. A missing panel or no earlier successes makes the relevant metric unavailable. The panel comes from active questions and is not a held-out generalization test. Repeat comparisons before attributing a trend to sandbox experience.
+1. Draw 100 distinct active TextProd questions uniformly without replacement. Keep the same IDs, prompts, answers and order until both passes finish. Record the panel hash. Score greedily on an evaluation copy without database writes or parameter updates.
+2. Run one sampled sandbox session on the working model. The world model can absorb content. The chosen action’s predicted reward drives policy learning and the forward reward-rate targets. The predictor learns against observed sandbox costs plus the measured intrinsic signal. No benchmark labels enter these updates.
+3. Apply updates after each 64 actions and at session end. For the planned 320 actions, expect five updates and 65 mature value targets. Report actual counts and flag timeouts. The scoring network and TextGen remain fixed.
+4. Re-evaluate the same 100 questions greedily under matching evaluation conditions. Report before and after correct and exact counts, percentage-point change, gained and lost IDs, retention, absorption count, reward error and mature value samples. Keep the live trainer separate.
+
+The dashboard snapshots are observational. A single increase is preliminary evidence of transfer. Repeat on fresh samples and check retention. Active database questions can have prior training exposure. A separate held-out evaluation is needed for a generalization claim.
 
 ## Review Checklist
 
