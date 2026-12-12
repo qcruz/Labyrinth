@@ -17,6 +17,8 @@
 | Actions and tasks | [Control registry](CONTROL_TOKENS.md), [control testing](control_token_testing.md) and [environment catalog](ENVIRONMENTS.md) |
 | GenTrain | [Design](GENTRAIN_DESIGN.md), [difficulty report](gentrain_question_report.md) and [questions by tier](gentrain_questions_by_tier.md). The reports describe the database when generated. |
 
+[TextProd coding sources](textprod_coding_sources.md) covers Python examples, training splits and a proposed output-prediction pilot. The [Python editor design](python_editor.md) specifies the planned submit, output and revision loop and its execution limits.
+
 ## Evaluation and historical evidence
 
 Use the [experiment guide](../experiments/README.md) to locate evaluation scripts, the [benchmark tracker](../experiments/BENCHMARK_TRACKER.md) to interpret comparisons, and the [review template](review_template.md) to report a run. Check the checkpoint, domain set and world model size before comparing scores.

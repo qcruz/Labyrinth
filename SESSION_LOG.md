@@ -2,6 +2,13 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 88 follow-up — TextProd cleanup and coding plan
+
+- After E120, retired 2,702 duplicate prompt/answer rows across GenTrain and WikiComp, 78 repeated sequence fragments and 18 reference-dependent prompts. The active pool changed from 24,866 to 22,068. All 19,200 attempts and all question rows were retained. The independent TextProd backup is `20261212_131912_719250_before_curation_19200.json`. The local sampler excludes curated retirements from random reactivation.
+- Treat E121 onward as a changed sampling pool. Compare sandbox gains within matched panels. The E105 pilot drew from the older mix.
+- Reviewed [coding sources](docs/textprod_coding_sources.md). Verified 20 original output-prediction examples in the local preview `data/previews/python_expressions_v1.json`. They remain outside training.
+- Added the [editor design](docs/python_editor.md) as a future follow-up after corpus validation. Only generated code runs in a temporary local process. All decisions stay with the model. Execution remains disabled.
+
 ## Session 88 follow-up — Online sandbox evaluation
 
 - Replaced the proposed frozen panel and separate cost comparisons with one [before and after test](docs/reviews/E105-sandbox.md). Sample 100 distinct active TextProd items per session. Only the sandbox can update the working model.

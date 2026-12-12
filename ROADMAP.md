@@ -49,6 +49,10 @@ Both transition heads reduce squared error versus the same context without actio
 | Recurring · P11 | Measure primary sandbox transfer every 25 epochs. Score 100 random active TextProd questions. Run one sandbox session where the reward head drives online updates and the WM can absorb. Retest the identical questions. See the [protocol](docs/review_template.md#matched-sandbox-comparison). | Report gains, losses, retention, vocabulary coverage and repeated paired deltas. A zero-opportunity panel cannot establish failure to learn. |
 | 5 · P4/P5 | Test the seven option slots. Log occupied slots, origin, repeated drafts, overflow, selected position and forced endings. Compare enabled and disabled conditions at equal cost. | Determine whether storing alternatives improves precision or only extends episodes. Check encoder-provided choices and model drafts through the same interface. |
 
+### Planned sandbox capability · Python editor
+
+After the coding corpus pilot, offer the agent an [isolated Python editor](docs/python_editor.md). Explicit submit runs a bounded draft and returns output or a concise error for revision. First verify that the worker enforces the syntax, time, memory and output limits and cannot access the host. No execution on forced submit. Keep the existing transfer KPI and measure coding separately.
+
 ## Capability map
 
 The original eleven areas remain a coverage checklist. The [archived roadmap](docs/archive/ROADMAP_S81-S87.md) preserves prior tasks, experiments and the Session 81 score snapshot. Its training assumptions are historical. Use the queue above to select current work.
@@ -59,7 +63,7 @@ The original eleven areas remain a coverage checklist. The [archived roadmap](do
 | P2 · Self-directed learning | Trace absorption through retrieval, retention and sleep, including rare facts | Paired probes have genuine learning opportunities |
 | P3 · Text generation | Separate retrieval, selection and generation quality. TextGen training stays explicit | A controlled comparison needs generation |
 | P4 · Model insight | Test shared activation bands and action effects by removing one signal at a time | Forecast error stalls |
-| P5 · Encoders | Translate text, audio and visual input into shared activations and optional choices | Slot behavior is validated |
+| P5 · Encoders | Pilot [Python expression output prediction](docs/textprod_coding_sources.md). Translate text, audio and visual input into shared activations and optional choices | Slot behavior is validated |
 | P6 · Scale and automation | Profile action latency, memory, nodes and edges. Replay identical traces through a fixed-capacity prototype and the growing graph | Establish a baseline now, then compare retention and transfer before migration |
 | P7 · Multi-agent | Compare individual and shared experience on the same tasks | Single-agent transfer repeats |
 | P8 · Benchmarks | Refresh MSI and CLS with a fixed AN, matched exposure and documented task formats | After material architecture changes. Last historical paired benchmark was Session 46 |
