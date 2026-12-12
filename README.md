@@ -8,6 +8,8 @@ No external RL libraries. Built from scratch in PyTorch.
 
 ## Project guide
 
+The [documentation index](docs/README.md) groups references by purpose and links to evidence for gaps in the session log.
+
 | Question | Where to look |
 |---|---|
 | What are we trying to achieve? | [Goals and design principles](CLAUDE.md#primary-goals) and [original design notes](docs/research/user_design_notes_2026-10-27.md) |
