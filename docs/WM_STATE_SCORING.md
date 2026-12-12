@@ -1,6 +1,14 @@
 # WM-State Scoring — Context as World Model State
 
-## Status: Phase 1 Implemented & Testing (S64)
+## Current scoring path · Session 88
+
+The [architecture spec](ARCHITECTURE_SPEC.md#action-network) and [band reference](WM_SIGNALS.md) describe the current implementation. The policy compares candidate controls through activation differences. A separate content network compares offered choices and stored drafts at submission. For a phrase, the scorer pools ordered word features with increasing positional weights. [Option slots](CONTROL_TOKENS.md#shared-option-slots) carry text between actions.
+
+The experimental shutter keeps whole-token readback while adding chunk activations to this graph. Its eight-chunk direct activation window is separate from the eight graph bands. Neither quantity limits the total number of nodes.
+
+## Historical Phase 1 design (S64)
+
+The remainder records the earlier channel experiment and its original test plan.
 
 ### Phase 1 Results (S64)
 - **Implementation complete**: 13 activation-relative channels, no context iteration

@@ -127,10 +127,16 @@ Multiple-choice baselines by option count: 2-opt=50%, 3-opt=33%, 4-opt=25%, 5-op
 
 | Metric | Value | Notes |
 |--------|-------|-------|
-| Nodes | | Additive growth expected |
+| Live nodes | | Compare with gross creations and removals. Include whole tokens, controls and learned chunks |
 | Edges | | May fluctuate with sleepstate |
 | Growth rate | | >0.5 = actively growing |
-| Epoch time (s) | | Scales with WM size |
+| Epoch time (s) | | Compare at matched action counts and domain mix |
+| Bytes per selected symbol | | Use `byte_shutter.epoch_bytes_per_symbol` for the epoch. The unprefixed field is cumulative |
+| Gross turnover | | Report `new_nodes`, `removed_nodes` and `nodes_per_mb` per million input bytes. Annotate initial registration and sleepstate |
+| Chunk reuse | | Compare `chunks` with cumulative `promotions` and inspect subsequent use |
+| Memory | | Track serialized size, edge count and peak resident memory separately from symbol reduction |
+
+Record the node ceiling and the shutter marker in the saved graph. Compare complete blocks because promotion occurs before a new block. Raw node IDs can change after compaction. Use labels to compare retained links. The baseline for the byte experiment is its own epoch zero.
 
 ---
 

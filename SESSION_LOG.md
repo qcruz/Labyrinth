@@ -2,6 +2,12 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 88 · Byte experiment at E25 · 12 December 2026
+
+The E25 checkpoint recorded 202,124 input bytes, 137,135 selected symbols, 2,775 cumulative promotions and 2,773 live compound labels. The first consolidation before E11 had promoted 807. The saved graph segmented `the cat sat on the mat` into seven symbols. This demonstrates recursive reuse. The graph still stores literal tokens, chunk labels and relationships. The [architecture specification](docs/ARCHITECTURE_SPEC.md) describes what the measurement covers.
+
+The first automatic comparison in this lineage used panel `27fd66be7483`, 320 sandbox actions, five updates and one absorption. Accuracy changed from 5/100 to 2/100 (−3 percentage points). Two initial successes were retained (40%), three were lost and none were gained. The working copy remained separate from live training. Review the next matched comparison at E50 alongside graph growth and throughput.
+
 ## Session 88 follow-up — Byte shutter enabled for a fresh run · 2026-12-12
 
 The active desktop checkpoint is prepared at epoch zero with the experimental byte shutter enabled. Use **Start Train**. The standard New Checkpoint button creates the legacy token configuration. To intentionally repeat the byte reset, stop training and use `python3 scripts/new_checkpoint.py --byte-shutter`. This archives the active run first.

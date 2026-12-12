@@ -1,14 +1,23 @@
 # Labyrinth — Environment Catalog
 
-Complete list of training and evaluation environments. Updated S77 (2026-11-22).
+## Current incremental training · Session 88
 
-**Totals:** 67+ environments. 20 in active incremental training (v43), with auto-escalation. All use ControlEnv base with control token architecture.
+The desktop byte experiment uses **TextProd**. The incremental trainer registers 27 selectable domain groups. A domain filter can narrow a run. Check the run log for the domains actually sampled. The first 20 registered groups appear in the historical table below. The other seven are TextProd, TicTacToe, RPS, RoomNav, CardWar, PatMatch and Trivia.
 
-**Active incremental training (v43):** FactsQA, Category, Sequence, TokenMath, Equiv, Kinship, GapDetect, Memory, Fidelity, AdvMath, Logic, WikiComp, WordRel, ReadComp, ConfCal, EpiRecall, SignalRec, Comedy, GenTrain, Analogy. 14 controls active, TextGen available to all.
+| Environment | Interaction | Learning or evaluation |
+|---|---|---|
+| TextProd | Prompt activates the graph. Use controls to build an answer or compare stored drafts | Next-token or contiguous multiword target. Report containment and exact matches separately |
+| Multiple choice | Environment choices immediately occupy up to seven shared slots | Submit selects a candidate. The scorer can learn from valid labels |
+| Automatic sandbox | Home, reading, games, conversation, writing, Python and library pages | Every 25 epochs, compare a model copy before and after online updates on 100 matched TextProd questions |
+| Python editor | Write, submit a restricted draft, inspect activation and revise | No special execution bonus. Forced submission never executes code |
 
----
+See [TextProd scoring](ARCHITECTURE_SPEC.md#controls-and-textprod), [tools](python_editor.md) and the [matched protocol](review_template.md#matched-sandbox-comparison).
 
-## Active Training Environments (20 domains)
+## Historical environment catalog · S77
+
+The tables below preserve the November 2026 configuration, levels, usage and difficulty conventions. Active and inactive labels apply to that snapshot only.
+
+### Active training environments in v43 (20 domains)
 
 All share the same 14 control tokens. 3 random domains per epoch, interleaved rotation. Domains auto-escalate when running average crosses random + 10pp for 3+ episodes.
 
@@ -37,7 +46,7 @@ All share the same 14 control tokens. 3 random domains per epoch, interleaved ro
 
 ---
 
-## Available But Not In Training (ControlEnv base)
+### Outside the v43 rotation
 
 These are on ControlEnv and could be added to training.
 
@@ -123,7 +132,7 @@ These exist in `src/environments/` but are not in training or benchmarks. Some a
 
 ---
 
-## Difficulty Level Design (All Domains)
+## Historical difficulty conventions
 
 | Tier | Levels | Format | Requirements |
 |------|--------|--------|--------------|

@@ -1,10 +1,27 @@
 # WM Channel Signals — Analysis & Candidates
 
-Living document tracking all WM channels surfaced to the scoring MLP, their limitations, proposed additions, and ablation results.
+## Current activation bands · Session 88
+
+The [action network](ARCHITECTURE_SPEC.md#action-network) receives eight bands of 59 values grouped by node ID. The current context is a 472-element vector. Each candidate row contains 472 differences from a simulated activation plus a control ID and an activation rank. Content candidates use the same state interface. Node count can change without resizing the network.
+
+| Zero-based offsets within each band | Signals |
+|---|---|
+| 0–5 | Fraction active, mean position and activation statistics |
+| 6–22 | Frequency, recency, stability, familiarity and sequence counts |
+| 23–34 | Edge weights, distance, recency, active neighbors and connected components |
+| 35–43 | Activation-weighted relationships, closure, directional weights and context overlap |
+| 44–50 | Candidate-specific neighbors, sequence match, overlap, exclusion, gap bridging, triangulation and inverse frequency |
+| 51–58 | Connection strength, threshold and edge activation statistics |
+
+The byte experiment changes which nodes activate and which links form. It adds no dedicated byte-count input to the heads. The novelty target uses a separate eight-value summary measured across the executed action. Dashboard growth metrics are diagnostics.
+
+## Earlier channel research
+
+The remaining sections describe the previous scoring interface and ablation proposals. Historical channel numbers do not index the current bands.
 
 ---
 
-## Current Signals (16 channels)
+## Legacy signals (16 channels)
 
 | # | Name | Source | What it measures | Limitations |
 |---|------|--------|-----------------|-------------|

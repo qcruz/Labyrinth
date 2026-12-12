@@ -1,8 +1,8 @@
 # Labyrinth roadmap
 
-**Start here · 12 December 2026 · Session 88 · E100 review and E105 sandbox trial**
+**Start here · 12 December 2026 · Session 88 · Byte experiment**
 
-**Primary KPI · Sandbox transfer every 25 epochs** — Measure the change in accuracy in percentage points on the same 100 TextProd questions before and after online learning. The first session scored **−2 pp**. The [review command](docs/review_template.md) and dashboard overview track every session across checkpoint resets. Review the last five completed sessions, overall average, positive sessions and retention. The next automatic measurement is E125.
+**Primary KPI · Sandbox transfer every 25 epochs.** The first byte-enabled comparison at E25 went from 5/100 to 2/100 (−3 percentage points). The next scheduled comparison for this lineage is E50. Compare gains, losses and retention on each matched panel. Keep the cross-checkpoint summary separate.
 
 **Next decision — can the model earn reliable intrinsic reward when graph growth slows?** Keep the blend at zero while testing this. Continue the current run. No reset, training pause or TextGen retraining is required for the review.
 
@@ -10,7 +10,7 @@ The goal is a self-contained continual learner. Success means the model benefits
 
 [Online sandbox trial](docs/reviews/E105-sandbox.md) · [Head review](docs/reviews/E100-S88.md) · [Session log](SESSION_LOG.md) · [Milestones](MILESTONES.md) · [Review rubric](docs/review_template.md) · [Control registry](docs/CONTROL_TOKENS.md)
 
-**E105 online trial** — 5/100 before and 3/100 after 320 actions and five updates. No gains and two losses. In the last 64 actions the generated reward averaged +0.0563 against −0.0077 measured feedback. Repeat on a fresh panel at E125 and check whether this sign disagreement and the retention loss recur. Leave the experimental updates isolated.
+**Previous lineage · E105 online trial** — 5/100 before and 3/100 after 320 actions and five updates. No gains and two losses. In the last 64 actions the generated reward averaged +0.0563 against −0.0077 measured feedback. Check for the same disagreement on current panels. Leave the experimental updates isolated.
 
 ## Resume in order
 
@@ -42,7 +42,7 @@ Both transition heads reduce squared error versus the same context without actio
 
 | Order | Work and first test | Evidence that determines what happens next |
 |---|---|---|
-| 1 · Active · P1/P4 | Separate prediction quality from growth. For E101–110 and E111–120, compare direction reward after subtracting the per-epoch growth bonus. Split by growth above or below 0.5 and report action counts. | If a group is absent, extend observation. If the residual fades, inspect ties, direction imbalance and calibration before testing a new reward term. Preserve the same WM activation inputs. |
+| 1 · Active · P1/P4 | Separate prediction quality from growth. For two complete blocks of the byte run, compare direction reward after subtracting the per-epoch growth bonus. Split by growth above or below 0.5 and report action counts. | If a group is absent, extend observation. If the residual fades, inspect ties, direction imbalance and calibration before testing a new reward term. Preserve the same WM activation inputs. |
 | 2 · P1 | Explain immediate reward error. Compare predictions with observed step costs on ordinary actions, explicit submits and forced outcomes. Compare against a constant cost and a trailing reward predictor. | Check whether rising forced endings explain the change. Compare equal action budgets and keep outcome labels out of model inputs. Track net/action, exact output, empty rate and extra characters. |
 | 3 · P4 | Verify forward value over two more blocks. Compare the 64/256-action forecast with the trailing 256-action rate on identical mature samples. Inspect bias, explained variance and trend sign. | Replicate the MAE win. If variance stays negative, test whether predictions follow changes beyond a constant offset. Overlapping windows are dependent. |
 | 4 · P2/P11 | Test reward from novelty prediction accuracy offline. Compare the current formula with a version that rewards accurate change magnitude. Include repeated low-change actions and productive exploration. | Reject a score that favors inactivity, extra output or growth alone. After A and B, propose a small reversible blend experiment against a zero-blend control. |
@@ -55,7 +55,7 @@ The [Python editor](docs/python_editor.md) and training control share a restrict
 
 **Design constraint for P6.** All learned detail belongs in one adaptive world-model structure. Preserve node thresholds, multiple links between nodes and independently gated activation in both directions. Bound memory and per-action propagation work. Keep the common activation bands available to every head. Encoder granularity and compression remain open experiments.
 
-**Active byte experiment.** The [session log](SESSION_LOG.md) records a fresh hybrid checkpoint with the node ceiling Off. Check the first full block and the sleepstate before E11 for chunk promotion. Compare input bytes per symbol, gross node creation per million input bytes, removal, memory and action time. Review the E25 matched sandbox transfer when available. Preserve token readback while comparing the byte representation with the earlier baseline.
+**Active byte experiment.** The [session log](SESSION_LOG.md) records a fresh hybrid checkpoint with the node ceiling Off. The first consolidation promoted 807 chunks before E11. Compare input bytes per symbol, gross node creation per million input bytes, removal, memory and action time. Use E25 as the first paired result for this lineage. Preserve token readback while comparing the byte representation with the earlier baseline.
 
 Replay matched traces with overlapping subsequences. Compare forward completion, reverse recall, comparisons and sensitivity to earlier context before and after compression. Record fired links, threshold crossings, rare-path retention, memory, p95 action time and paired sandbox transfer. Test compression on a copy before changing the live model.
 

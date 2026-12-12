@@ -12,12 +12,12 @@
 
 | Area | References |
 |---|---|
-| Agent architecture | [Architecture specification](ARCHITECTURE_SPEC.md) covers the Session 78 baseline with later head revisions. [World model research](architecture_rnd.md) records experiments and alternatives. |
+| Agent architecture | [Architecture specification](ARCHITECTURE_SPEC.md) describes the Session 88 desktop byte experiment, graph maintenance, action network, tools and checkpoint modes. The [earlier spec](archive/ARCHITECTURE_SPEC-S78-S87.md) preserves the prior architecture. [World model research](architecture_rnd.md) records experiments and alternatives. |
 | State and scoring | [Signal analysis](WM_SIGNALS.md), [state scoring design](WM_STATE_SCORING.md) and [signal audit procedure](SIGNAL_AUDIT.md) |
 | Actions and tasks | [Control registry](CONTROL_TOKENS.md), [control testing](control_token_testing.md) and [environment catalog](ENVIRONMENTS.md) |
 | GenTrain | [Design](GENTRAIN_DESIGN.md), [difficulty report](gentrain_question_report.md) and [questions by tier](gentrain_questions_by_tier.md). The reports describe the database when generated. |
 
-[TextProd coding sources](textprod_coding_sources.md) covers Python examples, training splits and a proposed output-prediction pilot. The [Python editor design](python_editor.md) specifies the planned submit, output and revision loop and its execution limits.
+[TextProd coding sources](textprod_coding_sources.md) covers Python examples, training splits and the local output-prediction pilot. The [Python editor](python_editor.md) covers the implemented submit, activation and revision loop and its execution limits.
 
 ## Evaluation and historical evidence
 
@@ -25,7 +25,9 @@ Use the [experiment guide](../experiments/README.md) to locate evaluation script
 
 Earlier records include the [Session 18 snapshot](archive/current_state_s18.md), [Session 36 review](archive/PROJECT_REVIEW_S36.md), [absorption learning plan](archive/absorption_roadmap.md), [ControlEnv migration review](../experiments/MIGRATION_REVIEW.md) and [sandbox writing sample](../experiments/transcripts/sandbox_writing_output.md).
 
-## Session coverage through Session 87
+## Session coverage
+
+[Session 88](../SESSION_LOG.md) covers the live byte shutter, the paired transfer protocol and early evidence. Earlier reviews use different input representations and targets.
 
 Read the [chronological review](SESSION_REVIEW.md) for decisions, benchmark changes and unresolved questions.
 

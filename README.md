@@ -1,234 +1,48 @@
-# Labyrinth
+# Labyrinth · Continual Learner
 
-A three-component architecture for continual learning: a **World Model** (Summer — token co-occurrence graph), an **Action Network** (Talk — transformer actor-critic), and a **Text Generator** (TextGen — autoregressive transformer). The goal is to retain useful knowledge as the agent learns across domains. The action network learns workflow strategies to use that knowledge. Together they form **Summertalk**.
+Can an agent improve through its own experience and still remember what it knew before? Labyrinth tests that question with a graph that learns from observations and a transformer that chooses how to explore, reason and answer. The agent is called **Summertalk**.
 
-No external RL libraries. Built from scratch in PyTorch.
+The primary test is **sandbox transfer**. Every 25 training epochs, the system draws 100 active TextProd questions, scores a model copy, lets it learn in the sandbox and scores the same questions again. The difference in accuracy measures the immediate effect of that session. The live trainer keeps its own weights.
 
----
+## Current experiment · December 2026
+
+The desktop run combines whole text tokens and learned UTF-8 chunks in one world model. A byte shutter selects the fewest known chunks that cover each input frame exactly. Sleepstate promotes recurring ordered pairs into larger chunks. The node ceiling is off so we can observe how quickly the graph grows under ordinary decay and forgetting.
+
+At epoch 25 the graph held **2,773 learned chunks**. It could read `the cat sat on the mat` as seven symbols. In the first paired sandbox session, correct answers fell from **5 to 2 out of 100**. The model retained two answers, lost three and gained none. Chunk reuse is working. Improvement from self-directed learning remains an open goal. See the [session evidence](SESSION_LOG.md) and [review protocol](docs/review_template.md#matched-sandbox-comparison).
+
+**Repository scope.** These documents describe the active desktop implementation. The experimental shutter, recent training changes, private datasets and checkpoints are still local. A checkout of this branch alone cannot reproduce the byte run. The [architecture specification](docs/ARCHITECTURE_SPEC.md) identifies the implementation paths and the checkpoint marker.
+
+## How a step works
+
+1. **Summer**, the world model, activates prompt tokens and recent chunks. It summarizes the current graph and simulates each available action.
+2. **Talk**, the action network, chooses a control. Confidence and novelty forecast how the state will change. Reward estimates the immediate outcome. Value estimates the longer-term rate of reward per action.
+3. The control changes activation, edits a draft, saves an option, calls a tool or submits an answer. TextGen and restricted Python return results through activation. The model must read or write the result to include it in an answer.
+4. Training compares forecasts with observed outcomes. In the online sandbox, predicted rewards drive local learning. The paired test checks whether the resulting changes help.
+
+## Run and review
+
+Use a Python environment with PyTorch and the dependencies in [requirements.txt](requirements.txt). The training workflow uses POSIX file locks. From the configured desktop project root, run the dashboard and the read-only review in separate terminals.
+
+```sh
+python3 dashboard/serve.py
+```
+
+Open [the local dashboard](http://localhost:8080). **Start Train** resumes the active checkpoint. **New Checkpoint** archives the current run and resets learned state. The desktop byte experiment uses a separate reset option described in [checkpoint management](docs/ARCHITECTURE_SPEC.md#checkpoint-management). Database statistics are managed independently.
+
+```sh
+python3 scripts/review_progress.py
+```
+
+| Dashboard location | What to inspect |
+|---|---|
+| Overview → Sandbox transfer | Expand for before and after scores, gains, losses, retention and updates across runs |
+| Overview → History | Compare bytes per symbol, node turnover, new nodes per million input bytes, graph size and epoch time |
+| Run controls → Node ceiling | Beside Corpus Feed. Off preserves ordinary forgetting. A chosen limit applies at sleepstate |
+| Sandbox | Inspect a session trace and its matched comparison when available |
 
 ## Project guide
 
-The [documentation index](docs/README.md) groups references by purpose and links to evidence for gaps in the session log.
-
-| Question | Where to look |
-|---|---|
-| What are we trying to achieve? | [Goals and design principles](CLAUDE.md#primary-goals) and [original design notes](docs/research/user_design_notes_2026-10-27.md) |
-| What changed recently? | [Session log](SESSION_LOG.md), newest first. [Sessions 1–50](docs/session_archive.md) cover earlier work. |
-| What comes next? | [Roadmap](ROADMAP.md) and [milestones](MILESTONES.md) |
-| How does the agent work? | [Architecture](docs/ARCHITECTURE_SPEC.md), [controls](docs/CONTROL_TOKENS.md) and [environments](docs/ENVIRONMENTS.md) |
-| How do we evaluate progress? | [Experiments](experiments/README.md), [benchmark tracker](experiments/BENCHMARK_TRACKER.md) and [review rubric](docs/review_template.md) |
-
-## Architecture
-
-```
-┌──────────────────────────────────────────────────────────┐
-│                  SUMMER (World Model)                     │
-│  Token co-occurrence graph (unbounded, no backprop)       │
-│                                                           │
-│  Nodes: every unique token ever observed                  │
-│  Edges: co-occurrence weights + positional distance       │
-│  Index: sequence inverted index for triangulation         │
-│                                                           │
-│  observe_sequence() → grow graph                          │
-│  get_compact_state_activated() → (ctx[C], opts[N,C])      │
-│  Band fingerprint encoding for activation-state signals   │
-└────────────────────────────┬──────────────────────────────┘
-                             │ Activation-based band fingerprint
-                             │ per option (P bands × K stats)
-                             ▼
-┌──────────────────────────────────────────────────────────┐
-│                   TALK (Action Network)                    │
-│  Policy AN: Transformer Actor-Critic (PPO, lr=5e-4)       │
-│  Scoring AN: Transformer (CE, lr=3e-4)                    │
-│  Self-attention over per-option signal channels            │
-│  5 heads: policy, value, confidence, novelty, reward        │
-│  Head chain: conf+nov → reward → value (detached)          │
-│  Control token architecture: AN picks workflow,            │
-│    not content. Content selected inside submit.            │
-└────────────────────────────┬──────────────────────────────┘
-                             │ generate / review / submit
-                             ▼
-┌──────────────────────────────────────────────────────────┐
-│                  TEXTGEN (Internal Tool)                   │
-│  Transformer LM (2L/4h/128d, 50-token context)           │
-│  1.68M token corpus (books, wiki, conversations)          │
-│  Called by AN via 'generate' control token                 │
-│  PPL 13 (transformer base)                                │
-└──────────────────────────────────────────────────────────┘
-```
-
-### Control Token Architecture
-
-The AN never selects content directly. Instead, it picks **control tokens** — generalized workflow primitives. Content exists in the context buffer and is acted upon by controls. This separation ensures the AN learns transferable workflow skills rather than being biased by WM signal on content tokens.
-
-```
-receive input → optionState → query_direct → gate → submit
-```
-
-The [control registry](docs/CONTROL_TOKENS.md) describes each operation and records earlier experiments. For the configured set, see `ENABLED_CONTROLS` in [the incremental trainer](scripts/train_incremental.py).
-
-### Head dependency chain (Session 87)
-
-The AN has 5 output heads arranged in a dependency chain. Each head reads upstream outputs (detached) but trains against its own independent target:
-
-```
-transformer output
-    ├── ctx_output ──→ confidence_head → conf ──┐
-    │               ──→ novelty_head   → nov  ──┤
-    │                                           ▼ (detached)
-    ├── [ctx, opt, conf, nov] ──→ reward_head → rew ──┐
-    │                                                   ▼ (detached)
-    └── [ctx, conf, nov, rew_stats(3), wm_growth] ──→ value_head → V(s)
-```
-
-| Head | Input | Target | Purpose |
-|------|-------|--------|---------|
-| **Confidence** | context token | MSE vs scaled familiarity change | Predicts whether next state will be more familiar |
-| **Novelty** | context token | MSE vs scaled fingerprint distance | Predicts how much the activation pattern will change |
-| **Reward** | ctx + opt + conf + nov (all detached) | MSE vs actual step reward | Predicted reward per option |
-| **Value** | ctx + conf + nov + rew_stats + wm_growth (detached) | PPO returns | Expected cumulative return (d_model+6 input) |
-| **Policy** | opt_output | PPO advantage | Action selection logits |
-
-**Closed-loop target:** The head chain is designed for eventual self-sufficient operation. Confidence verification + novelty tracking generates intrinsic reward via `compute_intrinsic_reward()`. WM growth provides the long-term value signal. Training acts as a guardrail correcting reward estimation errors. Intrinsic blend (currently 0.0) can increase as heads become accurate.
-
-### Key Properties
-
-- **Knowledge and reasoning separated**: WM stores facts, AN learns workflow strategies to use them
-- **Domain-general**: Same architecture handles math, text, facts, sequences, analogies, games, audio, strategy
-- **Self-directed learning**: AN controls what to absorb, retrieve, and generate
-- **Control-content separation**: AN learns transferable workflow skills, not content-specific patterns
-- **Head independence with information flow**: Each head trains on its own signal but can read upstream head outputs for richer decision-making
-
----
-
-## Historical results
-
-These figures describe earlier runs. See the [session log](SESSION_LOG.md) for later experiments and changes to head targets.
-
-### Incremental Training v43 (S77, 20 domains, epoch 315)
-
-Activation-based band fingerprint WM encoding. Split scoring: policy AN (PPO) + scoring AN (CE with replay buffer). Auto-escalation. Sleepstate with consolidation + decomposition + recomposition + forgetting. Persistent WM: ~8.7K nodes, ~47K edges in checkpoint (balloons to ~25K nodes during training due to corpus replenishment).
-
-**PI: 55.8** | 11 at D4+ | 16/20 above random
-
-| Domain | Level | RunAvg | Rand | pp>R | Eps | Status |
-|--------|-------|--------|------|------|-----|--------|
-| Kinship | D8 | 23% | 20% | +3 | 3 | Just escalated |
-| GapDetect | D8 | 24% | 20% | +4 | 18 | Marginal |
-| ConfCal | D9 | 0% | 20% | -20 | 19 | Dead — over-escalated |
-| ReadComp | D9 | 0% | 20% | -20 | 20 | Dead — over-escalated |
-| FactsQA | D5 | 24% | 20% | +4 | 23 | Marginal |
-| Sequence | D5 | 26% | 20% | +6 | 23 | OK |
-| GenTrain | D5 | 21% | 20% | +1 | 12 | Marginal |
-| Logic | D5 | 22% | 20% | +2 | 15 | Marginal |
-| WordRel | D5 | 23% | 20% | +3 | 33 | Marginal |
-| Category | D4 | 22% | 20% | +2 | 36 | Marginal |
-| EpiRecall | D4 | 28% | 20% | +8 | 27 | OK |
-| Comedy | D3 | 27% | 25% | +2 | 7 | OK |
-| Equiv | D3 | 26% | 25% | +1 | 32 | Marginal |
-| Fidelity | D3 | 0% | 25% | -25 | 40 | Dead |
-| Memory | D3 | 25% | 25% | +0 | 40 | Stalled |
-| Analogy | D2 | 29% | 33% | -4 | 43 | Below random |
-| SignalRec | D2 | 35% | 33% | +2 | 43 | OK |
-| TokenMath | D2 | 37% | 33% | +4 | 35 | OK |
-| AdvMath | D1 | 50% | 50% | +0 | 47 | At random |
-| WikiComp | D1 | 54% | 50% | +4 | 46 | OK |
-
-**Active controls (14):** optionState, submit, decompose, review, evaluate, absorb, retrieve, generate, focus, suppress, boost, dampen, prune, scatter
-
-### Earlier experiment findings
-
-- **Continual learning**: CLS +63.7pp (S44). 5/7 domains show STRONG CL benefit.
-- **Cross-domain transfer**: Unified WM provides +14.4% average transfer
-- **Zero dilution**: No degradation reported in the tested domains
-- **Confidence calibration**: 100% — knows when the WM lacks coverage
-- **Gap detection**: 91%+ — identifies which questions it can answer
-- **MLP merge transfer**: Weight-averaged scoring MLPs give +5-17pp on fresh training
-- **Model-to-model conversation**: Full generate→select→submit pipeline with live Llama dialogue
-- **Cooperative behavior**: Tournament dominance at 81.5%, reciprocity emerges at 1000 eps
-
----
-
-## Environments (67+ total)
-
-See the [environment catalog](docs/ENVIRONMENTS.md) for domain descriptions.
-
-### Incremental training snapshot (v43, 20 domains)
-
-| Domain | Env Class | Level in v43 |
-|--------|-----------|---------------|
-| FactsQA | FactsQAEnv | D5 |
-| Category | CategoryMembershipEnv | D4 |
-| Sequence | SequenceCompletionEnv | D5 |
-| TokenMath | TokenMathEnv | D2 |
-| Equiv | EquivalenceProofEnv | D3 |
-| Kinship | KinshipReasoningEnv | D8 |
-| GapDetect | GapDetectionEnv | D8 |
-| Memory | MemoryTestEnv | D3 |
-| Fidelity | TextFidelityEnv | D3 |
-| AdvMath | AdvancedMathEnv | D1 |
-| Logic | LogicPuzzleEnv | D5 |
-| WikiComp | WikiCompletionEnv | D1 |
-| WordRel | WordRelationsEnv | D5 |
-| ReadComp | ReadingComprehensionEnv | D9 |
-| ConfCal | ConfidenceCalibrationEnv | D9 |
-| EpiRecall | EpisodicRecallEnv | D4 |
-| SignalRec | SignalRecognitionEnv | D2 |
-| Comedy | ComedyRelationEnv | D3 |
-| GenTrain | GeneralTrainEnv | D5 |
-| Analogy | AnalogyEnv | D2 |
-
----
-
-## Dashboard
-
-Web-based training dashboard at `dashboard/`. Start with `python3 dashboard/serve.py`.
-
-- **Training tab**: Real-time accuracy charts, per-domain breakdown, control token usage, epoch time with WM size overlay, head alignment (conf separation, value MAE, conf verification %), reward prediction, behavioral metrics (steps/round, buffer hit rate, control diversity), closed-loop KPIs (WM growth, intrinsic reward)
-- **Action Network tab**: Policy + scoring head parameters, weight stats, control token distribution
-- **World Model tab**: Node/edge stats, top tokens, feed source toggles
-- **Sandbox tab**: Start/stop sandbox sessions, real-time step log, control usage + page visit charts, confidence/novelty/familiarity trends, value/reward prediction overlay
-- **Controls**: Domain picker, start/stop training, sleepstate toggle, max epoch limit
-
----
-
-## Stack
-
-- **Language:** Python 3.11+
-- **ML:** PyTorch (neural nets), NumPy (WM internals)
-- **Viz:** Pygame (interactive), Matplotlib (metrics)
-- **Dashboard:** Python HTTP server + vanilla HTML/JS/Chart.js
-- **No external RL libraries** — built from scratch
-
-## Project Structure
-
-```
-src/
-  world_model/    — world model components (token graph, memory)
-  neural_net/     — action network (transformer actor-critic)
-  environments/   — training environments (67+ domains)
-  training/       — training loops, loggers, evaluation
-  tools/          — internal tools (TextGen)
-  data_generators/ — teaching data generators
-  utils/          — shared utilities
-experiments/      — benchmark scripts (MSI, CLS, insight)
-scripts/          — training, observation, and utility scripts
-dashboard/        — web-based training dashboard
-docs/             — architecture spec, environment catalog, research notes
-configs/          — hyperparameter configs
-data/             — corpus, cache, runtime data
-checkpoints/      — saved model states (gitignored)
-```
-
-## Key Scripts
-
-| Script | Purpose |
-|--------|---------|
-| `scripts/train_incremental.py` | Resumable incremental training, domain selection and control configuration |
-| `scripts/train_focused.py` | Core functions: build_wm, build_an, collect_episodes, ppo_update |
-| `scripts/new_checkpoint.py` | Rebuild WM checkpoint (called by dashboard Build button) |
-| `scripts/observe_sandbox.py` | Load checkpoint, run sandbox (zero reward, observation only) |
-| `scripts/build_leading_wm.py` | Build/rebuild leading WM with all accumulated data |
-| `scripts/measure_cls.py` | Continual Learning Score: same AN with 4 WM levels |
-| `experiments/benchmark_sweep.py` | MSI: evaluate checkpoint on all benchmarks |
-| `dashboard/serve.py` | Dashboard HTTP server (training control + monitoring) |
+- [Roadmap](ROADMAP.md) and [milestones](MILESTONES.md) explain the next decisions and success criteria.
+- [Architecture](docs/ARCHITECTURE_SPEC.md), [controls](docs/CONTROL_TOKENS.md) and [environments](docs/ENVIRONMENTS.md) describe the running system.
+- [Project principles](CLAUDE.md#primary-goals), [original design notes](docs/research/user_design_notes_2026-10-27.md) and [documentation index](docs/README.md) explain the design history.
+- [Session log](SESSION_LOG.md), [historical results](docs/archive/README-v43-results.md) and [benchmark tracker](experiments/BENCHMARK_TRACKER.md) preserve earlier runs and evaluation methods.

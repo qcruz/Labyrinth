@@ -1,6 +1,6 @@
 # Control Token Registry
 
-The [incremental trainer](../scripts/train_incremental.py) lists 38 tokens in `ENABLED_CONTROLS`. The [control environment](../src/environments/control_env.py) implements them. Usage figures below are historical snapshots. A configured token may be unavailable on a particular step.
+The Session 88 desktop trainer enables 38 of 50 defined controls. The [architecture spec](ARCHITECTURE_SPEC.md#tools) describes the local tool paths. The shutter runs during input processing and sleepstate without consuming a control action. Usage figures below are historical snapshots. A configured token may be unavailable on a particular step.
 
 ## Status Key
 

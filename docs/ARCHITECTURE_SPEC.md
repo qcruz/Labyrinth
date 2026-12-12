@@ -1,283 +1,124 @@
-# Labyrinth Architecture Spec
+# Labyrinth architecture specification
 
-Full specification of the World Model (Summer), Action Network (Talk), and TextGen tool.
-Updated after each Integration & Update session.
+**Session 88 · 12 December 2026** · [Project overview](../README.md) · [Review protocol](review_template.md) · [Earlier specification](archive/ARCHITECTURE_SPEC-S78-S87.md)
 
-Baseline from Session 78 (2026-11-29). The head targets below reflect Session 87. See the [session log](../SESSION_LOG.md) for changes since the baseline.
+This specification describes the desktop incremental trainer and its experimental byte-enabled checkpoint. Code paths identify the local implementation. Some files and revisions, including the live shutter integration, have yet to be published on this branch. Check the checkpoint mode before interpreting a result.
 
----
+## World model
 
-## World Model (Summer)
+Summer is one adaptive graph. A token or recognized chunk maps to a node with an embedding, frequency, recency and stability. Directed edges carry weight, average distance, count, recency, connection strength, threshold and edge activation. Reverse links can differ. Parallel links can retain distinct co-activation contexts. The graph also maintains neighbor sums, sequence indices and transient activation. Learning comes from observation and graph maintenance.
 
-**Core:** Token co-occurrence graph. Unbounded, no backprop. Grows via `observe_sequence()`.
+Two kinds of change matter. Registering a prompt can allocate an unfamiliar node without teaching associations. Observing a sequence strengthens links among nearby nodes. The shutter observes selected chunks without adding positional postings for each exposure. The ordinary token path can still maintain those indices.
 
-### Data Structures
-- **Nodes:** Every unique token ever observed (`self.vocab`)
-- **Edges:** Co-occurrence weights + positional distance (`self._edges`, `self._neighbors`)
-- **Index:** Sequence inverted index for triangulation (`self._token_pos_sequences`)
-- **IDF normalization:** `_idf_weight()` reduces stop-word dominance
-- **Neighbor index:** `_neighbors` rebuilt from edges on load (fixed S39 — was never serialized)
-- **Batch decay:** `_apply_decay()` runs every 100 sequences, not every sequence (S39, 4.8x speedup)
-- **Probabilistic thinning:** Nodes with >100 neighbors use exponential decay for evaluation (S41, 7-12x speedup)
-- **Activation decay:** 0.9 per context position — gives real recency gradient (S75)
+### Byte shutter
 
-### Output Interface — Activation-Based Band Fingerprint
+The checkpoint marker is `wm_state["byte_shutter"]`. A counter dictionary, including an empty one, enables this mode. A missing field or null selects the legacy path. The byte-enabled graph starts empty and registers the 256 byte symbols during setup. Whole tokens remain available for text readback.
 
-The WM uses an activation-based encoding where context tokens are activated in the graph, then each option token is scored by simulating its addition to the activation state.
+1. Join the environment’s token strings with one space, encode as UTF-8 and split into frames of up to 512 bytes. This represents the reconstructed text. Original formatting omitted by an upstream tokenizer cannot be recovered.
+2. At each offset, match known byte strings in the alphabet and learned compound set. Dynamic programming chooses a minimum-symbol cover of the frame, preferring the longer first match on ties. Pairs cannot span frame boundaries.
+3. Training contexts, corpus feeds and automatic sandbox pages teach the selected sequence. A directed edge records immediate forward adjacency count and the byte exposure at the end of the last frame containing the pair. Ordinary neighborhood co-occurrence alone cannot promote a chunk.
+4. For direct activation, keep the last eight selected chunks. At distance `d` from the end, raise activation to at least `0.60 × 0.97^d`. Existing stronger activation survives. The full frame contributes to learning. Literal tokens and chunks share the same bands.
 
-**Process:**
-1. `activate_context(tokens)` — activate context tokens in WM graph, spread to 1-hop neighbors at 0.3
-2. `_compute_activation_fingerprint()` — compute baseline band statistics over activated nodes
-3. For each option: simulate activation (1-hop spread at 0.3), compute band stats, return diff vs baseline
+### Compound formation
 
-**Band fingerprint structure:** P bands × K statistics per band. Each band is a partition of WM nodes (by node ID). Statistics include: Δ mean_edge_weight, Δ mean_activation, Δ seq_overlap_density, Δ mean_nb_count, triangle closure, recency gradient alignment, and others (K=42 total stats per band).
+At sleepstate, consider a directed pair with at least four observations. Concatenate the two byte strings and compute
 
-**Baseline caching (S77):** The baseline fingerprint is cached and only recomputed when activation changes (new `activate_context()` or `clear_context_activation()`). ~12% speedup.
-
-**Activation threshold:** 0.15 (raised from 0.1 in S77 for performance).
-
-### Context Activation Controls
-
-Control tokens manipulate WM activation state:
-
-| Control | Effect on Activation |
-|---------|---------------------|
-| `retrieve` | Re-activate top-K neighbors of query token |
-| `focus` | Narrow activation to top-K strongest nodes |
-| `suppress` | Remove option tokens from activation |
-| `boost` | Spread activation one hop outward |
-| `dampen` | Reduce all activation weights by decay factor |
-| `scatter` | Lightly activate random WM nodes |
-
-### Sleepstate — Consolidation, Decomposition, Recomposition & Forgetting
-
-Four maintenance operations run between training epochs:
-
-**Consolidation** (`sleepstate_consolidate()`): Creates transitive edges. For paths A→B→C where both edges are strong, creates a weak direct A→C edge. Max 1000 new edges per pass.
-
-**Decomposition** (`sleepstate_decompose()`): Sub-token discovery. Randomly splits tokens (length >= 4) into sub-tokens, creates new nodes with discounted edge transfer (0.2x parent weight). Max 200 per pass.
-
-**Recomposition** (`sleepstate_recompose()`): Compound token creation. Frequently co-occurring adjacent tokens get combined into compound tokens. Inherits weak edges from both parents.
-
-**Forgetting** (`sleepstate_forget()`): Adaptive probabilistic edge removal. Edges qualify when weight, recency, AND count are all below thresholds. Orphaned nodes tombstoned.
-
-**Adaptive pressure:** `forget_pressure` (0.3–1.2 based on accuracy trend) × `size_scale` (sub-linear growth when WM exceeds target). Training targets: 20K nodes, 100K edges.
-
-**Corpus replenishment:** Every 15 epochs, 200 random corpus sequences fed to WM. **Known issue (S77):** This adds ~40K edges per cycle while sleepstate only removes ~8K, causing WM to balloon from 8K to 25K+ nodes. Needs rebalancing.
-
-| Setting | Pressure | Effect |
-|---------|----------|--------|
-| Improving (acc +0.02) | 0.3 | Light trim — preserve what's working |
-| Flat | 0.7 | Standard trim |
-| Declining (acc -0.01) | 1.2 | Heavy trim — clear noise |
-
-### Additional Capabilities
-- `find_pivot_candidates()` — domain-general multi-hop pivot discovery
-- `score_sequence_coherence()` — bigram/order/coverage scoring
-- `observe_sequence()` — grow graph from token sequences (universal absorption)
-- `state_dict()` / `load_state_dict()` — checkpoint save/load (rebuilds `_neighbors` on load)
-- `get_diagnostics()` — node/edge counts, graph stats
-
----
-
-## Action Network (Talk)
-
-**Core:** Two separate Transformer Actor-Critics:
-- **Policy AN** — PPO-trained (lr=5e-4), selects control tokens
-- **Scoring AN** — CE-trained (lr=3e-4), scores content options during submit
-
-### Input
-Sequence of `[context_token, option_0, ..., option_N]`:
-- Context projected from input dim → hidden dim via `context_proj`
-- Options projected from input dim → hidden dim via `option_proj`
-- Learned type embeddings (context vs option) via `type_embedding`
-- Sinusoidal positional encoding for options (variable-width, not learned)
-
-### Heads — Dependency Chain (S78, updated S85)
-
-The AN has 5 output heads arranged in a dependency chain. Upstream head outputs are fed (detached) as inputs to downstream heads. Each head trains against its own independent target — no gradient leaks between heads.
-
-```
-transformer output
-    ├── ctx_output ──→ confidence_head → conf ──┐
-    │               ──→ novelty_head   → nov  ──┤
-    │                                           ▼ (detached)
-    ├── [ctx, opt, conf, nov] ──→ reward_head → rew ──┐
-    │                                                   ▼ (detached)
-    └── [ctx, conf, nov, rew_stats(3), wm_growth] ──→ value_head → V(s)
+```text
+age     = total input bytes − last exposure in bytes
+support = forward adjacency count × 0.5^(age / 1,000,000)
 ```
 
-| Head | Input | Output | Target | Training |
-|------|-------|--------|--------|----------|
-| **Policy** | opt_output | 1 logit per option | Advantage | PPO (clipped ratio) |
-| **Confidence** | context token | scalar sigmoid | Transition confidence (will next state be more familiar?) | MSE against sigmoid(10 × change in familiarity) |
-| **Novelty** | context token | scalar sigmoid | Magnitude of activation change | MSE against sigmoid(L1 distance between consecutive eight-component activation fingerprints − 2) |
-| **Reward** | ctx + opt + conf + nov (all detached) | per-option scalar | Actual step reward | MSE (action-conditioned) |
-| **Value** | ctx + conf + nov + rew_stats(mean,max,std) + wm_growth (all detached) | scalar | Discounted returns | PPO (smooth L1) |
+A new chunk must be at most 32 bytes long and have support strictly greater than its byte length. Known chunks are skipped. Pairs reaching the four-observation check have their counters reset after evaluation. Counts below four carry over while the link survives. Control setup does not advance the byte clock.
 
-**Value head input (d_model + 6):**
-| Component | Dims | Source |
-|-----------|------|--------|
-| Context output | d_model (64) | Transformer context token |
-| Confidence | 1 | Confidence head (detached) |
-| Novelty | 1 | Novelty head (detached) |
-| Reward pred mean | 1 | Reward head across options (detached) |
-| Reward pred max | 1 | Reward head across options (detached) |
-| Reward pred std | 1 | Reward head across options (detached) |
-| WM growth rate | 1 | WM.compute_growth_rate() (detached) |
+For example, learning `th` and `e ` makes `the ` possible after those two chunks occur consecutively. A new compound reuses the matching literal node if available. Otherwise the graph allocates a node. The matching index is rebuilt from node labels. There are no automatic parent links or inherited constituent edges. New associations arise through later observations.
 
-**Closed-loop architecture (S85, targets revised S87):** The head chain is designed for eventual self-sufficient operation:
-- Confidence head predicts state transitions (will familiarity increase?)
-- Novelty predicts the size of the activation change. A large change can move toward either more or less familiar states.
-- Reward head learns to predict rewards conditioned on conf + nov
-- Value head estimates long-term returns using all head outputs + WM growth rate
-- `compute_intrinsic_reward()` combines confidence verification + exploration bonus
-- Intrinsic reward can be blended with environment reward via `intrinsic_blend` (currently 0.0 — observe only)
-- Training acts as guardrail: environment rewards correct the reward head when intrinsic estimation is wrong
+The E25 checkpoint segmented the following 22 bytes into seven symbols. Brackets show boundaries and preserve spaces.
 
-**WM growth as long-term value signal (S85):** The WM tracks node/edge growth over a sliding window of 50 snapshots. Growth rate is sigmoid-normalized to 0-1. A growing WM (>0.5) signals exploration and new knowledge acquisition. A stagnant WM (0.5) signals the agent is stuck in familiar territory. This gives the value head a long-term signal: short-term reward comes from navigating familiar space correctly, but long-term value requires growing the WM into unfamiliar territory.
+```text
+the cat sat on the mat
+[the ][ca][t ][sa][t on][ the][ mat]
+```
 
-**Design rationale (S78):** The chain enables emergent reward-from-heads behavior. Confidence and novelty provide informative inputs for reward prediction. All three inform the value estimate. Detachment ensures each head maintains its own training objective while reading upstream signals.
+This is sequence compression. Total storage also depends on edges, labels, embeddings and indices. Explicit composition links, activation-driven abstraction, multimodal encoders and a fixed memory budget remain research questions.
 
-**Head independence principle (S49):** Each head trains against its own distinct target signal. Heads must never reproduce the AN's final action decisions.
+### Sleepstate and capacity
 
-### Scoring AN Replay Buffer (S76)
-The scoring AN trains via CE loss on content selection samples. A replay buffer (max 2000 samples) prevents catastrophic interference — each CE update trains on current epoch samples + random sample from buffer. Without this, escalation in one domain (e.g., Sequence D1→D2) disrupts other domains' learned scoring patterns.
+The incremental trainer normally runs sleepstate at the start of each ten-epoch block. It consolidates transitive edges, performs byte promotion or legacy recomposition, then applies forgetting. Legacy token splitting is disabled in byte mode. With the standard schedule, the first promotion opportunity after ten epochs is before E11.
 
-### Variable-Width Support
-Same trained network handles 2, 3, 5, 10+ options. Option count inferred from input shape. Sinusoidal PE (not learned embeddings) enables generalization to unseen option counts.
+**Run controls → Node ceiling** sets `wm_node_limit` beside Corpus Feed. Off is zero. Automatic maintenance requires Sleepstate enabled. Manual maintenance requires training to be stopped.
 
----
+- Below the selected limit or with the ceiling off, ordinary pressure-based forgetting can remove weak links and orphan nodes. Off leaves this mechanism active.
+- At or above a selected limit, ranked pruning replaces random forgetting for that pass. The target is 95% of the selected ceiling, subject to protected controls and byte symbols. The slider covers 1,000–500,000 nodes in steps of 1,000.
+- Ranking uses frequency, recency, stability and strongest adjacent link support. Incident edges count toward removing at least 5% of directed links. Additional weak links are considered in opposite-direction pairs with their parallel edges.
+- Compaction remaps live IDs, sequence postings and surviving links, clears transient state and rebuilds neighbor sums. Compare nodes across passes by label. Growth between passes and storage per node are unrestricted.
 
-## TextGen (Internal Tool)
+## Action network
 
-**Core:** Autoregressive language model. AN calls it via `generate` control token.
+Talk uses a two-layer transformer with width 96 and four attention heads. The graph partitions nodes by ID into eight bands with 59 statistics each. The context has **472 values**. Each candidate has **474 values** consisting of the simulated change in those statistics, control identity and activation rank. These bands are the present interface to a growing graph. The separate eight-value activation summary supplies the novelty target.
 
-### Backend: Transformer (default, as of Session 33)
-- 2-layer Transformer with causal self-attention
-- 128d model, 4 heads, 512d feedforward, 50-token context window
-- PPL 13 at 162K corpus
+| Output | Prediction or decision | Training signal |
+|---|---|---|
+| Policy | Select a control from the available options | PPO |
+| Confidence | Will the next state become more familiar? | `sigmoid(10 × change in familiarity)` |
+| Novelty | How much will activation change? | `sigmoid(sum of absolute changes in the eight-value summary − 2)` |
+| Reward | Immediate reward for each candidate | Error on the executed action against observed feedback |
+| Value | Future net reward per action | Mean of the forward 64-action and 256-action reward rates, including the current action |
 
-### Interface (`src/tools/text_gen.py`)
-- `TextGenTool(backend="transformer")`
-- `build_vocab(sequences)` — build token vocabulary
-- `train(sequences, epochs, lr)` — train on next-token prediction
-- `generate(prompt_tokens, max_tokens, temperature, top_k)` — autoregressive generation
-- `state_dict()` / `load_state_dict()` — checkpoint save/load
+Transition predictions combine context with action effects. Reward reads context, option features and transition forecasts, with a direct contribution from the raw bands and policy logit. Value reads context, scalar confidence and novelty, and the mean, maximum and standard deviation of preliminary candidate rewards. A reserved input stays zero. The detached value estimate contributes to the final immediate forecast in the same forward pass. No answer labels or realized future rewards enter those forecasts.
 
-### Corpus
-- Persistent at `data/text_corpus/corpus.json`
-- 1.68M tokens (43K seqs) — 10 Gutenberg books, Wikipedia, Llama, factual patterns, math
-- Target: 5M+ tokens for generalization
+The value target matures after 256 actions and spans task boundaries. Pending samples persist across checkpoints. Compare with the trailing 256-action baseline on the same mature samples. A separate scoring transformer learns from labeled content selections by cross-entropy.
 
----
+## Controls and TextProd
 
-## Control Token Architecture
+The trainer configures 38 of 50 defined controls. Availability depends on environment and tool state. The [registry](CONTROL_TOKENS.md) covers individual actions. Seven option slots accept environment choices first, then model drafts. Submit scores occupied slots or uses the current draft when the bank is empty. Slots clear on submission.
 
-AN interacts with environments through control tokens only. Content never competes with controls.
+TextProd activates the prompt and keeps the target separate. The model can use `readActivation` to populate its draft before submitting. Grading compares case-folded whitespace-separated words. The full target must appear contiguously. Exact matches are reported separately.
 
-### Control Token Vocabulary (40 defined, 32 active)
+| Event | Reward contribution |
+|---|---:|
+| Each non-submit action, including one that triggers forced submission | −0.02 |
+| Correct submission | +3 plus 0.5 divided by one plus the number of extra words |
+| Incorrect nonempty submission | −1 |
+| Empty submission | −1.5 |
+| Each non-whitespace character beyond the target length, including on misses | −0.002 |
 
-See `docs/CONTROL_TOKENS.md` for the full registry with usage stats, shelved controls, and design rules.
+The normal TextProd round limit is 12 actions. A forced ending grades the current result. The standard training blend is zero, so measured environment reward drives the policy. The intrinsic diagnostic rewards agreement with familiarity direction and includes a growth bonus. Novelty error trains its own forecast. Adding novelty accuracy to intrinsic reward is still proposed.
 
-**Active controls (32) by category:**
+### Tools
 
-| Category | Tokens |
-|----------|--------|
-| **Workflow** | `optionState`, `submit`, `absorb`, `generate` |
-| **Queries** | `query_direct`, `query_compare`, `query_sequence`, `query_edge`, `query_rank` |
-| **Context enrichment** | `decompose`, `rephrase` |
-| **Activation manipulation** | `suppress`, `dampen` |
-| **Signal processing** | `gate`, `isolate` |
-| **Text buffer** | `writeTop`, `writeText`, `appendText`, `readActivation`, `readFiltered` |
-| **Combination** | `converge`, `contrast`, `probe` |
-| **Variants (S84)** | `absorbSelective`, `absorbWeak`, `writePivot`, `writeSequence`, `generateConstrained` |
-| **New (S84)** | `rewind`, `sampleBuffer` |
-| **Text output** | `clearText` |
+In TextProd and the sandbox, `generate`, `generateConstrained` and `runPython` return results through activation. They leave the draft intact and expose status in step metadata. A later deliberate read or write can put an activated result into the answer. Constrained generation retains known vocabulary. TextGen requires explicit training.
 
-**Shelved (S83-84):** `skip`, `focus`, `sharpen`, `normalize`, `scatter`, `retrieve`, `amplify`, `sweep`, `prune`, `refine`, `boost`
+The [Python editor](python_editor.md) also accepts an explicit submit to run a draft. Forced submission does not execute it. A short-lived process interprets a restricted syntax tree with a one-second deadline. See the editor document for the supported subset, macOS memory limitations and revision rules.
 
-### Reward Structure
+## Sandbox transfer
 
-| Control | Base Reward | Notes |
-|---------|------------|-------|
-| `optionState` | 0.0 | Free — productive workflow |
-| `submit` | ATTEMPT_REWARD (1.0) + accuracy reward | Core reward source |
-| `skip` | 0.0 | Free |
-| All others | 0.0 - escalating cost | -0.08 × step_number per round |
-| Timeout (no submit) | -1.0 | Episode ends at max_steps |
+Every 25 completed epochs, sample 100 active TextProd questions without replacement. Score greedily, run a sampled sandbox session on a working copy, then score the same panel in the same order. Evaluation runs on disposable copies. Benchmark labels never train the sandbox learner.
 
-**Per-round step cost (S61):** Escalating cost `0.08 × step_number` per round. Forces AN to learn efficient workflows. Max 6 steps per round (forced submit at cap). Max 20 rounds per episode.
+The planned session has 320 actions with updates every 64 actions and a final partial update if needed. The chosen action’s predicted reward drives policy and value learning. Observed sandbox costs plus measured intrinsic feedback calibrate reward. The world model can absorb experience. TextGen and the content scorer stay fixed. Experimental changes stay on the copy.
 
-### Content Selection
-- `optionState` loads environment content options into context
-- `submit` triggers scoring AN forward pass on content options, selects highest-scoring
-- Content never appears in the control action space
-- `ATTEMPT_REWARD = 1.0` makes optionState→submit always net positive at random accuracy
+Report accuracy change in percentage points, gains, losses, retention and actual updates. Incomplete sessions are excluded from averages. The [review rubric](review_template.md#matched-sandbox-comparison) distinguishes transfer from generalization and manual observation.
 
----
+## Checkpoint management
 
-## Checkpoint Format
+The active desktop file is `checkpoints/incremental_v44_rewhead.pt`. It contains the graph, policy and scorer, optimizer states, TextGen state, head target versions, pending value samples and training progress. Check the saved epoch separately from the latest history row.
 
-### Incremental Training Checkpoint (`incremental_v44_rewhead.pt`)
+| Operation | Effect |
+|---|---|
+| Start Train | Resume the active checkpoint and its stored shutter mode |
+| New Checkpoint | Archive the run and reset to the standard empty token graph |
+| `python3 scripts/new_checkpoint.py --byte-shutter` | With training stopped, archive and reset into byte mode on the configured desktop |
+| Restore | Load an archived run with its original graph mode |
 
-| Key | Contents |
-|-----|----------|
-| `an_state` | Policy AN state_dict |
-| `opt_state` | Policy AN optimizer state |
-| `scoring_an_state` | Scoring AN state_dict |
-| `scoring_opt_state` | Scoring AN optimizer state |
-| `wm_state` | WM state_dict (full graph, vocab, sequences) |
-| `epoch` | Current epoch number |
-| `running_avgs` | Per-domain EMA running averages |
-| `domain_levels` | Per-domain current difficulty level |
-| `episode_counts` | Per-domain episode counts |
-| `rotate_idx` | Domain rotation index |
-| `overall_accuracy` | Overall accuracy for sleepstate pressure |
+Question databases and their counters have independent checkpoints. The cross-run sandbox summary also survives resets. The automatic trainer reloads Python code when the next block starts. An already running dashboard server needs a restart for server-side changes.
 
-### Leading Model Checkpoint (`leading_model.pt`)
+## Implementation map
 
-Contains WM + AN + TextGen state from full training runs. TextGen loaded from here by incremental training.
-
----
-
-## Training Configuration (Incremental v43)
-
-Script: `scripts/train_incremental.py`
-
-- **Policy AN:** PPO, lr=5e-4, gamma=0.99, lambda=0.95, clip=0.2, entropy_coef=0.05
-- **Scoring AN:** CE loss, lr=3e-4, replay buffer (2000 samples)
-- **WM:** Persistent — saved/loaded from checkpoint, grows during training
-- **WM data feeds (dashboard-togglable):** math_starter, facts_starter, kinship, equivalence, word_relations, causal, sequential, corpus (500 seqs), taxonomy (category membership)
-- **Sleepstate:** Consolidation + decomposition + recomposition + forgetting between each 10-epoch block
-- **Corpus replenishment:** 200 random sequences every 15 epochs
-- **Domains:** 20 active, 3 random per epoch, interleaved rotation
-- **Controls:** 14 active (see vocabulary above)
-- **Auto-escalation:** When running avg ≥ random + 10pp for 3+ episodes, escalate to next difficulty
-- **Per-round:** Max 6 steps, escalating step cost (0.08 × step#), max 20 rounds
-- **Checkpoint:** Saved every 5 epochs during long runs
-
-### Domain Difficulty Levels (Epoch 315)
-
-| Domain | Level | Max | Notes |
-|--------|-------|-----|-------|
-| ConfCal | D9 | 10 | Dead — needs de-escalation |
-| ReadComp | D9 | 10 | Dead — needs de-escalation |
-| Kinship | D8 | 10 | Just escalated |
-| GapDetect | D8 | 10 | Marginal |
-| FactsQA | D5 | 10 | |
-| Sequence | D5 | 10 | Simplified D1 (single next token) |
-| GenTrain | D5 | 8 | |
-| Logic | D5 | 6 | |
-| WordRel | D5 | 10 | |
-| Category | D4 | 10 | Echo-match D1, taxonomy reinforcement |
-| EpiRecall | D4 | 10 | |
-| Comedy | D3 | 3 | At cap |
-| Equiv | D3 | 10 | Identity match D1 |
-| Fidelity | D3 | 10 | Dead |
-| Memory | D3 | 10 | Stalled |
-| Analogy | D2 | 10 | Below random |
-| SignalRec | D2 | 6 | |
-| TokenMath | D2 | 10 | |
-| AdvMath | D1 | 10 | |
-| WikiComp | D1 | 10 | |
+| Local path | Responsibility |
+|---|---|
+| `src/world_model/token_graph_world_model.py` | Observation, activation, bands and serialization |
+| `src/world_model/shutter.py`, `capacity.py` | Live byte recognition, promotion and ranked pruning |
+| `src/world_model/byte_graph.py`, `scripts/byte_growth.py` | Isolated byte-only pilot |
+| `src/neural_net/transformer_action_network.py` | Action and head predictions |
+| `scripts/train_focused.py`, `scripts/value_rate.py` | Action collection, supervised targets and updates |
+| `scripts/train_incremental.py`, `scripts/sandbox_eval.py` | Training blocks and paired sandbox sessions |
+| `scripts/transfer_kpi.py`, `scripts/review_progress.py` | Cross-run history and review |
