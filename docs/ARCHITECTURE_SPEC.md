@@ -54,7 +54,11 @@ The incremental trainer normally runs sleepstate at the start of each ten-epoch 
 
 ## Action network
 
-Talk uses a two-layer transformer with width 96 and four attention heads. The graph partitions nodes by ID into eight bands with 59 statistics each. The context has **472 values**. Each candidate has **474 values** consisting of the simulated change in those statistics, control identity and activation rank. These bands are the present interface to a growing graph. The separate eight-value activation summary supplies the novelty target.
+Talk uses a two-layer transformer with width 96 and four attention heads. The default reader partitions nodes by ID into eight bands with 59 statistics each. The context has **472 values**. Each candidate has **474 values** consisting of the simulated change in those statistics, control identity and activation rank. The separate eight-value activation summary supplies the novelty target.
+
+The experimental `direct_v1` reader uses the same widths for both networks. Eight context values describe counts, occupancy and overflow. Up to 48 nodes ordered by activation carry scaled ID, activation, frequency, recency and stability. Up to 32 directed links carry source and destination slots, weight, distance, connection strength, threshold and activation. A negative source slot marks a parallel link. Endpoint activations, weight and link activation determine priority. Up to eight places are reserved for parallel links among retained nodes. Empty places are zero-filled.
+
+Each candidate has an eight-value header describing the node, context slot and neighborhood, followed by up to 29 neighbors with primary link features in both directions. Control identity and activation rank remain the final two values. Candidate records replace simulated band changes. The graph retains omitted records. Training history records context coverage under `packing`. The reader is fixed at checkpoint creation because the channels have different meanings. The novelty target remains unchanged.
 
 | Output | Prediction or decision | Training signal |
 |---|---|---|

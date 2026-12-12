@@ -2,6 +2,16 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 89 · Direct packing
+
+12 December 2026. The desktop implementation adds an opt-in graph reader. Stop training, restart the dashboard server, refresh the page, select **New Direct Checkpoint** once and then start training. The equivalent creation command from the project root is `python3 scripts/new_checkpoint.py --direct-pack`. This archives the current model and run history, starts at zero with byte shutter enabled and leaves question databases and their counters alone. Existing checkpoints default to bands. Direct mode persists across restarts.
+
+A copied E50 band policy chose the actions on 32 TextProd questions. Both readers encoded identical states and options within the replay. Across 355 decisions, median preparation took 56.08 ms for bands and 1.95 ms for direct packing. The 95th percentiles were 229.12 and 3.72 ms. These timings cover input preparation only. The policy and content networks still receive 472 context and 474 candidate values. Identity and rank matched on every decision.
+
+The context retained 10,858 of 12,337 active node occurrences (88.0%), 10,499 of 206,781 directed links (5.1%) and 2,348 of 18,506 parallel links (12.7%). Parallel links are included in the directed count. Node overflow occurred on 71 decisions and link overflow on 325. Candidate neighborhoods are counted separately from this context budget and excluded from these ratios. Thresholds survive on selected links. Dense paths can disappear. Direct mode remains experimental.
+
+All 75 tests passed. Isolated byte-enabled models with each reader completed two reduced TextProd epochs in separate processes with a save and resume between them. Direct mode recorded 226 and 208 decisions. This confirms training continuity. Learning quality, memory use and transfer still need measurement. No live checkpoint was created.
+
 ## Session 88 · Restart-safe reporting and E50 transfer
 
 The TextProd review and dashboard now reconcile cumulative control counts with each epoch’s transitions. The trainer restarted from E35, resetting counters at E36 and again at E46. Verified the E40 and E50 reviews. The E1–50 total of 85,992 actions matched the latest log entry for every epoch. Dashboard checks also covered clearing totals mid-block. No training data or weights were changed by this repair.
