@@ -6,7 +6,38 @@ import json
 from pathlib import Path
 import re
 
+if __package__:
+    from . import transfer_kpi
+else:
+    import transfer_kpi
+
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def transfer_report(root):
+    rows = transfer_kpi.read_history(root)
+    stats = transfer_kpi.summarize(rows)
+    print("\n## Primary KPI · Sandbox transfer across checkpoints")
+    print(f"\nEvery {transfer_kpi.INTERVAL} epochs. After minus before on the same 100 questions, in percentage points.")
+    if stats:
+        last = stats["latest"]
+        retention = f"{stats['retention']:.1%}" if stats["retention"] is not None else "unavailable"
+        print(f"\nLatest complete E{last['epoch']} · {last['before']} → {last['after']} / 100 "
+              f"({last['delta']:+d} pp). Last {min(stats['count'],5)} mean {stats['rolling']:+.2f} pp. "
+              f"All-session mean {stats['mean']:+.2f} pp. Improved {stats['wins']}/{stats['count']}. "
+              f"Pooled retention {retention}.")
+    else:
+        print("\nNo complete learning sessions recorded.")
+    if rows:
+        print("\nPartial sessions are excluded from aggregates. Frozen observations are tracked separately.")
+        print("\n| Panel | Epoch | Before | After | Δ pp | Gained | Lost | Retained | Actions | Updates | Status |")
+        print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|")
+        for r in reversed(rows):
+            kept = f"{r['retained']/r['before']:.1%}" if r['before'] else "—"
+            print(f"| {r['panel_id'][:10]} | {r['epoch']} | {r['before']} | {r['after']} | {r['delta']:+d} | "
+                  f"{r['gained']} | {r['lost']} | {kept} | {r['actions']} | {r['updates']} | "
+                  f"{'complete' if r['complete'] else 'partial'} |")
+
 
 
 def blocks(history, end=None):
@@ -82,11 +113,16 @@ def controls(rows):
 
 
 def report(history, end=None):
+    if end is None and (not history or history[-1]["epoch"] < 20):
+        transfer_report(ROOT)
+        print("\nWaiting for two complete blocks to compare training metrics.")
+        return
     rows = blocks(history,end)
     last = rows[-1]
     e = last["epoch"]
     a, b = summary(rows[-20:-10]), summary(rows[-10:])
     print(f"# TextProd progress · epochs {e-19}–{e}")
+    transfer_report(ROOT)
     print(f"\nLineage starts at Unix time {history[0]['timestamp']}. D{last['domain_levels']['TextProd']} at close. Open text production with containment and exact-match tracking.")
     print("\nTargets and inputs", ", ".join(last[k] for k in ("head_target","head_inputs","reward_target")), last["head_alignment"]["value_target"])
     versions = [(r["epoch"],r.get("reward_inputs","encoded_v1")) for r in rows[-20:]]
@@ -164,7 +200,10 @@ def report(history, end=None):
             continue
         if history[0]["timestamp"] <= p["timestamp"] and p["epoch"] <= e:
             panels[p["epoch"],p["greedy"]] = p
-    for epoch in range(50,e+1,50):
+    frozen = [ep for (ep,_),row in panels.items() if row.get("protocol") != transfer_kpi.PROTOCOL]
+    first_online = (max(frozen, default=0)//transfer_kpi.INTERVAL+1)*transfer_kpi.INTERVAL
+    due = set(range(first_online,e+1,transfer_kpi.INTERVAL))
+    for epoch in sorted(due | {key[0] for key in panels}):
         online = panels.get((epoch,False),{})
         if online.get("protocol") == "reward_head_online_v1":
             fields = ("n","pre","post","delta_pp","pre_exact","post_exact","gained","lost",
@@ -172,6 +211,9 @@ def report(history, end=None):
                       "net_reward_mae","value_mae","value_rate_samples","conf_mae","nov_mae")
             print(f"- E{epoch} online learning · panel {online['panel_id'][:12]} · "+
                   ", ".join(k+" "+show(online.get(k)) for k in fields))
+            continue
+        if (epoch,True) not in panels and not online:
+            print(f"- E{epoch} online session pending or unavailable")
             continue
         common = []
         for mode in (True,False):

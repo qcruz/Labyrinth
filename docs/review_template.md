@@ -6,6 +6,12 @@ Run `python3 scripts/review_progress.py` from the repository root for the curren
 
 ---
 
+## Primary KPI · Sandbox transfer
+
+Lead each review with **post-session accuracy minus pre-session accuracy**, in percentage points. With 100 matched prompts this equals gains minus losses. Report the latest result, the mean of up to five recent completed sessions, the all-session mean, the number improved and pooled retention (retained successes divided by total initial successes). If there were no initial successes, retention is unavailable.
+
+The cross-checkpoint history in `dashboard/sandbox_transfer.json` includes the E105 pilot and each automatic learning session, even when an epoch repeats in a later run. This local dashboard file contains aggregate results and panel hashes. Raw questions stay local. Incomplete runs are shown separately and excluded from averages. Use `python3 scripts/transfer_kpi.py` to recover from saved trials and archived comparison logs when the trainer is idle. A single positive result is preliminary evidence. Review repeated gains together with retention.
+
 ## 1. Head Performance (5 heads)
 
 The AN's heads are the core learning signal. If heads aren't learning, nothing else matters.
@@ -146,14 +152,14 @@ Compare two epoch windows (e.g., last 10 vs previous 10, or early vs late within
 
 ### Matched sandbox comparison
 
-At each 50-epoch milestone, use one trained model copy and one session-specific benchmark. Read `logs/sandbox_comparisons.jsonl` and check the protocol. The original E50 and E100 rows are frozen 32-question observations. Keep those separate from `reward_head_online_v1`.
+At each 25-epoch milestone, use one trained model copy and one session-specific benchmark. Read `logs/sandbox_comparisons.jsonl` and check the protocol. The original E50 and E100 rows are frozen 32-question observations. Keep those separate from `reward_head_online_v1`.
 
 1. Draw 100 distinct active TextProd questions uniformly without replacement. Keep the same IDs, prompts, answers and order until both passes finish. Record the panel hash. Score greedily on an evaluation copy without database writes or parameter updates.
 2. Run one sampled sandbox session on the working model. The world model can absorb content. The chosen action’s predicted reward drives policy learning and the forward reward-rate targets. The predictor learns against observed sandbox costs plus the measured intrinsic signal. No benchmark labels enter these updates.
 3. Apply updates after each 64 actions and at session end. For the planned 320 actions, expect five updates and 65 mature value targets. Report actual counts and flag timeouts. The scoring network and TextGen remain fixed.
 4. Re-evaluate the same 100 questions greedily under matching evaluation conditions. Report before and after correct and exact counts, percentage-point change, gained and lost IDs, retention, absorption count, reward error and mature value samples. Keep the live trainer separate.
 
-The dashboard snapshots are observational. A single increase is preliminary evidence of transfer. Repeat on fresh samples and check retention. Active database questions can have prior training exposure. A separate held-out evaluation is needed for a generalization claim.
+The automatic dashboard snapshot reuses the learning trace. Manual observation sessions have no paired score. A single increase is preliminary evidence of transfer. Repeat on fresh samples and check retention. Active database questions can have prior training exposure. A separate held-out evaluation is needed for a generalization claim.
 
 ## Review Checklist
 

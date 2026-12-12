@@ -6,7 +6,7 @@ Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_
 
 - Replaced the proposed frozen panel and separate cost comparisons with one [before and after test](docs/reviews/E105-sandbox.md). Sample 100 distinct active TextProd items per session. Only the sandbox can update the working model.
 - On an isolated E105 checkpoint, the reward head drove policy and value learning during 320 actions. The model recorded one absorption and five updates. Accuracy moved from 5% to 3%, with no gained answers and two losses. No experimental weights were applied to the live trainer.
-- Next check at E150. Compare the generated reward against independently measured feedback, inspect retention and repeat with a fresh random panel. The active training and sandbox implementations remain local.
+- Promoted matched sandbox accuracy change to a primary KPI across all runs. Each 25-epoch milestone produces a single learning session, dashboard snapshot and history entry. Next check at E125. Compare the generated reward against independently measured feedback, inspect retention and repeat with a fresh random panel. The active training and sandbox implementations remain local.
 
 ## Session 88 — 2026-12-12 | Transition forecasts, E100 review and roadmap reset
 

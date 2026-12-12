@@ -5,3 +5,5 @@ data/
 !data/news_bulletin.json
 .DS_Store
 *.pt
+
+/dashboard/sandbox_transfer.json

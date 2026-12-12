@@ -24,7 +24,7 @@
 - **Not an LLM wrapper** — the architecture stands on its own foundations
 
 ## Progress Index (PI)
-PI applies to tasks with a defined chance baseline. For open TextProd, report PI as unavailable. Lead with transition prediction, net reward per action and paired transfer.
+PI applies to tasks with a defined chance baseline. For open TextProd, report PI as unavailable. Lead with the primary sandbox transfer KPI across checkpoints, then transition prediction and net reward per action.
 
 ## Session Start
 1. Read the decision and next test in `ROADMAP.md`, then the newest entry in `SESSION_LOG.md`. Check the active run, local changes and latest completed block.
@@ -108,6 +108,7 @@ PI applies to tasks with a defined chance baseline. For open TextProd, report PI
 
 After every training block, produce a review following `docs/review_template.md`. The rubric defines the standard format and section order. **Always report sections in this order:**
 
+0. **Primary KPI** — Matched sandbox transfer in percentage points, latest, rolling and all-session averages, gains, losses and retention.
 1. **Head Performance** — All 5 heads with trend direction. This is the most important section. If heads aren't learning, nothing else matters.
 2. **Closed-Loop Readiness** — WM growth rate, mean intrinsic reward, conf verification %. Tracks progress toward self-sufficient operation.
 3. **Composite Scores** — PI, avg composite, per-domain breakdown with status for every active domain.
@@ -196,7 +197,7 @@ All experiments fall into one of these categories. Use the naming conventions co
 - **Additive only**: Do not pursue approaches that cut back information the model has gained (pruning, forgetting, sequence removal). Only pursue research that adds capability. Scaling problems are expected to be offset by architectural improvements, not information loss.
 - **WM sees everything**: The leading WM should contain ALL data the agent has ever processed — training data, corpus text, wiki articles, books, game data, conversation data, teaching sequences. In practice, the WM observes everything the agent does and absorbs it. Emulate this in training: when new data sources are added (corpus, articles, research), pass them to the WM and save it. The WM is the agent's complete experience. Specialized tests may use WMs with withheld information (e.g., CLS tests at different WM levels), but the leading WM is always the most complete version available.
 - **Internal tools only**: The agent must operate with internal functionality. All capabilities (text generation, reasoning, tool use) must be built as internal models/tools — never delegated to external models. External models (e.g. Llama) are used only for evaluation and grading, never as the agent's own capability. The AN learns to call internal tools and can potentially improve them by directing WM enrichment.
-- **Sandbox as progress review** — Use the [matched sandbox protocol](docs/review_template.md#matched-sandbox-comparison). Test a trained copy on 100 random TextProd questions, enable absorption and reward-head-driven weight updates in the sandbox, then retest the same questions. Keep benchmark labels outside training. Distinguish this from observational dashboard snapshots.
+- **Sandbox as progress review** — Every 25 epochs use the [matched sandbox protocol](docs/review_template.md#matched-sandbox-comparison). Test a trained copy on 100 random TextProd questions, enable absorption and reward-head-driven weight updates in the sandbox, then retest the same questions. Keep benchmark labels outside training. Use this same trace for the automatic dashboard snapshot. Leave manual observations separate.
 - **Creative evaluation — exploration, not output quality**: Creative and self-directed environments (StoryEnv, CompositionEnv, CanvasEnv, PuzzleGenEnv, MetaLearningEnv) are evaluated by how well the agent explores the tools and how often that knowledge transfers to other domains — NOT by the quality of creative output. Metrics: exploration breadth (actions/modes/pages used), WM absorption during creative activity, cross-domain transfer (does creative sandbox time improve MSI on structured benchmarks?), behavioral diversity (distinct action patterns across runs). The creative domains exist to give the agent self-directed experiences that enrich the WM in ways structured training cannot.
 
 - **No benchmark-specific WM data**: Never add teaching data to the WM specifically to improve benchmark performance. The WM receives real-world practical data — books, articles, conversations, images, audio — not curated data designed to help specific tests. Train the AN on benchmark-style tasks to develop skills, but the WM must learn from natural data only. If benchmark performance reveals gaps, improve WM retrieval accessibility or add richer natural data — never inject benchmark-targeted knowledge. The AN should learn to extract relational patterns and higher-level structure from the WM on its own. That emergent insight is a core capability we want to observe, not engineer.

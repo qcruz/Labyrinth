@@ -2,13 +2,15 @@
 
 **Start here · 12 December 2026 · Session 88 · E100 review and E105 sandbox trial**
 
+**Primary KPI · Sandbox transfer every 25 epochs** — Measure the change in accuracy in percentage points on the same 100 TextProd questions before and after online learning. The first session scored **−2 pp**. The [review command](docs/review_template.md) and dashboard overview track every session across checkpoint resets. Review the last five completed sessions, overall average, positive sessions and retention. The next automatic measurement is E125.
+
 **Next decision — can the model earn reliable intrinsic reward when graph growth slows?** Keep the blend at zero while testing this. Continue the current run. No reset, training pause or TextGen retraining is required for the review.
 
 The goal is a self-contained continual learner. Success means the model benefits measurably from experience, retains earlier capabilities and keeps learning within a memory budget. The fixed-network benchmark isolates memory gains. The online sandbox measures combined memory and weight changes. Immediate reward and long-term value are measured per action across task boundaries. Test questions provide an external check on that learning.
 
 [Online sandbox trial](docs/reviews/E105-sandbox.md) · [Head review](docs/reviews/E100-S88.md) · [Session log](SESSION_LOG.md) · [Milestones](MILESTONES.md) · [Review rubric](docs/review_template.md) · [Control registry](docs/CONTROL_TOKENS.md)
 
-**E105 online trial** — 5/100 before and 3/100 after 320 actions and five updates. No gains and two losses. In the last 64 actions the generated reward averaged +0.0563 against −0.0077 measured feedback. Repeat on a fresh panel at E150 and check whether this sign disagreement and the retention loss recur. Leave the experimental updates isolated.
+**E105 online trial** — 5/100 before and 3/100 after 320 actions and five updates. No gains and two losses. In the last 64 actions the generated reward averaged +0.0563 against −0.0077 measured feedback. Repeat on a fresh panel at E125 and check whether this sign disagreement and the retention loss recur. Leave the experimental updates isolated.
 
 ## Resume in order
 
@@ -44,8 +46,8 @@ Both transition heads reduce squared error versus the same context without actio
 | 2 · P1 | Explain immediate reward error. Compare predictions with observed step costs on ordinary actions, explicit submits and forced outcomes. Compare against a constant cost and a trailing reward predictor. | Check whether rising forced endings explain the change. Compare equal action budgets and keep outcome labels out of model inputs. Track net/action, exact output, empty rate and extra characters. |
 | 3 · P4 | Verify forward value over two more blocks. Compare the 64/256-action forecast with the trailing 256-action rate on identical mature samples. Inspect bias, explained variance and trend sign. | Replicate the MAE win. If variance stays negative, test whether predictions follow changes beyond a constant offset. Overlapping windows are dependent. |
 | 4 · P2/P11 | Test reward from novelty prediction accuracy offline. Compare the current formula with a version that rewards accurate change magnitude. Include repeated low-change actions and productive exploration. | Reject a score that favors inactivity, extra output or growth alone. After A and B, propose a small reversible blend experiment against a zero-blend control. |
-| 5 · P11 | Measure sandbox transfer. Score 100 random active TextProd questions. Run one sandbox session where the reward head drives online updates and the WM can absorb. Retest the identical questions. See the [protocol](docs/review_template.md#matched-sandbox-comparison). | Report gains, losses, retention, vocabulary coverage and repeated paired deltas. A zero-opportunity panel cannot establish failure to learn. |
-| 6 · P4/P5 | Test the seven option slots. Log occupied slots, origin, repeated drafts, overflow, selected position and forced endings. Compare enabled and disabled conditions at equal cost. | Determine whether storing alternatives improves precision or only extends episodes. Check encoder-provided choices and model drafts through the same interface. |
+| Recurring · P11 | Measure primary sandbox transfer every 25 epochs. Score 100 random active TextProd questions. Run one sandbox session where the reward head drives online updates and the WM can absorb. Retest the identical questions. See the [protocol](docs/review_template.md#matched-sandbox-comparison). | Report gains, losses, retention, vocabulary coverage and repeated paired deltas. A zero-opportunity panel cannot establish failure to learn. |
+| 5 · P4/P5 | Test the seven option slots. Log occupied slots, origin, repeated drafts, overflow, selected position and forced endings. Compare enabled and disabled conditions at equal cost. | Determine whether storing alternatives improves precision or only extends episodes. Check encoder-provided choices and model drafts through the same interface. |
 
 ## Capability map
 
@@ -63,14 +65,14 @@ The original eleven areas remain a coverage checklist. The [archived roadmap](do
 | P8 · Benchmarks | Refresh MSI and CLS with a fixed AN, matched exposure and documented task formats | After material architecture changes. Last historical paired benchmark was Session 46 |
 | P9 · Cooperation | Measure trust and information quality under changed incentives | Multi-agent comparison is reproducible |
 | P10 · Research | Link each external idea to a specific failed test and one falsifiable prediction | A measured limitation needs alternatives |
-| P11 · Sandbox | Expand interactions and feedback after establishing the paired evaluation | Every 50 epochs |
+| P11 · Sandbox | Expand interactions and feedback after establishing the paired evaluation | Every 25 epochs |
 
 ## Recurring maintenance
 
 | Trigger | Existing automation | Review and write-back |
 |---|---|---|
 | Each completed block | Trainer records history. The review command generates a Markdown report on demand | Compare against the preceding block, flag regressions and check five-block control counts. Update the decision if evidence changes |
-| Every 50 epochs | Trainer runs the before, learning and retest sequence on a copy | Confirm 100 matching IDs, updates, gains, losses and retention. Separate these results from dashboard snapshots |
+| Every 25 epochs | Trainer runs the before, learning and retest sequence on a copy | Confirm 100 matching IDs, updates, gains, losses and retention. Separate these results from dashboard snapshots |
 | Every session | Dashboard tracks progress. Its task board is browser-local | Reconcile active cards with this queue. Put decisions and evidence in the session log. Sync changed docs to GitHub and verify content hashes |
 | Model, reward, data or control change | Target tags and independent checkpoints exist | Record effective epoch, configuration and rollback point. Update rubric, registry, architecture notes and tests where affected. Mark incompatible windows |
 | Every five sessions, next S93, or major change | Manual review | Check all eleven areas, blocked dependencies, test coverage, stale docs and automation failures. Promote one item and explain why |
