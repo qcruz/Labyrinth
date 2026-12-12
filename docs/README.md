@@ -5,7 +5,7 @@
 ## Goals and plans
 
 - [Project principles](../CLAUDE.md#primary-goals) describe the goals and constraints. [Milestones](../MILESTONES.md) define how to measure progress, including whether a fixed action network improves as the world model grows.
-- [Project roadmap](../ROADMAP.md) records the existing priorities. Its score table is a Session 81 snapshot. The [training roadmap](TRAINING_ROADMAP.md) describes difficulty progression as of Session 77.
+- [Project roadmap](../ROADMAP.md) is the starting point for current decisions, the next test and recurring reviews. The [earlier priority lists](archive/ROADMAP_S81-S87.md) preserve the Session 81 snapshot and later additions. The [training roadmap](TRAINING_ROADMAP.md) describes difficulty progression as of Session 77.
 - [User design notes](research/user_design_notes_2026-10-27.md) and [architecture review notes](research/architecture_review_notes.md) capture proposals from October 27. Check the [session log](../SESSION_LOG.md) for later decisions. [Deferred ideas](deferred_ideas.md) records proposals set aside.
 
 ## Implementation and research

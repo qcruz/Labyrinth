@@ -1,6 +1,18 @@
 # Labyrinth — Milestones
 
-Concrete goalposts with measurable criteria. Milestones are integrated into the priority cycle — work toward them as items come up in the normal P1-P11 rotation.
+Use the [roadmap](ROADMAP.md) to pick the next experiment. The following checks update the evidence for the longer-term milestones below. Historical targets retain their original evaluation formats.
+
+## Current evidence required
+
+| Milestone | Evidence to record | Reopen when |
+|---|---|---|
+| A · Trust transition forecasts | Two consecutive comparable blocks with confidence above 70% and the majority baseline. Confidence and novelty each improve mean squared error over the same context without the action. Include uncertain or unchanged transitions in the count. | A feature, action set or target changes |
+| B · Forecast reward per action | Check immediate error on all actions and nonterminal actions. Require submit correlation above 0.30 with successes and misses, and lower forward rate error than the trailing baseline across two blocks. Report explained variance and bias alongside wins. | The reward schedule or horizon changes |
+| C · Sustain intrinsic learning | After A and B, check positive intrinsic feedback and growth above 0.5. Compare zero blend with a small controlled blend at equal action budgets. Require repeatable improvement in net reward per action without increasing empty outputs or sacrificing exact matches. | The gain disappears on a repeat or a new environment |
+| D · Demonstrate transfer | With a fixed action network, compare identical probes with and without sandbox exposure. Require reproducible net gains on an independently held-out panel and report retention and losses. | Probes leak, exposure changes or gains reverse |
+| E · Preserve capability at fixed capacity | Compare a bounded representation with the growing graph on the same action traces. Report memory, latency, retained rare facts, forecast errors and transfer. Set tolerances before the run. | An encoder, compression policy or memory budget changes |
+
+The repeated-block checks are proposed engineering criteria. They do not authorize an automatic blend change. The [review rubric](docs/review_template.md) defines current measurements.
 
 ---
 

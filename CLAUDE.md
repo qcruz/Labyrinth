@@ -24,33 +24,13 @@
 - **Not an LLM wrapper** — the architecture stands on its own foundations
 
 ## Progress Index (PI)
-- **Current PI: 0.0** (v24 split-scoring, fresh start)
-- PI = average distance from random across all domains. D2+ domains count as 100%. D1 domains: `max(0, (running_avg - random) * 100)` capped at 100.
-- Track PI after every training block. Include PI at the top of session summaries.
-- v23 history: ep35=40.7→ep85=40.8 (flat). v24: fresh start with inverted channels + split scoring.
+PI applies to tasks with a defined chance baseline. For open TextProd, report PI as unavailable. Lead with transition prediction, net reward per action and paired transfer.
 
 ## Session Start
-1. Read `ROADMAP.md` for priorities and current results
-2. Read `SESSION_LOG.md` — the most recent entry tells you where we left off
-3. Identify the next work item:
-   - Check which priority tier the last session worked on
-   - Start with the **first item in the next priority tier** (cycle P1→P2→...→P11→P1)
-   - **Always work the next item** — this is a HARD RULE. Do not skip, bundle, or cherry-pick priorities based on difficulty, convenience, or perceived relevance. Every priority tier gets worked when it comes up in the cycle. Make progress on the item even if only through research, brainstorming, or design work. Then rotate the item to the bottom and continue to the next priority.
-   - If a tier is empty or all items are genuinely blocked (not just hard), skip to the next tier
-   - **Never cycle through multiple tiers in one pass without working each one.** P7 means work P7, not summarize P7-P10 and jump to P11.
-4. Roadmap maintenance (every session, at session end — **mandatory**):
-   - **Remove completed items** from the roadmap — they belong in the session log, not the roadmap
-   - **Add new items** discovered during the session (new tasks, ideas, blockers identified)
-   - **Log ALL gaps, failures, and areas for improvement** as roadmap items. Every identified problem gets a roadmap entry — nothing gets lost. When the item comes up in the priority cycle, discuss with the user to decide how to address it.
-   - **Rotate worked items**: After working a priority tier, move the worked item to the bottom of its "Next Steps" list. The next session should pick up the NEW top item, not re-work the same one. Completed items move to "Validated" instead.
-   - **Continuous/recurring items** (e.g., "run report card", "scale testing") cycle to the bottom of their tier, not removed
-   - The roadmap should only contain forward-looking work
-5. **Project review** (every 5 sessions or full priority cycle):
-   - Are the priority tiers still ordered correctly?
-   - Are we advancing toward the primary goals or getting sidetracked?
-   - Should any priorities be merged, split, or reordered?
-   - Flag the review in the session log when it occurs
-6. When the session ends or the user says to commit, append a new entry to the **top** of `SESSION_LOG.md`
+1. Read the decision and next test in `ROADMAP.md`, then the newest entry in `SESSION_LOG.md`. Check the active run, local changes and latest completed block.
+2. Use the roadmap to select one critical item. Preserve P1–P11 as coverage areas for periodic review. A changed dependency or new evidence can change the next item. Record the reason.
+3. Follow the maintenance and handoff checklist in the roadmap. Log finished work and failed tests, link the evidence and give each open issue a concrete next check. Review coverage every five sessions or after a major change.
+4. At session end add the newest entry to the top of `SESSION_LOG.md` and verify the changed documentation against GitHub.
 
 ## Experiment Planning
 - **Estimate runtime before launching**: conditions × episodes × ~time-per-episode. Anything over 10 minutes should be flagged to the user before starting.
@@ -212,7 +192,7 @@ All experiments fall into one of these categories. Use the naming conventions co
 - **Generalize across domains**: No domain-specific encoding in the WM or AN. Features that help one domain should help all domains.
 - **Ethics through incentive, not constraint**: Ethical behavior should emerge because the architecture rewards it long-term, not because we've restricted what the model can do. If honesty isn't the winning strategy, fix the environment, not the agent.
 - **Autonomy is the measure**: Features should reduce human involvement over time, not increase it. The system should increasingly direct its own learning.
-- **Head independence**: Each AN head (policy, value, confidence, novelty) must train against its own distinct target signal. Heads must never be trained to reproduce the AN's final action decisions — that makes them redundant. Confidence trains on correctness, novelty trains on context-option familiarity, policy trains on reward. Independent heads give the AN richer information for decision-making.
+- **Head independence**: Each AN head (policy, value, confidence, novelty) must train against its own distinct target signal. Heads must never be trained to reproduce the AN's final action decisions — that makes them redundant. Confidence predicts familiarity direction, novelty predicts activation-change magnitude, reward estimates the immediate action outcome and value forecasts forward net reward per action. The policy chooses controls. Independent heads give the AN richer information for decision-making.
 - **Additive only**: Do not pursue approaches that cut back information the model has gained (pruning, forgetting, sequence removal). Only pursue research that adds capability. Scaling problems are expected to be offset by architectural improvements, not information loss.
 - **WM sees everything**: The leading WM should contain ALL data the agent has ever processed — training data, corpus text, wiki articles, books, game data, conversation data, teaching sequences. In practice, the WM observes everything the agent does and absorbs it. Emulate this in training: when new data sources are added (corpus, articles, research), pass them to the WM and save it. The WM is the agent's complete experience. Specialized tests may use WMs with withheld information (e.g., CLS tests at different WM levels), but the leading WM is always the most complete version available.
 - **Internal tools only**: The agent must operate with internal functionality. All capabilities (text generation, reasoning, tool use) must be built as internal models/tools — never delegated to external models. External models (e.g. Llama) are used only for evaluation and grading, never as the agent's own capability. The AN learns to call internal tools and can potentially improve them by directing WM enrichment.

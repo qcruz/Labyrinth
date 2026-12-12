@@ -1,226 +1,84 @@
-# Labyrinth — Roadmap
+# Labyrinth roadmap
 
-Actionable priorities only. Completed results live in `SESSION_LOG.md`. Milestones in `MILESTONES.md`.
+**Start here · 12 December 2026 · Session 88 · E100**
 
----
+**Next decision — can the model earn reliable intrinsic reward when graph growth slows?** Keep the blend at zero while testing this. Continue the current run. No reset, training pause or TextGen retraining is required for the review.
 
-## Score snapshot after Session 81
+The goal is a self-contained continual learner. Success means that a fixed action network benefits measurably from experience, retains earlier capabilities and can keep learning within a memory budget. Immediate reward and long-term value are measured per action across task boundaries. Test questions provide an external check on that learning.
 
-See the [session log](SESSION_LOG.md) for subsequent experiments.
+[Latest evidence](docs/reviews/E100-S88.md) · [Session log](SESSION_LOG.md) · [Milestones](MILESTONES.md) · [Review rubric](docs/review_template.md) · [Control registry](docs/CONTROL_TOKENS.md)
 
-**Post-S81 architecture (3 domains, epoch 139, leading WM 45K nodes / 2.8M edges):**
+## Resume in order
 
-| Domain | Level | RunAvg | Rand | pp>R | Status |
-|--------|-------|--------|------|------|--------|
-| TokenMath | D19 | 27.2% | 50% | -22.8 | Recovering post-buffer-separation |
-| GenTrain | D17 | 23.8% | 50% | -26.2 | Recovering |
-| TextProd | D6 | 24.6% | 50% | -25.4 | Recovering |
+1. Check the latest session, loaded checkpoint, active domains, head targets and local changes. Identify which code the trainer actually loaded. A new process may pick up changes mid-run.
+2. Run `python3 scripts/review_progress.py` from the repository root. The report reads history and logs without changing them. Compare the latest two complete ten-epoch windows. Use `--end 100` to repeat this review in the same lineage. If an exposure panel is pending, refresh after both rows arrive.
+3. Select one item from the queue below. Address invalid measurements, data loss or training faults first. Otherwise choose the unresolved dependency closest to the next milestone. Write the hypothesis, comparison, action budget, success criterion and stopping rule before implementation.
+4. After the test, record the result, the decision it changes and one next action. Update the first paragraph and evidence link. Carry incomplete work forward with a reason and a revisit condition. Keep the trainer, model checkpoint, database checkpoint and project board independent.
 
-**PI: 0.0** (all below random — architecture reset in progress)
+## What E100 changed
 
-Controls: 23 active (all control tokens enabled including readActivation). Buffer separation: string_buffer starts empty, only control tokens fill it. Rich edge metadata (7-field) + edge splitting active. Checkpoint: `checkpoints/training_history.json` (epoch 139).
+| Signal | E81–90 | E91–100 | Decision |
+|---|---:|---:|---|
+| Confidence direction / majority | 62.98% / 58.39% | 61.76% / 58.16% | Beats majority, below the 70% readiness threshold |
+| Novelty MAE | 0.03151 | 0.03966 | Check whether the error increase persists at comparable growth |
+| Immediate reward MAE / submit correlation | 0.17316 / 0.092 | 0.19625 / 0.083 | Inspect nonterminal errors and forced endings first |
+| Forward value MAE / trailing baseline | 0.03635 / 0.03152 | 0.02439 / 0.02464 | A narrow win in one block. Require replication |
+| Observed net reward per action | −0.13942 | −0.13844 | Little movement. Track alongside output quality |
+| Intrinsic reward / estimated growth contribution | 0.00302 / 0.00193 | 0.02984 / 0.02841 | Separate components before changing incentives |
+| Correct / exact out of 1,600 | 62 / 1 | 46 / 1 | Better value estimates have yet to translate into better output |
+| Forced / empty submissions | 641 / 295 | 782 / 373 | Check termination and draft selection. Counts can overlap |
 
-**Key architecture changes (S80-S81):**
-1. Pure-activation control tokens — no reliance on text buffers separate from WM
-2. Buffer separation — env input activates WM only, buffer starts empty
-3. `readActivation` control — AN must explicitly read WM activation into buffer
-4. Rich edge metadata — connection_strength, threshold, edge_activation per edge
-5. Edge splitting — parallel edges for distinct co-occurrence contexts (strict policy)
+E81–90 included 7,754 actions at growth ≤0.5 with estimated direction reward +0.00094 per action. All 14,150 actions in E91–100 were in epochs above 0.5, so persistence under low growth remains open.
 
-**MSI/CLS not current** — last run was S46. Need fresh run after architecture stabilizes.
+At E100, both sandbox modes scored 2/32 before and after exposure, with no gains, losses or newly available target vocabulary. E50 was 1/32 before and after. The between-checkpoint change cannot be attributed to exposure.
 
----
+Both transition heads reduce squared error versus the same context without action effects. Value explained variance remains negative. The current intrinsic calculation uses direction agreement and growth. Novelty prediction quality is a candidate for a controlled test. No increase in blend follows automatically from these readings.
 
-## Priority 1 — Training Pipeline & Architecture Stabilization
+## Critical queue
 
-Stabilize the new buffer-separation + rich-edge architecture, then expand domains.
+| Order | Work and first test | Evidence that determines what happens next |
+|---|---|---|
+| 1 · Active · P1/P4 | Separate prediction quality from growth. For E101–110 and E111–120, compare direction reward after subtracting the per-epoch growth bonus. Split by growth above or below 0.5 and report action counts. | If a group is absent, extend observation. If the residual fades, inspect ties, direction imbalance and calibration before testing a new reward term. Preserve the same WM activation inputs. |
+| 2 · P1 | Explain immediate reward error. Compare predictions with observed step costs on ordinary actions, explicit submits and forced outcomes. Compare against a constant cost and a trailing reward predictor. | Check whether rising forced endings explain the change. Compare equal action budgets and keep outcome labels out of model inputs. Track net/action, exact output, empty rate and extra characters. |
+| 3 · P4 | Verify forward value over two more blocks. Compare the 64/256-action forecast with the trailing 256-action rate on identical mature samples. Inspect bias, explained variance and trend sign. | Replicate the MAE win. If variance stays negative, test whether predictions follow changes beyond a constant offset. Overlapping windows are dependent. |
+| 4 · P2/P11 | Test reward from novelty prediction accuracy offline. Compare the current formula with a version that rewards accurate change magnitude. Include repeated low-change actions and productive exploration. | Reject a score that favors inactivity, extra output or growth alone. After A and B, propose a small reversible blend experiment against a zero-blend control. |
+| 5 · P11 | Measure sandbox transfer. Compare greedy and sampled exposure on isolated graphs against no exposure with frozen weights and matched prompts. Add an independent panel with known opportunities to acquire missing information. | Report gains, losses, retention, vocabulary coverage and repeated paired deltas. A zero-opportunity panel cannot establish failure to learn. |
+| 6 · P4/P5 | Test the seven option slots. Log occupied slots, origin, repeated drafts, overflow, selected position and forced endings. Compare enabled and disabled conditions at equal cost. | Determine whether storing alternatives improves precision or only extends episodes. Check encoder-provided choices and model drafts through the same interface. |
 
-### Next Steps
-- **Monitor edge splitting**: Track split_edges and split_pairs in training output after checkpoint rebuild. Confirm counts stay reasonable (< 1% of total edges). Adjust policy constants if needed.
-- **Add WM diagnostics to training output**: Include split_edges, split_pairs in epoch logging so dashboard can display them.
-- **Recovery tracking**: Monitor TokenMath/GenTrain/TextProd accuracy recovery after buffer separation. Expected: AN learns readActivation→query_sequence workflow within 50-100 more epochs.
-- **Domain expansion**: Once accuracy recovers to above random on current 3 domains, re-add domains incrementally (FactsQA, Category, Sequence first — easiest).
-- **De-escalate difficulty levels**: Current D19/D17/D6 may be too aggressive post-architecture-change. Consider resetting to D1-D3 for faster convergence.
-- **Fresh MSI/CLS run**: Stale since S46. Run after architecture stabilizes.
-- **New control tokens using edge metadata**: Design signals/controls that leverage connection_strength, threshold, edge_activation (e.g., query by edge activation, retrieve only strongly-connected edges).
+## Capability map
 
-### Known Gaps
-- **All domains below random (S81)**: Buffer separation broke learned workflows. Recovery pattern visible but slow.
-- **Equiv control-looping trap (S50)**: Collapses to review=100% in greedy eval.
-- **Generation gap**: TextGen generates science-heavy fragments regardless of topic. Corpus-limited.
-- **AN zero base competency**: 19.7% at empty WM = random (confirmed S46 CLS).
-- **MSI/CLS stale**: Last run S46.
+The original eleven areas remain a coverage checklist. The [archived roadmap](docs/archive/ROADMAP_S81-S87.md) preserves prior tasks, experiments and the Session 81 score snapshot. Its training assumptions are historical. Use the queue above to select current work.
 
-### Validated
-- **Buffer separation (S81)**: Environment input activates WM only, string_buffer starts empty. Only control tokens fill buffer.
-- **readActivation control (S81)**: Builds string_buffer from WM activation (>0.65 cutoff). Already getting 1.9% usage.
-- **Rich edge metadata (S81)**: 7-field edges with connection_strength, threshold, edge_activation. Backward-compatible migration.
-- **Edge splitting (S81)**: Strict policy (count>=50, 3x threshold, >0.3 abs, max 2 splits/pair). Decays naturally.
-- **Pure-activation controls (S80)**: All 22+ control tokens operate on _ctx_activation, not text buffers.
-- **Dashboard control token % (S81)**: Total percentage display in AN tab.
-- **Scoring AN replay buffer (S76)**: Prevents cross-domain scoring weight overwrite.
-- **Context stripping fix (S57)**: TokenMath +25pp, Equiv +18pp.
-- **Baseline fingerprint caching (S77)**: ~12% speedup on WM signal computation.
+| Area | Next capability or experiment | Revisit when |
+|---|---|---|
+| P1 · Training | Reward, value, throughput and stable checkpoint continuation | Every block and process change |
+| P2 · Self-directed learning | Trace absorption through retrieval, retention and sleep, including rare facts | Paired probes have genuine learning opportunities |
+| P3 · Text generation | Separate retrieval, selection and generation quality. TextGen training stays explicit | A controlled comparison needs generation |
+| P4 · Model insight | Test shared activation bands and action effects by removing one signal at a time | Forecast error stalls |
+| P5 · Encoders | Translate text, audio and visual input into shared activations and optional choices | Slot behavior is validated |
+| P6 · Scale and automation | Profile action latency, memory, nodes and edges. Replay identical traces through a fixed-capacity prototype and the growing graph | Establish a baseline now, then compare retention and transfer before migration |
+| P7 · Multi-agent | Compare individual and shared experience on the same tasks | Single-agent transfer repeats |
+| P8 · Benchmarks | Refresh MSI and CLS with a fixed AN, matched exposure and documented task formats | After material architecture changes. Last historical paired benchmark was Session 46 |
+| P9 · Cooperation | Measure trust and information quality under changed incentives | Multi-agent comparison is reproducible |
+| P10 · Research | Link each external idea to a specific failed test and one falsifiable prediction | A measured limitation needs alternatives |
+| P11 · Sandbox | Expand interactions and feedback after establishing the paired evaluation | Every 50 epochs |
 
----
+## Recurring maintenance
 
-## Priority 2 — Self-Directed Learning (AN → WM Write)
+| Trigger | Existing automation | Review and write-back |
+|---|---|---|
+| Each completed block | Trainer records history. The review command generates a Markdown report on demand | Compare against the preceding block, flag regressions and check five-block control counts. Update the decision if evidence changes |
+| Every 50 epochs | Trainer runs isolated paired sandbox exposure | Confirm both modes, matching IDs and retention. Separate these results from dashboard snapshots |
+| Every session | Dashboard tracks progress. Its task board is browser-local | Reconcile active cards with this queue. Put decisions and evidence in the session log. Sync changed docs to GitHub and verify content hashes |
+| Model, reward, data or control change | Target tags and independent checkpoints exist | Record effective epoch, configuration and rollback point. Update rubric, registry, architecture notes and tests where affected. Mark incompatible windows |
+| Every five sessions, next S93, or major change | Manual review | Check all eleven areas, blocked dependencies, test coverage, stale docs and automation failures. Promote one item and explain why |
 
-### Next Steps
-- **Absorb training & refinement**: Cost controls in place (consecutive penalty, escalating cost, cap at 6/episode). Absorb fires ~637/ep. Memory domain still stuck — absorb creates co-occurrence edges but not ordinal structure.
-- **SelfTrain autonomous learning loop**: Phased build (corpus write access → data collection tools → collect+append → TextGen fine-tuning → gap-driven topic selection → full autonomous loop).
-- **SelfQuiz — automated training domain generation**: Model creates its own fill-in-the-blank MC domains from absorbed corpus data.
-- **DreamState — WM token decomposition and composition**: Sub-function of sleepstate. Decomposition (token splitting) and Composition (bigram merging) both implemented in sleepstate. Need to evaluate effectiveness.
+### Automation backlog
 
-### Validated
-- Absorb ungated (S53), cost controls in place
-- Sleepstate decomposition + recomposition operational
+1. Record a run ID, code revision, enabled controls, data checkpoint and reward formula in each block and paired result. Use those keys to reject mixed comparisons.
+2. Run the read-only review after block completion and both sandbox rows. Save one versioned report per run and block. Repeating it should produce no duplicate entries.
+3. Add checks for broken document links, stale KPI definitions and roadmap items without evidence or a next test. Surface failures in the dashboard. Leave trainer control and reward changes manual.
 
----
+### Handoff format
 
-## Priority 3 — Conversational Ability & Text Generation
-
-### Next Steps
-- **TextGen corpus expansion**: Current corpus science-heavy. Add dialogue-rich texts. Target 5M+ tokens.
-- **TextGen architecture scaling** (future): Current 2L/4h/128d → evaluate 4L/8h/256d.
-- **Dedicated TextGen training domain**: Simple text completion where generate→submit is the only path. Bridge the gap to D9 (generate-required) on other domains.
-- **Review/edit environment**: Train AN to evaluate TextGen output and re-prompt when quality is low.
-
-### Validated
-- TextGen loaded and available to all domains (S56)
-- LlamaConversation full pipeline (S56) — replaced by TextFidelity (S70)
-- Human chat interface: `scripts/chat_sandbox.py`
-
----
-
-## Priority 4 — Model Insight (In-Sight)
-
-Core identity. Measured through benchmarks.
-
-### Next Steps
-- **Control token design philosophy (S87)**: Controls serve two purposes: (1) **Functionality** — ensure the model has the action ability to interact with environments (submit, generate, absorb, buffer I/O), and (2) **Data analysis** — algorithms for parsing WM node/edge data that output either activation state changes, buffer writes, or environment actions. Audit both categories regularly: are all functional needs covered? Are the most useful graph algorithms represented?
-- **Spoke signal exploration**: Investigate the "spoke signal" concept — when a WM node is activated, the pattern of its outgoing edges (neighbor count, weight distribution, edge diversity) may carry discriminative signal independent of the neighbor identities. A node with 3 strong spokes to known tokens vs 50 weak spokes to noise tokens looks fundamentally different. Could be a compact per-node feature the AN uses for confidence/novelty estimation. Explore: (1) define spoke fingerprint (degree, mean/max/std edge weight, top-K concentration ratio), (2) test discrimination power on correct-vs-wrong options, (3) if promising, add as WM channel(s).
-- **Predictive head retargeting (S87)**: Confidence head now predicts familiarity direction (sigmoid of fam_delta). Novelty head now predicts state change magnitude (sigmoid of L1 fingerprint delta). Both self-supervised — no teacher labels. Monitor: conf separation should appear, nov discrimination should appear, value MAE should decrease as inputs improve.
-- **Train query→optionState→submit sequence**: AN currently skips queries — goes straight to optionState→submit.
-- **Train AN on SignalRecognitionEnv**: Measure empty-WM accuracy after training — target >30%.
-- **Rephrase/format via TextGen**: Control token that passes context to TextGen for cleaning.
-- **Bootstrap test**: Can a signal-trained AN build a useful WM from scratch by choosing what to absorb?
-- **AN-directed retrieval (Phase 2)**: Query tokens implemented (S45). AN currently skips them.
-
-### Validated
-- Content selection as trainable PPO step (S46)
-- Control token ID channel (S45)
-- Submit-based content selection (S45)
-- Context enrichment suite implemented (S48)
-- Progressive control scaffold (S50)
-
----
-
-## Priority 5 — Multimodal & Domain Expansion
-
-### Next Steps
-- Audio difficulty progression: bump to d=2 once d=1 shows improvement
-- Image domain: richer visual tokens, multi-class tasks
-- **New environment brainstorm (S77)**:
-  - Multi-step reasoning — chain of intermediate steps, each requiring a control decision
-  - Tool selection — env presents a task, AN must pick which internal tool is most helpful
-  - Dialogue — multi-turn conversation where WM context from prior turns matters
-  - Reactivate existing envs: `pattern_match`, `context_recall`, `logical_extrapolation`, `trivia_quiz`
-
----
-
-## Priority 6 — Tooling, Scale & Automation
-
-### Next Steps
-- **WM scaling bottleneck**: `get_compact_state_activated` cost grows with WM size and context length. At 8K nodes/84K edges, TokenMath took 200s/episode. Sparse WM (866 nodes) runs same in 1s. Need architectural solution.
-- **Dashboard improvements (S77)**: Domain picker with presets, max epoch input, tabbed UI (Training/AN/WM). Feed source toggles. Epoch time + WM size overlay.
-- **Node-permissive / edge-strict forgetting**: Nodes are cheap, edges drive compute. Let node count grow freely while making edge forgetting more aggressive.
-- Expand MSI to include TextGen quality metrics
-- Automated regression suite
-- Corpus growth automation
-
-### Validated
-- MSI+CLS automation (S40)
-- Desktop app via PyWebView (S76)
-- Dashboard WM tab with feed toggles (S77)
-
----
-
-## Priority 7 — Multi-Agent & Self-Play
-
-### Next Steps
-- Self-play arena: Two AN instances competing in games
-- Shared world building: multiple agents contributing to shared WM
-- Multi-agent targets (Mistral, Gemma, Phi via ollama)
-
-### Validated
-- Scaffold reduction for Llama conversation (S40)
-
----
-
-## Priority 8 — Public Benchmarks
-
-### Next Steps
-- StreamingQA: 83.3% final accuracy, BWT=0%
-- CLUTRR: re-measure after Kinship training
-- SuperGLUE subset (BoolQ, CB, RTE)
-- ARC (AI2 Reasoning Challenge)
-
----
-
-## Priority 9 — Cooperation & Integrity
-
-### Next Steps
-- Phase 3: Self-play with two AN instances at different WM levels
-- Reputation-based partner selection
-
----
-
-## Priority 10 — External Research & Integration
-
-### Key Papers (reviewed S39)
-- **DRIFT** (Sun et al., 2026): Task-free continual graph learning
-- **NeSyBiCL** (Banayeeanzade & Rostami, 2025): System 1/2 split validates WM+AN architecture
-- **Knowledge Graphs as Grounded World Models** (2026): Direct parallel to WM token graph
-
----
-
-## Priority 11 — Integration & Sandbox
-
-### Next Steps
-- Cross-domain transfer tracking
-- Game expansion: crosswords, constraint satisfaction, cooperative games
-- Periodic sandbox observation
-- Train on ReadingComprehension + LiteraryUnderstanding
-
-### Validated
-- Human chat interface (S39)
-- Book library (S42): 25 fiction titles, 3.1M tokens
-- Sandbox library page + game menu (S42)
-
----
-
-## Anticipated Hard Challenges
-
-| Challenge | Severity | Status |
-|-----------|----------|--------|
-| Architecture reset recovery | High | Buffer separation dropped all domains below random. Recovery in progress (S81). |
-| WM graph traversal cost (45K nodes) | High | Band fingerprint caching (12%). Leading WM at 2.8M edges. |
-| Edge splitting ballooning risk | Medium | Strict policy in place. Needs monitoring after first checkpoint rebuild. |
-| Sequence index growth (unbounded) | High | Rich edge metadata may eventually replace _token_sequences. |
-| Edge weight saturation (function words) | Medium | IDF partial fix |
-| AN base competency (zero at empty WM) | Medium | 19.7% = random |
-| Domain dilution (20 domains / 3 per epoch) | Medium | Currently only 3 domains active during recovery. |
-| TextGen generate pipeline untrained | Medium | No domain has successfully used D9 generate mode |
-
----
-
-## Standardization Items
-- **Blank placeholder standardization**: Audit all domains and DB generators for inconsistent blank/gap placeholders (`[BLANK]`, `___`, `__`, `?`, etc.). Standardize to `?` across all cloze/fill-in-the-blank environments. Currently done: GenTrain (`?`), TextProd (`?`), WikiComp (`?`). Need to audit: any new domains, math_db if applicable, any hardcoded fallback contexts.
-
-## Continuous Items
-- Project cleanup & doc sync (every 5 sessions or after major changes)
-- Grow TextGen corpus toward 5M+ tokens
-- Periodic sandbox observation
-- MSI + CLS after every significant change
-- Benchmark/reward audit after adding new environments
+Record the session, run and epoch range, change under test, baseline, result, uncertainty, decision, owner and next review trigger. Use the [session log](SESSION_LOG.md) for completed work, [milestones](MILESTONES.md) for acceptance criteria, [deferred ideas](docs/deferred_ideas.md) for unprioritized concepts and this file for the next decision. A failed test still closes a question when its result and follow-up are recorded.

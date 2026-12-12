@@ -2,6 +2,18 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 88 — 2026-12-12 | Transition forecasts, E100 review and roadmap reset
+
+[Next decision](ROADMAP.md) · [Full E81–100 review](docs/reviews/E100-S88.md) · [Previous backlog](docs/archive/ROADMAP_S81-S87.md)
+
+- Reviewed two complete TextProd blocks with the immediate action reward and forward 64/256-action value targets. The latest 14,150 actions yielded −0.13844 net per action. Value beat the trailing baseline in seven epochs by a narrow margin overall. Confidence reached 61.76% against 58.16% majority. Novelty and all-action reward MAE rose. Nonterminal reward error increased from 0.08610 to 0.12346.
+- Estimated growth contributed 0.02841 of 0.02984 intrinsic reward per action. Keep blend at zero. The next test compares direction reward across growth regimes in E101–120. No low-growth epoch appeared in E91–100.
+- Both E100 sandbox arms retained 2/32 successes with no additional wins. Use an independent panel with measurable exposure opportunities before claiming transfer.
+- The local implementation includes action-conditioned predictions, separate checkpoint controls, the dashboard overview and board, and seven shared option slots. TextProd control history first records optionState in E61. Usage alone does not identify the exact implementation loaded in each process. Record code revisions in future blocks.
+- Updated the roadmap, milestones, session guidance and review rubric. The archived roadmap preserves prior goals. Added a read-only report and regression checks. Next full coverage review is S93 or a major change. This documentation handoff does not publish the separate local training or dashboard edits.
+
+---
+
 ## Session 87 — 2026-12-07 | Priority: Head retargeting, control token design philosophy, graph algorithm controls
 
 **Tasks accomplished:**
