@@ -15,7 +15,7 @@ The active desktop checkpoint is prepared at epoch zero with the experimental by
 
 ## Session 88 follow-up — Sleepstate limit and byte-stream pilot · 2026-12-12
 
-**Dashboard.** Under World Model → Graph State, set Sleepstate node limit. Off preserves regular forgetting. The slider supports 1,000–500,000 in steps of 1,000. Automatic sleepstate reads the selection at the next training block. Manual sleepstate reads it when invoked with training stopped. Reload the dashboard server for updated manual handling. Training and corpus feed can grow the graph between passes.
+**Dashboard.** Open Run controls and set Node ceiling beside Corpus Feed. Off preserves regular forgetting. The slider supports 1,000–500,000 in steps of 1,000. Automatic sleepstate reads the selection at the next training block. Manual sleepstate reads it when invoked with training stopped. Reload the dashboard server for updated manual handling. Training and corpus feed can grow the graph between passes.
 
 When live nodes reach or exceed the limit after consolidation, ranked trimming replaces random forgetting for that pass. It targets 95% of the chosen limit. Incident edges count toward a minimum 5% reduction in directed links. The ranking uses frequency, recency, stability and strongest adjacent edge support as proxies for usefulness. Controls are protected. Opposite directions and parallel links are considered together for edge removal. Surviving IDs are compacted and sequence indices and neighbor sums rebuilt. Node count alone does not bound memory or processing time.
 
