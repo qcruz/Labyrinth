@@ -2,6 +2,25 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 88 follow-up — Sleepstate limit and byte-stream pilot · 2026-12-12
+
+**Dashboard.** Under World Model → Graph State, set Sleepstate node limit. Off preserves regular forgetting. The slider supports 1,000–500,000 in steps of 1,000. Automatic sleepstate reads the selection at the next training block. Manual sleepstate reads it when invoked with training stopped. Reload the dashboard server for updated manual handling. Training and corpus feed can grow the graph between passes.
+
+When live nodes reach or exceed the limit after consolidation, ranked trimming replaces random forgetting for that pass. It targets 95% of the chosen limit. Incident edges count toward a minimum 5% reduction in directed links. The ranking uses frequency, recency, stability and strongest adjacent edge support as proxies for usefulness. Controls are protected. Opposite directions and parallel links are considered together for edge removal. Surviving IDs are compacted and sequence indices and neighbor sums rebuilt. Node count alone does not bound memory or processing time.
+
+**Verification.** An in-memory E150 copy went from 21,293 live nodes to 20,228 with its initial count as the test limit. After reload, 61,857 surviving original directed links retained their thresholds. The live checkpoint and setting were left untouched. Sixty tests passed. Browser logic and configuration handling were exercised separately because local HTTP binding was unavailable.
+
+**Byte experiment.** Run `python3 -m scripts.byte_growth --passes 20` on the local coding pilot JSON. This isolated graph starts with 256 bytes and chooses a shortest exact cover per 512-byte frame. Repeated directed adjacencies can form larger chunks up to 32 bytes. A recency-weighted count must justify the chunk label length. The graph retains full byte labels and skips per-exposure position postings. The live trainer still uses its existing tokenization and bands.
+
+| Pass | New nodes | Live nodes | Directed edges | Bytes per selected symbol | Serialized bytes |
+|---|---:|---:|---:|---:|---:|
+| 1 | 448 | 704 | 1,952 | 1.000 | 497,407 |
+| 5 | 74 | 1,986 | 43,885 | 7.492 | 4,569,941 |
+| 10 | 13 | 2,134 | 50,082 | 8.913 | 5,154,049 |
+| 20 | 0 | 2,168 | 50,656 | 9.001 | 5,218,399 |
+
+No node ceiling or per-pass creation quota was used for this run. Repeating the same 67,293 bytes including JSON formatting favored reuse. Growth slowed, briefly resumed on pass 18 and stopped again for two passes. The serialized graph grew substantially. Test fresh streams, predictive accuracy, rare-path retention and total memory before considering live integration.
+
 ## Session 88 design discussion — A fixed-capacity adaptive world model · 2026-12-12
 
 **For review.** No architecture change was approved or implemented. The open question is whether one graph can keep learning within fixed memory and compute limits while preserving the distinctions that make the current model useful.
