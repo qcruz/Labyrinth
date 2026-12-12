@@ -1,6 +1,6 @@
 # Control Token Registry
 
-The [incremental trainer](../scripts/train_incremental.py) lists 37 tokens in `ENABLED_CONTROLS`. The [control environment](../src/environments/control_env.py) implements them. Usage figures below are historical snapshots. A configured token may be unavailable on a particular step.
+The [incremental trainer](../scripts/train_incremental.py) lists 38 tokens in `ENABLED_CONTROLS`. The [control environment](../src/environments/control_env.py) implements them. Usage figures below are historical snapshots. A configured token may be unavailable on a particular step.
 
 ## Status Key
 
@@ -19,7 +19,8 @@ The [incremental trainer](../scripts/train_incremental.py) lists 37 tokens in `E
 | `submit` | S40 | Commit answer/output to environment | 46.7% (41,835) | 32.3% (479,700) |
 | `optionState` | S40 | Copy the current draft into the next free option slot | — | — |
 | `absorb` | S40 | Observe string_buffer tokens into WM, weighted by confidence | 16.1% (14,457) | 10.4% (154,628) |
-| `generate` | S40 | Call TextGen with current buffer as prompt | 4.6% (4,140) | 7.5% (111,683) |
+| `runPython` | S88 | Activate restricted Python results from the draft | — | — |
+| `generate` | S40 | Activate TextGen output from the draft | 4.6% (4,140) | 7.5% (111,683) |
 
 #### Shared option slots
 
@@ -102,7 +103,7 @@ The action returns zero direct reward. Inspect `refine_edges_decayed`, `refine_g
 | `query_rank` | query_compare | Pick most-activated buffer token, write its top-K neighbors to buffer | ACTIVE |
 | `writePivot` | writeTop | Write token with most shared neighbors with current context (highest fan-in) | ACTIVE |
 | `writeSequence` | writeTop | Write next token from best-matching WM positional sequence | ACTIVE |
-| `generateConstrained` | generate | TextGen output filtered to WM-known tokens only | ACTIVE |
+| `generateConstrained` | generate | Activate only WM-known TextGen tokens | ACTIVE |
 
 ### Undo
 | Token | Description | Status |

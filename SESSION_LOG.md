@@ -2,6 +2,10 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 88 follow-up — Activation-only tools and graph design
+
+Added a local Python pilot and a restricted editor. TextProd and sandbox use activation-only tool results. Verified 55 tests and loaded the epoch 120 action network with the added control. The running process was left alone. Confirm uptake after reload. The roadmap records the single-graph constraint and the need to preserve multi-directional threshold behavior.
+
 ## Session 88 follow-up — TextProd cleanup and coding plan
 
 - After E120, retired 2,702 duplicate prompt/answer rows across GenTrain and WikiComp, 78 repeated sequence fragments and 18 reference-dependent prompts. The active pool changed from 24,866 to 22,068. All 19,200 attempts and all question rows were retained. The independent TextProd backup is `20261212_131912_719250_before_curation_19200.json`. The local sampler excludes curated retirements from random reactivation.

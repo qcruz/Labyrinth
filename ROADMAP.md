@@ -49,9 +49,13 @@ Both transition heads reduce squared error versus the same context without actio
 | Recurring · P11 | Measure primary sandbox transfer every 25 epochs. Score 100 random active TextProd questions. Run one sandbox session where the reward head drives online updates and the WM can absorb. Retest the identical questions. See the [protocol](docs/review_template.md#matched-sandbox-comparison). | Report gains, losses, retention, vocabulary coverage and repeated paired deltas. A zero-opportunity panel cannot establish failure to learn. |
 | 5 · P4/P5 | Test the seven option slots. Log occupied slots, origin, repeated drafts, overflow, selected position and forced endings. Compare enabled and disabled conditions at equal cost. | Determine whether storing alternatives improves precision or only extends episodes. Check encoder-provided choices and model drafts through the same interface. |
 
-### Planned sandbox capability · Python editor
+### Tool pilot and world-model design
 
-After the coding corpus pilot, offer the agent an [isolated Python editor](docs/python_editor.md). Explicit submit runs a bounded draft and returns output or a concise error for revision. First verify that the worker enforces the syntax, time, memory and output limits and cannot access the host. No execution on forced submit. Keep the existing transfer KPI and measure coding separately.
+The [Python editor](docs/python_editor.md) and training control share a restricted evaluator. Review activation readback and the [coding pilot](docs/textprod_coding_sources.md) after the next trainer reload. Keep the primary transfer comparison in place.
+
+**Design constraint for P6.** All learned detail belongs in one adaptive world-model structure. Preserve node thresholds, multiple links between nodes and independently gated activation in both directions. Bound memory and per-action propagation work. Keep the common activation bands available to every head. Encoder granularity and compression remain open experiments.
+
+First replay matched traces with overlapping subsequences. Compare forward completion, reverse recall, comparisons and sensitivity to earlier context before and after compression. Record fired links, threshold crossings, rare-path retention, memory, p95 action time and paired sandbox transfer. Test compression on a copy before changing the live model.
 
 ## Capability map
 
