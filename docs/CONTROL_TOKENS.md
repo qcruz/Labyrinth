@@ -17,9 +17,18 @@ The [incremental trainer](../scripts/train_incremental.py) lists 37 tokens in `E
 | Token | Introduced | Description | Recent Usage (50ep) | All-Time Usage |
 |-------|-----------|-------------|--------------------:|---------------:|
 | `submit` | S40 | Commit answer/output to environment | 46.7% (41,835) | 32.3% (479,700) |
-| `optionState` | S40 | Present content options, AN selects | — (implicit) | — |
+| `optionState` | S40 | Copy the current draft into the next free option slot | — | — |
 | `absorb` | S40 | Observe string_buffer tokens into WM, weighted by confidence | 16.1% (14,457) | 10.4% (154,628) |
 | `generate` | S40 | Call TextGen with current buffer as prompt | 4.6% (4,140) | 7.5% (111,683) |
+
+#### Shared option slots
+
+The shared control environment has seven slots per round. Multiple-choice questions and sandbox pages preload their choices immediately, before the first action. If a labeled question supplies more than seven choices, the environment samples a subset that retains the correct choice. TextProd starts empty and keeps its target private.
+
+- `optionState` copies the current text without control markers. With an empty main buffer it can copy the token staged by `writeText`. Repeated drafts occupy successive slots. Empty writes leave the list unchanged, and a full list rejects further writes.
+- `clearText` clears the working text while preserving the slots. For example, with four supplied choices, two saved drafts occupy slots five and six.
+- `submit` compares occupied slots with the action network's content scorer. For a phrase, the scorer uses an ordered, weighted average of the word activation features. Only the selected option is submitted. With no slots, TextProd grades the current output as usual. Slot contents are text, not complete world-model snapshots.
+- Both ordinary and forced submits discard the bank. The next question or page supplies a fresh set. Reset also clears the previous bank.
 
 ### Queries
 | Token | Introduced | Description | Recent Usage (50ep) | All-Time Usage |
