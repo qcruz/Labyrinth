@@ -2,6 +2,12 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 88 · Arithmetic precedence correction · 12 December 2026
+
+Corrected the source generator and the advanced arithmetic environment. The local migration repaired 258 three-operation rows in each database, regenerated distractors and recorded previous identifiers. It reset 325 attempts and four matches on the affected text rows, leaving lifetime counters and unrelated records unchanged. Both databases passed independent checks of 1,771 expressions each. A repeat preview found no changes. The [evaluation report](docs/reviews/byte-model-evaluation.md#arithmetic-label-audit) retains the original audit.
+
+Verified backups under `checkpoints/databases/` are `math/20261212_154955_882099_before_precedence_0.json` and `textprod/20261212_154955_931420_before_precedence_30640.json`. The trainer was idle, with weights at E35 and recorded history through E37. The repair did not change the checkpoint or rescore historical trials.
+
 ## Session 88 · Byte experiment at E25 · 12 December 2026
 
 The E25 checkpoint recorded 202,124 input bytes, 137,135 selected symbols, 2,775 cumulative promotions and 2,773 live compound labels. The first consolidation before E11 had promoted 807. The saved graph segmented `the cat sat on the mat` into seven symbols. This demonstrates recursive reuse. The graph still stores literal tokens, chunk labels and relationships. The [architecture specification](docs/ARCHITECTURE_SPEC.md) describes what the measurement covers.

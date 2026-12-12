@@ -85,7 +85,7 @@ The December 2026 experiment used 1,600 answer attempts per ten-epoch interval. 
 | 11–20 | 38 / 1,600 · 2.38% | 0 | 1.95 | 99,336 |
 | 21–30 | 55 / 1,600 · 3.44% | 1 | 2.91 | 233,289 |
 
-The model reused longer patterns, but its graph grew substantially. Across 4,800 attempts, 108 outputs contained the recorded target and only one matched it exactly. These figures measure training behavior. The task mix varied, and an [audit of arithmetic labels](docs/reviews/byte-model-evaluation.md#arithmetic-label-audit) identified errors in a subset of the recorded answers.
+The model reused longer patterns, but its graph grew substantially. Across 4,800 attempts, 108 outputs contained the recorded target and only one matched it exactly. These figures measure training behavior. The task mix varied, and an [audit of arithmetic labels](docs/reviews/byte-model-evaluation.md#arithmetic-label-audit) identified errors in a subset of the recorded answers. The labels were corrected after this measurement window.
 
 ### Learning through independent exploration
 

@@ -33,6 +33,8 @@ Exact matches were zero on both passes. Retention was 2/5, or 40%. The change wa
 
 ## Arithmetic label audit
 
+**Correction on 12 December 2026.** The table below records the audit before repair. Both arithmetic generators now apply multiplication before addition and subtraction in the local implementation. The repair corrected 258 questions in each database, including two retired text records. Independent verification checked all 1,771 two- and three-operation expressions in each database, including inactive rows. Every corrected answer agreed with standard precedence and was absent from the alternative choices. Historical results below retain the original scoring.
+
 A read-only check compared stored integer answers with standard arithmetic precedence for expressions containing three or four nonnegative integer operands and the operators `+`, `-` and `*`. Multiplication takes precedence over addition and subtraction. The check covered these prompt forms only.
 
 | Active records at audit time | Checked | Disagreements |
@@ -44,7 +46,7 @@ A read-only check compared stored integer answers with standard arithmetic prece
 
 The training rows are imported from the source database. The two tables of questions overlap. Active counts change as questions are retired and reactivated.
 
-The three-operation generator evaluates a running total from left to right and prints the expression without parentheses. For example, it stores 62 for `13 + 10 + 8 * 2`, equivalent to `((13 + 10) + 8) * 2`. The displayed expression evaluates to 39 under standard precedence. The two-operation generator restricts the second operator to addition or subtraction, so its running total agrees with standard precedence for the cases checked.
+The original three-operation generator evaluated a running total from left to right and printed the expression without parentheses. For example, it stored 62 for `13 + 10 + 8 * 2`, equivalent to `((13 + 10) + 8) * 2`. The displayed expression evaluates to 39 under standard precedence. The two-operation generator restricts the second operator to addition or subtraction, so its running total agrees with standard precedence for the cases checked.
 
 All 100 identifiers on the epoch 25 panel were matched to database records. None belonged to the identified discrepancies. Incorrect training labels could still have influenced learned behavior. The training counts above retain the original scoring. Rescoring individual submissions requires the actual outputs.
 
