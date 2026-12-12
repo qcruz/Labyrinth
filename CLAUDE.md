@@ -1,11 +1,11 @@
-# Labyrinth — Project Instructions
+# Summertalk — Project Instructions
 
 ## Naming Conventions
-- **Labyrinth** — project codename for continual learning development
+- **Labyrinth** — training and evaluation framework and dashboard
 - **Summer** — the World Model (knowledge store)
 - **Talk** — the Action Network (decision maker / prompt engineer)
 - **TextGen** — Internal text generation tool (Transformer language model, called by the AN)
-- **Summertalk** — Summer + Talk + TextGen operating together as a combined agent
+- **Summertalk** — project and model name. The model combines Summer, Talk and TextGen.
 
 ## Primary Goals
 

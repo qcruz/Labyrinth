@@ -1,4 +1,4 @@
-# Labyrinth roadmap
+# Summertalk roadmap
 
 **Start here · 12 December 2026 · Session 88 · Byte experiment**
 

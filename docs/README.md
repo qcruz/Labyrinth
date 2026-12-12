@@ -1,6 +1,6 @@
-# Continual Learner documentation
+# Summertalk documentation
 
-[Labyrinth](../README.md) is the project codename. Summer stores knowledge, Talk selects actions, and TextGen generates text. Together they form Summertalk.
+[Summertalk](../README.md) is the project and model. Labyrinth is its training and evaluation framework and dashboard. Within Summertalk, Summer stores knowledge, Talk selects actions and TextGen generates text.
 
 ## Goals and plans
 

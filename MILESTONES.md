@@ -1,4 +1,4 @@
-# Labyrinth — Milestones
+# Summertalk — Milestones
 
 Use the [roadmap](ROADMAP.md) to pick the next experiment. The following checks update the evidence for the longer-term milestones below. Historical targets retain their original evaluation formats.
 

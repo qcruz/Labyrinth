@@ -1,4 +1,4 @@
-# Labyrinth architecture specification
+# Summertalk architecture specification
 
 **Session 88 · 12 December 2026** · [Project overview](../README.md) · [Review protocol](review_template.md) · [Earlier specification](archive/ARCHITECTURE_SPEC-S78-S87.md)
 

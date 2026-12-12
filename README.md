@@ -1,6 +1,8 @@
-# Labyrinth
+# Summertalk
 
-**Labyrinth is a continual learning system built with Python and PyTorch.** It combines a persistent graph of observations with a transformer that learns how to explore, update and use that graph.
+**Summertalk** is a continual learning research project and AI model built with Python and PyTorch. The model combines a persistent graph of observations with a transformer that learns how to explore, update and use that graph.
+
+**Labyrinth** is the framework and dashboard for training and evaluating Summertalk. It provides the task environments, runs training sessions and tracks how the model’s memory and performance change over time.
 
 The project asks whether an agent can use its own experience to improve across tasks while retaining earlier skills. A central design choice is to make memory operations part of the agent’s action space. The same network that decides when to answer also decides when to explore a relationship, save an alternative or strengthen a memory.
 
