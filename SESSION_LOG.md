@@ -89,6 +89,22 @@ Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_
 
 **Next session:** Monitor head retargeting results — expect conf separation to appear, nov discrimination to emerge, value MAE to decrease. Confirm new graph algorithm controls get usage. Run sandbox after heads stabilize.
 
+## Session 86 — 2026-12-06 (inferred) | Control comparison
+
+**Reconstructed.** The [testing notes](docs/control_token_testing.md) identify the comparison as S86. The date comes from the [implementation commit](https://github.com/qcruz/Labyrinth/commit/847b6812ac12b475659f047d31d30e31af2ad160).
+
+The experiment replaced `absorbSelective` and `sampleBuffer` (each at 0.2% usage) with `equilibrate` and `spread`. The stated criterion was for either replacement to exceed 1% of all-time usage after 200 epochs.
+
+**Outcome unverified.** The setup documents a usage threshold. It does not establish whether the threshold was reached or whether accuracy improved.
+
+## Session 85 — 2026-12-05 (inferred) | Growth and intrinsic reward measurements
+
+**Reconstructed.** The [architecture update](https://github.com/qcruz/Labyrinth/commit/787fcff0fe63ed41f95c7bec18a918c434e0a93f) identifies this design as S85. The date comes from the associated commits.
+
+The [initial implementation](https://github.com/qcruz/Labyrinth/commit/500485fccc698a7ef8e8b62fb8ccd3a8b2ad0be7) tracked World Model growth over time and supplied it to the value head. It computed an intrinsic reward from confidence verification and exploration. The blend was set to zero, so the new reward was measured without influencing the training reward.
+
+A [logging correction](https://github.com/qcruz/Labyrinth/commit/97de789a988267f7a080ae259e8f1626b3c0ea21) preserved value error, confidence verification, growth, intrinsic reward and the blend setting when combining results across domains. Missing fields in earlier history should be treated as unavailable measurements.
+
 ## Session 84 — 2026-12-03 | Priority: Value head, control token evaluation, TextProd rewrite, spoke signal
 
 **Tasks accomplished:**
@@ -926,6 +942,15 @@ Dead channels (18): ch2, ch32-47 (summaries), ch48 (ctrl_id)
 
 ---
 
+## Session 71 — 2026-11-16 to 2026-11-17 | Grading integrity and generation difficulty
+
+**Reconstructed from four S71 commits.**
+
+- [Signal changes](https://github.com/qcruz/Labyrinth/commit/7fe4cde5719ac0cf6abc1d632e2638bd26b89f28) expanded the input to 49 channels, added a second activation summary from a subset of nodes and revised Advanced Math distractors.
+- [Grading correction](https://github.com/qcruz/Labyrinth/commit/4797920b9edc29d851b62beecab40bcf20e9e1fb) fixed a second indexing problem. Calling `optionState` twice could remap an already trimmed answer index. Trimmed indices now stayed local to the pending answers, and 31 environments used the submission result when available. Earlier scores from affected rounds may include grading errors.
+- [Generation progression](https://github.com/qcruz/Labyrinth/commit/3c3a53b18372e1006af69fc7c2f865f9e95d7410) introduced assistance at D6–D7, unseeded generation at D8, removal of multiple-choice options at D9 and exact matching at D10. WikiComp also began scaling passage length and option count with difficulty.
+- [World Model corrections](https://github.com/qcruz/Labyrinth/commit/2fe9acd6a4128f780db5086e5644997c3fe71915) preserved context summaries for unknown options, adjusted memory trimming to accuracy trends and seeded new models with 500 corpus sequences.
+
 ## Session 70 — 2026-11-16 | Stale Activation Fix, Chain Match Fix, TextFidelity Rewrite, Signal Architecture Research
 
 **PI: 0.0** (v37 fresh start, training in progress)
@@ -1073,6 +1098,24 @@ Key insight: **structural channels are underrepresented (5/29) but contain the s
 **Next session:** Monitor v37 training results. Compare PI progression vs v35/v36. If TokenMath breaks past D2, the new signals are working. Continue architecture audit — check if any remaining weak channels can be improved.
 
 ---
+
+## Session 68 — 2026-11-15 | Control signals and training visibility
+
+**Reconstructed from the [S68 commit](https://github.com/qcruz/Labyrinth/commit/14081d9a5c78222ac77fdc63854a79a81ed7d956).**
+
+Control tokens began receiving context signals that had previously been zeroed. Delimiters gave each control a distinct identity in the World Model graph. The scoring network gained a residual connection intended to preserve input signals.
+
+Training began saving JSON history every five epochs at autosave. The browser dashboard displayed the Progress Index, domain averages, difficulty and accuracy against random baselines. It also provided training controls and live logs.
+
+## Session 67 — 2026-11-14 | Answer indexing and difficulty baselines
+
+**Reconstructed from the [S67 commit](https://github.com/qcruz/Labyrinth/commit/647c12ce0356d8a3dcab2532b6b9290c1774aafd).**
+
+Trimming the answer list changed option positions without updating the indices used for grading. The first fix mapped original positions to the trimmed list. Session 71 later addressed repeated trimming within a round.
+
+- Restored two options at difficulty 1 (D1) for Sequence and corrected the binary random baseline from 33% to 50%.
+- Required at least three episodes and a ten-percentage-point margin above random for difficulty escalation. Reduced the World Model signal count from 43 to 38.
+- LlamaConvo D1 counted any submission as correct to teach the workflow. Its D1 accuracy therefore measured submission behavior, not answer quality.
 
 ## Session 66 — 2026-11-13 | Control Token Activation Transforms + Escalation Fix
 

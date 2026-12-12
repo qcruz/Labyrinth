@@ -25,12 +25,6 @@ Earlier records include the [Session 18 snapshot](archive/current_state_s18.md),
 
 ## Session coverage through Session 87
 
-The [archive](session_archive.md) covers Sessions 1–50. The [main log](../SESSION_LOG.md) begins with Session 51 and displays the newest entry first. Sessions 60 and 61 share an entry. Five session numbers lack dedicated entries. The sources below establish some of the work done, but do not establish complete outcomes or decisions.
+The [archive](session_archive.md) covers Sessions 1–50. The [main log](../SESSION_LOG.md) begins with Session 51 and displays the newest entry first. Sessions 60 and 61 share an entry.
 
-| Session | Available evidence |
-|---|---|
-| 67 | [Option indexing, difficulty settings and baseline corrections](https://github.com/qcruz/Labyrinth/commit/647c12ce0356d8a3dcab2532b6b9290c1774aafd) |
-| 68 | [Control signals, token IDs, scoring and dashboard changes](https://github.com/qcruz/Labyrinth/commit/14081d9a5c78222ac77fdc63854a79a81ed7d956) |
-| 71 | [Signal and benchmark changes](https://github.com/qcruz/Labyrinth/commit/7fe4cde5719ac0cf6abc1d632e2638bd26b89f28), [answer index correction](https://github.com/qcruz/Labyrinth/commit/4797920b9edc29d851b62beecab40bcf20e9e1fb), [generation and WikiComp changes](https://github.com/qcruz/Labyrinth/commit/3c3a53b18372e1006af69fc7c2f865f9e95d7410), [unknown tokens and sleepstate](https://github.com/qcruz/Labyrinth/commit/2fe9acd6a4128f780db5086e5644997c3fe71915) |
-| 85 | The [architecture specification](ARCHITECTURE_SPEC.md) dates the closed-loop design and growth signal to S85. See the [initial implementation](https://github.com/qcruz/Labyrinth/commit/500485fccc698a7ef8e8b62fb8ccd3a8b2ad0be7). |
-| 86 | The [testing notes](control_token_testing.md) date the control comparison to S86. See the [experiment setup](https://github.com/qcruz/Labyrinth/commit/847b6812ac12b475659f047d31d30e31af2ad160). |
+Sessions 67, 68, 71, 85 and 86 are retrospective reconstructions. Each entry links to its sources. Commits name Sessions 67, 68 and 71 directly. Project notes identify Sessions 85 and 86, whose dates are inferred from the corresponding commits. The Session 86 experiment outcome remains unverified.
