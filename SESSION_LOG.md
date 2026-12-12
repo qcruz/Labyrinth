@@ -2,6 +2,39 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 88 design discussion — A fixed-capacity adaptive world model · 2026-12-12
+
+**For review.** No architecture change was approved or implemented. The open question is whether one graph can keep learning within fixed memory and compute limits while preserving the distinctions that make the current model useful.
+
+### What we want to preserve
+
+The strongest behavior observed so far comes from activation thresholds on nodes and multiple connections between nodes, with activation able to travel in both directions. This supports sequence and subsequence learning, comparisons, completion and recognition of higher-level patterns. A compression experiment should measure which paths still activate in context, including in reverse.
+
+All persistent learned detail should reside in the world model’s own structure. There is no separate store of past examples to consult when the graph loses a distinction. The current bands compress an unbounded graph into a usable input. Whether a bounded graph still needs them is an open question.
+
+### A concrete test of the idea
+
+Suppose the model learns both `A → B → C → D` and `X → B → C → Y`. It could reuse the structure for `B → C` if activation arriving from `A` leaves a different state at `C` than activation arriving from `X`. That difference could let the appropriate outgoing connection cross its threshold. If both histories produce the same state at `C`, the model has lost the information needed to choose the ending.
+
+Test both completions, then cue the endings and test reverse recall. Also present `B → C` alone. Without the distinguishing prefix, both endings may be plausible. Repeat after substantial unrelated learning to see whether the less frequent path survives.
+
+### Candidate architecture
+
+- **Representation.** Give the graph a fixed population of nodes. Explore representing each token through a sparse pattern across several nodes. Overlapping patterns could share features while activation strength, timing and threshold crossings distinguish individual inputs. Exact reconstruction of rare symbols, order and repeated tokens is a key risk.
+- **Connectivity.** Budget the total number of links, including parallel links. Preserve independently adjustable thresholds in each direction. Bound the active nodes, links inspected and propagation rounds per action. Count structural updates against the compute budget too.
+- **Learning at capacity.** Consolidate paths that behave equivalently across contexts. When prediction errors repeatedly separate two contexts, let a shared path specialize by reallocating existing links. Track what gets forgotten when capacity moves. Low usage alone is weak evidence that a connection is expendable.
+- **Inputs and readout.** Explore text, audio and visual encoders that produce patterns in the same graph. Leave token granularity open. Compare the current bands with a direct readout of active nodes and links shared by the action network and all four heads. Include the cost of selecting and reading that state.
+- **Intrinsic feedback.** A later experiment could test whether novelty and confidence prediction errors help identify where distinctions are missing, and whether short-term reward and long-term value help assess the benefit of a structural change. The heads would continue to receive shared world-model state and one another’s signals.
+
+### Proposed evaluation after review
+
+1. Record a baseline on the current graph using matched input and action traces. Measure forward and reverse recall, overlapping sequences, comparisons, novel combinations and rare-pattern retention.
+2. On an isolated copy, first bound the graph while retaining the current token mapping and bands. Then vary distributed representations and the readout separately. This makes it easier to identify which change helped or lost information.
+3. Sweep memory and compute budgets. Include vocabulary mappings, connections, temporary state and maintenance work. Record peak memory, work per action, median and p95 latency, and changes in threshold crossings on matched paths.
+4. Preserve the primary transfer KPI every 25 epochs. Draw 100 random active TextProd questions before the sandbox session and retest the identical panel afterward. Track gains, losses and retention across repeated sessions alongside the targeted graph tests.
+
+**Decision deferred.** Review the representation, resource limits and acceptable retention tradeoffs before building a prototype. The next design question is how to preserve enough context through a shared path to recover the correct continuation in either direction.
+
 ## Session 88 follow-up — Activation-only tools and graph design
 
 Added a local Python pilot and a restricted editor. TextProd and sandbox use activation-only tool results. Verified 55 tests and loaded the epoch 120 action network with the added control. The running process was left alone. Confirm uptake after reload. The roadmap records the single-graph constraint and the need to preserve multi-directional threshold behavior.
