@@ -2,6 +2,14 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 88 · Restart-safe reporting and E50 transfer
+
+The TextProd review and dashboard now reconcile cumulative control counts with each epoch’s transitions. The trainer restarted from E35, resetting counters at E36 and again at E46. Verified the E40 and E50 reviews. The E1–50 total of 85,992 actions matched the latest log entry for every epoch. Dashboard checks also covered clearing totals mid-block. No training data or weights were changed by this repair.
+
+At E50 the sandbox ran 320 actions with five updates and zero absorptions. It retained both initial successes and gained none (2/100 before and after). Training containment rose from 61/1,600 at E31–40 to 88/1,600 at E41–50 with zero exact matches in both periods.
+
+Next compare the band representation with a minimal fixed-width adapter. See the [development sequence](ROADMAP.md#critical-queue). The live model still uses bands.
+
 ## Session 88 · Arithmetic precedence correction · 12 December 2026
 
 Corrected the source generator and the advanced arithmetic environment. The local migration repaired 258 three-operation rows in each database, regenerated distractors and recorded previous identifiers. It reset 325 attempts and four matches on the affected text rows, leaving lifetime counters and unrelated records unchanged. Both databases passed independent checks of 1,771 expressions each. A repeat preview found no changes. The [evaluation report](docs/reviews/byte-model-evaluation.md#arithmetic-label-audit) retains the original audit.

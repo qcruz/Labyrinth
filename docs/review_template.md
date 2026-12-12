@@ -2,7 +2,7 @@
 
 Use complete training blocks from one checkpoint lineage. Record the epoch range, active domains, question format and head target version. For `direction_fingerprint_v1`, the immediate objective is sustainable intrinsic feedback from reliable predictions. Measure the effect of sandbox experience separately from long-term training accuracy.
 
-Run `python3 scripts/review_progress.py` from the repository root for the current TextProd history. Use `--end 100` to reproduce a specific completed boundary in the same run. Read the live log separately for incomplete epochs. Compare the last two complete ten-epoch blocks. Check control usage over 50 epochs. Control counts accumulate within a block, so use counter differences or the individual epoch log. Report missing observations as unavailable.
+Run `python3 scripts/review_progress.py` from the repository root for the current TextProd history. Use `--end 100` to reproduce a specific completed boundary in the same run. Read the live log separately for incomplete epochs. Compare the last two complete ten-epoch blocks. Check control usage over 50 epochs. Ten-epoch reporting windows can cross trainer restarts. For a single TextProd domain, use the current cumulative counts when their sum equals that epoch’s action count. Otherwise subtract the preceding epoch, including at a window boundary. Reject negative differences or inconsistent totals. Check the latest logged occurrence of each epoch when an earlier partial run was replayed. Report missing observations as unavailable.
 
 ---
 

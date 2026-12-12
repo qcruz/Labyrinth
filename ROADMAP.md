@@ -2,9 +2,9 @@
 
 **Start here · 12 December 2026 · Session 88 · Byte experiment**
 
-**Primary KPI · Sandbox transfer every 25 epochs.** The first byte-enabled comparison at E25 went from 5/100 to 2/100 (−3 percentage points). The next scheduled comparison for this lineage is E50. Compare gains, losses and retention on each matched panel. Keep the cross-checkpoint summary separate.
+**Primary KPI · Sandbox transfer every 25 epochs.** The first byte-enabled comparison at E25 went from 5/100 to 2/100 (−3 percentage points). E50 retained both initial successes with no gains (2/100 before and after). The next scheduled comparison is E75. Compare gains, losses and retention on each matched panel. Keep the cross-checkpoint summary separate.
 
-**Next decision — can the model earn reliable intrinsic reward when graph growth slows?** Keep the blend at zero while testing this. Continue the current run. No reset, training pause or TextGen retraining is required for the review.
+**Next decision · World-model input.** How much active graph detail can the policy and content networks retain at their existing input widths? Compare the current bands with a minimal adapter on copied states. Keep the live model and training settings unchanged.
 
 The goal is a self-contained continual learner. Success means the model benefits measurably from experience, retains earlier capabilities and keeps learning within a memory budget. The fixed-network benchmark isolates memory gains. The online sandbox measures combined memory and weight changes. Immediate reward and long-term value are measured per action across task boundaries. Test questions provide an external check on that learning.
 
@@ -40,6 +40,27 @@ Both transition heads reduce squared error versus the same context without actio
 
 ## Critical queue
 
+1. **Reporting · verified through E50.** Recover per-epoch control usage across restarts and compare the totals with the trainer log. The E1–50 audit reconciled 85,992 actions.
+2. **State representation · next.** Treat the bands as a compression baseline. Compare them with a simple layer that packs active nodes and directed links into the fixed network inputs. Preserve individual values where they fit. Record any selection, pooling and overflow explicitly.
+3. Test ordered links between compounds and their constituents.
+4. Evaluate directional navigation controls against existing queries.
+5. Add a sandbox test of acquisition and retention alongside general transfer.
+6. Test persistent, interactive sandbox environments.
+7. Generate relational tasks with unfamiliar combinations.
+8. Measure structural compression and edge reuse.
+9. Explore multimodal encoders.
+
+### State representation experiment
+
+The present interface accepts 472 context values and 474 per candidate. Keep the control identity and activation rank channels. Apply the same representation to the policy and content scorer, with a common state for all heads. Varying the number of network inputs is a separate experiment.
+
+First replay identical states from early and late actions, including dense sandbox states. Measure the fraction of nodes, directed edges, parallel links and threshold crossings preserved, memory and median and p95 preparation time. Include pairs with identical nodes but different paths. A format that erases the distinguishing link fails that test. Measure active-node counts across full episodes before choosing a slot budget.
+
+Equal widths alone do not preserve the meanings learned by existing weights. For predictive comparisons train matched copies with equal action budgets. Compare next-state error, answer precision and retention before any migration. Keep the existing bands as a baseline until a candidate preserves the tested distinctions and demonstrates a measurable cost or accuracy benefit.
+
+## Recurring research checks
+
+
 | Order | Work and first test | Evidence that determines what happens next |
 |---|---|---|
 | 1 · Active · P1/P4 | Separate prediction quality from growth. For two complete blocks of the byte run, compare direction reward after subtracting the per-epoch growth bonus. Split by growth above or below 0.5 and report action counts. | If a group is absent, extend observation. If the residual fades, inspect ties, direction imbalance and calibration before testing a new reward term. Preserve the same WM activation inputs. |
@@ -53,7 +74,7 @@ Both transition heads reduce squared error versus the same context without actio
 
 The [Python editor](docs/python_editor.md) and training control share a restricted evaluator. Review activation readback and the [coding pilot](docs/textprod_coding_sources.md) after the next trainer reload. Keep the primary transfer comparison in place.
 
-**Design constraint for P6.** All learned detail belongs in one adaptive world-model structure. Preserve node thresholds, multiple links between nodes and independently gated activation in both directions. Bound memory and per-action propagation work. Keep the common activation bands available to every head. Encoder granularity and compression remain open experiments.
+**Design constraint for P6.** All learned detail belongs in one adaptive world-model structure. Preserve node thresholds, multiple links between nodes and independently gated activation in both directions. Bound memory and per-action propagation work. Share the same world-model representation across heads. Bands are one candidate encoding. Encoder granularity and compression remain open experiments.
 
 **Active byte experiment.** The [session log](SESSION_LOG.md) records a fresh hybrid checkpoint with the node ceiling Off. The first consolidation promoted 807 chunks before E11. Compare input bytes per symbol, gross node creation per million input bytes, removal, memory and action time. Use E25 as the first paired result for this lineage. Preserve token readback while comparing the byte representation with the earlier baseline.
 
