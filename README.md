@@ -1,10 +1,20 @@
 # Labyrinth
 
-A three-component architecture for continual learning: a **World Model** (Summer — token co-occurrence graph), an **Action Network** (Talk — transformer actor-critic), and a **Text Generator** (TextGen — autoregressive transformer). The world model accumulates knowledge from any domain without forgetting. The action network learns workflow strategies to use that knowledge. Together they form **Summertalk**.
+A three-component architecture for continual learning: a **World Model** (Summer — token co-occurrence graph), an **Action Network** (Talk — transformer actor-critic), and a **Text Generator** (TextGen — autoregressive transformer). The goal is to retain useful knowledge as the agent learns across domains. The action network learns workflow strategies to use that knowledge. Together they form **Summertalk**.
 
 No external RL libraries. Built from scratch in PyTorch.
 
 ---
+
+## Project guide
+
+| Question | Where to look |
+|---|---|
+| What are we trying to achieve? | [Goals and design principles](CLAUDE.md#primary-goals) and [original design notes](docs/research/user_design_notes_2026-10-27.md) |
+| What changed recently? | [Session log](SESSION_LOG.md), newest first. [Sessions 1–50](docs/session_archive.md) cover earlier work. |
+| What comes next? | [Roadmap](ROADMAP.md) and [milestones](MILESTONES.md) |
+| How does the agent work? | [Architecture](docs/ARCHITECTURE_SPEC.md), [controls](docs/CONTROL_TOKENS.md) and [environments](docs/ENVIRONMENTS.md) |
+| How do we evaluate progress? | [Experiments](experiments/README.md), [benchmark tracker](experiments/BENCHMARK_TRACKER.md) and [review rubric](docs/review_template.md) |
 
 ## Architecture
 
@@ -50,31 +60,18 @@ No external RL libraries. Built from scratch in PyTorch.
 The AN never selects content directly. Instead, it picks **control tokens** — generalized workflow primitives. Content exists in the context buffer and is acted upon by controls. This separation ensures the AN learns transferable workflow skills rather than being biased by WM signal on content tokens.
 
 ```
-receive input → [retrieve]* → [optionState] → [evaluate]* → [submit]
-                     ↑                              |
-                     └── [decompose] / [review] ────┘
+receive input → optionState → query_direct → gate → submit
 ```
 
-**40 control tokens defined**, 32 currently active in training. See `docs/CONTROL_TOKENS.md` for the full registry.
+The [control registry](docs/CONTROL_TOKENS.md) describes each operation and records earlier experiments. For the configured set, see `ENABLED_CONTROLS` in [the incremental trainer](scripts/train_incremental.py).
 
-| Category | Tokens | Purpose |
-|----------|--------|---------|
-| **Workflow** | `optionState`, `submit`, `absorb`, `generate` | Core loop |
-| **Queries** | `query_direct`, `query_compare`, `query_sequence`, `query_edge`, `query_rank` | AN-directed WM retrieval |
-| **Context** | `decompose`, `rephrase` | Enrich context via pivot/pair search |
-| **Activation** | `suppress`, `dampen`, `gate`, `isolate` | Manipulate WM activation state |
-| **Text buffer** | `writeTop`, `writeText`, `appendText`, `readActivation`, `readFiltered`, `clearText` | Buffer manipulation |
-| **Combination** | `converge`, `contrast`, `probe` | Multi-step combos |
-| **Variants** | `absorbSelective`, `absorbWeak`, `writePivot`, `writeSequence`, `generateConstrained` | Specialized variants of high-usage controls |
-| **New** | `rewind`, `sampleBuffer` | Undo and random exploration |
-
-### Head Dependency Chain
+### Head dependency chain (Session 87)
 
 The AN has 5 output heads arranged in a dependency chain. Each head reads upstream outputs (detached) but trains against its own independent target:
 
 ```
 transformer output
-    ├── opt_output ──→ confidence_head → conf ──┐
+    ├── ctx_output ──→ confidence_head → conf ──┐
     │               ──→ novelty_head   → nov  ──┤
     │                                           ▼ (detached)
     ├── [ctx, opt, conf, nov] ──→ reward_head → rew ──┐
@@ -84,8 +81,8 @@ transformer output
 
 | Head | Input | Target | Purpose |
 |------|-------|--------|---------|
-| **Confidence** | context token | BCE vs transition direction | Predicts whether next state will be more familiar |
-| **Novelty** | context token | MSE vs WM familiarity | Predicts how familiar the current WM state is |
+| **Confidence** | context token | MSE vs scaled familiarity change | Predicts whether next state will be more familiar |
+| **Novelty** | context token | MSE vs scaled fingerprint distance | Predicts how much the activation pattern will change |
 | **Reward** | ctx + opt + conf + nov (all detached) | MSE vs actual step reward | Predicted reward per option |
 | **Value** | ctx + conf + nov + rew_stats + wm_growth (detached) | PPO returns | Expected cumulative return (d_model+6 input) |
 | **Policy** | opt_output | PPO advantage | Action selection logits |
@@ -94,18 +91,17 @@ transformer output
 
 ### Key Properties
 
-- **Generalization over memorization**: 96.5% OOD accuracy, 100% novel compositions
 - **Knowledge and reasoning separated**: WM stores facts, AN learns workflow strategies to use them
 - **Domain-general**: Same architecture handles math, text, facts, sequences, analogies, games, audio, strategy
-- **Positive cross-domain transfer**: Unified WM strictly improves or maintains per-domain accuracy
 - **Self-directed learning**: AN controls what to absorb, retrieve, and generate
-- **Additive only**: No pruning, no forgetting — architecture grows without information loss
 - **Control-content separation**: AN learns transferable workflow skills, not content-specific patterns
 - **Head independence with information flow**: Each head trains on its own signal but can read upstream head outputs for richer decision-making
 
 ---
 
-## Current Performance
+## Historical results
+
+These figures describe earlier runs. See the [session log](SESSION_LOG.md) for later experiments and changes to head targets.
 
 ### Incremental Training v43 (S77, 20 domains, epoch 315)
 
@@ -138,11 +134,11 @@ Activation-based band fingerprint WM encoding. Split scoring: policy AN (PPO) + 
 
 **Active controls (14):** optionState, submit, decompose, review, evaluate, absorb, retrieve, generate, focus, suppress, boost, dampen, prune, scatter
 
-### Validated Capabilities
+### Earlier experiment findings
 
 - **Continual learning**: CLS +63.7pp (S44). 5/7 domains show STRONG CL benefit.
 - **Cross-domain transfer**: Unified WM provides +14.4% average transfer
-- **Zero dilution**: Adding new domains never degrades existing ones
+- **Zero dilution**: No degradation reported in the tested domains
 - **Confidence calibration**: 100% — knows when the WM lacks coverage
 - **Gap detection**: 91%+ — identifies which questions it can answer
 - **MLP merge transfer**: Weight-averaged scoring MLPs give +5-17pp on fresh training
@@ -153,11 +149,11 @@ Activation-based band fingerprint WM encoding. Split scoring: policy AN (PPO) + 
 
 ## Environments (67+ total)
 
-20 in active incremental training (v43), with auto-escalation. See `docs/ENVIRONMENTS.md` for the complete catalog.
+See the [environment catalog](docs/ENVIRONMENTS.md) for domain descriptions.
 
-### Active Incremental Training (v43, 20 domains)
+### Incremental training snapshot (v43, 20 domains)
 
-| Domain | Env Class | Current Level |
+| Domain | Env Class | Level in v43 |
 |--------|-----------|---------------|
 | FactsQA | FactsQAEnv | D5 |
 | Category | CategoryMembershipEnv | D4 |
@@ -226,7 +222,7 @@ checkpoints/      — saved model states (gitignored)
 
 | Script | Purpose |
 |--------|---------|
-| `scripts/train_incremental.py` | **Primary**: 10-epoch resumable blocks, 20 domains, 14 controls. Checkpoint: `incremental_v44_rewhead.pt` |
+| `scripts/train_incremental.py` | Resumable incremental training, domain selection and control configuration |
 | `scripts/train_focused.py` | Core functions: build_wm, build_an, collect_episodes, ppo_update |
 | `scripts/new_checkpoint.py` | Rebuild WM checkpoint (called by dashboard Build button) |
 | `scripts/observe_sandbox.py` | Load checkpoint, run sandbox (zero reward, observation only) |

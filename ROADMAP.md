@@ -4,7 +4,9 @@ Actionable priorities only. Completed results live in `SESSION_LOG.md`. Mileston
 
 ---
 
-## Current Scores
+## Score snapshot after Session 81
+
+See the [session log](SESSION_LOG.md) for subsequent experiments.
 
 **Post-S81 architecture (3 domains, epoch 139, leading WM 45K nodes / 2.8M edges):**
 

@@ -1,6 +1,6 @@
 # Control Token Registry
 
-All control tokens tested, active, shelved, and planned. Updated each session.
+The [incremental trainer](../scripts/train_incremental.py) lists 37 tokens in `ENABLED_CONTROLS`. The [control environment](../src/environments/control_env.py) implements them. Usage figures below are historical snapshots. A configured token may be unavailable on a particular step.
 
 ## Status Key
 
@@ -65,6 +65,43 @@ All control tokens tested, active, shelved, and planned. Updated each session.
 
 ---
 
+### Additional configured controls
+
+| Token | Operation |
+|---|---|
+| `clearText` | Clear the text buffer |
+| `refine` | Decay weak edges and filter weak activations (historical usage 0.6%) |
+| `equilibrate` | Rescale activations using mean edge weight to the active set |
+| `spread` | Spread activation one hop from the strongest peaks using edge weights |
+| `bridge` | Find a shortest path between peaks and write it to the buffer |
+| `cluster` | Weight nodes by local clustering |
+| `sortByEdge` | Rank nodes by the number of active connections |
+| `consensus` | Filter out nodes with little support in sampled triangles |
+| `histogram` | Equalize activations using the distribution of mean edge weights |
+
+#### What `refine` changes
+
+1. **Graph weights.** For each of the 15 most active nodes (or all if fewer), sort its outgoing weights and take the middle entry, using the upper middle for an even count. Multiply each weight strictly below half that entry by 0.8. With a middle weight of 10, a weight of 4 becomes 3.2 and a weight of 5 stays at 5. Repeated calls can compound the decay. No edges are deleted.
+2. **Current context.** Compute the mean activation across the entire active set. Clear nodes below that mean and their activation counts. This leaves the graph nodes intact.
+
+The action returns zero direct reward. Inspect `refine_edges_decayed`, `refine_gated` and `refine_remaining` to see its effects. With an empty context, it records `refine_skip` as `no_activation`.
+
+### Variants of High-Usage Controls
+| Token | Parent | Description | Status |
+|-------|--------|-------------|--------|
+| `absorbWeak` | absorb | Always absorb at fixed low weight (0.1), ignoring confidence | ACTIVE |
+| `query_rank` | query_compare | Pick most-activated buffer token, write its top-K neighbors to buffer | ACTIVE |
+| `writePivot` | writeTop | Write token with most shared neighbors with current context (highest fan-in) | ACTIVE |
+| `writeSequence` | writeTop | Write next token from best-matching WM positional sequence | ACTIVE |
+| `generateConstrained` | generate | TextGen output filtered to WM-known tokens only | ACTIVE |
+
+### Undo
+| Token | Description | Status |
+|-------|-------------|--------|
+| `rewind` | Restore string_buffer to state before last buffer-modifying control (undo) | ACTIVE |
+
+---
+
 ## Shelved Controls
 
 ### Shelved S83 (low usage, overlapping functions)
@@ -84,30 +121,9 @@ All control tokens tested, active, shelved, and planned. Updated each session.
 | `amplify` | gate + boost combo | 0.0% (16) | 0.9% (13,986) | Dead recently |
 | `retrieve` | Spread activation to WM neighbors | 0.0% (22) | 6.3% (93,667) | Was core; collapsed in TextProd-only. Reactivate when multi-domain resumes |
 
-### Shelved S48+ (code exists, never enabled)
-| Token | Description | Reason |
-|-------|-------------|--------|
-| `refine` | prune + gate combo | Never gained traction; 0.6% all-time |
+### Shelved S86
 
----
-
-## Testing (S84) — Enabled, Not Yet Trained
-
-### Variants of High-Usage Controls
-| Token | Parent | Description | Status |
-|-------|--------|-------------|--------|
-| `absorbSelective` | absorb | Absorb only top-K most-activated tokens from buffer | ACTIVE — testing S84 |
-| `absorbWeak` | absorb | Always absorb at fixed low weight (0.1), ignoring confidence | ACTIVE — testing S84 |
-| `query_rank` | query_compare | Pick most-activated buffer token, write its top-K neighbors to buffer | ACTIVE — testing S84 |
-| `writePivot` | writeTop | Write token with most shared neighbors with current context (highest fan-in) | ACTIVE — testing S84 |
-| `writeSequence` | writeTop | Write next token from best-matching WM positional sequence | ACTIVE — testing S84 |
-| `generateConstrained` | generate | TextGen output filtered to WM-known tokens only | ACTIVE — testing S84 |
-
-### New Controls
-| Token | Description | Status |
-|-------|-------------|--------|
-| `rewind` | Restore string_buffer to state before last buffer-modifying control (undo) | ACTIVE — testing S84 |
-| `sampleBuffer` | Sample random buffer token, activate it + neighbors in WM | ACTIVE — testing S84 |
+The S86 experiment replaced `absorbSelective` (absorb only the strongest buffer tokens) and `sampleBuffer` (activate a random buffer token and its neighbors) with `equilibrate` and `spread`.
 
 ---
 

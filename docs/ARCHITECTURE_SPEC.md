@@ -3,7 +3,7 @@
 Full specification of the World Model (Summer), Action Network (Talk), and TextGen tool.
 Updated after each Integration & Update session.
 
-Last updated: 2026-11-29 (Session 78)
+Baseline from Session 78 (2026-11-29). The head targets below reflect Session 87. See the [session log](../SESSION_LOG.md) for changes since the baseline.
 
 ---
 
@@ -99,7 +99,7 @@ The AN has 5 output heads arranged in a dependency chain. Upstream head outputs 
 
 ```
 transformer output
-    ├── opt_output ──→ confidence_head → conf ──┐
+    ├── ctx_output ──→ confidence_head → conf ──┐
     │               ──→ novelty_head   → nov  ──┤
     │                                           ▼ (detached)
     ├── [ctx, opt, conf, nov] ──→ reward_head → rew ──┐
@@ -110,8 +110,8 @@ transformer output
 | Head | Input | Output | Target | Training |
 |------|-------|--------|--------|----------|
 | **Policy** | opt_output | 1 logit per option | Advantage | PPO (clipped ratio) |
-| **Confidence** | context token | scalar sigmoid | Transition confidence (will next state be more familiar?) | BCE vs familiarity(t+1) > familiarity(t) |
-| **Novelty** | context token | scalar sigmoid | State familiarity (how familiar is current WM state?) | MSE vs WM.compute_familiarity() |
+| **Confidence** | context token | scalar sigmoid | Transition confidence (will next state be more familiar?) | MSE against sigmoid(10 × change in familiarity) |
+| **Novelty** | context token | scalar sigmoid | Magnitude of activation change | MSE against sigmoid(L1 distance between consecutive eight-component activation fingerprints − 2) |
 | **Reward** | ctx + opt + conf + nov (all detached) | per-option scalar | Actual step reward | MSE (action-conditioned) |
 | **Value** | ctx + conf + nov + rew_stats(mean,max,std) + wm_growth (all detached) | scalar | Discounted returns | PPO (smooth L1) |
 
@@ -126,9 +126,9 @@ transformer output
 | Reward pred std | 1 | Reward head across options (detached) |
 | WM growth rate | 1 | WM.compute_growth_rate() (detached) |
 
-**Closed-loop architecture (S85):** The head chain is designed for eventual self-sufficient operation:
+**Closed-loop architecture (S85, targets revised S87):** The head chain is designed for eventual self-sufficient operation:
 - Confidence head predicts state transitions (will familiarity increase?)
-- Novelty head tracks current state familiarity
+- Novelty predicts the size of the activation change. A large change can move toward either more or less familiar states.
 - Reward head learns to predict rewards conditioned on conf + nov
 - Value head estimates long-term returns using all head outputs + WM growth rate
 - `compute_intrinsic_reward()` combines confidence verification + exploration bonus
