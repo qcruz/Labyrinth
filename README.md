@@ -1,39 +1,79 @@
 # Labyrinth
 
-Labyrinth is a **continual learning** research project built with Python and PyTorch. It combines a graph that stores relationships between observations with a transformer that decides how to use that knowledge.
+**Labyrinth is a continual learning system built with Python and PyTorch.** It combines a persistent graph of observations with a transformer that learns how to explore, update and use that graph.
 
-The central question is whether an agent can learn from its own actions, apply what it learns to new tasks and retain earlier skills.
+The project asks whether an agent can use its own experience to improve across tasks while retaining earlier skills. A central design choice is to make memory operations part of the agent’s action space. The same network that decides when to answer also decides when to explore a relationship, save an alternative or strengthen a memory.
 
-## Project goals
+[Architecture](docs/ARCHITECTURE_SPEC.md) · [Control tokens](docs/CONTROL_TOKENS.md) · [Environments](docs/ENVIRONMENTS.md) · [Evaluation](docs/reviews/byte-model-evaluation.md)
 
-- **Retain knowledge over time.** Learn from new experiences while preserving useful relationships from earlier ones.
-- **Discover reusable patterns.** Learn which parts of an input belong together, from individual bytes to recurring sequences.
-- **Learn from independent exploration.** Develop an internal reward signal that can guide learning when an environment provides no answer key.
-- **Use resources efficiently.** Keep memory use and computation manageable as experience accumulates.
+## Design goals
 
-## How it works
+- **Continual learning.** Incorporate new observations while preserving useful knowledge across tasks.
+- **Adaptive representation.** Discover recurring patterns at different scales and measure the cost of storing them.
+- **Self-directed learning.** Develop internal feedback that can guide exploration when no answer key is available.
+- **Transfer.** Test whether experience in one environment improves performance in another.
 
-### Graph memory
+## How the agent works
 
-The agent represents text as whole tokens and sequences of bytes. Each observation activates nodes in a shared graph. Connections between nodes record relationships such as order, distance and frequency.
+```mermaid
+flowchart LR
+    A[Observation] --> B[Graph memory]
+    B -->|Active patterns| C[Transformer]
+    C -->|Control token| D{Action}
+    D -->|Explore or update memory| B
+    D -->|Call a tool| E[Tool result]
+    E --> B
+    D -->|Write or compare| F[Drafts]
+    F -->|Read or absorb| B
+    D -->|Submit| G[Evaluation]
+    F -->|Candidate answers| G
+    G -. Training feedback .-> C
+```
 
-During periodic consolidation, the agent combines recurring sequences into larger units and weakens less useful connections. For example, once the graph recognizes `th`, it can learn that `th` followed by `e` forms `the`. The same process can capture patterns that span several words.
+### A graph that learns its own building blocks
 
-### Decision-making
+The graph serves as the agent’s **world model**, its internal representation of what it has observed. Nodes represent whole text tokens and recurring sequences of bytes. Connections record order, distance, frequency and recency. A pair of nodes can have multiple links with different activation thresholds, allowing the graph to represent different contexts and directions of association.
 
-A transformer compares the current state of the graph with the estimated effect of each available action. The agent can explore related concepts, compare candidate answers, revise a draft or use tools such as a text generator and a restricted Python interpreter.
+During periodic consolidation, the agent combines frequently adjacent patterns into larger units. Once it recognizes `th`, for example, it can learn to combine that unit with `e`. The same process can discover patterns that span word boundaries.
 
-Tool results activate the graph. The agent then decides whether to use that information, investigate further or submit an answer.
+Here is how one trained model divided a sentence into seven units. Spaces inside the brackets are part of the learned patterns.
 
-### Learning and evaluation
+```text
+the cat sat on the mat
+[the ][ca][t ][sa][t on][ the][ mat]
+```
 
-The agent learns from feedback on tasks such as sequence completion, arithmetic, word relationships and code output prediction. It also learns to predict how familiar the next state will be, how much the graph’s activity will change, what reward an action will earn and how quickly it can accumulate reward over time.
+The encoder selects the fewest known units that reproduce each input segment exactly. Whole tokens remain available for writing answers. The project measures both the number of symbols needed to represent an observation and the memory needed to store the resulting graph.
 
-To test learning through exploration, a copy of the agent answers a set of questions, explores a sandbox using its own reward predictions, then answers the same questions again. Comparing the two sets of answers shows which problems it learned to solve and which earlier successes it lost.
+### Control tokens as actions
 
-## Documentation
+At each step, the transformer compares the current pattern of graph activity with the estimated effect of each available action. It selects a **control token**, an instruction that the environment executes. The agent can use several actions before committing to an answer.
 
-- [Architecture](docs/ARCHITECTURE_SPEC.md) — graph memory, neural networks and training methods
-- [Environments](docs/ENVIRONMENTS.md) — tasks and ways the agent interacts with them
-- [Evaluation report](docs/reviews/byte-model-evaluation.md) — measured results, limitations and reproducibility
-- [Documentation index](docs/README.md) — design references and research history
+| Control | What it does |
+|---|---|
+| `readActivation` | Builds a draft from strongly active nodes |
+| `refine` | Filters out below-average activation and reduces the influence of weak connections |
+| `absorb` | Reinforces relationships in the current draft |
+| `optionState` | Saves a draft for comparison with other candidates |
+| `generate` · `runPython` | Calls a text generator or a restricted Python interpreter |
+| `submit` | Commits the current draft or selects among stored alternatives |
+
+For example, suppose the agent has written `print(6 * 7)` in its draft. Choosing `runPython` activates `42` in the graph and leaves the code intact. The agent can inspect the result, revise the calculation or write an answer. This gives information from tools the same route into decision-making as other observations.
+
+## Training and feedback
+
+Training tasks include sequence completion, arithmetic, word relationships and program output prediction. The agent learns at three levels.
+
+- **Graph learning** updates connections as the agent encounters patterns. Consolidation combines recurring sequences, while decay and forgetting reduce the influence of weak associations.
+- **Reinforcement learning** uses Proximal Policy Optimization (PPO) to train action selection. Correct answers earn rewards, precise answers earn a bonus, and extra steps and excess output carry small costs.
+- **Supervised learning** trains a separate network to rank candidate answers when a correct choice is known. The same comparison mechanism handles choices supplied by an environment and alternatives the agent writes itself.
+
+Four prediction heads help the agent anticipate the consequences of an action. **Confidence** estimates whether the next state will be more familiar. **Novelty** predicts how much activity will change. **Reward** estimates immediate feedback. **Value** predicts the rate of reward over longer sequences of actions.
+
+## Testing learning through exploration
+
+The central evaluation asks whether the agent can learn from its own reward predictions. A copy of the trained agent answers a set of questions, explores a sandbox where it can read, write, play games and run restricted Python, then answers the same questions again.
+
+The comparison tracks newly correct answers, lost answers and retained knowledge. Measuring all three reveals whether gains on some questions come at the expense of others. The [evaluation report](docs/reviews/byte-model-evaluation.md) presents the observed results, scoring rules and limitations of the experiment.
+
+See the [documentation index](docs/README.md) for the technical specifications, research background and earlier experiments.
