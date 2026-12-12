@@ -55,7 +55,7 @@ The [Python editor](docs/python_editor.md) and training control share a restrict
 
 **Design constraint for P6.** All learned detail belongs in one adaptive world-model structure. Preserve node thresholds, multiple links between nodes and independently gated activation in both directions. Bound memory and per-action propagation work. Keep the common activation bands available to every head. Encoder granularity and compression remain open experiments.
 
-**First pilot implemented separately.** See the [session log](SESSION_LOG.md) for the optional sleepstate node limit and byte shutter trial. Next compare fresh and repeated input with matched byte budgets. Track gross creations and deletions, checkpoint bytes and accuracy. Keep the live input format unchanged during this comparison.
+**Active byte experiment.** The [session log](SESSION_LOG.md) records a fresh hybrid checkpoint with the node ceiling Off. Check the first full block and the sleepstate before E11 for chunk promotion. Compare input bytes per symbol, gross node creation per million input bytes, removal, memory and action time. Review the E25 matched sandbox transfer when available. Preserve token readback while comparing the byte representation with the earlier baseline.
 
 Replay matched traces with overlapping subsequences. Compare forward completion, reverse recall, comparisons and sensitivity to earlier context before and after compression. Record fired links, threshold crossings, rare-path retention, memory, p95 action time and paired sandbox transfer. Test compression on a copy before changing the live model.
 

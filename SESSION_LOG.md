@@ -2,6 +2,17 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 88 follow-up — Byte shutter enabled for a fresh run · 2026-12-12
+
+The active desktop checkpoint is prepared at epoch zero with the experimental byte shutter enabled. Use **Start Train**. The standard New Checkpoint button creates the legacy token configuration. To intentionally repeat the byte reset, stop training and use `python3 scripts/new_checkpoint.py --byte-shutter`. This archives the active run first.
+
+- Previous weights were saved at E150. History continued through E153. Both are preserved in `checkpoints/archives/20261212_143532_379783`. Restore lists `saved_ep150_20261212_143532_379783.pt`. Verified all four database files unchanged by SHA-256.
+- Node ceiling Off. Regular sleepstate and decay remain enabled. TextGen starts untrained with automatic retraining off. The first training process initializes the byte alphabet and controls. Control teaching and token registration count toward gross graph growth.
+- Training prompts, corpus replenishment and automatic sandbox pages use a UTF-8 stream formed by joining environment tokens with spaces. The shortest exact cover is selected per 512-byte frame. The graph retains literal token nodes for text readback. The eight most recent chunks contribute directly to activation alongside the original token context. This measures a hybrid representation.
+- Directed pair counts and last byte exposure live on graph edges. Byte-specific composition replaces ordinary text splitting and recomposition in this mode. At sleepstate a candidate needs four observations and recency-weighted support exceeding its length, with a one-million-byte half-life and 32-byte maximum width. Standard graph decay and weak-edge forgetting still apply. The benchmark runs on an isolated copy.
+- Overview displays bytes per selected symbol, chunk count, new and removed nodes. History includes new nodes per million input bytes. Compare full blocks because promotion happens at sleepstate. Track throughput, edges, saved size and matched transfer as well.
+- All 63 tests passed. A reduced two-process trial on copies of TextProd and FactsQA promoted 182 chunks on restart. The second epoch used 1,028 symbols for 1,811 bytes. This verifies reuse only. No live accuracy or compression claim yet.
+
 ## Session 88 follow-up — Sleepstate limit and byte-stream pilot · 2026-12-12
 
 **Dashboard.** Under World Model → Graph State, set Sleepstate node limit. Off preserves regular forgetting. The slider supports 1,000–500,000 in steps of 1,000. Automatic sleepstate reads the selection at the next training block. Manual sleepstate reads it when invoked with training stopped. Reload the dashboard server for updated manual handling. Training and corpus feed can grow the graph between passes.
