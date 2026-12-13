@@ -2,6 +2,16 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 93 · Exact image responses
+
+12 December 2026 · The old containment rule allowed a pixel row with value 0x38 to activate the character 8. A fresh graph could read activation and earn credit for an unrelated string containing that character. A frozen E630 replay on the 140 exposure images counted 31 hits with real images and five with blank images. Neither produced an exact answer.
+
+The new [image scoring rule](docs/ARCHITECTURE_SPEC.md#image-classification-pilot) requires the entire response to match `this is an image <label>`. A prompt cue supplies the format and keeps the answer private. The E645 frozen baseline scored 0/140 on both the original held-out images and the same panel with images swapped across labels. Shared byte identities still permit coincidental character activation. Keep the swapped comparison when reviewing learning.
+
+At E650 the live process had loaded the previous environment before an edit to its lazy sandbox import. The scheduled evaluation failed before sampling its panel. A separate run from the saved E650 checkpoint completed the paired test using the new grading rule. Panel 5730fb8281 included one image. The dashboard recorded 7/100 before and after, zero gains or losses, 320 actions and five updates.
+
+At the E655 block boundary, the independent TextProd snapshot `20261212_210304_256963_before_image_prefix_105120.json` preserved 237 prior image attempts and 22 containment hits. The migration reset only the 140 pilot records' attempt, correct and last-used counters, subtracted those attempts from the database total and recorded the grading version. The full database matched the expected changes. Historical training logs retain their original scores. All 88 tests passed.
+
 ## Session 92 · Image classification pilot
 
 12 December 2026 · A separate TextProd database snapshot was verified before the pilot. The new exposure pool and held-out panel each have 140 images. Each task uses one constant prompt, with a private one-token answer. Each label has five examples on either side. The standard grader accepts a complete answer token within a longer output, so use exact matches as the primary classification measure.

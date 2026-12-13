@@ -76,7 +76,7 @@ The value target matures after 256 actions and spans task boundaries. Pending sa
 
 The trainer configures 43 of 55 defined controls. Availability depends on environment and tool state. The [registry](CONTROL_TOKENS.md) covers individual actions. Seven option slots accept environment choices first, then model drafts. Submit scores occupied slots or uses the current draft when the bank is empty. Slots clear on submission.
 
-TextProd activates the prompt and keeps the target separate. The model can use `readActivation` to populate its draft before submitting. Grading compares case-folded whitespace-separated words. The full target must appear contiguously. Exact matches are reported separately.
+TextProd activates the prompt and keeps the target separate. The model can use `readActivation` to populate its draft before submitting. Grading compares case-folded whitespace-separated words. For text-only questions the full target must appear contiguously. Image questions require the entire formatted answer described below. Exact matches are reported separately.
 
 | Event | Reward contribution |
 |---|---:|
@@ -99,6 +99,10 @@ The desktop image channel uses eight bytes per still. Each byte describes one ro
 - `imageGen` decodes shutter labels to bytes and ordinary text to UTF-8. It concatenates draft tokens without spaces, falling back to the staged token. It takes the first eight bytes and pads the bottom with black rows. The PNG is available as `env.image_output` during the round. The input still remains unchanged. The trainer replaces `logs/training_image.png` and the automatic sandbox replaces `logs/sandbox_image.png` on successful renders. Only the host chooses the output path. The policy receives activation feedback. No pixel reward, image target or special neural head was added.
 
 ### Image classification pilot
+
+**Image scoring · exact_prefix_v1.** For questions with an image, the full submitted output must be `this is an image <label>`. For example, `this is an image 8` is valid for the digit 8. The grader ignores case and whitespace differences. Extra words, punctuation, a bare label or a list of guesses fail. The four-word prefix counts toward the expected length. The environment appends a format cue to the prompt, with a literal placeholder and no label. The prefix is one selectable text token. The output buffer still starts empty.
+
+The check uses the original question, so it also applies when a submit clears the still before grading. Forced endings, saved option selection, scorer supervision, training and frozen sandbox probes use the same rule. The stored label remains a single token. The image channel and the shared byte vocabulary are unchanged. Some pixels still activate the same nodes as text characters. Compare exact performance against swapped images to check whether the model uses the picture.
 
 The desktop TextProd loader imports `data/vision/pilot.json` by stable image ID. Existing attempts, retirement and tier records survive a repeated import. The held-out file `data/benchmarks/image_v1.json` is excluded from the loader. Each split has five images per class across 28 classes. The fixed `image_level` describes task complexity while the ordinary difficulty tier can change during reranking. Standard sampling remains freshness weighted.
 

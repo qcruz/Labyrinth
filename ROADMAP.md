@@ -1,10 +1,10 @@
 # Summertalk roadmap
 
-**Start here · 12 December 2026 · Session 92 · Image classification pilot**
+**Start here · 12 December 2026 · Session 93 · Exact image responses**
 
 **Primary KPI · Sandbox transfer every 25 epochs.** Compare gains, losses and retention within each matched panel. Keep the cross-checkpoint summary separate. Record the change in available actions at E461 when comparing sessions.
 
-**Next decision · Image classification.** Track exposure counts by task before interpreting performance. Replay the [fixed visual panel](SESSION_LOG.md#session-92--image-classification-pilot) against E585 using exact answers and a swapped-image control. Keep the regular 100-question sandbox KPI separate.
+**Next decision · Image classification.** Measure complete prefixed answers on the fixed 140-image panel with correct and swapped images. Use the E645 replay under the new rule as the baseline. Keep earlier containment scores separate. Check exposure by class before interpreting improvements. See [Session 93](SESSION_LOG.md#session-93--exact-image-responses).
 
 The goal is a self-contained continual learner. Success means the model benefits measurably from experience, retains earlier capabilities and keeps learning within a memory budget. The fixed-network benchmark isolates memory gains. The online sandbox measures combined memory and weight changes. Immediate reward and long-term value are measured per action across task boundaries. Test questions provide an external check on that learning.
 
