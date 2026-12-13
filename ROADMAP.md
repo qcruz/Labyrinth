@@ -1,6 +1,8 @@
 # Summertalk roadmap
 
-**Start here · 13 December 2026 · Session 97 · Archived articles and local conversation**
+**Start here · 13 December 2026 · Session 98 · Reward and activation audit**
+
+**Next review** — Collect five automatic sessions with the new [precision diagnostic](docs/reviews/E2265-optimization.md). Compare raw transfer with gains over swapped answers, exact matches, output length, empty and forced submissions. Keep the character cost fixed during this window. If raw scores improve while adjusted scores stall, inspect answer coverage before tuning the learning rate.
 
 **Primary KPI · Sandbox transfer every 25 epochs.** Compare gains, losses and retention within each matched panel. Keep the cross-checkpoint summary separate. Record the change in available actions at E461 when comparing sessions.
 

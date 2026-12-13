@@ -2,6 +2,10 @@
 
 The Session 95 desktop trainer configures 48 of 60 defined controls. The [architecture spec](ARCHITECTURE_SPEC.md#tools) describes the local tool paths. The shutter runs during input processing and sleepstate without consuming a control action. Usage figures below are historical snapshots. A configured token may be unavailable on a particular step.
 
+## Activation and execution checks
+
+Session 98 updated `suppress` and `sweep` to cover the words in multiword option slots. TextProd preserves the effect through the immediate observation. Subsequent inputs can activate those words again. `rewind` restores a draft and does not restore an earlier activation pattern. Sandbox records distinguish a requested action from a forced replacement. See the [control audit](reviews/E2265-optimization.md).
+
 ## Status Key
 
 - **ACTIVE** — Currently enabled in training

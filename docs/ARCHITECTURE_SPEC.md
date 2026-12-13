@@ -84,7 +84,11 @@ TextProd activates the prompt and keeps the target separate. The model can use `
 | Correct submission | +3 plus 0.5 divided by one plus the number of extra words |
 | Incorrect nonempty submission | −1 |
 | Empty submission | −1.5 |
-| Each non-whitespace character beyond the target length, including on misses | −0.002 |
+| Each non-whitespace character beyond the target length, including on misses | −0.005 |
+
+Since E2281 the trainer records the excess character price with the run. Precision bonuses remain unchanged. Sandbox traces distinguish the requested action from the executed one. The reward head learns the observed immediate outcome of the executed action. Forced substitutions contribute to the value history and are excluded from the policy objective and advantage normalization. The novelty comparison records 0.1 times the reduction in squared prediction error from conditioning on the action. It has no effect on reward.
+
+The [paired evaluation](reviews/E2265-optimization.md) also reports answer specificity and output length.
 
 The normal TextProd round limit is 12 actions. A forced ending grades the current result. The standard training blend is zero, so measured environment reward drives the policy. The intrinsic diagnostic rewards agreement with familiarity direction and includes a growth bonus. Novelty error trains its own forecast. Adding novelty accuracy to intrinsic reward is still proposed.
 

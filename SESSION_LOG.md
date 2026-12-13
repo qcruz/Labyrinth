@@ -2,6 +2,12 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 98 · Reward and activation audit
+
+13 December 2026 · [Measurements and decisions](docs/reviews/E2265-optimization.md)
+
+Raised the excess character cost to 0.005 at E2281. Corrected multiword suppression and forced action attribution. Added sandbox precision diagnostics and a novelty prediction comparison. Optimized combination sampling and rolling value targets. All 119 tests passed on an isolated copy. Training continued on the current checkpoint. The next review covers five newly instrumented sandbox sessions.
+
 ## Session 97 · Archived articles and local conversation
 
 13 December 2026
