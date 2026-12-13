@@ -1,10 +1,10 @@
 # Summertalk roadmap
 
-**Start here · 13 December 2026 · Session 94 · Training reliability and storage**
+**Start here · 13 December 2026 · Session 95 · Media inputs and sandbox visits**
 
 **Primary KPI · Sandbox transfer every 25 epochs.** Compare gains, losses and retention within each matched panel. Keep the cross-checkpoint summary separate. Record the change in available actions at E461 when comparing sessions.
 
-**Next decision · Image classification.** Measure complete prefixed answers on the fixed 140-image panel with correct and swapped images. Use the E645 replay under the new rule as the baseline. Keep earlier containment scores separate. Check exposure by class before interpreting improvements. See [Session 93](SESSION_LOG.md#session-93--exact-image-responses).
+**Next decision · Media learning.** Track exact labels on 55 held-out clips and 140 held-out images. Compare the same prompts with matched, swapped and blank inputs. The frozen E1925 model scored zero in every condition. Check class exposure and inspect Sandbox → Page Visits for evidence of input use. Keep historical image scores separate. See [Session 95](SESSION_LOG.md#session-95--media-inputs-and-sandbox-visits).
 
 The goal is a self-contained continual learner. Success means the model benefits measurably from experience, retains earlier capabilities and keeps learning within a memory budget. The fixed-network benchmark isolates memory gains. The online sandbox measures combined memory and weight changes. Immediate reward and long-term value are measured per action across task boundaries. Test questions provide an external check on that learning.
 

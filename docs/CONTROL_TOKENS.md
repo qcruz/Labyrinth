@@ -1,6 +1,6 @@
 # Control Token Registry
 
-The Session 91 desktop trainer configures 43 of 55 defined controls. The [architecture spec](ARCHITECTURE_SPEC.md#tools) describes the local tool paths. The shutter runs during input processing and sleepstate without consuming a control action. Usage figures below are historical snapshots. A configured token may be unavailable on a particular step.
+The Session 95 desktop trainer configures 48 of 60 defined controls. The [architecture spec](ARCHITECTURE_SPEC.md#tools) describes the local tool paths. The shutter runs during input processing and sleepstate without consuming a control action. Usage figures below are historical snapshots. A configured token may be unavailable on a particular step.
 
 ## Status Key
 
@@ -21,6 +21,18 @@ The Session 91 desktop trainer configures 43 of 55 defined controls. The [archit
 | `absorb` | S40 | Observe string_buffer tokens into WM, weighted by confidence | 16.1% (14,457) | 10.4% (154,628) |
 | `runPython` | S88 | Activate restricted Python results from the draft | — | — |
 | `generate` | S40 | Activate TextGen output from the draft | 4.6% (4,140) | 7.5% (111,683) |
+
+### Audio and HTML source · Session 95
+
+| Control | Available when | Action |
+|---|---|---|
+| `audioState` | An audio frame is present | Reactivate the full second and rewind the slice cursor |
+| `audioSlice` | An audio frame is present | Activate the next 125 ms slice and wrap after eight |
+| `audioGen` | The model has draft text or a staged token | Synthesize one second of WAV audio and activate its measured spectrum |
+| `webState` | The environment supplies HTML | Rewind and activate the first 32 source bytes |
+| `webNext` | The environment supplies HTML | Advance by 32 bytes and wrap after the last block |
+
+All five use the existing action cost and leave the answer buffer intact. The host supplies page bytes. Actions cannot choose URLs or file paths. For image and sound classification, write one exact label and select `submit`. No text prefix or separate classification token is required. See the [media protocols](ARCHITECTURE_SPEC.md#audio-byte-protocol).
 
 ### Sequence navigation and still images · Session 91
 

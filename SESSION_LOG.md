@@ -2,6 +2,16 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 95 · Media inputs and sandbox visits
+
+13 December 2026
+
+- Image and audio questions accept one exact label through submit. Existing image counters remain available. The separate label counters start with the new scoring rule.
+- TextProd gained 55 synthetic clips across 11 labels covering pitch, direction, rhythm and note order. Another 55 remain outside training. The copied E1925 model scored 0/55 on sound and 0/140 on images with correct, swapped and blank inputs. These results establish a baseline. They provide no evidence of recognition yet.
+- The sandbox can present audio and saved HTML. Three local source examples are available. Webpage initialization stays off by default and applies to fresh checkpoints only.
+- In Sandbox → Page Visits, choose a page and visit to inspect the input, options, draft changes, selected answer, tool exchanges and step rewards. The recorder now associates submit with the page that received it. Earlier logs retain their original attribution.
+- All 102 tests passed. A copy of E1935 advanced to E1936 in isolation. A 75-step snapshot on that copy completed six rounds and recorded five selections. The writing page showed draft changes before submit. Three Python submissions recorded requests and responses within a single visit.
+
 ## Session 94 · Training reliability and storage
 
 13 December 2026 · The trainer stopped at 05:22 CST after a filesystem timeout while reading the 149 MB text corpus for an inactive domain. E1895 weights and history agreed. The desktop trainer now reads the article split only when TextFidelity is active, retries timed-out reads and tolerates an unavailable optional feed. The user resumed TextProd at E1896. E1900 saved and its paired sandbox panel went from 5/100 to 7/100 with 320 actions and five updates.
