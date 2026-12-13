@@ -2,6 +2,95 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 90 · How direct packing works
+
+12 December 2026 · Architecture walkthrough · Verified against the desktop implementation and saved E415 checkpoint (`direct_v1`).
+
+**The graph is the memory. Direct packing is a temporary view of it for one decision.** The byte shutter determines which chunks the graph can learn and activate. The reader starts with that graph, including its control nodes. It has no trainable parameters, writes no new associations and discards no graph records. The networks learn how to interpret the view.
+
+```text
+World model · current activation map + graph relationships
+    │
+    ├── shared context                       472 floats
+    └── N candidate neighborhoods       N × 474 floats
+             │
+             ├── learned projections → N + 1 tokens of width 96
+             │                         → transformer → action scores
+             ├── raw context + candidate effects → confidence and novelty
+             └── raw evidence + learned outputs → preliminary rewards
+                                                  → state value → final rewards
+```
+
+### 1. Take a snapshot before the action
+
+At each decision, the environment supplies the available choices. The graph reader uses the current activation map as its definition of active nodes. The older band reader grouped nodes by ID and simulated a change for each choice. Direct packing instead records selected nodes and relationships as they currently stand. A candidate row describes its neighborhood. Predicting what the action will change is a learned task.
+
+### 2. Build one shared context
+
+All indices below start at zero. Empty record positions are zero-filled. For nonnegative quantities with a wide range, the reader uses `S(x) = ln(1 + max(0, x)) / 10`.
+
+| Positions | Width | Contents in order |
+|---|---:|---|
+| 0–7 | 8 | Scaled active node, directed link and parallel link counts, occupied node fraction, occupied link fraction, parallel records divided by 32, node count above 48, link count above 32 |
+| 8–247 | 48 × 5 | Node ID encoded as `(ID + 1) / 65536`, activation, scaled frequency, recency, stability |
+| 248–471 | 32 × 7 | Source slot, destination slot, scaled weight, scaled average distance, scaled connection strength, threshold, edge activation |
+
+**Nodes.** Sort by decreasing activation, breaking ties by smaller graph ID. Keep up to 48. Their temporary addresses are 1/48 through 48/48. A node carries its graph ID even when its slot changes on the next decision.
+
+**Links.** Count primary and parallel directed links between all active nodes. Only links with both endpoints in the selected 48 can enter the context. Rank each eligible branch independently by
+
+```text
+activation(source) × activation(destination)
+    × (1 + S(weight)) × (1 + edge activation)
+```
+
+Reserve up to eight places for the strongest eligible parallel branches. Fill the remaining places from all remaining links by score, then sort the combined selection by score. More than eight parallel links can qualify. Equal scores favor smaller source ID, destination ID and branch index in that order. A negative source address marks a parallel branch. The threshold is carried as data and does not enter the ranking formula. Older short edge records use count when connection strength is missing and zero for absent threshold or activation.
+
+**Example.** Suppose A, B and C have activations 0.9, 0.7 and 0.4. They occupy slots 1, 2 and 3. If the graph contains the following three links and all fit, the first two columns of each record are
+
+| Graph relationship | Source | Destination |
+|---|---:|---:|
+| A → B | 1/48 | 2/48 |
+| B → A | 2/48 | 1/48 |
+| A → B with a second threshold | −1/48 | 2/48 |
+
+The remaining five values describe each link independently. If B becomes the most active node, the next pack swaps the addresses of A and B and rewrites the corresponding endpoints. The transformer must learn to relate these numeric addresses to the node records. There is no explicit graph traversal inside attention.
+
+### 3. Build a separate row for each candidate
+
+| Positions | Width | Contents in order |
+|---|---:|---|
+| 0–7 | 8 | Candidate's five node fields, context slot or zero, scaled neighbor count, selected neighbor count divided by 29 |
+| 8–471 | 29 × 16 | Neighbor's five node fields and context slot, then five primary edge fields going out and five coming back |
+| 472–473 | 2 | Registered control identity or zero, relative activation rank |
+
+Neighbors are ordered first by activation, then by the larger primary edge weight in either direction, then by smaller ID. Inactive neighbors and nodes outside the 48 shared slots can appear here. A missing direction supplies five zeros. Parallel branches appear individually only in the shared context. Candidate rows can therefore expose information omitted from the shared view, but cannot recover every omitted path.
+
+The reader takes the first token of each nonempty choice. An unknown token receives 472 zeros before the final channels. Rank falls from 1 to 0 in descending activation order. A single choice gets 1. Ties receive distinct positions from the tensor sort. For multiword content scoring, the environment first packs individual words together, then averages their complete rows with weights 1, 2, … in phrase order. Later words carry more weight.
+
+### 4. Turn rows into decisions
+
+The policy scores controls. A separate content network scores candidate content when requested. They have independent weights and share the input format. Both saved projection matrices at E415 were 96 × 472 and 96 × 474.
+
+Each network projects the entire shared row to **one** 96-value token and each candidate row to one more. With 36 choices the transformer sees 37 tokens. It receives type embeddings for context and choices, plus sinusoidal positions for choices. Two transformer layers with four attention heads let those tokens interact. Each transformed candidate gets its original projected vector added back before a linear scoring path produces its logit. Training samples an action from the softmax of these logits.
+
+This is a second limit on detail after record selection. The 48 nodes and 32 links share one token. Attention operates across choices and context, with no separate attention token for each graph element.
+
+### 5. Follow the forecasts through a training step
+
+1. **Confidence and novelty** read all 472 raw context values for their base predictions. Each candidate adds a learned correction to both logits before the sigmoid. At E415 the correction matrix was 525 × 2, combining 52 control identity indicators with 473 tanh-transformed signals from the candidate record and rank. Confidence targets the direction of familiarity change. Novelty targets the magnitude of change in a separate eight-value activation summary. These targets come from observations before and after the action.
+2. **Immediate reward** first combines the 96 transformed context values, 96 candidate values and two candidate forecasts. A learned linear term also reads the raw context, raw candidate row and policy logit. This gives a preliminary reward per candidate.
+3. **Value** reads 102 values comprising the transformed context, two context-only forecasts, mean, maximum and standard deviation of preliminary rewards, and one reserved zero. It predicts future net reward per action. A learned coefficient times this state value completes every candidate's reward forecast. The same offset applies to all choices, so it cannot change their reward ordering within this decision.
+4. **Action and feedback.** The policy samples from its own logits. The learner keeps the selected forecasts, executes the action, measures the resulting transition and records actual reward for training. The forecast inputs passed between these heads are detached to keep their training signals separate. The next decision gets a fresh pack.
+
+### 6. Interpret coverage and speed
+
+At E121–130 the shared context retained 89.9% of active node occurrences, 7.0% of directed link occurrences and 19.0% of parallel link occurrences. These are sums across training decisions. Parallel links are included in the directed total. Candidate neighborhoods are excluded. A link can be omitted because an endpoint missed the node cutoff even if the link count flag is zero.
+
+The fixed widths bound network input per row. Reader cost still depends on active adjacency, candidate degree and the number of choices. Session 89 measured preparation time on a copied graph. That experiment does not establish how much predictive information survives packing. A useful next test is to hold the selected nodes constant and change one decisive link, then check whether the packed rows and action scores distinguish the two states.
+
+**Implementation references on the desktop** · `src/world_model/direct_pack.py` (selection and layout), `src/world_model/token_graph_world_model.py` (mode and graph state), `src/environments/control_env.py` (phrase scoring), `src/neural_net/transformer_action_network.py` (projections and heads), `scripts/train_focused.py` (action and targets). All three direct packing tests passed. This review changed documentation only.
+
 ## Session 89 · Direct packing
 
 12 December 2026. The desktop implementation adds an opt-in graph reader. Stop training, restart the dashboard server, refresh the page, select **New Direct Checkpoint** once and then start training. The equivalent creation command from the project root is `python3 scripts/new_checkpoint.py --direct-pack`. This archives the current model and run history, starts at zero with byte shutter enabled and leaves question databases and their counters alone. Existing checkpoints default to bands. Direct mode persists across restarts.
