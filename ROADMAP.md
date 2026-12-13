@@ -1,8 +1,10 @@
 # Summertalk roadmap
 
-**Start here · 13 December 2026 · Session 96 · Sandbox pages and saved writing**
+**Start here · 13 December 2026 · Session 97 · Archived articles and local conversation**
 
 **Primary KPI · Sandbox transfer every 25 epochs.** Compare gains, losses and retention within each matched panel. Keep the cross-checkpoint summary separate. Record the change in available actions at E461 when comparing sessions.
+
+**Next live check.** In Page Visits → Converse, verify a nonempty submit produces `ollama_ok` and an answer from local `llama3.1`. Distinguish empty visits, unavailable service and timed-out requests. Record the selected [web collection](docs/ARCHITECTURE_SPEC.md#webpage-source-bytes) alongside transfer results before comparing sessions. See [Session 97](SESSION_LOG.md#session-97--archived-articles-and-local-conversation).
 
 **Sandbox review.** Starting with the first session using the new page rules, compare intentional saves, empty submissions and forced exits under Writing. Check prompt overlap before interpreting notes as independent composition. Compare Game results separately across the change in available options and scoring. See [Session 96](SESSION_LOG.md#session-96--sandbox-pages-and-saved-writing).
 

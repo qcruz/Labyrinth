@@ -116,9 +116,28 @@ Run `python3 -m scripts.build_audio_questions` to reproduce the synthetic pilots
 
 ### Webpage source bytes
 
-The Web sandbox page rotates among three saved HTML slots. The host can call `env.present_web(source)` directly or replace a slot with `python3 -m scripts.capture_web_page 0 https://example.org/` or a local HTML path. This operator-only command saves up to 4096 uncompressed source bytes. It rejects redirects and non-HTML responses. Neither scripts nor embedded links are executed. The initial examples are locally authored pages on orbits, light and sound.
+By default the Web sandbox page rotates among three saved HTML slots. The host can call `env.present_web(source)` directly or replace a slot with `python3 -m scripts.capture_web_page 0 https://example.org/` or a local HTML path. This operator-only command saves up to 4096 uncompressed source bytes. It rejects redirects and non-HTML responses. Neither scripts nor embedded links are executed. The initial examples are locally authored pages on orbits, light and sound.
 
-The agent can read the current page in 32-byte windows. The online sandbox learns the saved page on its disposable graph. The dashboard feed setting **Webpage source bytes** is off by default. Enabling it seeds the next fresh shutter-enabled checkpoint from those same snapshots before training. Existing checkpoints do not re-import them at startup. Network requests happen only during explicit capture.
+The agent can read the current page in 32-byte windows. The online sandbox learns the saved page on its disposable graph. The dashboard feed setting **Webpage source bytes** is off by default. Enabling it seeds the next fresh shutter-enabled checkpoint from those same snapshots before training. Existing checkpoints do not re-import them at startup. The Web page makes no network requests during training.
+
+Under **Starting Data Sources**, select **Archived web articles** and save the feed configuration to switch the next sandbox to the collection below. Leave **Webpage source bytes** off to exclude it from fresh checkpoint initialization. An archived session starts at a randomly chosen article and advances sequentially. Each local binary file contains 4096 consecutive HTML bytes from the article body. The dashboard displays provenance separately. The model receives neither the manifest nor an added title or URL. The manifest at `data/web/archive_v1/manifest.json` identifies the source Git blob and SHA-256 digest of each excerpt. The offsets below are zero-based UTF-8 byte positions in those archived copies. These historical excerpts do not track publisher updates.
+
+| Source | Original page | Archived copy | Start byte |
+|---|---|---|---:|
+| Wikipedia | [Mozilla - Wikipedia](https://en.wikipedia.org/wiki/Mozilla) | [HTML](https://github.com/mozilla/readability/blob/main/test/test-pages/wikipedia/source.html) | 12463 |
+| wikiHow | [4 Ways to Bake a Cake - wikiHow](http://www.wikihow.com/Bake-a-Cake) | [HTML](https://github.com/hunterhector/how-script/blob/aadd6613e3ad8031ff56c1bebc0beea2646f24bb/example_data/html_sample/bake-a-cake.html) | 18663 |
+| The Seattle Times | [Alaskan halibut, caught by a century-old Seattle boat, provides a glimpse of Amazon’s strategy with Whole Foods – The Seattle Times](https://www.seattletimes.com/business/amazon/alaskan-halibut-caught-by-a-century-old-seattle-boat-provides-a-glimpse-of-amazons-strategy-with-whole-foods/) | [HTML](https://github.com/mozilla/readability/blob/main/test/test-pages/seattletimes-1/source.html) | 115301 |
+| Firefox Nightly Blog | [These Weeks in Firefox: Issue 85 – Firefox Nightly News](https://blog.nightly.mozilla.org/2020/12/18/these-weeks-in-firefox-issue-85/) | [HTML](https://github.com/mozilla/readability/blob/main/test/test-pages/firefox-nightly-blog/source.html) | 11715 |
+| Wikipedia | [New Zealand - Wikipedia](https://en.wikipedia.org/wiki/New_Zealand) | [HTML](https://github.com/mozilla/readability/blob/main/test/test-pages/wikipedia-2/source.html) | 53588 |
+| wikiHow | [3 Ways to Steam Shrimp - wikiHow](http://www.wikihow.com/Steam-Shrimp) | [HTML](https://github.com/hunterhector/how-script/blob/aadd6613e3ad8031ff56c1bebc0beea2646f24bb/example_data/html_sample/Steam-Shrimp.html) | 24870 |
+| CNN Money | [The 'birth lottery' and economic mobility - Feb. 1, 2016](http://money.cnn.com/2016/02/01/news/economy/poverty-inequality-united-states/index.html) | [HTML](https://github.com/mozilla/readability/blob/main/test/test-pages/cnn/source.html) | 154116 |
+| GitLab Blog | [3 surprising findings from our 2024 Global DevSecOps Survey](https://about.gitlab.com/blog/2024/06/25/3-surprising-findings-from-our-2024-global-devsecops-survey/) | [HTML](https://github.com/mozilla/readability/blob/main/test/test-pages/gitlab-blog/source.html) | 18141 |
+
+### Local conversation
+
+Converse sends a nonempty committed draft to the [Ollama chat API](https://docs.ollama.com/api/chat) on `127.0.0.1:11434` with model `llama3.1`. The host must already be running Ollama with that model available. The first 512 characters are sent. Generation is limited to 64 tokens and the response is capped at 1024 characters. The world model receives byte activation when the shutter is enabled and word activation otherwise. The dashboard logs the exchange. The reply never fills the draft or option slots.
+
+A visit allows two requests and includes the previous exchange on the second request. Empty submit or a forced exit leaves the page without sending. A further submit after two turns advances. Requests have a socket timeout of at most ten seconds. Each call uses the remaining allowance from a twenty-second session budget. An error disables further attempts for the session and records a status. No fallback text is inserted.
 
 ### Sandbox page behavior
 
@@ -129,7 +148,7 @@ Every page provides an explanation through world-model activation. Each visit be
 | Home | Read the introduction and news excerpt. |
 | Reading | Inspect an article excerpt. |
 | Game | Compare the problem’s choices in the shared bank and submit a selection. |
-| Converse | Read a prepared conversation excerpt. There is no live conversation partner. |
+| Converse | Submit the draft to local Ollama. Read the reply through activation and optionally follow up. |
 | Writing | Submit to save a nonempty committed draft and advance. |
 | Python | Submit or run Python to execute the editor contents within the existing limits. Skip exits. |
 | Library | Read chapter previews in sequence, or see an empty-library message. |

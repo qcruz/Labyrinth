@@ -2,6 +2,15 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 97 · Archived articles and local conversation
+
+13 December 2026
+
+- Prepared eight archived article excerpts from Wikipedia, wikiHow, The Seattle Times, CNN Money, Mozilla and GitLab. Each is a 4096-byte HTML slice starting inside the article. The [source table](docs/ARCHITECTURE_SPEC.md#webpage-source-bytes) links to the archived files. The local manifest records original URLs, source blob IDs, offsets, lengths and excerpt hashes.
+- The dashboard offers the archive as an alternative to the three local examples. The current selection and checkpoint seed setting were left unchanged. Page Visits reports the page title and URL separately from the bytes supplied to the model.
+- Replaced canned Converse responses with local Ollama chat. Explicit submissions use the committed draft, and successful replies activate the world model. No substitutes are returned on service failure.
+- All 111 tests passed in isolation. The archive test read all eight pages and verified 32,768 seed bytes. Simulated Ollama responses exercised two turns, timeouts and forced exits. The local model manifest was present, but the development workspace could not connect to the loopback port. Live replies remain unverified.
+
 ## Session 96 · Sandbox pages and saved writing
 
 13 December 2026
