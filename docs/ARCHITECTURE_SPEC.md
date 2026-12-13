@@ -133,6 +133,10 @@ The active desktop file is `checkpoints/incremental_v44_rewhead.pt`. It contains
 | `python3 scripts/new_checkpoint.py --byte-shutter` | With training stopped, archive and reset into byte mode on the configured desktop |
 | Restore | Load an archived run with its original graph mode |
 
+New desktop archives retain one verified model under `checkpoints/archives/<timestamp>/checkpoints/`. The dashboard's `saved_ep…pt` entry is a relative symbolic link to that model where supported. Move the complete checkpoints directory together. When exporting a standalone model, copy the link target. Each successful link creation also checks older local dashboard copies against their matching timestamped models. Only identical files are replaced with links. Cloud-only entries, missing targets, different contents, unrelated legacy files and the active model are excluded. Run `python3 -m scripts.checkpoint_storage` to preview or add `--apply` to compact verified duplicates.
+
+TextProd-only blocks skip article preparation for TextFidelity. Corpus reads retry twice after a filesystem timeout. If the optional scheduled feed still times out, the trainer logs the skipped feed and continues. Required data failures and invalid JSON remain visible.
+
 Question databases and their counters have independent checkpoints. The cross-run sandbox summary also survives resets. The automatic trainer reloads Python code when the next block starts. An already running dashboard server needs a restart for server-side changes.
 
 ## Implementation map

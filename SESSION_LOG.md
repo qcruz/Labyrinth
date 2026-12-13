@@ -2,6 +2,14 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 94 · Training reliability and storage
+
+13 December 2026 · The trainer stopped at 05:22 CST after a filesystem timeout while reading the 149 MB text corpus for an inactive domain. E1895 weights and history agreed. The desktop trainer now reads the article split only when TextFidelity is active, retries timed-out reads and tolerates an unavailable optional feed. The user resumed TextProd at E1896. E1900 saved and its paired sandbox panel went from 5/100 to 7/100 with 320 actions and five updates.
+
+The storage pass replaced a byte-identical E1405 dashboard copy with a relative link and verified both the dashboard listing and the loaded epoch. The other 26 matching archive pairs were cloud-only and were left alone. The active checkpoint and database backups were untouched. New archives apply the same local duplicate check. See the [architecture spec](docs/ARCHITECTURE_SPEC.md) for export instructions.
+
+The verified ZIP at `checkpoints/maintenance/20261213-test-workspaces.zip` contains 1,568 files from five disposable development workspaces, including copied E50 and E650 replay inputs and a SHA-256 manifest. Generated test weights and interpreter caches were discarded. The workspace cleanup reduced allocated storage by 500,387,840 bytes and E1405 deduplication by 140,922,880 bytes. These are filesystem allocation estimates. The full suite passed 93 tests after the timeout fixes. Two storage tests and the database round-trip test then passed.
+
 ## Session 93 · Exact image responses
 
 12 December 2026 · The old containment rule allowed a pixel row with value 0x38 to activate the character 8. A fresh graph could read activation and earn credit for an unrelated string containing that character. A frozen E630 replay on the 140 exposure images counted 31 hits with real images and five with blank images. Neither produced an exact answer.

@@ -1,6 +1,6 @@
 # Summertalk roadmap
 
-**Start here · 12 December 2026 · Session 93 · Exact image responses**
+**Start here · 13 December 2026 · Session 94 · Training reliability and storage**
 
 **Primary KPI · Sandbox transfer every 25 epochs.** Compare gains, losses and retention within each matched panel. Keep the cross-checkpoint summary separate. Record the change in available actions at E461 when comparing sessions.
 
@@ -104,6 +104,7 @@ The original eleven areas remain a coverage checklist. The [archived roadmap](do
 
 | Trigger | Existing automation | Review and write-back |
 |---|---|---|
+| Each model archive | The desktop archive routine links the dashboard entry to the verified model and checks for older local duplicates | Review storage with `python3 -m scripts.checkpoint_storage`. Keep the archive folders with their links. Preserve distinct runs and independent database backups. |
 | Each completed block | Trainer records history. The review command generates a Markdown report on demand | Compare against the preceding block, flag regressions and check five-block control counts. Update the decision if evidence changes |
 | Every 25 epochs | Trainer runs the before, learning and retest sequence on a copy | Confirm 100 matching IDs, updates, gains, losses and retention. Separate these results from dashboard snapshots |
 | Every session | Dashboard tracks progress. Its task board is browser-local | Reconcile active cards with this queue. Put decisions and evidence in the session log. Sync changed docs to GitHub and verify content hashes |
