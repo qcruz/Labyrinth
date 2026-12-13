@@ -74,7 +74,7 @@ The value target matures after 256 actions and spans task boundaries. Pending sa
 
 ## Controls and TextProd
 
-The trainer configures 48 of 60 defined controls. Availability depends on environment and tool state. The [registry](CONTROL_TOKENS.md) covers individual actions. Seven option slots accept environment choices first, then model drafts. Submit scores occupied slots or uses the current draft when the bank is empty. Slots clear on submission.
+The trainer configures 48 of 60 defined controls. Availability depends on environment and tool state. The [registry](CONTROL_TOKENS.md) covers individual actions. Seven option slots accept environment choices first, then model drafts. For choice tasks, submit scores occupied slots. Writing saves the current draft and Python runs the editor contents. Slots clear on submission.
 
 TextProd activates the prompt and keeps the target separate. The model can use `readActivation` to populate its draft before submitting. Grading compares case-folded whitespace-separated words. For text-only questions the full target must appear contiguously. Image and sound questions require an exact label. Exact matches are reported separately.
 
@@ -119,6 +119,26 @@ Run `python3 -m scripts.build_audio_questions` to reproduce the synthetic pilots
 The Web sandbox page rotates among three saved HTML slots. The host can call `env.present_web(source)` directly or replace a slot with `python3 -m scripts.capture_web_page 0 https://example.org/` or a local HTML path. This operator-only command saves up to 4096 uncompressed source bytes. It rejects redirects and non-HTML responses. Neither scripts nor embedded links are executed. The initial examples are locally authored pages on orbits, light and sound.
 
 The agent can read the current page in 32-byte windows. The online sandbox learns the saved page on its disposable graph. The dashboard feed setting **Webpage source bytes** is off by default. Enabling it seeds the next fresh shutter-enabled checkpoint from those same snapshots before training. Existing checkpoints do not re-import them at startup. Network requests happen only during explicit capture.
+
+### Sandbox page behavior
+
+Every page provides an explanation through world-model activation. Each visit begins with an empty draft, staged token and undo history. Only Game preloads option slots. Other pages allow the agent to copy drafts into slots. The agent can read its activations into the draft, so a saved note may repeat an input.
+
+| Page | Interaction |
+|---|---|
+| Home | Read the introduction and news excerpt. |
+| Reading | Inspect an article excerpt. |
+| Game | Compare the problem’s choices in the shared bank and submit a selection. |
+| Converse | Read a prepared conversation excerpt. There is no live conversation partner. |
+| Writing | Submit to save a nonempty committed draft and advance. |
+| Python | Submit or run Python to execute the editor contents within the existing limits. Skip exits. |
+| Library | Read chapter previews in sequence, or see an empty-library message. |
+| Listening | Inspect the supplied audio frame and its slices. |
+| Web | Read successive windows of saved HTML. |
+
+Writing appends one JSON record per successful save to local `data/sandbox_notes.jsonl`. Each record contains the timestamp, round, step and text. Draft tokens use the same space-separated representation as the dashboard. Control markers, staged tokens and comparison slots are excluded. Empty submissions and forced exits save nothing. A write error leaves the draft in place for retry. A new visit starts blank. Archived notes are outside model memory and are never automatically fed into training.
+
+Game correctness is diagnostic. Snake accepts equally short legal moves toward food and pet care accepts tied lowest needs. Four-in-a-row uses the first available tier of immediate wins, blocks or central columns. Multiple offered moves can satisfy that tier.
 
 ### Sandbox visit history
 

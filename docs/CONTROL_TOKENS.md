@@ -50,11 +50,12 @@ All five controls leave the text draft and answer slots intact. They use the ord
 
 #### Shared option slots
 
-The shared control environment has seven slots per round. Multiple-choice questions and sandbox pages preload their choices immediately, before the first action. If a labeled question supplies more than seven choices, the environment samples a subset that retains the correct choice. TextProd starts empty and keeps its target private.
+The shared control environment has seven slots per round. Multiple-choice questions and the sandbox Game page preload their choices before the first action. Game supplies its choices directly to the bank and keeps them separate from the page description. All other sandbox pages start with empty slots. If a labeled question supplies more than seven choices, the environment samples a subset that retains the correct choice. TextProd starts empty and keeps its target private.
 
 - `optionState` copies the current text without control markers. With an empty main buffer it can copy the token staged by `writeText`. Repeated drafts occupy successive slots. Empty writes leave the list unchanged, and a full list rejects further writes.
 - `clearText` clears the working text while preserving the slots. For example, with four supplied choices, two saved drafts occupy slots five and six.
 - `submit` compares occupied slots with the action network's content scorer. For a phrase, the scorer uses an ordered, weighted average of the word activation features. Only the selected option is submitted. With no slots, TextProd grades the current output as usual. Slot contents are text, not complete world-model snapshots.
+- On Writing, explicit `submit` saves the current committed text even if the agent has stored earlier drafts in slots. `writeText` stages a token and `appendText` commits it. Empty drafts and forced exits create no notes. Python keeps its own execution behavior.
 - Both ordinary and forced submits discard the bank. The next question or page supplies a fresh set. Reset also clears the previous bank.
 
 ### Queries

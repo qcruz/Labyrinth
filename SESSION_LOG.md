@@ -2,6 +2,18 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 96 · Sandbox pages and saved writing
+
+13 December 2026
+
+The E1950 Writing trace showed an explainer followed by five fallback words. The option scorer selected “the” even though the agent had a longer draft. This made the selection a poor record of what the agent wrote.
+
+- Preserved the descriptions for all nine pages. Only Game supplies choices, directly through the shared slots. The agent can still store its own candidates on other pages.
+- Writing now starts blank. Explicit submit appends the committed draft to the local textpad. Empty drafts and forced exits create no notes. Page Visits distinguishes saved text, slot copies and unsaved exits. Rewind history clears on page changes.
+- Corrected visit counts and duplicate choices in scramble and odd-one-out. Removed duplicate column padding. Snake and pet care accept equal best choices. The four-in-a-row game now presents X to move on unfinished boards and scores immediate wins, blocks or central columns in that order. This is a heuristic.
+- A 320-step snapshot on an isolated E1965 copy visited all nine pages. Only Game preloaded slots. Writing saved “text your text” at step 94 and discarded an unfinished draft at the step limit at 194. The words also occur in the explainer. The observation verifies the save path, without establishing independent composition.
+- All 108 tests passed, including 900 generated game examples checked for distinct choices, capacity and inclusion of accepted answers. The dashboard rendered both Writing outcomes from the snapshot. Training continued independently.
+
 ## Session 95 · Media inputs and sandbox visits
 
 13 December 2026

@@ -1,8 +1,10 @@
 # Summertalk roadmap
 
-**Start here · 13 December 2026 · Session 95 · Media inputs and sandbox visits**
+**Start here · 13 December 2026 · Session 96 · Sandbox pages and saved writing**
 
 **Primary KPI · Sandbox transfer every 25 epochs.** Compare gains, losses and retention within each matched panel. Keep the cross-checkpoint summary separate. Record the change in available actions at E461 when comparing sessions.
+
+**Sandbox review.** Starting with the first session using the new page rules, compare intentional saves, empty submissions and forced exits under Writing. Check prompt overlap before interpreting notes as independent composition. Compare Game results separately across the change in available options and scoring. See [Session 96](SESSION_LOG.md#session-96--sandbox-pages-and-saved-writing).
 
 **Next decision · Media learning.** Track exact labels on 55 held-out clips and 140 held-out images. Compare the same prompts with matched, swapped and blank inputs. The frozen E1925 model scored zero in every condition. Check class exposure and inspect Sandbox → Page Visits for evidence of input use. Keep historical image scores separate. See [Session 95](SESSION_LOG.md#session-95--media-inputs-and-sandbox-visits).
 
