@@ -98,6 +98,12 @@ The desktop image channel uses eight bytes per still. Each byte describes one ro
 - The world model activates shared byte nodes with a 0.97 recency factor per row from the bottom and activates recognized multi-byte chunks. Training and online sandbox exposure can teach the raw frame through the shutter without UTF-8 conversion or inserted spaces. Replaying the still and rendering output only activate it. Repeated rows share nodes, so the activation map alone can lose spatial order. The row cursor gives sequential access to the original frame.
 - `imageGen` decodes shutter labels to bytes and ordinary text to UTF-8. It concatenates draft tokens without spaces, falling back to the staged token. It takes the first eight bytes and pads the bottom with black rows. The PNG is available as `env.image_output` during the round. The input still remains unchanged. The trainer replaces `logs/training_image.png` and the automatic sandbox replaces `logs/sandbox_image.png` on successful renders. Only the host chooses the output path. The policy receives activation feedback. No pixel reward, image target or special neural head was added.
 
+### Image classification pilot
+
+The desktop TextProd loader imports `data/vision/pilot.json` by stable image ID. Existing attempts, retirement and tier records survive a repeated import. The held-out file `data/benchmarks/image_v1.json` is excluded from the loader. Each split has five images per class across 28 classes. The fixed `image_level` describes task complexity while the ordinary difficulty tier can change during reranking. Standard sampling remains freshness weighted.
+
+Run `python3 scripts/build_image_questions.py` from the desktop project root to rebuild both sets from the local MNIST archives and translated templates. Run `python3 -m scripts.preview_image_questions` to rebuild the offline gallery. Run `python3 -m scripts.review_image_questions` to test the current checkpoint on the held-out panel, then repeat with each image replaced by one of a different class from the same task. Both passes use the same prompts, targets and seed. The routine uses disposable graphs and greedy actions. It leaves the training DB and model unchanged.
+
 ### Tools
 
 In TextProd and the sandbox, `generate`, `generateConstrained` and `runPython` return results through activation. They leave the draft intact and expose status in step metadata. A later deliberate read or write can put an activated result into the answer. Constrained generation retains known vocabulary. TextGen requires explicit training.

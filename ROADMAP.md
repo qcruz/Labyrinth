@@ -1,10 +1,10 @@
 # Summertalk roadmap
 
-**Start here · 12 December 2026 · Session 91 · Directional queries and still images**
+**Start here · 12 December 2026 · Session 92 · Image classification pilot**
 
 **Primary KPI · Sandbox transfer every 25 epochs.** Compare gains, losses and retention within each matched panel. Keep the cross-checkpoint summary separate. Record the change in available actions at E461 when comparing sessions.
 
-**Next decision · Control utility.** The direct checkpoint resumed with five new controls. Compare immediate forward and backward retrieval with existing queries at matched action budgets. Evaluate still images on held-out patterns including reversed and repeated rows. [Session 91](SESSION_LOG.md#session-91--directional-queries-and-still-image-controls)
+**Next decision · Image classification.** Track exposure counts by task before interpreting performance. Replay the [fixed visual panel](SESSION_LOG.md#session-92--image-classification-pilot) against E585 using exact answers and a swapped-image control. Keep the regular 100-question sandbox KPI separate.
 
 The goal is a self-contained continual learner. Success means the model benefits measurably from experience, retains earlier capabilities and keeps learning within a memory budget. The fixed-network benchmark isolates memory gains. The online sandbox measures combined memory and weight changes. Immediate reward and long-term value are measured per action across task boundaries. Test questions provide an external check on that learning.
 
@@ -48,7 +48,7 @@ Both transition heads reduce squared error versus the same context without actio
 6. Test persistent, interactive sandbox environments.
 7. Generate relational tasks with unfamiliar combinations.
 8. Measure structural compression and edge reuse.
-9. Still image input and rendering are connected. Test spatial discrimination before extending the byte format.
+9. Test held-out image classification on five tasks. Check whether reversed arrows are distinguishable and whether predictions change with the image. Treat the five levels as design estimates until measured.
 
 ### State representation experiment
 
@@ -59,6 +59,8 @@ The TextProd replay covered 355 decisions. Extend it to dense sandbox states. Me
 Equal widths alone do not preserve the meanings learned by existing weights. For predictive comparisons train matched copies with equal action budgets. Compare next-state error, answer precision and retention before any migration. Keep the existing bands as a baseline until a candidate preserves the tested distinctions and demonstrates a measurable cost or accuracy benefit.
 
 ## Recurring research checks
+
+**TextGen and ImageGen · deferred tool development.** Revisit during milestone reviews or when a visual test exposes a specific missing operation. The long-term goal is a model-operated image editor with precise instructions, selection masks, drawing primitives, transforms, layers, compositing and reversible edits. Consider compact byte instructions alongside text commands. Start each extension with a deterministic input/output test and measure whether it reduces actions or improves accuracy. Preserve the simple eight-byte renderer as a baseline. Keep TextGen training manual. No tool changes in Session 92.
 
 
 | Order | Work and first test | Evidence that determines what happens next |

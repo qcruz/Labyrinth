@@ -2,6 +2,24 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 92 · Image classification pilot
+
+12 December 2026 · A separate TextProd database snapshot was verified before the pilot. The new exposure pool and held-out panel each have 140 images. Each task uses one constant prompt, with a private one-token answer. Each label has five examples on either side. The standard grader accepts a complete answer token within a longer output, so use exact matches as the primary classification measure.
+
+| Level | Prompt | Labels | Per split | E585 contains | E585 swapped contains |
+|---|---|---|---:|---:|---:|
+| 1 | Line orientation = | horizontal, vertical | 10 | 0 | 0 |
+| 2 | Shape = | square, diamond, plus, triangle | 20 | 5 | 2 |
+| 3 | Arrow direction = | up, down, left, right | 20 | 0 | 0 |
+| 4 | Capital letter = | A, E, H, K, L, T, U, X | 40 | 4 | 3 |
+| 5 | Handwritten digit = | 0 through 9 | 50 | 14 | 15 |
+
+Levels 1–4 test generalization to unseen positions of the same glyphs. Level 5 uses the local [MNIST](https://www.tensorflow.org/datasets/catalog/mnist) archives with training and test origins kept separate. Crop the ink bounding box, fit to eight pixels preserving aspect ratio, threshold at 110 and reject disconnected or extreme ink coverage. The resulting filtered subset is a pilot, unsuitable for claiming a standard MNIST score. All 280 bitmaps are distinct after conversion.
+
+**Frozen E585 baseline.** The expected token appeared in 23/140 outputs versus 20/140 when images were swapped between labels within the same task. Both runs had zero exact answers. This result does not establish visual recognition. Recheck after measuring exposure to each class. The file paths and replay commands are in the [architecture spec](docs/ARCHITECTURE_SPEC.md#image-classification-pilot). The desktop gallery is `data/previews/image_v1.html`.
+
+Potential follow-ups include [UCI optical digits](https://archive.ics.uci.edu/dataset/80/optical+recognition+of+handwritten+digits) for a separate 8 × 8 source, and [Fashion-MNIST](https://github.com/zalandoresearch/fashion-mnist) for clothing silhouettes once the model can distinguish simpler patterns. Neither source was imported. Image editing remains a recurring roadmap item.
+
 ## Session 91 · Directional queries and still image controls
 
 12 December 2026 · The [control registry](docs/CONTROL_TOKENS.md#sequence-navigation-and-still-images--session-91) covers the five added actions. The [image protocol](docs/ARCHITECTURE_SPEC.md#still-image-protocol) gives a complete eight-byte example. Desktop implementation files include `src/tools/image_gen.py`, `src/environments/control_env.py`, `src/world_model/shutter.py` and `src/world_model/token_graph_world_model.py`.
