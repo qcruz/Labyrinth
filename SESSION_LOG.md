@@ -2,6 +2,18 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 91 · Directional queries and still image controls
+
+12 December 2026 · The [control registry](docs/CONTROL_TOKENS.md#sequence-navigation-and-still-images--session-91) covers the five added actions. The [image protocol](docs/ARCHITECTURE_SPEC.md#still-image-protocol) gives a complete eight-byte example. Desktop implementation files include `src/tools/image_gen.py`, `src/environments/control_env.py`, `src/world_model/shutter.py` and `src/world_model/token_graph_world_model.py`.
+
+Both directions of a co-occurrence edge can carry the same weight. The directional queries use observed positions to distinguish the immediately preceding and following nodes. On an indexed three-token sequence, the existing sequence query activated both neighbors of the middle token. The two new queries each activated only the requested side.
+
+Input and output use the same monochrome raster. The reader automatically activates a supplied still. The model can revisit the full frame or walk the rows. The renderer gives deterministic feedback for a byte sequence, without an external service, additional worker or new training target.
+
+Verification included all 256 byte values round-tripping through PNG, row order, forced submission, private answer handling, a training episode with an injected image and an automatic sandbox run with a temporary home-page PNG. All 82 tests passed. A copied E455 checkpoint trained and saved E456 with 84 forward queries, 71 backward queries and 32 renders. The live trainer picked up the new controls at E461 with 78 forward queries, 76 backward queries and 28 renders. The latest training file decoded as an 8 × 8 one-bit PNG.
+
+These are integration results. Visual learning and policy gains remain unmeasured. No image corpus or special rewards were added to the live run. Next compare held-out byte patterns with reversed and repeated rows, then test directional retrieval against ordinary sequence queries at equal action budgets.
+
 ## Session 90 · How direct packing works
 
 12 December 2026 · Architecture walkthrough · Verified against the desktop implementation and saved E415 checkpoint (`direct_v1`).

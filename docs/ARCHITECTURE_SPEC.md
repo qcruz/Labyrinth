@@ -74,7 +74,7 @@ The value target matures after 256 actions and spans task boundaries. Pending sa
 
 ## Controls and TextProd
 
-The trainer configures 38 of 50 defined controls. Availability depends on environment and tool state. The [registry](CONTROL_TOKENS.md) covers individual actions. Seven option slots accept environment choices first, then model drafts. Submit scores occupied slots or uses the current draft when the bank is empty. Slots clear on submission.
+The trainer configures 43 of 55 defined controls. Availability depends on environment and tool state. The [registry](CONTROL_TOKENS.md) covers individual actions. Seven option slots accept environment choices first, then model drafts. Submit scores occupied slots or uses the current draft when the bank is empty. Slots clear on submission.
 
 TextProd activates the prompt and keeps the target separate. The model can use `readActivation` to populate its draft before submitting. Grading compares case-folded whitespace-separated words. The full target must appear contiguously. Exact matches are reported separately.
 
@@ -87,6 +87,16 @@ TextProd activates the prompt and keeps the target separate. The model can use `
 | Each non-whitespace character beyond the target length, including on misses | −0.002 |
 
 The normal TextProd round limit is 12 actions. A forced ending grades the current result. The standard training blend is zero, so measured environment reward drives the policy. The intrinsic diagnostic rewards agreement with familiarity direction and includes a growth bonus. Novelty error trains its own forecast. Adding novelty accuracy to intrinsic reward is still proposed.
+
+### Still image protocol
+
+The desktop image channel uses eight bytes per still. Each byte describes one row of eight pixels, top to bottom. The high bit is the leftmost pixel, 1 means white and 0 means black. For example, `80 40 20 10 08 04 02 01` in hexadecimal draws a diagonal from the upper left. An eight-byte payload is always interpreted as raw rows. Pillow handles single-frame PNG and JPEG inputs up to 4 MiB and 4096² pixels, flattens transparency onto black, rescales luminance to 8 × 8 with a box filter and thresholds without dithering. This loses color, fine detail and the original aspect ratio.
+
+- A TextProd question may include `"image": [128,64,32,16,8,4,2,1]`. Paired probes keep this field. The answer stays private. Existing questions have no new requirement.
+- A sandbox host can set `page_images[page]` or supply image data in page content. The automatic sandbox also checks `data/sandbox_images/<page>.png` for registered page names such as `home` and `game`. No default images are installed.
+- After reset, a host can call `env.present_image(source)` with eight raw bytes, an eight-integer list, encoded image bytes or a Pillow image. The input buffer clears at the next round or reset. The image is separate from the seven choice slots and the text draft.
+- The world model activates shared byte nodes with a 0.97 recency factor per row from the bottom and activates recognized multi-byte chunks. Training and online sandbox exposure can teach the raw frame through the shutter without UTF-8 conversion or inserted spaces. Replaying the still and rendering output only activate it. Repeated rows share nodes, so the activation map alone can lose spatial order. The row cursor gives sequential access to the original frame.
+- `imageGen` decodes shutter labels to bytes and ordinary text to UTF-8. It concatenates draft tokens without spaces, falling back to the staged token. It takes the first eight bytes and pads the bottom with black rows. The PNG is available as `env.image_output` during the round. The input still remains unchanged. The trainer replaces `logs/training_image.png` and the automatic sandbox replaces `logs/sandbox_image.png` on successful renders. Only the host chooses the output path. The policy receives activation feedback. No pixel reward, image target or special neural head was added.
 
 ### Tools
 

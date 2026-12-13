@@ -1,10 +1,10 @@
 # Summertalk roadmap
 
-**Start here · 12 December 2026 · Session 89 · Direct packing experiment**
+**Start here · 12 December 2026 · Session 91 · Directional queries and still images**
 
-**Primary KPI · Sandbox transfer every 25 epochs.** The first byte-enabled comparison at E25 went from 5/100 to 2/100 (−3 percentage points). E50 retained both initial successes with no gains (2/100 before and after). A fresh direct checkpoint starts its own schedule at E25. Compare gains, losses and retention on each matched panel. Keep the cross-checkpoint summary separate.
+**Primary KPI · Sandbox transfer every 25 epochs.** Compare gains, losses and retention within each matched panel. Keep the cross-checkpoint summary separate. Record the change in available actions at E461 when comparing sessions.
 
-**Next decision · Direct packing.** Start a fresh direct checkpoint with the byte shutter enabled. Verify direct_v1 and coverage after E1. At E25 inspect paired transfer and compare head errors, termination and throughput at matched action counts against the archived byte run. [Replay and limitations](SESSION_LOG.md#session-89--direct-packing)
+**Next decision · Control utility.** The direct checkpoint resumed with five new controls. Compare immediate forward and backward retrieval with existing queries at matched action budgets. Evaluate still images on held-out patterns including reversed and repeated rows. [Session 91](SESSION_LOG.md#session-91--directional-queries-and-still-image-controls)
 
 The goal is a self-contained continual learner. Success means the model benefits measurably from experience, retains earlier capabilities and keeps learning within a memory budget. The fixed-network benchmark isolates memory gains. The online sandbox measures combined memory and weight changes. Immediate reward and long-term value are measured per action across task boundaries. Test questions provide an external check on that learning.
 
@@ -43,12 +43,12 @@ Both transition heads reduce squared error versus the same context without actio
 1. **Reporting · verified through E50.** Recover per-epoch control usage across restarts and compare the totals with the trainer log. The E1–50 audit reconciled 85,992 actions.
 2. **State representation · replay complete, training pending.** Treat the bands as a compression baseline. Compare them with a simple layer that packs active nodes and directed links into the fixed network inputs. Preserve individual values where they fit. Record any selection, pooling and overflow explicitly.
 3. Test ordered links between compounds and their constituents.
-4. Evaluate directional navigation controls against existing queries.
+4. Directional navigation passed the three-token check. Compare retrieval on held-out indexed sequences against existing queries.
 5. Add a sandbox test of acquisition and retention alongside general transfer.
 6. Test persistent, interactive sandbox environments.
 7. Generate relational tasks with unfamiliar combinations.
 8. Measure structural compression and edge reuse.
-9. Explore multimodal encoders.
+9. Still image input and rendering are connected. Test spatial discrimination before extending the byte format.
 
 ### State representation experiment
 

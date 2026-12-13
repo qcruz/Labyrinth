@@ -1,6 +1,6 @@
 # Control Token Registry
 
-The Session 88 desktop trainer enables 38 of 50 defined controls. The [architecture spec](ARCHITECTURE_SPEC.md#tools) describes the local tool paths. The shutter runs during input processing and sleepstate without consuming a control action. Usage figures below are historical snapshots. A configured token may be unavailable on a particular step.
+The Session 91 desktop trainer configures 43 of 55 defined controls. The [architecture spec](ARCHITECTURE_SPEC.md#tools) describes the local tool paths. The shutter runs during input processing and sleepstate without consuming a control action. Usage figures below are historical snapshots. A configured token may be unavailable on a particular step.
 
 ## Status Key
 
@@ -21,6 +21,20 @@ The Session 88 desktop trainer enables 38 of 50 defined controls. The [architect
 | `absorb` | S40 | Observe string_buffer tokens into WM, weighted by confidence | 16.1% (14,457) | 10.4% (154,628) |
 | `runPython` | S88 | Activate restricted Python results from the draft | — | — |
 | `generate` | S40 | Activate TextGen output from the draft | 4.6% (4,140) | 7.5% (111,683) |
+
+### Sequence navigation and still images · Session 91
+
+| Control | Action | Availability |
+|---|---|---|
+| `query_forward` | Activate immediate successors of the anchor in indexed sequences | Training and sandbox |
+| `query_backward` | Activate immediate predecessors of the anchor in indexed sequences | Training and sandbox |
+| `imageState` | Reactivate the environment still and reset the row cursor to the top | Still supplied |
+| `imageRow` | Activate one row byte, then advance the cursor and wrap after row eight | Still supplied |
+| `imageGen` | Render draft bytes to PNG and activate the rendered rows | Draft content or a staged token |
+
+The anchor is the last draft token or, for an empty draft, the staged token. If the lookup fails, the reader falls back to the most active indexed non-control node. The reader intersects the anchor's observed sequence IDs at position p with each graph neighbor's sequence IDs at p+1 or p−1. It sums matches across positions, excludes controls and raises activation for up to eight matches in proportion to the strongest count. Sequence positions are available for indexed observations. Shutter-only observations lack this index. The existing `query_sequence` uses connection strength and edge activation and can retrieve both sides at once.
+
+All five controls leave the text draft and answer slots intact. They use the ordinary action cost. See the [image byte protocol](ARCHITECTURE_SPEC.md#still-image-protocol) for input, output and limits.
 
 #### Shared option slots
 
