@@ -74,7 +74,7 @@ Four prediction heads help the agent anticipate the consequences of an action. *
 
 ## Testing learning through exploration
 
-The central evaluation asks whether the agent can learn from its own reward predictions. A copy of the trained agent answers a set of questions, explores a sandbox where it can read, write, play games and run restricted Python, then answers the same questions again.
+The central evaluation asks whether the agent can learn from its own reward predictions. A copy of the trained agent answers a set of questions, explores a sandbox where it can read, write, play games and run restricted Python, then answers the same questions again. After a complete automatic session, the trainer retains the learned graph and network weights. The benchmark measures the change without supplying training labels.
 
 The comparison tracks newly correct answers, lost answers and retained knowledge. Measuring all three reveals whether gains on some questions come at the expense of others. The [evaluation report](docs/reviews/byte-model-evaluation.md) presents the observed results, scoring rules and limitations of the experiment.
 

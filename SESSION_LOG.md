@@ -2,6 +2,14 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 104 · Persistent sandbox learning
+
+14 December 2026 · Automatic sessions now apply the completed sandbox graph and action network after a matched retest. The next checkpoint save includes those changes. Benchmark labels and changes in score do not select updates. Manual observations stay isolated. The [architecture specification](docs/ARCHITECTURE_SPEC.md#sandbox-transfer) describes persistence and dashboard indicators.
+
+Absorption now counts successful writes per visit. Added voluntary exits and named routes, randomized source positions, forward and backward reading windows and activation feedback for game outcomes, writing and absorption. The dashboard shows outcomes for live and saved visits.
+
+An isolated E3145 replay used 100 matched questions, 320 actions and five updates. Local conversation was simulated offline. Ten writes succeeded, one attempt was empty and two were capped. The model skipped three times and reached ten forced submissions. Accuracy changed from 14/100 to 10/100. Reload matched the updated graph and network. This verifies persistence without demonstrating an accuracy improvement. All 134 tests passed on an isolated copy. No live trainer controls were used.
+
 ## Session 103 · Sandbox exploration and chart windows
 
 14 December 2026 · [Sandbox review through E3125](docs/reviews/E3125-sandbox.md). The main constraints were a shared absorb budget, forced exits, repeated content and weak reward calibration. The live trainer confirmed the new inactivity sweep. No training or sandbox behavior changed. All 39 focused tests passed. Chart window logic was exercised with saved data and simulated browser controls.

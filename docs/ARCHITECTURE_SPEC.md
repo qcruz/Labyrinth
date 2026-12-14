@@ -123,7 +123,7 @@ Run `python3 -m scripts.build_audio_questions` to reproduce the synthetic pilots
 
 By default the Web sandbox page rotates among three saved HTML slots. The host can call `env.present_web(source)` directly or replace a slot with `python3 -m scripts.capture_web_page 0 https://example.org/` or a local HTML path. This operator-only command saves up to 4096 uncompressed source bytes. It rejects redirects and non-HTML responses. Neither scripts nor embedded links are executed. The initial examples are locally authored pages on orbits, light and sound.
 
-The agent can read the current page in 32-byte windows. The online sandbox learns the saved page on its disposable graph. The dashboard feed setting **Webpage source bytes** is off by default. Enabling it seeds the next fresh shutter-enabled checkpoint from those same snapshots before training. Existing checkpoints do not re-import them at startup. The Web page makes no network requests during training.
+The agent can read the current page in 32-byte windows. The online sandbox learns the saved page on the session graph. The dashboard feed setting **Webpage source bytes** is off by default. Enabling it seeds the next fresh shutter-enabled checkpoint from those same snapshots before training. Existing checkpoints do not re-import them at startup. The Web page makes no network requests during training.
 
 Under **Starting Data Sources**, select **Archived web articles** and save the feed configuration to switch the next sandbox to the collection below. Leave **Webpage source bytes** off to exclude it from fresh checkpoint initialization. An archived session starts at a randomly chosen article and advances sequentially. Each local binary file contains 4096 consecutive HTML bytes from the article body. The dashboard displays provenance separately. The model receives neither the manifest nor an added title or URL. The manifest at `data/web/archive_v1/manifest.json` identifies the source Git blob and SHA-256 digest of each excerpt. The offsets below are zero-based UTF-8 byte positions in those archived copies. These historical excerpts do not track publisher updates.
 
@@ -146,23 +146,25 @@ A visit allows two requests and includes the previous exchange on the second req
 
 ### Sandbox page behavior
 
+Each visit allows three successful writes shared by the absorb controls. Empty and unsuccessful attempts leave the budget intact. Skip advances without submitting, grading a game, executing code or saving a draft. Writing an available page name in the draft before Skip routes to that destination. The Home page lists available destinations. News, articles, books, excerpts and web pages start at randomized positions.
+
 Every page provides an explanation through world-model activation. Each visit begins with an empty draft, staged token and undo history. Only Game preloads option slots. Other pages allow the agent to copy drafts into slots. The agent can read its activations into the draft, so a saved note may repeat an input.
 
 | Page | Interaction |
 |---|---|
 | Home | Read the introduction and news excerpt. |
-| Reading | Inspect an article excerpt. |
+| Reading | Use `query_forward` and `query_backward` to inspect 15-token windows of an article. |
 | Game | Compare the problem’s choices in the shared bank and submit a selection. |
 | Converse | Submit the draft to local Ollama. Read the reply through activation and optionally follow up. |
 | Writing | Submit to save a nonempty committed draft and advance. |
 | Python | Submit or run Python to execute the editor contents within the existing limits. Skip exits. |
-| Library | Read chapter previews in sequence, or see an empty-library message. |
+| Library | Browse a book excerpt in 15-token windows using the same controls as Reading. |
 | Listening | Inspect the supplied audio frame and its slices. |
 | Web | Read successive windows of saved HTML. |
 
 Writing appends one JSON record per successful save to local `data/sandbox_notes.jsonl`. Each record contains the timestamp, round, step and text. Draft tokens use the same space-separated representation as the dashboard. Control markers, staged tokens and comparison slots are excluded. Empty submissions and forced exits save nothing. A write error leaves the draft in place for retry. A new visit starts blank. Archived notes are outside model memory and are never automatically fed into training.
 
-Game correctness is diagnostic. Snake accepts equally short legal moves toward food and pet care accepts tied lowest needs. Four-in-a-row uses the first available tier of immediate wins, blocks or central columns. Multiple offered moves can satisfy that tier.
+Game outcomes, writing status and absorption status enter world-model activation. Page changes preserve feedback for the next action. These signals add no page-specific reward. Snake accepts equally short legal moves toward food and pet care accepts tied lowest needs. Four-in-a-row uses the first available tier of immediate wins, blocks or central columns. Multiple offered moves can satisfy that tier.
 
 ### Sandbox visit history
 
@@ -182,7 +184,9 @@ Labyrinth remembers separate windows for epoch charts, sandbox head and value tr
 
 Every 25 completed epochs, sample 100 active TextProd questions without replacement. Score greedily, run a sampled sandbox session on a working copy, then score the same panel in the same order. Evaluation runs on disposable copies. Benchmark labels never train the sandbox learner.
 
-The planned session has 320 actions with updates every 64 actions and a final partial update if needed. The chosen action’s predicted reward drives policy and value learning. Observed sandbox costs plus measured intrinsic feedback calibrate reward. The world model can absorb experience. TextGen and the content scorer stay fixed. Experimental changes stay on the copy.
+The planned session has 320 actions with updates every 64 actions and a final partial update if needed. The chosen action’s predicted reward drives policy and value learning. Observed sandbox costs plus measured intrinsic feedback calibrate reward. The world model can absorb experience. TextGen and the content scorer stay fixed. Each automatic session works on a copy. After a matched retest, the trainer adopts the graph and network weights from a complete session with finite learned parameters, then saves the epoch checkpoint. Gains and losses are both retained. Neither score decides whether the session is applied. The trainer keeps its existing optimizer state. Sandbox optimizer moments are session-local. Timeouts and incomplete sessions do not transfer model updates. Manual observation remains isolated.
+
+In the dashboard, Applied means the trainer accepted the changes in memory. Check the subsequent epoch save in the training log to confirm durability. Historical sessions without an applied flag are trials.
 
 Report accuracy change in percentage points, gains, losses, retention and actual updates. Incomplete sessions are excluded from averages. The [review rubric](review_template.md#matched-sandbox-comparison) distinguishes transfer from generalization and manual observation.
 

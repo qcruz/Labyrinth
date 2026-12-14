@@ -1,8 +1,8 @@
 # Summertalk roadmap
 
-**Start here · 14 December 2026 · Session 103 · Sandbox exploration and chart windows**
+**Start here · 14 December 2026 · Session 104 · Persistent sandbox learning**
 
-**Next experiment** — [Review the shared absorb budget](docs/reviews/E3125-sandbox.md) and test per-visit successful writes before changing navigation or feedback.
+**Next review** — Compare five applied sessions with the [earlier sandbox trials](docs/reviews/E3125-sandbox.md). Verify checkpoint saves, successful absorptions, page coverage, forced exits, reward calibration, matched gains and losses, and later retention. Separate applied sessions from trial-only results.
 
 **Growth review** — Leave the dashboard ceiling off. Compare live nodes added and removed, edges, block duration and peak memory across ten [sleepstate](docs/ARCHITECTURE_SPEC.md#sleepstate-and-capacity) passes. Track corpus feed events separately. A plateau can also reflect repeated input.
 
