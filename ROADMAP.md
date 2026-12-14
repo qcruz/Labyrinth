@@ -1,6 +1,8 @@
 # Summertalk roadmap
 
-**Start here · 13 December 2026 · Session 98 · Reward and activation audit**
+**Start here · 14 December 2026 · Session 100 · Training under disk pressure**
+
+**Storage review** — Compare peak resident memory, checkpoint size and free disk across ten blocks. Separate sandbox blocks and archive events. See [checkpoint space](docs/ARCHITECTURE_SPEC.md#checkpoint-space).
 
 **Next review** — Collect five automatic sessions with the new [precision diagnostic](docs/reviews/E2265-optimization.md). Compare raw transfer with gains over swapped answers, exact matches, output length, empty and forced submissions. Keep the character cost fixed during this window. If raw scores improve while adjusted scores stall, inspect answer coverage before tuning the learning rate.
 

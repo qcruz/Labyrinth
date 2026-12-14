@@ -196,9 +196,11 @@ The active desktop file is `checkpoints/incremental_v44_rewhead.pt`. It contains
 
 #### Checkpoint space
 
-The trainer checks the checkpoint volume before loading a run and before each epoch. It budgets the larger of 512 MiB or twice the current model size for staging, plus 3 GiB of headroom. Saves and new model initialization use the same estimate with 2 GiB of headroom. Archive and restore copies budget their file sizes plus 2 GiB. The dashboard's legacy restore path also budgets a backup of the active model and requires that backup to succeed before replacement.
+The training log and Labyrinth status display warn when free space falls below 3 GiB plus the larger of 512 MiB or twice the active checkpoint size. Training and routine saves continue below this advisory level. If a model or training history write actually encounters a full disk or quota, the trainer keeps the pending state in memory, removes the partial temporary file and retries every 60 seconds. Progress waits for that write. The previous complete file remains available. Other write failures can still interrupt a run.
 
-A low-space check stops the training process with exit code 75. The automatic loop logs the storage stop and exits. Free space and resume the last completed checkpoint. Unsaved steps may need to be repeated. Space can change after a check, so the trainer still writes to a temporary file and atomically replaces the active model only after a successful flush and sync.
+Manual initialization, archive creation and restoration retain a 2 GiB reserve plus estimated staging space. When a policy milestone lacks this reserve, the trainer reports the skipped extra archive and continues after its regular save. The dashboard's legacy restore also budgets a backup of the active model.
+
+Block summaries report peak resident memory, free disk space and checkpoint size. A reopened dashboard recognizes the auto-trainer lock. Stop Train requests a stop after the current block when the dashboard was opened separately from the trainer.
 
 New desktop archives retain one verified model under `checkpoints/archives/<timestamp>/checkpoints/`. The dashboard's `saved_ep…pt` entry is a relative symbolic link to that model where supported. Move the complete checkpoints directory together. When exporting a standalone model, copy the link target. Each successful link creation also checks older local dashboard copies against their matching timestamped models. Only identical files are replaced with links. Cloud-only entries, missing targets, different contents, unrelated legacy files and the active model are excluded. Run `python3 -m scripts.checkpoint_storage` to preview or add `--apply` to compact verified duplicates.
 

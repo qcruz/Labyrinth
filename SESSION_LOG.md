@@ -2,6 +2,16 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 100 · Training under disk pressure
+
+14 December 2026 · The reserve introduced in Session 99 stopped training at 3.48 and 3.45 GiB free. Changed it to a [training warning](docs/ARCHITECTURE_SPEC.md#checkpoint-space) and added retries for full-disk model and history writes. Resumed TextProd from E2955. The prior unsaved E2956 history row was replaced on replay.
+
+In separate Python processes, loaded E2955 on CPU, restored the graph and constructed two successive state dictionaries. Releasing the serialized input graph and each completed snapshot reduced peak resident memory from 1,636 to 1,384 MiB in this test. Both restored graphs reported 155,186 edges. This measures transient allocation. Long-term growth still needs observation across comparable training blocks.
+
+The project measured about 2.82 GB by file length and 523 MiB allocated locally during inspection. The active checkpoint grew from 182.8 MB at E2690 to 188.9 MB at E2955. Full history rewrites, atomic saves, persistent milestone archives, sandbox traces and cloud downloads can all contribute to storage activity. Replacing a file does not imply its entire size accumulates each time. The cause of the larger volume-wide free space change remains unresolved.
+
+All 18 focused tests passed, including simulated disk exhaustion, successful retry, unrelated error propagation, and dashboard control after reopening.
+
 ## Session 99 · Checkpoint storage and recovery
 
 13 December 2026 · Cycle 74 stopped when the final save ran out of disk space. The completed E2690 autosave passed archive integrity and CPU loading checks and agreed with training history. Training remained stopped.
