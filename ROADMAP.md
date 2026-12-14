@@ -1,6 +1,8 @@
 # Summertalk roadmap
 
-**Start here · 14 December 2026 · Session 102 · Uncapped graph growth**
+**Start here · 14 December 2026 · Session 103 · Sandbox exploration and chart windows**
+
+**Next experiment** — [Review the shared absorb budget](docs/reviews/E3125-sandbox.md) and test per-visit successful writes before changing navigation or feedback.
 
 **Growth review** — Leave the dashboard ceiling off. Compare live nodes added and removed, edges, block duration and peak memory across ten [sleepstate](docs/ARCHITECTURE_SPEC.md#sleepstate-and-capacity) passes. Track corpus feed events separately. A plateau can also reflect repeated input.
 
@@ -8,7 +10,6 @@
 
 **Storage review** — Compare peak resident memory, checkpoint size and free disk across ten blocks. Separate sandbox blocks and archive events. See [checkpoint space](docs/ARCHITECTURE_SPEC.md#checkpoint-space).
 
-**Next review** — Collect five automatic sessions with the new [precision diagnostic](docs/reviews/E2265-optimization.md). Compare raw transfer with gains over swapped answers, exact matches, output length, empty and forced submissions. Keep the character cost fixed during this window. If raw scores improve while adjusted scores stall, inspect answer coverage before tuning the learning rate.
 
 **Primary KPI · Sandbox transfer every 25 epochs.** Compare gains, losses and retention within each matched panel. Keep the cross-checkpoint summary separate. Record the change in available actions at E461 when comparing sessions.
 

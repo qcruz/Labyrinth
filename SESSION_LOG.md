@@ -2,6 +2,10 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 103 · Sandbox exploration and chart windows
+
+14 December 2026 · [Sandbox review through E3125](docs/reviews/E3125-sandbox.md). The main constraints were a shared absorb budget, forced exits, repeated content and weak reward calibration. The live trainer confirmed the new inactivity sweep. No training or sandbox behavior changed. All 39 focused tests passed. Chart window logic was exercised with saved data and simulated browser controls.
+
 ## Session 102 · Uncapped graph growth
 
 14 December 2026 · The dashboard ceiling was off. Automatic and manual sleepstate still raised forgetting pressure against targets of 20,000 nodes and 100,000 edges. Removed both targets and the accuracy adjustment. The [inactivity sweep](docs/ARCHITECTURE_SPEC.md#sleepstate-and-capacity) now has fixed criteria. The explicit ceiling remains opt-in.

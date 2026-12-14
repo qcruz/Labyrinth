@@ -178,6 +178,8 @@ The [Python editor](python_editor.md) also accepts an explicit submit to run a d
 
 ## Sandbox transfer
 
+Labyrinth remembers separate windows for epoch charts, sandbox head and value traces, and the transfer chart across checkpoints. Defaults are 30 epochs, 50 actions and ten complete sessions. Select All to view full history. Lifetime summaries retain their full scope.
+
 Every 25 completed epochs, sample 100 active TextProd questions without replacement. Score greedily, run a sampled sandbox session on a working copy, then score the same panel in the same order. Evaluation runs on disposable copies. Benchmark labels never train the sandbox learner.
 
 The planned session has 320 actions with updates every 64 actions and a final partial update if needed. The chosen action’s predicted reward drives policy and value learning. Observed sandbox costs plus measured intrinsic feedback calibrate reward. The world model can absorb experience. TextGen and the content scorer stay fixed. Experimental changes stay on the copy.
