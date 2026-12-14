@@ -194,6 +194,12 @@ The active desktop file is `checkpoints/incremental_v44_rewhead.pt`. It contains
 | `python3 scripts/new_checkpoint.py --byte-shutter` | With training stopped, archive and reset into byte mode on the configured desktop |
 | Restore | Load an archived run with its original graph mode |
 
+#### Checkpoint space
+
+The trainer checks the checkpoint volume before loading a run and before each epoch. It budgets the larger of 512 MiB or twice the current model size for staging, plus 3 GiB of headroom. Saves and new model initialization use the same estimate with 2 GiB of headroom. Archive and restore copies budget their file sizes plus 2 GiB. The dashboard's legacy restore path also budgets a backup of the active model and requires that backup to succeed before replacement.
+
+A low-space check stops the training process with exit code 75. The automatic loop logs the storage stop and exits. Free space and resume the last completed checkpoint. Unsaved steps may need to be repeated. Space can change after a check, so the trainer still writes to a temporary file and atomically replaces the active model only after a successful flush and sync.
+
 New desktop archives retain one verified model under `checkpoints/archives/<timestamp>/checkpoints/`. The dashboard's `saved_ep…pt` entry is a relative symbolic link to that model where supported. Move the complete checkpoints directory together. When exporting a standalone model, copy the link target. Each successful link creation also checks older local dashboard copies against their matching timestamped models. Only identical files are replaced with links. Cloud-only entries, missing targets, different contents, unrelated legacy files and the active model are excluded. Run `python3 -m scripts.checkpoint_storage` to preview or add `--apply` to compact verified duplicates.
 
 TextProd-only blocks skip article preparation for TextFidelity. Corpus reads retry twice after a filesystem timeout. If the optional scheduled feed still times out, the trainer logs the skipped feed and continues. Required data failures and invalid JSON remain visible.

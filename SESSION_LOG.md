@@ -2,6 +2,14 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 99 · Checkpoint storage and recovery
+
+13 December 2026 · Cycle 74 stopped when the final save ran out of disk space. The completed E2690 autosave passed archive integrity and CPU loading checks and agreed with training history. Training remained stopped.
+
+Verified the three newest timestamped backups by checking archive integrity and loading the bundled model states at E948, E1405 and E2224. Removed 25 older cloud-only model bundles and their dashboard links, totaling 1,152,386,387 logical bytes. Their histories, logs, database files and sandbox records remain. This was a one-time cleanup. Independent experiments and database checkpoints are unchanged.
+
+Added [disk space checks](docs/ARCHITECTURE_SPEC.md#checkpoint-space) before training, saving and restoring. All 17 focused storage and run integrity tests passed.
+
 ## Session 98 · Reward and activation audit
 
 13 December 2026 · [Measurements and decisions](docs/reviews/E2265-optimization.md)
