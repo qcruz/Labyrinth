@@ -2,6 +2,12 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 105 · Media recognition and generation
+
+14 December 2026 · Confirmed 332 new active TextProd exercises in the E3266–3275 block. Added 96 image and 108 sound recognition examples plus 64 generation tasks per modality. The [scorer](docs/ARCHITECTURE_SPEC.md#media-curriculum) checks the current round’s rendered output on regular, forced and benchmark submissions. The dashboard distinguishes generation targets from input media.
+
+All 137 isolated tests passed. Scripted drafts produced every target. Recognition frames had no exact overlap with the original training or held-out pilots. These checks verify the tasks and scoring. Learned performance requires separate observation.
+
 ## Session 104 · Persistent sandbox learning
 
 14 December 2026 · Automatic sessions now apply the completed sandbox graph and action network after a matched retest. The next checkpoint save includes those changes. Benchmark labels and changes in score do not select updates. Manual observations stay isolated. The [architecture specification](docs/ARCHITECTURE_SPEC.md#sandbox-transfer) describes persistence and dashboard indicators.

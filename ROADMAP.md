@@ -1,6 +1,8 @@
 # Summertalk roadmap
 
-**Start here · 14 December 2026 · Session 104 · Persistent sandbox learning**
+**Start here · 14 December 2026 · Session 105 · Media recognition and generation**
+
+**Media review** — Starting at E3266, compare exact recognition and generation results by task. Check whether simple byte exercises lead to successful line and tone generation. See the [media curriculum](docs/ARCHITECTURE_SPEC.md#media-curriculum).
 
 **Next review** — Compare five applied sessions with the [earlier sandbox trials](docs/reviews/E3125-sandbox.md). Verify checkpoint saves, successful absorptions, page coverage, forced exits, reward calibration, matched gains and losses, and later retention. Separate applied sessions from trial-only results.
 

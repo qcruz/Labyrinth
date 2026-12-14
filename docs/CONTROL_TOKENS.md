@@ -42,6 +42,8 @@ Session 98 updated `suppress` and `sweep` to cover the words in multiword option
 
 All five use the existing action cost and leave the answer buffer intact. The host supplies page bytes. Actions cannot choose URLs or file paths. For image and sound classification, write one exact label and select `submit`. No text prefix or separate classification token is required. See the [media protocols](ARCHITECTURE_SPEC.md#audio-byte-protocol).
 
+On [generation questions](ARCHITECTURE_SPEC.md#media-curriculum), prepare the draft, call `imageGen` or `audioGen`, then select `submit`. A new render of the same type replaces the previous attempt. Typing PNG or WAV cannot satisfy the task. The next question clears both outputs.
+
 ### Sequence navigation and still images · Session 91
 
 | Control | Action | Availability |

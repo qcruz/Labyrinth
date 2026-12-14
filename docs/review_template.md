@@ -107,7 +107,9 @@ Workflow health — what the AN is actually doing.
 | Domain | Level | RunAvg | Rand | pp>R | Eps | Status |
 |--------|-------|--------|------|------|-----|--------|
 
-TextProd checks for a complete case-insensitive token or contiguous answer phrase in the selected output. Report exact matches separately. Extra characters cost reward. Report attempts, correct answers, first successes, empty submissions and forced submissions. Exclude TextProd from chance-based PI and escalation. Report optionState usage only where enabled. No chance baseline applies.
+From E3266, break out recognition and generation by modality and question type. Report exact label hits separately from rendered matches. Separate copy, repeat and reverse tasks from lines and tones. Exclude generation from textual answer swapping. Keep these questions in the primary matched comparison.
+
+For text answers, TextProd checks for a complete case-insensitive token or contiguous answer phrase in the selected output. Report exact matches separately. Extra characters cost reward. Report attempts, correct answers, first successes, empty submissions and forced submissions. Exclude TextProd from chance-based PI and escalation. Report optionState usage only where enabled. No chance baseline applies.
 
 Multiple-choice baselines by option count: 2-opt=50%, 3-opt=33%, 4-opt=25%, 5-opt=20%
 

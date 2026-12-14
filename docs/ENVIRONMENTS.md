@@ -1,12 +1,13 @@
 # Labyrinth — Environment Catalog
 
-## Current incremental training · Session 88
+## Current incremental training · Session 105
 
 The desktop byte experiment uses **TextProd**. The incremental trainer registers 27 selectable domain groups. A domain filter can narrow a run. Check the run log for the domains actually sampled. The first 20 registered groups appear in the historical table below. The other seven are TextProd, TicTacToe, RPS, RoomNav, CardWar, PatMatch and Trivia.
 
 | Environment | Interaction | Learning or evaluation |
 |---|---|---|
 | TextProd | Prompt activates the graph. Use controls to build an answer or compare stored drafts | Next-token or contiguous multiword target. Report containment and exact matches separately |
+| TextProd media | Identify patterns or generate a PNG or WAV from a draft | Exact classification labels or exact [encoded render matches](ARCHITECTURE_SPEC.md#media-curriculum) |
 | Multiple choice | Environment choices immediately occupy up to seven shared slots | Submit selects a candidate. The scorer can learn from valid labels |
 | Automatic sandbox | Home, reading, games, conversation, writing, Python and library pages | Every 25 epochs, compare a model copy before and after online updates on 100 matched TextProd questions |
 | Python editor | Write, submit a restricted draft, inspect activation and revise | No special execution bonus. Forced submission never executes code |

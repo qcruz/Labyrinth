@@ -77,7 +77,7 @@ The value target matures after 256 actions and spans task boundaries. Pending sa
 
 The trainer configures 48 of 60 defined controls. Availability depends on environment and tool state. The [registry](CONTROL_TOKENS.md) covers individual actions. Seven option slots accept environment choices first, then model drafts. For choice tasks, submit scores occupied slots. Writing saves the current draft and Python runs the editor contents. Slots clear on submission.
 
-TextProd activates the prompt and keeps the target separate. The model can use `readActivation` to populate its draft before submitting. Grading compares case-folded whitespace-separated words. For text-only questions the full target must appear contiguously. Image and sound questions require an exact label. Exact matches are reported separately.
+TextProd activates the prompt and keeps the target separate. The model can use `readActivation` to populate its draft before submitting. Grading compares case-folded whitespace-separated words. For text-only questions the full target must appear contiguously. Image and sound classification require an exact label. Generation questions require a matching render. Exact matches are reported separately.
 
 | Event | Reward contribution |
 |---|---:|
@@ -101,7 +101,15 @@ The desktop image channel uses eight bytes per still. Each byte describes one ro
 - A sandbox host can set `page_images[page]` or supply image data in page content. The automatic sandbox also checks `data/sandbox_images/<page>.png` for registered page names such as `home` and `game`. No default images are installed.
 - After reset, a host can call `env.present_image(source)` with eight raw bytes, an eight-integer list, encoded image bytes or a Pillow image. The input buffer clears at the next round or reset. The image is separate from the seven choice slots and the text draft.
 - The world model activates shared byte nodes with a 0.97 recency factor per row from the bottom and activates recognized multi-byte chunks. Training and online sandbox exposure can teach the raw frame through the shutter without UTF-8 conversion or inserted spaces. Replaying the still and rendering output only activate it. Repeated rows share nodes, so the activation map alone can lose spatial order. The row cursor gives sequential access to the original frame.
-- `imageGen` decodes shutter labels to bytes and ordinary text to UTF-8. It concatenates draft tokens without spaces, falling back to the staged token. It takes the first eight bytes and pads the bottom with black rows. The PNG is available as `env.image_output` during the round. The input still remains unchanged. The trainer replaces `logs/training_image.png` and the automatic sandbox replaces `logs/sandbox_image.png` on successful renders. Only the host chooses the output path. The policy receives activation feedback. No pixel reward, image target or special neural head was added.
+- `imageGen` decodes shutter labels to bytes and ordinary text to UTF-8. It concatenates draft tokens without spaces, falling back to the staged token. It takes the first eight bytes and pads the bottom with black rows. The PNG is available as `env.image_output` during the round. The input still remains unchanged. The trainer replaces `logs/training_image.png` and the automatic sandbox replaces `logs/sandbox_image.png` on successful renders. Only the host chooses the output path. The policy receives activation feedback. Generation exercises use the ordinary submission reward and existing heads.
+
+### Media curriculum
+
+TextProd imports 332 exercises from `data/media_v2.json` by stable ID. Rebuild the training source with `python3 -m scripts.build_media_curriculum`. Refreshing preserves existing attempts. The 96 image recognition exercises cover quadrant, bar position relative to a dot and comparison of halves. The 108 audio recognition exercises cover beat count, peak timing, pitch contour and repeated phrases. The original held-out pilots remain separate.
+
+Each modality adds 64 generation exercises. The first 48 use instructions to copy one symbol, repeat a pair twice or reverse a pair. The remaining 16 specify a white row or column on black, or a full-strength frequency band for two or four slices. The model builds a draft and calls the requested generator. Only the prompt enters the graph initially. The resulting render feeds back through the usual activation path.
+
+Submission checks the most recent in-memory output of the requested type in this round. An image must match all eight decoded rows. A sound must match all 64 measured time and frequency levels after WAV encoding. This permits different waveforms with the same representation. The trainer uses the same rule for voluntary and forced submissions and matched probes. No render means a miss. Exact renders earn the usual correct reward and precision bonus. Draft text is tool input and carries no final answer length cost on these tasks. Action costs remain in effect. The dashboard marks reference previews as targets. Audio previews approximate the spectrum.
 
 ### Image classification pilot
 
