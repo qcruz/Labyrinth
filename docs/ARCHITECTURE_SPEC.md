@@ -47,8 +47,9 @@ The incremental trainer normally runs sleepstate at the start of each ten-epoch 
 
 **Run controls → Node ceiling** sets `wm_node_limit` beside Corpus Feed. Off is zero. Automatic maintenance requires Sleepstate enabled. Manual maintenance requires training to be stopped.
 
-- Below the selected limit or with the ceiling off, ordinary pressure-based forgetting can remove weak links and orphan nodes. Off leaves this mechanism active.
-- At or above a selected limit, ranked pruning replaces random forgetting for that pass. The target is 95% of the selected ceiling, subject to protected controls and byte symbols. The slider covers 1,000–500,000 nodes in steps of 1,000.
+- Below a selected limit or with the ceiling off, sleepstate runs one inactivity sweep. Graph size and prediction accuracy do not affect eligibility. An edge must have weight, observation recency and activation below 0.08, with fewer than three observations and fewer than three coactivations. Any surviving parallel link protects its primary edge.
+- Nodes must be disconnected after that sweep, outside current activation, observed fewer than three times and below 0.08 recency. Registration alone supplies no evidence of age. Control tokens and the byte alphabet are protected. The sweep reclaims previously empty slots without counting them as newly removed live nodes.
+- At or above a selected limit, ranked pruning replaces the inactivity sweep for that pass. The target is 95% of the selected ceiling, subject to protected controls and byte symbols. The slider covers 1,000–500,000 nodes in steps of 1,000.
 - Ranking uses frequency, recency, stability and strongest adjacent link support. Incident edges count toward removing at least 5% of directed links. Additional weak links are considered in opposite-direction pairs with their parallel edges.
 - Compaction remaps live IDs, sequence postings and surviving links, clears transient state and rebuilds neighbor sums. Compare nodes across passes by label. Growth between passes and storage per node are unrestricted.
 

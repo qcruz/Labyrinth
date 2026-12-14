@@ -2,6 +2,14 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 102 · Uncapped graph growth
+
+14 December 2026 · The dashboard ceiling was off. Automatic and manual sleepstate still raised forgetting pressure against targets of 20,000 nodes and 100,000 edges. Removed both targets and the accuracy adjustment. The [inactivity sweep](docs/ARCHITECTURE_SPEC.md#sleepstate-and-capacity) now has fixed criteria. The explicit ceiling remains opt-in.
+
+On an isolated E3105 copy with 22,714 live nodes and 199,738 edges, the old pass dropped 80,451 edges and 43 nodes. The revised pass dropped 12 edges and 757 inactive orphans. All recently observed or repeatedly observed nodes survived. Consolidation and promotion brought the result to 22,038 nodes and 200,726 edges. The same seed was used for both trials.
+
+Compaction reclaimed 179,499 empty slots inherited from earlier passes. The trial checkpoint shrank from 201,898,827 to 124,010,961 bytes. Reload verified graph links, parallel links, sequence indexes and byte mappings. All 23 focused tests passed. This replay does not predict long-term growth. Monitor edge accumulation and throughput. No trainer controls were used.
+
 ## Session 101 · Source inventory and run history
 
 14 December 2026 · The dashboard requested a stop after E2975. The project owner controls training through the dashboard. Closing the server or requesting a manual sandbox no longer issues a training stop.

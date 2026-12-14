@@ -1,6 +1,8 @@
 # Summertalk roadmap
 
-**Start here · 14 December 2026 · Session 101 · Source inventory and run history**
+**Start here · 14 December 2026 · Session 102 · Uncapped graph growth**
+
+**Growth review** — Leave the dashboard ceiling off. Compare live nodes added and removed, edges, block duration and peak memory across ten [sleepstate](docs/ARCHITECTURE_SPEC.md#sleepstate-and-capacity) passes. Track corpus feed events separately. A plateau can also reflect repeated input.
 
 **Training control** — Only the project owner starts and stops training through Labyrinth. During maintenance, observe status and use isolated tests. Leave the current run state unchanged.
 
