@@ -194,6 +194,14 @@ The active desktop file is `checkpoints/incremental_v44_rewhead.pt`. It contains
 | `python3 scripts/new_checkpoint.py --byte-shutter` | With training stopped, archive and reset into byte mode on the configured desktop |
 | Restore | Load an archived run with its original graph mode |
 
+#### Source inventory
+
+The desktop corpus stores historical source counts in `data/text_corpus/corpus.json`. The adjacent `inventory.json` records source metadata, Gutenberg IDs and titles, cached topics and original file information. Compressed math inventories preserve item identifiers. The inventory cannot reconstruct every original token sequence.
+
+The training feed, TextFidelity and TextGen corpus loader now reuse GenTrain passage tokens in memory. At E2975 this provided 1,909 passages. The reading environments and sandbox library use the 313 named excerpts from six books when the full library is absent. Excerpts do not represent complete chapters. Source counts describe historical ingestion, not the current sample pool. Rebuilding from raw math exports or original books requires fetching those sources again. Compare results across this change with the smaller feed in mind.
+
+Only the project owner starts and stops training through Labyrinth. A manual sandbox request during training returns a message. Automatic paired sandbox sessions keep their regular schedule. Closing the server leaves the trainer alone.
+
 #### Checkpoint space
 
 The training log and Labyrinth status display warn when free space falls below 3 GiB plus the larger of 512 MiB or twice the active checkpoint size. Training and routine saves continue below this advisory level. If a model or training history write actually encounters a full disk or quota, the trainer keeps the pending state in memory, removes the partial temporary file and retries every 60 seconds. Progress waits for that write. The previous complete file remains available. Other write failures can still interrupt a run.

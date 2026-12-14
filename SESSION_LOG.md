@@ -2,6 +2,14 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 101 · Source inventory and run history
+
+14 December 2026 · The dashboard requested a stop after E2975. The project owner controls training through the dashboard. Closing the server or requesting a manual sandbox no longer issues a training stop.
+
+Converted the overlapping corpus windows and full book library to a [source inventory](docs/ARCHITECTURE_SPEC.md#source-inventory). Retired redundant source caches, raw math exports and unused bAbI variants. The four live question databases matched their SHA-256 hashes before and after cleanup. The feed test observed 200 sequences using a mock graph. All 26 focused tests passed.
+
+Removed 164 unreferenced sandbox traces and 75 history and log files from 25 runs whose model archives had already been removed. Verified all 118 indexed snapshots still exist. The active history, restore-linked records, comparison logs, database checkpoints and model files were preserved. The cleanup removed about 420 MB by file length. Many files were cloud-only.
+
 ## Session 100 · Training under disk pressure
 
 14 December 2026 · The reserve introduced in Session 99 stopped training at 3.48 and 3.45 GiB free. Changed it to a [training warning](docs/ARCHITECTURE_SPEC.md#checkpoint-space) and added retries for full-disk model and history writes. Resumed TextProd from E2955. The prior unsaved E2956 history row was replaced on replay.

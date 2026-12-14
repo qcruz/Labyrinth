@@ -1,6 +1,8 @@
 # Summertalk roadmap
 
-**Start here · 14 December 2026 · Session 100 · Training under disk pressure**
+**Start here · 14 December 2026 · Session 101 · Source inventory and run history**
+
+**Training control** — Only the project owner starts and stops training through Labyrinth. During maintenance, observe status and use isolated tests. Leave the current run state unchanged.
 
 **Storage review** — Compare peak resident memory, checkpoint size and free disk across ten blocks. Separate sandbox blocks and archive events. See [checkpoint space](docs/ARCHITECTURE_SPEC.md#checkpoint-space).
 
