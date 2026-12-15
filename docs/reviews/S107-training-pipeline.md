@@ -88,7 +88,9 @@ The mixed branch used 64 supervised TextProd actions drawn outside the matched p
 
 ## Verification and next review
 
-The final isolated suite passed 151 tests. A JavaScript harness parsed dashboard scripts and rendered the historical comparison and per-page table. The deployed files matched the tested copies. The E3300 session preceded deployment and cannot validate these changes.
+The final isolated suite passed 151 tests. A JavaScript harness parsed dashboard scripts and rendered the historical comparison and per-page table. The deployed files matched the tested copies. The E3300 session preceded deployment and cannot validate these changes. After E3305 was saved, the automatic E3306–3315 block began and the desktop TextProd database contained all 48 original Python examples. The next scheduled sandbox boundary is E3325.
+
+A scripted check on the E3290 copy used the final implementation to find a local Wikipedia excerpt, open it, advance to the next 15-token passage, route to Writing, save a temporary note and complete a frozen recall probe. The script selected those actions. Independent behavior remains to be measured.
 
 1. Confirm the next eligible session includes the new pages. Inspect a local lookup and a real online query separately. Distinguish a service failure from an empty query and a search the model never initiated.
 2. Review five complete applied sessions together. Look for voluntary starts, advancing through a document, meaningful revisions, repeated game decisions and delayed use of acquired knowledge.
