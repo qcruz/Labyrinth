@@ -1,10 +1,12 @@
 # Summertalk roadmap
 
-**Start here · 14 December 2026 · Session 105 · Media recognition and generation**
+**Start here · 14 December 2026 · Session 106 · From guided practice to independent learning**
+
+**Current guide** — Follow the [training-to-sandbox map](docs/SANDBOX_LEARNING.md). Teach foundational actions with TextProd, then test whether the agent chooses useful activities, repairs mistakes and retains new skills without labels. Keep matched TextProd transfer alongside voluntary outcomes in each environment.
+
+**Next action** — Build the read-only session report in [experiment 1](docs/SANDBOX_LEARNING.md#order-of-experiments). Reconcile it with the [five-session baseline](docs/reviews/E3275-autonomy.md). E3175–3275 averaged −1.2 percentage points. Both correct game submissions were forced. Check voluntary outcomes before changing rewards or increasing training volume.
 
 **Media review** — Starting at E3266, compare exact recognition and generation results by task. Check whether simple byte exercises lead to successful line and tone generation. See the [media curriculum](docs/ARCHITECTURE_SPEC.md#media-curriculum).
-
-**Next review** — Compare five applied sessions with the [earlier sandbox trials](docs/reviews/E3125-sandbox.md). Verify checkpoint saves, successful absorptions, page coverage, forced exits, reward calibration, matched gains and losses, and later retention. Separate applied sessions from trial-only results.
 
 **Growth review** — Leave the dashboard ceiling off. Compare live nodes added and removed, edges, block duration and peak memory across ten [sleepstate](docs/ARCHITECTURE_SPEC.md#sleepstate-and-capacity) passes. Track corpus feed events separately. A plateau can also reflect repeated input.
 
@@ -54,6 +56,10 @@ Historical frozen protocol. At E100, both sandbox modes scored 2/32 before and a
 Both transition heads reduce squared error versus the same context without action effects. Value explained variance remains negative. The current intrinsic calculation uses direction agreement and growth. Novelty prediction quality is a candidate for a controlled test. No increase in blend follows automatically from these readings.
 
 ## Critical queue
+
+Prioritize the [ordered autonomy experiments](docs/SANDBOX_LEARNING.md#order-of-experiments) after urgent reliability issues. The numbered items below remain the supporting research backlog.
+
+### Supporting research backlog
 
 1. **Reporting · verified through E50.** Recover per-epoch control usage across restarts and compare the totals with the trainer log. The E1–50 audit reconciled 85,992 actions.
 2. **State representation · replay complete, training pending.** Treat the bands as a compression baseline. Compare them with a simple layer that packs active nodes and directed links into the fixed network inputs. Preserve individual values where they fit. Record any selection, pooling and overflow explicitly.

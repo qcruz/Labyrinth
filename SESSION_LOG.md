@@ -2,6 +2,12 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 106 · From guided practice to independent learning
+
+14 December 2026 · Added a [training-to-sandbox research plan](docs/SANDBOX_LEARNING.md) and [first applied baseline](docs/reviews/E3275-autonomy.md). Across E3175–3275 the matched panels recorded nine gains and fifteen losses. Forced submissions accounted for both correct game outcomes. Each sandbox produced 65 mature value targets from 320 actions. The effect of that coverage remains untested.
+
+Next, reconcile a read-only autonomy report with archived traces. Then test Python execution and recovery before expanding the curriculum. No changes to live training, reward, persistence or the database.
+
 ## Session 105 · Media recognition and generation
 
 14 December 2026 · Confirmed 332 new active TextProd exercises in the E3266–3275 block. Added 96 image and 108 sound recognition examples plus 64 generation tasks per modality. The [scorer](docs/ARCHITECTURE_SPEC.md#media-curriculum) checks the current round’s rendered output on regular, forced and benchmark submissions. The dashboard distinguishes generation targets from input media.

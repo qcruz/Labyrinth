@@ -2,6 +2,10 @@
 
 Use the [roadmap](ROADMAP.md) to pick the next experiment. The following checks update the evidence for the longer-term milestones below. Historical targets retain their original evaluation formats.
 
+## Independent learning
+
+Use the [capability map](docs/SANDBOX_LEARNING.md#capability-map) alongside milestones A–E. For each skill record the highest demonstrated stage, from guided practice through voluntary execution, recovery, free exploration, transfer and longer autonomy. Require observable outcomes on fresh situations and delayed retention. Service availability, tool calls and forced successes alone cannot advance a skill.
+
 ## Current evidence required
 
 | Milestone | Evidence to record | Reopen when |

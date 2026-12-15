@@ -12,6 +12,10 @@ Lead each review with **post-session accuracy minus pre-session accuracy**, in p
 
 The cross-checkpoint history in `dashboard/sandbox_transfer.json` includes the E105 pilot and each automatic learning session, even when an epoch repeats in a later run. This local dashboard file contains aggregate results and panel hashes. Raw questions stay local. Incomplete runs are shown separately and excluded from averages. Use `python3 scripts/transfer_kpi.py` to recover from saved trials and archived comparison logs when the trainer is idle. A single positive result is preliminary evidence. Review repeated gains together with retention.
 
+## Sandbox autonomy review
+
+Alongside paired transfer, follow the [capability protocol](SANDBOX_LEARNING.md#what-counts-as-progress). Compare five complete applied sessions with the [baseline](reviews/E3275-autonomy.md) and the preceding comparable window. Separate voluntary actions, scheduled arrivals, substitutions and forced submissions. Show eligible attempts, successes per 100 sandbox actions, retry outcomes and missing observations for each activity. Record one success and one failure trace when available. Check later retention and any intervening exposure. Identify the earliest failing skill before proposing a change.
+
 ## 1. Head Performance (5 heads)
 
 The AN's heads are the core learning signal. If heads aren't learning, nothing else matters.
