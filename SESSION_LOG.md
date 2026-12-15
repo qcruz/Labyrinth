@@ -4,7 +4,11 @@ Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_
 
 ## Session 109 · Sandbox value change
 
-14 December 2026 · Installed `reward_rate_delta_v1` during the E3546–3555 cycle. Added the next decision’s change in predicted reward rate to sandbox PPO credit, with unit weight. The new trainer carries credit across batch boundaries. Value targets, reward calibration and TextProd remain unchanged. No tests were requested or run. Confirm adoption through the sandbox summary’s `policy_credit` field and the trainer log marker. The current process began before installation.
+14 December 2026 · Installed `reward_rate_delta_v1` during the E3546–3555 cycle. Added the next decision’s change in predicted reward rate to sandbox PPO credit, with unit weight. The new trainer carries credit across batch boundaries. Value targets, reward calibration and TextProd remain unchanged. The first running process began before installation.
+
+After testing was authorized, all 153 isolated tests passed. Two new regression checks cover rising, falling and flat predictions, final actions and all four internal update boundaries. A copied E3545 model completed 320 actions, five updates and 65 mature targets with finite parameters. At seed 109, clearText occurred 222 times versus 219 with the delta disabled. The live E3525 session had already reached 86 uses. Check repetition before interpreting improved scores.
+
+E3550 confirmed `reward_rate_delta_v1` in the live summary, with five applied updates and a matched gain from 20 to 22 of 100. The older outer loop still flushed each batch immediately, so the four transitions across batches lacked successor credit. The next scheduled session under the new outer loop is E3575. At E3550 clearText accounted for 173 of 320 actions. A single gain cannot establish an effect from the change.
 
 ## Session 108 · Sandbox transfer through E3450
 
