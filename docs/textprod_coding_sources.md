@@ -2,9 +2,11 @@
 
 ## Local pilot
 
-`scripts/prepare_python_corpus.py` builds 156 training rows from 24 original addition and loop exercises and 132 MBPP literal assertion pairs. Each MBPP row retains its task number in its ID. The source is Austin et al., [MBPP](https://github.com/google-research/google-research/tree/master/mbpp), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The local extract keeps training prompts and assertions only. The script parses assertions, tokenizes calls and limits repeated MBPP targets to five. It never executes downloaded solutions.
+`scripts/prepare_python_corpus.py` builds 180 training rows from 48 original runnable examples and 132 MBPP literal assertion pairs. Each MBPP row retains its task number in its ID. The source is Austin et al., [MBPP](https://github.com/google-research/google-research/tree/master/mbpp), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The local extract keeps training prompts and assertions only. The script parses assertions, tokenizes calls and limits repeated MBPP targets to five. It never executes downloaded solutions.
 
 The default TextProd database imports new IDs on refresh. Replenishment samples up to 5% coding rows within the existing sequence budget. TextGen training remains manual. The 20 preview questions and 12 multiplication examples form a separate 32-row holdout. Some examples require Python syntax outside the editor subset. These are prediction tasks. A correct target alone does not demonstrate execution skill.
+
+The runnable set covers addition, loops, assignment, indexing, sums, comparisons, branches and remainders. [Session 107](reviews/S107-training-pipeline.md) connects basic practice with searchable chapters and the restricted sandbox editor. The model chooses whether to read more and run a draft.
 
 ## First experiment · Predict an expression's output
 

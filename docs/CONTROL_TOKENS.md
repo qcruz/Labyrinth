@@ -4,7 +4,9 @@ The Session 95 desktop trainer configures 48 of 60 defined controls. The [archit
 
 ## Sandbox controls
 
-`absorb`, `absorbWeak` and `absorbSelective` share three successful writes per visit. The trace distinguishes saved, empty, unavailable and capped attempts. `skip` advances without committing the draft. A draft containing an available page name selects that destination. Reading and Library interpret `query_forward` and `query_backward` as passage navigation. Other pages retain graph navigation. Results enter activation without populating the draft.
+`absorb`, `absorbWeak` and `absorbSelective` share three successful writes per visit. The trace distinguishes saved, empty, unavailable and capped attempts. `skip` advances without committing the draft. A draft containing an available page name selects that destination. Reading and Library interpret `query_forward` and `query_backward` as passage navigation. Web and Wikipedia use those controls after opening a passage. Other pages retain graph navigation. Results enter activation without populating the draft.
+
+Submit a topic or `browse` in Library, Web or Wikipedia. On Web and Wikipedia, `search` followed by a public query can contact an external provider. Results fill the shared slots. Submit a title or use an empty submit to open the selected result. The [search protocol](ARCHITECTURE_SPEC.md#search-and-study) describes the network budget.
 
 ## Activation and execution checks
 
@@ -66,8 +68,8 @@ The shared control environment has seven slots per round. Multiple-choice questi
 - `clearText` clears the working text while preserving the slots. For example, with four supplied choices, two saved drafts occupy slots five and six.
 - `submit` compares occupied slots with the action network's content scorer. For a phrase, the scorer uses an ordered, weighted average of the word activation features. Only the selected option is submitted. With no slots, TextProd grades the current output as usual. Slot contents are text, not complete world-model snapshots.
 - On Converse, `submit` sends committed text to local Ollama. A successful reply activates the world model and clears the draft. Empty submission or the step limit exits without sending. See [local conversation](ARCHITECTURE_SPEC.md#local-conversation).
-- On Writing, explicit `submit` saves the current committed text even if the agent has stored earlier drafts in slots. `writeText` stages a token and `appendText` commits it. Empty drafts and forced exits create no notes. Python keeps its own execution behavior.
-- Both ordinary and forced submits discard the bank. The next question or page supplies a fresh set. Reset also clears the previous bank.
+- On Writing, submitting `edit` can reopen the last note of the session. Otherwise explicit `submit` saves the current committed text even if the agent has stored earlier drafts in slots. `writeText` stages a token and `appendText` commits it. Empty drafts and forced exits create no notes. Python keeps its own execution behavior.
+- A new search replaces the bank with result titles. Ordinary page changes and forced submits discard the bank. The next question or page supplies a fresh set. Reset also clears the previous bank.
 
 ### Queries
 | Token | Introduced | Description | Recent Usage (50ep) | All-Time Usage |

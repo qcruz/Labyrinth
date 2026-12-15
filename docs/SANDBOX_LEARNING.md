@@ -4,7 +4,7 @@
 
 **Research question.** Given a fixed budget of actions, can Summertalk choose a useful activity, learn from its consequences, and later do something it could not do before? The strongest test is an improvement on a fresh situation after a stretch of sandbox experience with no intervening answer labels. A second test asks whether that improvement survives ordinary training and sleep.
 
-This is a proposed experiment plan. The automatic schedule and training settings remain unchanged.
+[Session 107 implementation and results](reviews/S107-training-pipeline.md) cover the first experiments. The shared progression is basic examples, access to reference material, then independent practice. The automatic schedule and live learning settings remain unchanged.
 
 ## The learning path
 
@@ -69,7 +69,7 @@ Expand coverage later to spatial navigation, time management, uncertainty, colla
 
 ## First end-to-end example — research and writing
 
-1. Start from home. Record whether the agent intentionally routes to a research page. Current Web rotates supplied pages. A new Wikipedia search and lookup interaction is required.
+1. Start from home. Record whether the agent intentionally routes to a research page. Current Web rotates supplied pages. Wikipedia and Web support local lookup and explicit public search.
 2. Reuse the text draft and submit for a query. Present bounded title choices in option slots. Selecting a title opens the page through the web encoder. Begin with a reproducible set of Wikipedia revisions. Later add bounded read-only retrieval through the host. Record misses, disambiguation and service failures.
 3. Allow paging, following a link and reformulating a query. Record the revision, passage offsets and which content actually entered activation. Separate content previously seen in corpus feed from content new to the model. Mark uncertain provenance as unknown.
 4. Observe whether the agent independently switches to Writing and records a supported statement in its own words. Preserve an evaluation copy of the source and output. A saved string alone establishes only that the tool worked.
@@ -99,9 +99,9 @@ Use blinded, shuffled review for open-ended work with a short rubric for relevan
 | Order | Question | Smallest useful change | Decision |
 |---|---|---|---|
 | 1 | Can we distinguish choice from automatic behavior? | Add a read-only report over existing visit traces. Record route intent, visit IDs, game type, opportunity counts and artifact references where missing | Reconcile totals with sampled traces before interpreting trends |
-| 2 | Can the shared learning loop improve a free activity? | Use Python as the first controlled case. Measure draft → run → error → revision → successful output. Compare a small set of runnable worked examples with the existing output-prediction set at equal exposure | If isolated execution works but voluntary use fails, investigate choice and feedback. If drafting fails, inspect token order and editing |
+| 2 | Do all domains offer basic examples, references and free practice? | Audit access to each stage. Python uses runnable examples, searchable reading material and the existing editor | Resolve gaps in access before expanding a curriculum |
 | 3 | Does value have adequate time to learn? | On copies compare four fresh 320-action learners with one continuous 1,280-action learner. Keep reset boundaries, update cadence, optimizer handling and total actions equal. Change only the pending value history | Compare mature-sample coverage, calibration on common windows and delayed behavior. Reject a change that improves only sample count |
-| 4 | Can the agent acquire and retain new information? | Build the bounded Wikipedia → Writing experiment and closed-source retest | Separate exposure, acquisition, retrieval and retention failures |
+| 4 | Can the agent acquire and retain new information? | Follow voluntary Wikipedia → Writing chains and compare the initial passage check with a later paraphrase test | Separate exposure, acquisition, retrieval and retention failures |
 | 5 | Does performance improve through interaction? | Add persistent game state, note revision and repeatable dialogue, one environment at a time | Require improvement on new instances at equal budgets before expanding each activity |
 | 6 | Can guided training recede? | In isolated branches compare the current mixture with longer sandbox stretches and fewer labeled steps at equal total action budgets | Expand autonomy only when fresh-task performance and retention repeat without material regression in other domains |
 

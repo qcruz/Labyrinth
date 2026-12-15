@@ -14,6 +14,8 @@ The cross-checkpoint history in `dashboard/sandbox_transfer.json` includes the E
 
 ## Sandbox autonomy review
 
+Run `python3 -m scripts.sandbox_progress` on the desktop. Record the epoch ranges and any gaps. Check network outcomes, opened passages, comparison prompts and delayed exact recall separately. See [Session 107](reviews/S107-training-pipeline.md).
+
 Alongside paired transfer, follow the [capability protocol](SANDBOX_LEARNING.md#what-counts-as-progress). Compare five complete applied sessions with the [baseline](reviews/E3275-autonomy.md) and the preceding comparable window. Separate voluntary actions, scheduled arrivals, substitutions and forced submissions. Show eligible attempts, successes per 100 sandbox actions, retry outcomes and missing observations for each activity. Record one success and one failure trace when available. Check later retention and any intervening exposure. Identify the earliest failing skill before proposing a change.
 
 ## 1. Head Performance (5 heads)

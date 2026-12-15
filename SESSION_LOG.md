@@ -2,6 +2,14 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 107 · From basic examples to independent study
+
+14 December 2026 · [Read the full training process explainer, changes, trial results and verification](docs/reviews/S107-training-pipeline.md).
+
+The standard progression in each domain is foundational examples, access to references and independent sandbox activity. Added 24 small runnable Python examples, a searchable field guide, local Wikipedia lookup, bounded public search, a Gallery, linked note revisions, continuing game boards and conversation context. The dashboard separates voluntary actions from forced outcomes. The evaluator checks qualifying passage recall immediately and at the next sandbox boundary.
+
+A copied E3290 model began at 21/100. Reset value history finished at 17, continuous history at 12 and mixed practice at 8. All three lost ground in this single-seed comparison. Keep the live 25-epoch interval, 320 actions, current reward formula and value history unchanged. The final isolated suite passed 151 tests. Provider responses were simulated because live DNS was unavailable. No live run controls were used.
+
 ## Session 106 · From guided practice to independent learning
 
 14 December 2026 · Added a [training-to-sandbox research plan](docs/SANDBOX_LEARNING.md) and [first applied baseline](docs/reviews/E3275-autonomy.md). Across E3175–3275 the matched panels recorded nine gains and fifteen losses. Forced submissions accounted for both correct game outcomes. Each sandbox produced 65 mature value targets from 320 actions. The effect of that coverage remains untested.

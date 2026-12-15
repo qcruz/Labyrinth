@@ -1,10 +1,12 @@
 # Summertalk roadmap
 
-**Start here · 14 December 2026 · Session 106 · From guided practice to independent learning**
+**Start here · 14 December 2026 · Session 107 · Independent study and sandbox evidence**
 
 **Current guide** — Follow the [training-to-sandbox map](docs/SANDBOX_LEARNING.md). Teach foundational actions with TextProd, then test whether the agent chooses useful activities, repairs mistakes and retains new skills without labels. Keep matched TextProd transfer alongside voluntary outcomes in each environment.
 
-**Next action** — Build the read-only session report in [experiment 1](docs/SANDBOX_LEARNING.md#order-of-experiments). Reconcile it with the [five-session baseline](docs/reviews/E3275-autonomy.md). E3175–3275 averaged −1.2 percentage points. Both correct game submissions were forced. Check voluntary outcomes before changing rewards or increasing training volume.
+**Next action** — Read the [Session 107 training process explainer](docs/reviews/S107-training-pipeline.md). Verify voluntary local lookup and a live public result open separately. Review five new applied sessions with `python3 -m scripts.sandbox_progress`. Check for changed drafts, voluntary game outcomes, use of references and delayed recall. Compare with the [earlier baseline](docs/reviews/E3275-autonomy.md).
+
+**Decision** — Use basic examples, study material and sandbox practice across domains. The three E3290 trial branches all lost matched accuracy. Replicate across seeds with comparable value coverage before changing the live training mixture.
 
 **Media review** — Starting at E3266, compare exact recognition and generation results by task. Check whether simple byte exercises lead to successful line and tone generation. See the [media curriculum](docs/ARCHITECTURE_SPEC.md#media-curriculum).
 

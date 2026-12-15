@@ -1,6 +1,6 @@
 # Summertalk architecture specification
 
-**Session 95 · 13 December 2026** · [Project overview](../README.md) · [Review protocol](review_template.md) · [Earlier specification](archive/ARCHITECTURE_SPEC-S78-S87.md)
+**Session 107 · 14 December 2026** · [Project overview](../README.md) · [Review protocol](review_template.md) · [Earlier specification](archive/ARCHITECTURE_SPEC-S78-S87.md)
 
 This specification describes the desktop incremental trainer and its experimental byte-enabled checkpoint. Code paths identify the local implementation. Some files and revisions, including the live shutter integration, have yet to be published on this branch. Check the checkpoint mode before interpreting a result.
 
@@ -131,7 +131,7 @@ Run `python3 -m scripts.build_audio_questions` to reproduce the synthetic pilots
 
 By default the Web sandbox page rotates among three saved HTML slots. The host can call `env.present_web(source)` directly or replace a slot with `python3 -m scripts.capture_web_page 0 https://example.org/` or a local HTML path. This operator-only command saves up to 4096 uncompressed source bytes. It rejects redirects and non-HTML responses. Neither scripts nor embedded links are executed. The initial examples are locally authored pages on orbits, light and sound.
 
-The agent can read the current page in 32-byte windows. The online sandbox learns the saved page on the session graph. The dashboard feed setting **Webpage source bytes** is off by default. Enabling it seeds the next fresh shutter-enabled checkpoint from those same snapshots before training. Existing checkpoints do not re-import them at startup. The Web page makes no network requests during training.
+The agent can read the current page in 32-byte windows. The online sandbox learns the saved page on the session graph. The dashboard feed setting **Webpage source bytes** is off by default. Enabling it seeds the next fresh shutter-enabled checkpoint from those same snapshots before training. Existing checkpoints do not re-import them at startup. Initial snapshots are local. Explicit sandbox search can contact public providers under the limits below.
 
 Under **Starting Data Sources**, select **Archived web articles** and save the feed configuration to switch the next sandbox to the collection below. Leave **Webpage source bytes** off to exclude it from fresh checkpoint initialization. An archived session starts at a randomly chosen article and advances sequentially. Each local binary file contains 4096 consecutive HTML bytes from the article body. The dashboard displays provenance separately. The model receives neither the manifest nor an added title or URL. The manifest at `data/web/archive_v1/manifest.json` identifies the source Git blob and SHA-256 digest of each excerpt. The offsets below are zero-based UTF-8 byte positions in those archived copies. These historical excerpts do not track publisher updates.
 
@@ -146,17 +146,23 @@ Under **Starting Data Sources**, select **Archived web articles** and save the f
 | CNN Money | [The 'birth lottery' and economic mobility - Feb. 1, 2016](http://money.cnn.com/2016/02/01/news/economy/poverty-inequality-united-states/index.html) | [HTML](https://github.com/mozilla/readability/blob/main/test/test-pages/cnn/source.html) | 154116 |
 | GitLab Blog | [3 surprising findings from our 2024 Global DevSecOps Survey](https://about.gitlab.com/blog/2024/06/25/3-surprising-findings-from-our-2024-global-devsecops-survey/) | [HTML](https://github.com/mozilla/readability/blob/main/test/test-pages/gitlab-blog/source.html) | 18141 |
 
+### Search and study
+
+Library accepts a local topic or `browse`. Wikipedia filters local lookup to encyclopedia excerpts. Web provides the local catalog alongside its saved page. On Web and Wikipedia only, submitting `search` followed by a public query can contact DuckDuckGo or English Wikipedia. Opening a result can send another HTTPS request. Up to seven choices occupy option slots. Submit an exact title or let the scorer select one on an empty submit. The first 15 tokens activate the graph. Further passage requests use the normal reading controls. Web results also supply bounded byte input.
+
+The session budget is four network calls and eight seconds including result opens. Each operation has a two-second deadline. Public search requires an available main-thread timer. Failure leaves local search available. See [Session 107](reviews/S107-training-pipeline.md) for outbound data, privacy limits and validation status.
+
 ### Local conversation
 
 Converse sends a nonempty committed draft to the [Ollama chat API](https://docs.ollama.com/api/chat) on `127.0.0.1:11434` with model `llama3.1`. The host must already be running Ollama with that model available. The first 512 characters are sent. Generation is limited to 64 tokens and the response is capped at 1024 characters. The world model receives byte activation when the shutter is enabled and word activation otherwise. The dashboard logs the exchange. The reply never fills the draft or option slots.
 
-A visit allows two requests and includes the previous exchange on the second request. Empty submit or a forced exit leaves the page without sending. A further submit after two turns advances. Requests have a socket timeout of at most ten seconds. Each call uses the remaining allowance from a twenty-second session budget. An error disables further attempts for the session and records a status. No fallback text is inserted.
+A visit allows two requests. The most recent exchange can carry over to the next visit within a session. Empty submit or a forced exit leaves the page without sending. A further submit after two turns advances. Requests have a socket timeout of at most ten seconds. Each call uses the remaining allowance from a twenty-second session budget. An error disables further attempts for the session and records a status. No fallback text is inserted.
 
 ### Sandbox page behavior
 
 Each visit allows three successful writes shared by the absorb controls. Empty and unsuccessful attempts leave the budget intact. Skip advances without submitting, grading a game, executing code or saving a draft. Writing an available page name in the draft before Skip routes to that destination. The Home page lists available destinations. News, articles, books, excerpts and web pages start at randomized positions.
 
-Every page provides an explanation through world-model activation. Each visit begins with an empty draft, staged token and undo history. Only Game preloads option slots. Other pages allow the agent to copy drafts into slots. The agent can read its activations into the draft, so a saved note may repeat an input.
+Every page provides an explanation through world-model activation. Each visit begins with an empty draft, staged token and undo history. Game preloads option slots on entry. Searches populate slots when results arrive. Other pages allow the agent to copy drafts into slots. The agent can read its activations into the draft, so a saved note may repeat an input.
 
 | Page | Interaction |
 |---|---|
@@ -168,11 +174,13 @@ Every page provides an explanation through world-model activation. Each visit be
 | Python | Submit or run Python to execute the editor contents within the existing limits. Skip exits. |
 | Library | Browse a book excerpt in 15-token windows using the same controls as Reading. |
 | Listening | Inspect the supplied audio frame and its slices. |
-| Web | Read successive windows of saved HTML. |
+| Web | Read successive windows of saved HTML or search for a public page. |
+| Wikipedia | Submit a topic, choose an article and read successive passages. |
+| Gallery | Inspect a training image by row and use the existing drawing tool. |
 
-Writing appends one JSON record per successful save to local `data/sandbox_notes.jsonl`. Each record contains the timestamp, round, step and text. Draft tokens use the same space-separated representation as the dashboard. Control markers, staged tokens and comparison slots are excluded. Empty submissions and forced exits save nothing. A write error leaves the draft in place for retry. A new visit starts blank. Archived notes are outside model memory and are never automatically fed into training.
+Writing appends one JSON record per successful save to local `data/sandbox_notes.jsonl`. Each record contains the timestamp, round, step and text. Draft tokens use the same space-separated representation as the dashboard. Control markers, staged tokens and comparison slots are excluded. Empty submissions and forced exits save nothing. A write error leaves the draft in place for retry. A new visit starts blank. Submit `edit` to reopen the last note saved in this session. A later save records a new ID and parent ID. Archived notes are outside model memory and are never automatically fed into training.
 
-Game outcomes, writing status and absorption status enter world-model activation. Page changes preserve feedback for the next action. These signals add no page-specific reward. Snake accepts equally short legal moves toward food and pet care accepts tied lowest needs. Four-in-a-row uses the first available tier of immediate wins, blocks or central columns. Multiple offered moves can satisfy that tier.
+Game outcomes, writing status and absorption status enter world-model activation. Page changes preserve feedback for the next action. These signals add no page-specific reward. Snake accepts equally short legal moves toward food and pet care accepts tied lowest needs. Four-in-a-row uses the first available tier of immediate wins, blocks or central columns. Multiple offered moves can satisfy that tier. Four-in-a-row carries its board between visits. Voluntary legal moves trigger an opponent reply until the match ends. Forced submissions leave the board unchanged.
 
 ### Sandbox visit history
 
@@ -197,6 +205,8 @@ The planned session has 320 actions with updates every 64 actions and a final pa
 In the dashboard, Applied means the trainer accepted the changes in memory. Check the subsequent epoch save in the training log to confirm durability. Historical sessions without an applied flag are trials.
 
 Report accuracy change in percentage points, gains, losses, retention and actual updates. Incomplete sessions are excluded from averages. The [review rubric](review_template.md#matched-sandbox-comparison) distinguishes transfer from generalization and manual observation.
+
+After a qualifying lookup, the evaluator checks exact completion on up to four opened passages and comparison excerpts before and after the session. The next consecutive sandbox can repeat the opened prompts from the last applied snapshot before its own exposure. These optional checks never decide persistence. See [the measurement protocol](reviews/S107-training-pipeline.md#measuring-independent-progress).
 
 ## Checkpoint management
 
