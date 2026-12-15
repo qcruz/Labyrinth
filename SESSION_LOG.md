@@ -2,6 +2,16 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 108 · Sandbox transfer through E3450
+
+14 December 2026 · Labyrinth now leads both Overview and Sandbox with the mean matched TextProd accuracy change over the latest five complete applied sessions. The selected snapshot and adjustable chart remain diagnostic. Trials and incomplete sessions do not enter the headline.
+
+E3350–3450 averaged **+0.6 percentage points**, following −0.4 in E3225–3325. Matched correct counts moved from 110 to 113 across 500 attempts. Six answers improved and three regressed. Session changes were 0, 0, 0, +1 and +2 points. The mean over all 12 applied sessions remained −0.5 points. The recent sample is too small to establish sustained learning.
+
+Across 1,600 actions, the agent made 19 voluntary submits, 68 forced submits and seven skips. No skip named a destination. Both local lookups returned choices, with no selected page, online request or qualifying recall check. All ten game choices were forced. Two scored correctly. Eight Python calls produced five errors and three empty inputs. Three saved notes contained 121 words and no revisions. Drafts repeated prompt fragments. There were ten image and five sound renders. Counts alone cannot establish quality.
+
+Next inspect the transition from receiving result titles to selecting a passage. Compare independent attempts with a scripted replay on the same page. Leave the live reward function and training settings unchanged.
+
 ## Session 107 · From basic examples to independent study
 
 14 December 2026 · [Read the full training process explainer, changes, trial results and verification](docs/reviews/S107-training-pipeline.md).

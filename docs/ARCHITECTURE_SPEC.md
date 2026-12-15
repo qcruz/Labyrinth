@@ -196,6 +196,8 @@ The [Python editor](python_editor.md) also accepts an explicit submit to run a d
 
 ## Sandbox transfer
 
+The Overview and Sandbox headline uses the last five complete applied sessions from the transfer history. Sum the paired gains minus losses, divide by the total number of matched attempts, and multiply by 100 for percentage points. Each session contributes 100 questions. The previous five applied sessions provide the comparison. Snapshot selection and chart window changes leave this measure fixed. The expanded history also includes trials, labeled separately.
+
 Labyrinth remembers separate windows for epoch charts, sandbox head and value traces, and the transfer chart across checkpoints. Defaults are 30 epochs, 50 actions and ten complete sessions. Select All to view full history. Lifetime summaries retain their full scope.
 
 Every 25 completed epochs, sample 100 active TextProd questions without replacement. Score greedily, run a sampled sandbox session on a working copy, then score the same panel in the same order. Evaluation runs on disposable copies. Benchmark labels never train the sandbox learner.

@@ -1,10 +1,10 @@
 # Summertalk roadmap
 
-**Start here · 14 December 2026 · Session 107 · Independent study and sandbox evidence**
+**Start here · 14 December 2026 · Session 108 · Sandbox transfer through E3450**
 
 **Current guide** — Follow the [training-to-sandbox map](docs/SANDBOX_LEARNING.md). Teach foundational actions with TextProd, then test whether the agent chooses useful activities, repairs mistakes and retains new skills without labels. Keep matched TextProd transfer alongside voluntary outcomes in each environment.
 
-**Next action** — Read the [Session 107 training process explainer](docs/reviews/S107-training-pipeline.md). Verify voluntary local lookup and a live public result open separately. Review five new applied sessions with `python3 -m scripts.sandbox_progress`. Check for changed drafts, voluntary game outcomes, use of references and delayed recall. Compare with the [earlier baseline](docs/reviews/E3275-autonomy.md).
+**Next action** — The [E3450 review](SESSION_LOG.md#session-108--sandbox-transfer-through-e3450) found two local searches with results and no opens. Trace how titles reach the option slots and whether the agent can select a result after a search. Check actual page advances and delayed recall separately. Keep the [Session 107 protocol](docs/reviews/S107-training-pipeline.md) for comparisons.
 
 **Decision** — Use basic examples, study material and sandbox practice across domains. The three E3290 trial branches all lost matched accuracy. Replicate across seeds with comparable value coverage before changing the live training mixture.
 

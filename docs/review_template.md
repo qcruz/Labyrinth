@@ -8,7 +8,7 @@ Run `python3 scripts/review_progress.py` from the repository root for the curren
 
 ## Primary KPI · Sandbox transfer
 
-Lead each review with **post-session accuracy minus pre-session accuracy**, in percentage points. With 100 matched prompts this equals gains minus losses. Report the latest result, the mean of up to five recent completed sessions, the all-session mean, the number improved and pooled retention (retained successes divided by total initial successes). If there were no initial successes, retention is unavailable.
+Lead with **Sandbox transfer**, the mean of post-session accuracy minus pre-session accuracy in percentage points for the last five complete applied sessions. Show the actual sample count while the window fills. Compare against the preceding five applied sessions. Exclude trials and incomplete sessions. Report the latest individual session separately. With 100 matched prompts this equals gains minus losses. Report the latest result, the mean of up to five recent completed sessions, the all-session mean, the number improved and pooled retention (retained successes divided by total initial successes). If there were no initial successes, retention is unavailable.
 
 The cross-checkpoint history in `dashboard/sandbox_transfer.json` includes the E105 pilot and each automatic learning session, even when an epoch repeats in a later run. This local dashboard file contains aggregate results and panel hashes. Raw questions stay local. Incomplete runs are shown separately and excluded from averages. Use `python3 scripts/transfer_kpi.py` to recover from saved trials and archived comparison logs when the trainer is idle. A single positive result is preliminary evidence. Review repeated gains together with retention.
 
