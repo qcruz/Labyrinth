@@ -2,6 +2,10 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 109 · Sandbox value change
+
+14 December 2026 · Installed `reward_rate_delta_v1` during the E3546–3555 cycle. Added the next decision’s change in predicted reward rate to sandbox PPO credit, with unit weight. The new trainer carries credit across batch boundaries. Value targets, reward calibration and TextProd remain unchanged. No tests were requested or run. Confirm adoption through the sandbox summary’s `policy_credit` field and the trainer log marker. The current process began before installation.
+
 ## Session 108 · Sandbox transfer through E3450
 
 14 December 2026 · Labyrinth now leads both Overview and Sandbox with the mean matched TextProd accuracy change over the latest five complete applied sessions. The selected snapshot and adjustable chart remain diagnostic. Trials and incomplete sessions do not enter the headline.
