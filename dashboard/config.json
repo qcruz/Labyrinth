@@ -10,7 +10,10 @@
     "corpus": true,
     "taxonomy": true
   },
-  "textgen_retrain": true,
+  "textgen_retrain": false,
   "corpus_replenish_enabled": true,
-  "corpus_replenish_size": 200
+  "corpus_replenish_size": 200,
+  "wm_node_limit": 15000,
+  "wm_edge_limit": 1200000,
+  "sleepstate_enabled": true
 }

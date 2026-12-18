@@ -267,6 +267,37 @@ def _clean_text(text: str) -> list[str]:
     return clean
 
 
+def sample_corpus_passages(count: int = 200) -> list[dict]:
+    """Sample passages from the text corpus (book library sequences)."""
+    corpus_path = os.path.join(os.path.dirname(__file__), "..", "data", "text_corpus", "corpus.json")
+    if not os.path.exists(corpus_path):
+        return []
+
+    with open(corpus_path) as f:
+        data = json.load(f)
+
+    sequences = data.get("sequences", [])
+    if not sequences:
+        return []
+
+    # Sample longer sequences (at least 15 tokens) for better cloze questions
+    candidates = [s for s in sequences if isinstance(s, list) and len(s) >= 15]
+    if not candidates:
+        return []
+
+    sampled = random.sample(candidates, min(count, len(candidates)))
+    passages = []
+    for tokens in sampled:
+        passages.append({
+            "source": "book_corpus",
+            "topic": "",
+            "tokens": tokens[:50],
+            "text": " ".join(tokens[:50]),
+            "fetched_at": int(time.time()),
+        })
+    return passages
+
+
 def add_passages_to_dbs(passages: list[dict]):
     """Add fetched passages to GenTrain DB (which TextProd imports from)."""
     if not passages:
@@ -279,14 +310,13 @@ def add_passages_to_dbs(passages: list[dict]):
         gt.save()
     print(f"Added {added} new questions from {len(passages)} passages to GenTrain")
 
-    # Also refresh TextProd from GenTrain
+    # Also refresh TextProd (re-imports from all source DBs including GenTrain)
     tp = TextProdDB()
     tp.load()
     before = len(tp.questions)
-    tp.refresh_from_gentrain()
-    after = len(tp.questions)
-    tp_added = after - before
+    tp_added = tp.refresh()
     if tp_added:
+        tp.save()
         print(f"  → {tp_added} new questions imported to TextProd")
 
     return added
@@ -313,6 +343,7 @@ def main():
     parser.add_argument("--status", action="store_true", help="Just show DB stats")
     parser.add_argument("--wiki-count", type=int, default=100, help="Wikipedia passages to fetch")
     parser.add_argument("--simple-count", type=int, default=50, help="Simple Wiki passages to fetch")
+    parser.add_argument("--corpus-count", type=int, default=500, help="Book corpus passages to sample")
     args = parser.parse_args()
 
     if args.status:
@@ -345,11 +376,19 @@ def main():
         print(f"  Fetched {len(simple)} passages from Simple Wikipedia")
 
         # Add all to DBs
-        print("--- Adding passages to GenTrain + TextProd ---")
+        print("--- Adding web passages to GenTrain + TextProd ---")
         all_passages = passages + simple
         add_passages_to_dbs(all_passages)
     else:
         print("--- Skipping web fetches (--no-fetch) ---")
+
+    # Step 5: Sample from book corpus
+    print(f"--- Step 5: Sample {args.corpus_count} passages from book corpus ---")
+    corpus_passages = sample_corpus_passages(args.corpus_count)
+    if corpus_passages:
+        add_passages_to_dbs(corpus_passages)
+    else:
+        print("  No corpus passages available")
 
     print()
     print("=== After ===")

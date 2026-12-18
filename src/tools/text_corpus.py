@@ -1,13 +1,8 @@
+"""Corpus source counts and in-memory sequences for training.
+
+An inventory-only corpus reuses existing GenTrain passages. Persistent sequence
+arrays remain supported for projects with older corpus files.
 """
-Text Corpus — Persistent, growing training data for the TextGen tool.
-
-Accumulates text data from multiple sources (Llama, Wikipedia, etc.)
-and saves to disk. Each session can add more data. The corpus grows
-over time, improving TextGen quality with each training run.
-
-Storage: data/text_corpus/corpus.json
-"""
-
 import json
 import os
 import re
@@ -28,13 +23,21 @@ def load_corpus() -> dict:
     if not os.path.exists(CORPUS_FILE):
         return {"sequences": [], "sources": {}, "total_tokens": 0}
     with open(CORPUS_FILE, "r", encoding="utf-8") as f:
-        return json.load(f)
+        corpus = json.load(f)
+    if corpus.get("inventory_only"):
+        from src.tools.corpus_sources import sequences
+        corpus["sequences"] = sequences(corpus)
+        corpus["total_tokens"] = sum(map(len, corpus["sequences"]))
+    return corpus
 
 
 def save_corpus(corpus: dict) -> None:
     """Save the corpus to disk."""
     _ensure_dir()
-    with open(CORPUS_FILE, "w", encoding="utf-8") as f:
+    from src.utils.run_io import atomic_output
+    if corpus.get("inventory_only"):
+        corpus = dict(corpus, sequences=[], total_tokens=0)
+    with atomic_output(CORPUS_FILE) as f:
         json.dump(corpus, f)
 
 

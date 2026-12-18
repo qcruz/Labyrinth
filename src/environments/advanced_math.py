@@ -14,6 +14,7 @@ Actions: Control tokens only. Content selection via optionState.
 """
 
 import random
+from src.data_generators.arithmetic import solve as solve_arithmetic
 import torch
 from .control_env import ControlEnv
 
@@ -193,16 +194,8 @@ def _three_step_problems() -> list[tuple[list[str], int, list[int]]]:
         d = random.randint(1, 10)
         ops = [random.choice(["+", "-", "*"]) for _ in range(3)]
 
-        result = a
-        for op, val in zip(ops, [b, c, d]):
-            if op == "+":
-                result = result + val
-            elif op == "-":
-                result = result - val
-            else:
-                result = result * val
-
         context = [str(a), ops[0], str(b), ops[1], str(c), ops[2], str(d)]
+        result = solve_arithmetic(context)
         distractors = set()
         attempts = 0
         while len(distractors) < 6 and attempts < 100:

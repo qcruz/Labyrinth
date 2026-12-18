@@ -124,14 +124,29 @@
   .weight-table .w-shape { color: var(--muted); font-size: 10px; }
   .weight-table .w-stats { font-variant-numeric: tabular-nums; }
 </style>
+<link rel="stylesheet" href="workspace.css?v=3">
 </head>
 <body>
 
-<div class="header">
-  <h1><span>Labyrinth</span> Dashboard</h1>
-  <div class="controls-row">
-    <span class="train-status stopped" id="trainStatus">● Stopped</span>
-    <div class="domain-picker" id="domainPicker">
+<nav class="rail">
+<strong><svg viewBox="0 0 32 32"><path d="M3 23V3h26v26H3 M9 23V9h14v14h-8v-8h3"/></svg>Labyrinth</strong>
+<small>Workspace</small><button class="tab-btn active" data-tab="home" onclick="switchTab('home')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg>Overview</button>
+<button class="tab-btn" data-tab="board" onclick="switchTab('board')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3z M9 4v16 M15 4v16"/></svg>Project board</button>
+<small>Diagnostics</small><button class="tab-btn" data-tab="training" onclick="switchTab('training')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 13h5l3-9 4 16 3-7h5"/></svg>Training</button>
+<button class="tab-btn" data-tab="an" onclick="switchTab('an')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 7-14 7z M3 3h4v4H3z M17 10h4v4h-4z M3 17h4v4H3z"/></svg>Action network</button>
+<button class="tab-btn" data-tab="experience" onclick="switchTab('experience')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h5v18H3z M10 3h4v18h-4z M16 4l4-1 3 17-4 1z"/></svg>Experience library</button>
+<button class="tab-btn" data-tab="wm" onclick="switchTab('wm')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10"/></svg>World model</button>
+<button class="tab-btn" data-tab="questions" onclick="switchTab('questions')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H9l-6 4z M8 9h8 M8 13h5"/></svg>Questions</button>
+<button class="tab-btn" data-tab="sandbox" onclick="switchTab('sandbox')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8 M10 3v7L3 21h18l-7-11V3 M7 15h10"/></svg>Sandbox</button>
+
+</nav>
+<header class="topline"><h1 id="pageName">Overview</h1>
+<span class="train-status" id="trainStatus">Checking trainer…</span>
+<span id="diskWarning" role="status" style="color:#e6b85c" hidden></span>
+<button class="refresh-btn" onclick="loadData()">↻ Reload</button>
+<button class="solid" aria-controls="runTools" aria-expanded="false" onclick="const tools = document.getElementById('runTools'); tools.hidden = !tools.hidden; this.setAttribute('aria-expanded', String(!tools.hidden))">Run controls</button>
+</header>
+<section id="runTools" hidden><div class="controls-row">    <div class="domain-picker" id="domainPicker">
       <button class="domain-picker-btn" id="domainPickerBtn" onclick="toggleDomainPicker()">All Domains</button>
       <div class="domain-dropdown" id="domainDropdown">
         <div class="dd-actions">
@@ -143,33 +158,93 @@
         <div id="domainCheckboxes"></div>
       </div>
     </div>
-    <input type="number" id="maxEpochInput" placeholder="∞" min="1" style="width:52px;background:var(--surface);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:5px 6px;font-family:inherit;font-size:12px;text-align:center;" title="Max epoch limit (blank = no limit)">
-    <button class="train-btn start" id="trainBtn" onclick="toggleTrain()">Start Train</button>
-    <button class="refresh-btn" id="newCkptBtn" onclick="newCheckpoint()" title="Clear history, build fresh WM + AN checkpoint">New Checkpoint</button>
+    Max epoch <input type="number" id="maxEpochInput" placeholder="∞" min="1" style="width:52px;background:var(--surface);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:5px 6px;font-family:inherit;font-size:12px;text-align:center;" title="Max epoch limit (blank = no limit)">
+    <button class="train-btn start" id="trainBtn" disabled onclick="toggleTrain()">Start Train</button>
+    <button class="refresh-btn" onclick="newCheckpoint(true)" id="directCkptBtn" title="Archive this run and start with direct graph inputs and byte shutter">New Direct Checkpoint</button>
+    <button class="refresh-btn" id="newCkptBtn" onclick="newCheckpoint()" title="Archive this run and reset all learned state">New Checkpoint</button>
+    <button class="refresh-btn" onclick="showRestoreCheckpoint()" title="Restore a previous checkpoint">Restore</button>
     <span style="color:var(--border)">|</span>
     <label style="color:var(--muted);font-size:12px"><input type="checkbox" id="sleepstateToggle" checked onchange="saveSleepstateToggle()"> Sleepstate</label>
     <span style="color:var(--border)">|</span>
+    <div class="controls-row" style="color:var(--muted);font-size:12px">
+      <div style="display:flex;align-items:center;gap:8px">
     <label style="color:var(--muted);font-size:12px"><input type="checkbox" id="corpusReplenishToggle" checked onchange="saveCorpusReplenish()"> Corpus Feed</label>
     <input type="range" id="corpusReplenishSize" min="0" max="500" step="10" value="200" onchange="saveCorpusReplenish()" style="width:60px;vertical-align:middle;">
     <span id="corpusReplenishLabel" style="color:var(--muted);font-size:11px;">200</span>
-    <span style="color:var(--border)">|</span>
-    <label style="color:var(--muted);font-size:12px"><input type="checkbox" id="autoRefresh" checked> Auto 30s</label>
-    <button class="refresh-btn" onclick="loadData()">Reload</button>
-    <div class="status" id="statusText">Loading...</div>
-  </div>
-</div>
-
-<!-- ── Tab Bar ── -->
-<div class="tab-bar">
-  <button class="tab-btn active" data-tab="training" onclick="switchTab('training')">Training</button>
-  <button class="tab-btn" data-tab="an" onclick="switchTab('an')">Action Network</button>
-  <button class="tab-btn" data-tab="wm" onclick="switchTab('wm')">World Model</button>
-  <button class="tab-btn" data-tab="questions" onclick="switchTab('questions')">Questions</button>
-  <button class="tab-btn" data-tab="sandbox" onclick="switchTab('sandbox')">Sandbox</button>
-</div>
-
+      </div>
+      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">
+        <label for="wmNodeLimit">Node ceiling</label>
+        <input id="wmNodeLimit" type="range" min="0" max="500000" step="1000" value="0"
+               style="width:130px;accent-color:var(--accent)" aria-describedby="wmLimitHint"
+               disabled oninput="showNodeLimit()" onchange="saveNodeLimit()">
+        <output id="wmLimitValue" for="wmNodeLimit">Loading…</output>
+        <label for="wmEdgeLimit">Links incl. splits</label>
+        <input id="wmEdgeLimit" type="number" min="0" max="20000000" step="1000"
+               style="width:100px" disabled onchange="saveNodeLimit()" title="Directed links including parallel links. Zero disables this limit.">
+        <span id="wmLimitStatus" role="status"></span>
+        <span id="wmLimitHint" hidden></span>
+      </div>
+    </div>
+</div></section>
+<div class="fresh"><label id="epochRangeLabel">Chart window <select id="epochRange"></select></label><div class="status" id="statusText">Loading…</div><label><input type="checkbox" id="autoRefresh" checked> Auto refresh · 30s</label></div>
+<main class="tab-panel active desk" id="tab-home">
+<details id="transfer" class="panel">
+<summary id="transferSummary">Sandbox transfer · Loading session history…</summary>
+<div class="line" style="margin-top:16px"><label>Transfer window <select id="sessionRange"></select></label><span id="transferWindowStats"></span></div>
+<div id="transferPlot"></div>
+<div id="transferHistory"></div>
+</details>
+<div id="overview">Waiting for history…</div>
+<div class="panel line"><div><h2>Project board</h2><p id="focusTask"></p></div><button onclick="switchTab('board')">Open board →</button></div>
+</main>
+<section class="tab-panel desk" id="tab-board">
+<div class="line"><p>Saved in this browser across checkpoints. New cards capture the latest loaded epoch.</p>
+<button id="backup">Export JSON</button><button class="solid" id="createTask">+ Add task</button></div>
+<div id="lanes"></div>
+<dialog id="editor"><form id="taskForm">
+<h2>Project task</h2>
+<label>Title<input id="taskTitle" required maxlength="140" pattern=".*\S.*"></label>
+<label>Notes<textarea id="notes" rows="5"></textarea></label>
+<label>Priority<select id="priority"><option>High</option><option selected>Normal</option><option>Low</option></select></label>
+<label>Status<select id="stage"><option>Backlog</option><option>In progress</option><option>Done</option></select></label>
+<p id="stamp"></p>
+<div class="line"><button type="button" id="removeTask">Delete</button><button type="button" id="cancelTask">Cancel</button><button class="solid">Save task</button></div>
+</form></dialog></section>
 <!-- ═══════════════════ TRAINING TAB ═══════════════════ -->
-<div class="tab-panel active" id="tab-training">
+<section id="tab-experience" class="tab-panel desk">
+  <div class="panel line">
+    <div><h2>Experience library</h2><p id="expDetails">Loading local trials…</p></div>
+    <select id="expLibrary" aria-label="Library"></select><button id="expRefresh">Refresh</button>
+  </div>
+  <div id="expMetrics" class="tiles"></div>
+  <div class="split">
+    <div class="panel">
+      <div class="line"><h2>Exact action paths</h2><button id="expAudit" disabled>Audit library</button></div>
+      <p>Distribution of verified demonstrations with no extra output.</p>
+      <div id="expPaths"></div>
+    </div>
+    <form class="panel" id="expForm">
+      <h2>Run an offline job</h2>
+      <div class="pair"><label for="expAction">Task</label><select id="expAction">
+        <option value="fit">Pre-train ANs</option><option value="collect">Collect text</option><option value="retrieve">Build retrieval set</option>
+      </select></div>
+      <div id="expFit"><div class="pair"><label for="expKind">Network</label><select id="expKind">
+        <option value="both">Policy + scorer</option><option value="policy">Policy</option><option value="scorer">Scorer</option>
+      </select></div><div style="margin-top:12px"><label><input type="checkbox" id="expWarm"> Start from source weights</label></div></div>
+      <div class="pair"><label id="expSize" for="expAmount">Passes</label><input id="expAmount" type="number" min="1" max="50" value="6" required style="width:90px"></div>
+      <p id="expHint"></p><div class="pair"><button class="solid" id="expLaunch" disabled>Start job</button><button type="button" id="expCancel" hidden>Cancel job</button></div>
+      <p id="expJob" role="status" style="overflow-wrap:anywhere"></p>
+      <p>Outputs stay in ~/SummertalkTrials. Training weights are never installed here.</p>
+    </form>
+  </div>
+  <p id="expWarning" role="alert" style="color:var(--yellow)"></p>
+  <div class="panel" style="overflow:auto">
+    <h2>Pre-training results · all libraries</h2>
+    <p>Validation measures the next action for policy models and the correct choice for scorers. Fit time excludes collection.</p>
+    <table style="width:100%;margin-top:14px;white-space:nowrap"><thead><tr><th>Trial</th><th>Network</th><th>Start</th><th>Train</th><th>Validation</th><th>Before</th><th>After</th><th>Fit time</th></tr></thead><tbody id="expModels"></tbody></table>
+  </div>
+</section>
+<div class="tab-panel" id="tab-training">
 
 <div class="drop-zone" id="dropZone">
   Drop training_history.json here, or click Reload after placing it in checkpoints/
@@ -198,14 +273,6 @@
     <h3>Epoch Time (seconds)</h3>
     <div class="chart-wrap"><canvas id="epochTimeChart"></canvas></div>
   </div>
-  <div class="chart-box full">
-    <h3>Reward Head — Prediction Error (MAE) & Correlation</h3>
-    <div class="chart-wrap"><canvas id="rewardHeadChart"></canvas></div>
-  </div>
-  <div class="chart-box full">
-    <h3>Head Alignment — Correct vs Wrong (at submit)</h3>
-    <div class="chart-wrap"><canvas id="headAlignChart"></canvas></div>
-  </div>
 </div>
 
 <div class="table-box">
@@ -227,6 +294,65 @@
 
 <!-- ═══════════════════ ACTION NETWORK TAB ═══════════════════ -->
 <div class="tab-panel" id="tab-an">
+
+<!-- Head Performance -->
+<div class="an-section">
+  <h2>Head Performance</h2>
+  <div class="kpi-row" id="headKpiRow"></div>
+
+  <div class="charts">
+    <div class="chart-box">
+      <h3>Confidence Head — Separation & Verification</h3>
+      <div class="chart-wrap"><canvas id="confHeadChart"></canvas></div>
+    </div>
+    <div class="chart-box">
+      <h3>Novelty Head — Activation Change & MAE</h3>
+      <div class="chart-wrap"><canvas id="novHeadChart"></canvas></div>
+    </div>
+    <div class="chart-box">
+      <h3>Reward Head — MAE & Correlation</h3>
+      <div class="chart-wrap"><canvas id="rewHeadChart"></canvas></div>
+    </div>
+    <div class="chart-box">
+      <h3>Value Head — Forecast Error</h3>
+      <div class="sub">The forecast averages net reward per action over windows of 64 and 256 actions, including the current action. The baseline uses the previous 256 actions. Lower error is better.</div>
+      <div class="chart-wrap"><canvas id="valHeadChart"></canvas></div>
+    </div>
+  </div>
+
+  <!-- Expandable per-head history -->
+  <div class="table-box">
+    <h3>Per-Epoch Head History (newest first)</h3>
+    <details id="confHistoryDetails" style="margin-bottom:12px;">
+      <summary style="cursor:pointer;color:var(--accent);font-weight:600;font-size:12px;padding:4px 0;">Confidence Head — predicted vs actual</summary>
+      <div style="max-height:300px;overflow-y:auto;margin-top:8px;">
+        <table><thead><tr><th>Epoch</th><th>Conf@Correct</th><th>Conf@Wrong</th><th>Separation</th><th>Verify%</th><th>Confidence MAE</th></tr></thead>
+        <tbody id="confHistoryBody"></tbody></table>
+      </div>
+    </details>
+    <details id="novHistoryDetails" style="margin-bottom:12px;">
+      <summary style="cursor:pointer;color:var(--accent);font-weight:600;font-size:12px;padding:4px 0;">Novelty Head — predicted vs actual</summary>
+      <div style="max-height:300px;overflow-y:auto;margin-top:8px;">
+        <table><thead><tr><th>Epoch</th><th>Nov@Correct</th><th>Nov@Wrong</th><th>Nov MAE</th><th>Mean Familiarity</th></tr></thead>
+        <tbody id="novHistoryBody"></tbody></table>
+      </div>
+    </details>
+    <details id="rewHistoryDetails" style="margin-bottom:12px;">
+      <summary style="cursor:pointer;color:var(--accent);font-weight:600;font-size:12px;padding:4px 0;">Reward Head — predicted vs actual</summary>
+      <div style="max-height:300px;overflow-y:auto;margin-top:8px;">
+        <table><thead><tr><th>Epoch</th><th>Rew@Correct</th><th>Rew@Wrong</th><th>Rew Gap</th><th>MAE</th><th>Correlation</th></tr></thead>
+        <tbody id="rewHistoryBody"></tbody></table>
+      </div>
+    </details>
+    <details id="valHistoryDetails" style="margin-bottom:12px;">
+      <summary style="cursor:pointer;color:var(--accent);font-weight:600;font-size:12px;padding:4px 0;">Value Head — predicted vs actual</summary>
+      <div style="max-height:300px;overflow-y:auto;margin-top:8px;">
+        <table><thead><tr><th>Epoch</th><th>Value MAE</th><th>Expl. Variance</th><th>64 actions</th><th>256 actions</th><th>Trend</th><th>Model MAE</th><th>Baseline MAE</th><th>Pairs</th><th>WM Growth</th><th>Intrinsic Rew</th></tr></thead>
+        <tbody id="valHistoryBody"></tbody></table>
+      </div>
+    </details>
+  </div>
+</div>
 
 <!-- Policy Head -->
 <div class="an-section">
@@ -384,17 +510,7 @@
       <div class="kpi"><div class="label">Model</div><div class="value" id="tgModel">—</div></div>
       <div class="kpi"><div class="label">Context Window</div><div class="value" id="tgCtxLen">—</div></div>
     </div>
-    <div style="margin-top:12px;">
-      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
-        <input type="checkbox" id="tgRetrainToggle" checked>
-        <span style="font-weight:600;">Periodic Retrain</span>
-        <span style="color:var(--muted);font-size:12px;">— retrain TextGen on corpus every 50 epochs during training</span>
-      </label>
-      <div style="margin-top:8px;display:flex;gap:12px;align-items:center;">
-        <button onclick="saveTGConfig()" style="padding:6px 18px;background:var(--accent);color:#000;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Save TextGen Config</button>
-        <span id="tgConfigStatus" style="font-size:12px;"></span>
-      </div>
-    </div>
+    <p style="color:var(--muted);font-size:13px;">TextGen training is manual. Incremental training keeps the current generator weights.</p>
   </div>
 </div><!-- /tab-wm -->
 
@@ -403,16 +519,26 @@
 
 <div style="padding: 12px 24px; display: flex; gap: 12px; align-items: center;">
   <label style="color:var(--muted); font-size: 13px; font-weight: 600;">Database:
-    <select id="qDbSelect" onchange="loadQuestionsData()" style="background:var(--surface);color:var(--accent);border:1px solid var(--border);padding:5px 12px;border-radius:4px;font-family:inherit;font-size:13px;font-weight:600;">
+    <select id="qDbSelect" onchange="loadQuestionsData(); dbAction('list')" style="background:var(--surface);color:var(--accent);border:1px solid var(--border);padding:5px 12px;border-radius:4px;font-family:inherit;font-size:13px;font-weight:600;">
       <option value="gentrain">GenTrain (MC selection)</option>
-      <option value="textprod">TextProd (TextGen generation)</option>
+      <option value="textprod">TextProd (text, images and audio)</option>
       <option value="math">TokenMath (arithmetic + algebra)</option>
       <option value="wikicomp">WikiComp (cloze completion)</option>
     </select>
   </label>
+  <button class="refresh-btn" onclick="showImageQuestions('__audio__')">TextProd Audio</button>
+  <button class="refresh-btn" id="qImages" onclick="showImageQuestions()">TextProd Images</button>
   <button class="refresh-btn" onclick="loadQuestionsData()">Refresh</button>
+  <button class="refresh-btn" onclick="dbAction('save')">Save DB</button>
+  <button class="refresh-btn" onclick="dbAction('rerank')">Update Tiers</button>
+  <button class="refresh-btn" onclick="dbAction('clear')" style="background:#8b2500;color:#fff;border-color:#8b2500;" title="Reset all attempt/correct counts to zero">Clear Stats</button>
 </div>
 
+<div style="padding:0 24px 12px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+  <select id="dbVersions" aria-label="Database checkpoint" style="background:var(--surface);color:var(--accent);padding:6px"></select>
+  <button class="refresh-btn" onclick="dbAction('restore')">Restore DB</button>
+  <span id="dbMessage" role="status" style="color:var(--muted);font-size:13px"></span>
+</div>
 <div class="kpi-row" id="qKpiRow"></div>
 
 <div class="charts">
@@ -425,7 +551,7 @@
     <div class="chart-wrap"><canvas id="domainPieChart"></canvas></div>
   </div>
   <div class="chart-box full">
-    <h3>Question Type Mix — Accuracy by Sub-Domain (trailing 30 epochs)</h3>
+    <h3>Question Type Mix — Accuracy by Sub-Domain</h3>
     <div class="chart-wrap"><canvas id="qtypeChart"></canvas></div>
   </div>
 </div>
@@ -459,6 +585,7 @@
       <option value="attempts_asc">Least Attempted</option>
     </select>
   </label>
+  <span id="qImageRule" hidden style="color:var(--accent);font-size:12px">Submit the exact label only · Label scores below exclude earlier formats. Audio previews reconstruct the encoded sound.</span>
   <span id="qCount" style="color:var(--muted); font-size: 12px;"></span>
 </div>
 
@@ -467,7 +594,7 @@
     <thead>
       <tr>
         <th>#</th><th>Tier</th><th>Attempts</th><th>Correct</th><th>Rate</th>
-        <th>Status</th><th>Domains</th><th>Answer</th><th>Context</th>
+        <th>Status</th><th>Domain / Type</th><th id="qImageHeader" hidden>Media</th><th>Answer</th><th>Context</th>
       </tr>
     </thead>
     <tbody id="qTableBody"></tbody>
@@ -496,16 +623,42 @@
   <span id="sbInfo" style="color:var(--muted); font-size: 12px;"></span>
 </div>
 
+<section id="sbTransferHeadline" style="display:flex;flex-wrap:wrap;gap:12px 22px;align-items:center;margin:8px 24px 18px;padding:18px 20px;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--muted);font-size:13px" title="Mean change in accuracy on 100 matched TextProd questions per complete applied session. Fixed rolling window, independent of the selected snapshot.">Sandbox transfer · Loading history…</section>
+<!-- Snapshot selector -->
+<div style="padding: 4px 24px 8px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--border);">
+  <span style="color:var(--muted); font-size: 13px; font-weight: 600;">Auto-train Snapshots:</span>
+  <select id="sbSnapshotSelect" onchange="loadSnapshot()" style="background:var(--surface);color:var(--fg);border:1px solid var(--border);padding:5px 10px;border-radius:4px;font-family:inherit;font-size:12px;min-width:280px;">
+    <option value="">Loading...</option>
+  </select>
+  <span id="sbSnapInfo" style="color:var(--muted); font-size: 11px;"></span>
+</div>
+
 <!-- KPIs -->
 <div class="kpi-row" id="sbKpiRow">
   <div class="kpi"><div class="label">Steps</div><div class="value" id="sbSteps">0</div></div>
   <div class="kpi"><div class="label">Rounds</div><div class="value" id="sbRoundsVal">0</div></div>
   <div class="kpi"><div class="label">Familiarity</div><div class="value" id="sbFamiliarity">-</div><div class="sub">WM state familiarity</div></div>
   <div class="kpi"><div class="label">Confidence</div><div class="value" id="sbConfidence">-</div><div class="sub">transition confidence</div></div>
-  <div class="kpi"><div class="label">Novelty</div><div class="value" id="sbNovelty">-</div><div class="sub">state familiarity pred</div></div>
-  <div class="kpi"><div class="label">Absorptions</div><div class="value" id="sbAbsorptions">0</div></div>
+  <div class="kpi"><div class="label">Novelty</div><div class="value" id="sbNovelty">-</div><div class="sub">activation change prediction</div></div>
+  <div class="kpi"><div class="label">TextProd before → after</div><div class="value" id="sbLearning">—</div><div class="sub" id="sbLearningDetail"></div></div>
+  <div class="kpi"><div class="label">Selected session change</div><div class="value" id="sbDelta">—</div><div class="sub" id="sbPanel"></div></div>
+  <div class="kpi" title="Change in matches minus change for other targets of the same type and length. Only eligible prompts are compared.">
+    <div class="label">Gain over swapped answers</div><div class="value" id="sbAdjusted">—</div><div class="sub" id="sbAdjustedN"></div>
+  </div>
+  <div class="kpi"><div class="label">Output characters</div><div class="value" id="sbLength">—</div><div class="sub" id="sbFirst"></div></div>
+  <div class="kpi"><div class="label">Absorptions</div><div class="value" id="sbAbsorptions">0</div><div class="sub" id="sbAbsorbDetail"></div></div>
+  <div class="kpi"><div class="label">Page exits</div><div class="value" id="sbExits">—</div><div class="sub">Skip / forced submit</div></div>
   <div class="kpi"><div class="label">Games</div><div class="value" id="sbGames">-</div><div class="sub">correct / attempts</div></div>
 </div>
+
+<section class="chart-box" style="margin:16px 0">
+  <h3>Independent activity · applied sessions</h3>
+  <div id="sbWindows" style="overflow:auto;color:var(--muted)">Waiting for applied sessions</div>
+  <details style="margin-top:10px"><summary>Page opportunities and outcomes</summary>
+    <div id="sbOpportunities" style="overflow:auto"></div>
+  </details>
+  <div id="sbChosen" style="margin-top:12px"></div>
+</section>
 
 <!-- Charts row -->
 <div class="charts">
@@ -515,8 +668,20 @@
   </div>
   <div class="chart-box">
     <h3>Page Visits</h3>
+    <div style="padding:0 16px;color:var(--muted)">Select a bar or page to inspect each visit.</div>
+    <div id="visitButtons" style="display:flex;flex-wrap:wrap;gap:6px;padding:10px 16px"></div>
     <div class="chart-wrap"><canvas id="sbPageChart"></canvas></div>
   </div>
+  <div class="chart-box" id="visitPanel" hidden style="grid-column:1/-1;min-width:0">
+    <div style="display:flex;align-items:center;gap:12px;padding:12px 16px">
+      <strong id="visitTitle"></strong>
+      <select id="visitNumber" aria-label="Visit" onchange="showVisit()"></select>
+      <button style="margin-left:auto" onclick="selectPage(null)">Close</button>
+    </div>
+    <div id="visitBody" style="max-height:440px;overflow:auto;padding:0 16px 16px;overflow-wrap:anywhere"></div>
+  </div>
+
+  <label class="fresh" style="grid-column:1/-1;justify-content:flex-start">Head and value charts <select id="stepRange"></select></label>
   <div class="chart-box">
     <h3>Confidence / Novelty / Familiarity Over Steps</h3>
     <div class="chart-wrap"><canvas id="sbHeadChart"></canvas></div>
@@ -540,15 +705,21 @@
 
 </div><!-- /tab-sandbox -->
 
+<script src="workspace.js?v=4"></script>
+<script src="experience.js"></script>
 <script>
 // ═══════════════════ TAB SWITCHING ═══════════════════
 
 function switchTab(tabId) {
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabId));
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + tabId));
+  document.getElementById('pageName').textContent = document.querySelector('.tab-btn.active').textContent;
+  window.scrollTo(0,0);
+  document.getElementById('epochRangeLabel').hidden = !['home','training','an'].includes(tabId);
+  if (tabId === 'experience') experienceView.refresh();
   if (tabId === 'an') loadANData();
-  if (tabId === 'questions') loadQuestionsData();
-  if (tabId === 'sandbox') loadSandboxData();
+  if (tabId === 'questions') { loadQuestionsData(); dbAction('list'); }
+  if (tabId === 'sandbox') { workspace.refreshTransfer(); document.getElementById('sbSnapshotSelect').value = ''; loadSandboxData(); loadSnapshotList(); }
 }
 
 // ═══════════════════ SHARED STATE ═══════════════════
@@ -559,10 +730,20 @@ const COLORS = [
   '#e3b341','#8b949e','#6cb6ff','#57ab5a','#cc6b2c','#986ee2'
 ];
 
-let piChartInst = null, domainChartInst = null, levelChartInst = null, barChartInst = null, rewardHeadChartInst = null, headAlignChartInst = null, qtypeChartInst = null;
+let piChartInst = null, domainChartInst = null, levelChartInst = null, barChartInst = null, qtypeChartInst = null;
+let confHeadChartInst = null, novHeadChartInst = null, rewHeadChartInst = null, valHeadChartInst = null;
 const domainDetailCharts = {};
 let refreshTimer = null;
 let cachedHistory = null;
+let activeSession = null;
+const stepCharts = new Map();
+chartWindows.bind('epoch', [5,10,25,30,50,100,250,500,1000,0], 30, () => {
+  if (cachedHistory) render(cachedHistory);
+});
+chartWindows.bind('step', [10,25,50,100,200,0], 50, () => {
+  for (const args of stepCharts.values()) renderSBLineChart(...args);
+});
+chartWindows.bind('session', [5,10,20,50,100,0], 10, workspace.drawTransfer);
 let cachedANState = null;
 let scoringAccChartInst = null;
 
@@ -576,28 +757,35 @@ function compositeScore(ra, level) {
 }
 
 function esc(s) {
-  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
 
 // ═══════════════════ TRAINING TAB ═══════════════════
 
 function render(history) {
-  if (!history || !history.length) {
+  if (!Array.isArray(history)) throw Error('Expected epoch history');
+  cachedHistory = history.length ? history : null;
+  workspace.update(history);
+  if (!history.length) {
     document.getElementById('statusText').textContent = 'No data yet';
     document.getElementById('dropZone').style.display = 'block';
     return;
   }
   document.getElementById('dropZone').style.display = 'none';
-  cachedHistory = history;
   renderKPIs(history);
-  renderPIChart(history);
-  renderDomainChart(history);
-  renderLevelChart(history);
-  renderBarChart(history);
-  renderEpochTimeChart(history);
-  renderRewardHeadChart(history);
-  renderHeadAlignChart(history);
-  renderQtypeChart(history);
+  if (window.Chart) {
+    const visible = chartWindows.rows(history, 'epoch');
+    renderPIChart(visible);
+    renderDomainChart(visible);
+    renderLevelChart(visible);
+    renderBarChart(history);
+    renderEpochTimeChart(visible);
+    renderQtypeChart(visible);
+    if (document.getElementById('tab-an').classList.contains('active')) {
+      renderHeadPerformance(history);
+      renderScoringAccChart(history);
+    }
+  }
   renderTable(history);
   const latest = history[history.length - 1];
   const ago = Math.round((Date.now()/1000 - latest.timestamp));
@@ -634,16 +822,15 @@ function autoRadius(arr) {
 
 function renderKPIs(history) {
   const latest = history[history.length - 1];
-  const prev = history.length > 1 ? history[history.length - 2] : null;
   const levels = latest.domain_levels || {};
   const avgs = latest.running_avgs || {};
   const nDomains = Object.keys(levels).length;
-  const nAboveRandom = Object.keys(levels).filter(g => (avgs[g] || 0) > randomForDiff(levels[g] || 1)).length;
+  const choiceDomains = Object.keys(levels).filter(g => g !== "TextProd");
+  const nAboveRandom = choiceDomains.filter(g => (avgs[g] || 0) > randomForDiff(levels[g] || 1)).length;
   const nEscalated = Object.values(levels).filter(d => d > 1).length;
   const maxLevel = Math.max(...Object.values(levels), 1);
   const latestDomains = Object.keys(avgs);
   const avgComposite = latestDomains.length ? latestDomains.reduce((s, d) => s + compositeScore(avgs[d] || 0, levels[d] || 1), 0) / latestDomains.length : 0;
-  // Compute highest composite score and how long it has held
   let highestComposite = 0;
   let highestFirstEpoch = latest.epoch;
   for (const h of history) {
@@ -657,49 +844,28 @@ function renderKPIs(history) {
   }
   const highScoreDuration = latest.epoch - highestFirstEpoch;
   const piClass = avgComposite > 100 ? 'green' : avgComposite > 30 ? 'yellow' : 'red';
-  const ppl = latest.perplexity;
-  const pplStr = ppl != null ? ppl.toFixed(3) : '—';
-  const pplClass = ppl != null ? (ppl < 0.2 ? 'green' : ppl < 0.4 ? 'yellow' : 'red') : '';
-  // Running averages for head metrics (computed from full history)
   const _runAvg = (arr) => arr.length ? arr.reduce((a,b) => a+b, 0) / arr.length : null;
-  const pplHistory = history.map(h => h.perplexity).filter(v => v != null && v > 0);
-  const pplRunAvg = _runAvg(pplHistory);
-  const maeHistory = history.map(h => h.reward_mae).filter(v => v != null);
-  const maeRunAvg = _runAvg(maeHistory);
-  const corrHistory = history.map(h => h.reward_corr).filter(v => v != null);
-  const corrRunAvg = _runAvg(corrHistory);
-  const confGapHistory = history.map(h => h.head_alignment ? h.head_alignment.conf_correct - h.head_alignment.conf_wrong : null).filter(v => v != null);
-  const confGapRunAvg = _runAvg(confGapHistory);
-  const rewGapHistory = history.map(h => h.head_alignment ? h.head_alignment.rew_correct - h.head_alignment.rew_wrong : null).filter(v => v != null);
-  const rewGapRunAvg = _runAvg(rewGapHistory);
-  // Familiarity + novelty MAE from head_alignment
-  const famHistory = history.map(h => h.head_alignment ? h.head_alignment.mean_familiarity : null).filter(v => v != null);
-  const famRunAvg = _runAvg(famHistory);
-  const novMaeHistory = history.map(h => h.head_alignment ? h.head_alignment.nov_mae : null).filter(v => v != null);
-  const novMaeRunAvg = _runAvg(novMaeHistory);
   document.getElementById('kpiRow').innerHTML = `
     <div class="kpi"><div class="label">Epoch</div><div class="value">${latest.epoch}</div>${latest.max_epoch ? `<div class="sub">/ ${latest.max_epoch}</div>` : ''}</div>
     <div class="kpi"><div class="label">Avg Composite Score</div><div class="value ${piClass}">${avgComposite.toFixed(3)}</div><div class="sub">high: ${highestComposite.toFixed(3)} · ${highScoreDuration} ep</div></div>
-    <div class="kpi"><div class="label">Conf Calibration</div><div class="value ${pplClass}">${pplStr}</div><div class="sub">|conf_pred - transition_actual| · avg: ${pplRunAvg != null ? pplRunAvg.toFixed(3) : '—'}</div></div>
-    <div class="kpi"><div class="label">Above Random</div><div class="value">${nAboveRandom}/${nDomains}</div></div>
+    <div class="kpi"><div class="label">Above Random</div><div class="value">${choiceDomains.length ? nAboveRandom + '/' + choiceDomains.length : '—'}</div></div>
     <div class="kpi"><div class="label">Escalated (>D1)</div><div class="value">${nEscalated}/${nDomains}</div></div>
     <div class="kpi"><div class="label">Max Difficulty</div><div class="value">D${maxLevel}</div></div>
     <div class="kpi"><div class="label">History Points</div><div class="value">${history.length}</div></div>
-    <div class="kpi"><div class="label">Reward Head MAE</div><div class="value ${latest.reward_mae != null ? (latest.reward_mae < 0.2 ? 'green' : latest.reward_mae < 0.4 ? 'yellow' : 'red') : ''}">${latest.reward_mae != null ? latest.reward_mae.toFixed(3) : '—'}</div><div class="sub">avg: ${maeRunAvg != null ? maeRunAvg.toFixed(3) : '—'} · corr avg: ${corrRunAvg != null ? (corrRunAvg >= 0 ? '+' : '') + corrRunAvg.toFixed(3) : '—'}</div></div>
-    ${latest.head_alignment ? (() => {
-      const a = latest.head_alignment;
-      const cg = (a.conf_correct - a.conf_wrong);
-      const rg = (a.rew_correct - a.rew_wrong);
-      const fam = a.mean_familiarity != null ? a.mean_familiarity.toFixed(3) : '—';
-      const novMae = a.nov_mae != null ? a.nov_mae.toFixed(3) : '—';
-      return `<div class="kpi"><div class="label">Conf Gap (C-W)</div><div class="value ${cg > 0 ? 'green' : cg < -0.01 ? 'red' : ''}">${cg >= 0 ? '+' : ''}${cg.toFixed(3)}</div><div class="sub">transition conf · avg: ${confGapRunAvg != null ? (confGapRunAvg >= 0 ? '+' : '') + confGapRunAvg.toFixed(3) : '—'} · ${a.n_correct}C/${a.n_wrong}W</div></div>
-      <div class="kpi"><div class="label">Familiarity</div><div class="value ${a.mean_familiarity > 0.3 ? 'green' : a.mean_familiarity > 0.1 ? 'yellow' : ''}">${fam}</div><div class="sub">WM state · nov MAE: ${novMae} · avg: ${famRunAvg != null ? famRunAvg.toFixed(3) : '—'}</div></div>
-      <div class="kpi"><div class="label">Rew Gap (C-W)</div><div class="value ${rg > 0 ? 'green' : rg < -0.01 ? 'red' : ''}">${rg >= 0 ? '+' : ''}${rg.toFixed(3)}</div><div class="sub">avg: ${rewGapRunAvg != null ? (rewGapRunAvg >= 0 ? '+' : '') + rewGapRunAvg.toFixed(3) : '—'}</div></div>
-      <div class="kpi"><div class="label">Value MAE</div><div class="value ${a.value_mae != null ? (a.value_mae < 0.3 ? 'green' : a.value_mae < 0.6 ? 'yellow' : 'red') : ''}">${a.value_mae != null ? a.value_mae.toFixed(3) : '—'}</div><div class="sub">|value_pred - actual_return|</div></div>
-      <div class="kpi"><div class="label">Conf Verify</div><div class="value ${a.conf_verification_acc != null ? (a.conf_verification_acc > 0.6 ? 'green' : a.conf_verification_acc > 0.5 ? 'yellow' : 'red') : ''}">${a.conf_verification_acc != null ? (a.conf_verification_acc * 100).toFixed(1) + '%' : '—'}</div><div class="sub">conf correctly predicted direction</div></div>
-      <div class="kpi"><div class="label">WM Growth</div><div class="value">${a.wm_growth_rate != null ? a.wm_growth_rate.toFixed(3) : '—'}</div><div class="sub">normalized growth rate</div></div>
-      <div class="kpi"><div class="label">Intrinsic Rew</div><div class="value">${a.mean_intrinsic_reward != null ? (a.mean_intrinsic_reward >= 0 ? '+' : '') + a.mean_intrinsic_reward.toFixed(3) : '—'}</div><div class="sub">blend: ${a.intrinsic_blend != null ? (a.intrinsic_blend * 100).toFixed(0) + '%' : '0%'}</div></div>`;
-    })() : ''}
+    ${(() => {
+      let cumCorrect = 0, cumWrong = 0, cumFirstCorrect = 0;
+      history.forEach(h => {
+        if (!activeSession || h.training_session !== activeSession) return;
+        const a = h.head_alignment || {};
+        cumCorrect += a.n_correct || 0;
+        cumWrong += a.n_wrong || 0;
+        cumFirstCorrect += a.n_first_correct || 0;
+      });
+      return `<div class="kpi"><div class="label">Correct</div><div class="value ${cumCorrect > 0 ? 'green' : ''}">${cumCorrect}</div><div class="sub">of ${cumCorrect + cumWrong} this session</div></div>
+    <div class="kpi"><div class="label">New Correct</div><div class="value ${cumFirstCorrect > 0 ? 'green' : ''}">${cumFirstCorrect}</div><div class="sub">first solves this session</div></div>`;
+    })()}
+    <div class="kpi"><div class="label">WM Nodes</div><div class="value">${latest.wm_nodes || '—'}</div></div>
+    <div class="kpi"><div class="label">Epoch Time</div><div class="value">${latest.epoch_time_s != null ? latest.epoch_time_s.toFixed(1) + 's' : '—'}</div></div>
     ${(() => {
       const b = latest.behavior;
       if (!b) return '';
@@ -739,17 +905,17 @@ function renderPIChart(history) {
     type: 'line',
     data: { labels, datasets: [
       { label: 'Epoch Composite', data: autoSmooth(data), borderColor: '#58a6ff', backgroundColor: 'rgba(88,166,255,0.1)', fill: true, tension: 0.3, pointRadius: pr, yAxisID: 'y' },
-      { label: 'Perplexity', data: pplData, borderColor: '#f0883e', borderDash: [5, 3], borderWidth: 2, tension: 0.3, pointRadius: pr, fill: false, yAxisID: 'y1', spanGaps: true }
+      { label: 'Confidence MAE', data: pplData, borderColor: '#f0883e', borderDash: [5, 3], borderWidth: 2, tension: 0.3, pointRadius: pr, fill: false, yAxisID: 'y1', spanGaps: true }
     ] },
     options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
       plugins: { legend: { labels: { color: '#8b949e', font: { size: 11 }, boxWidth: 12 } },
         tooltip: { backgroundColor: '#1c2128', titleColor: '#e6edf3', bodyColor: '#e6edf3', borderColor: '#30363d', borderWidth: 1,
-          callbacks: { label: ctx => ctx.dataset.label === 'Perplexity' ? `Ppl: ${ctx.parsed.y.toFixed(3)}` : `Epoch: ${ctx.parsed.y.toFixed(1)}` } } },
+          callbacks: { label: ctx => ctx.dataset.label === 'Confidence MAE' ? `Conf MAE: ${ctx.parsed.y.toFixed(3)}` : `Epoch: ${ctx.parsed.y.toFixed(1)}` } } },
       scales: {
         x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
         y: { position: 'left', min: 0, max: yMax, grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
         y1: { position: 'right', min: 0, max: 1.0, grid: { drawOnChartArea: false }, ticks: { color: '#f0883e', callback: v => v.toFixed(1) },
-          title: { display: true, text: 'Perplexity', color: '#f0883e', font: { size: 11 } } }
+          title: { display: true, text: 'Confidence MAE', color: '#f0883e', font: { size: 11 } } }
       } }
   });
 }
@@ -852,14 +1018,14 @@ function renderBarChart(history) {
     if (ra !== rb) return rb - ra;
     return (avgs[b]||0) - (avgs[a]||0);
   });
-  const randoms = sorted.map(g => randomForDiff(levels[g] || 1));
+  const randoms = sorted.map(g => g === "TextProd" ? null : randomForDiff(levels[g] || 1));
   const vals = sorted.map(g => avgs[g] || 0);
   const ctx = document.getElementById('barChart').getContext('2d');
   if (barChartInst) barChartInst.destroy();
   barChartInst = new Chart(ctx, {
     type: 'bar',
     data: { labels: sorted, datasets: [
-      { label: 'RunAvg', data: vals, backgroundColor: vals.map((v,i) => v > randoms[i] ? 'rgba(63,185,80,0.6)' : 'rgba(248,81,73,0.6)') },
+      { label: 'RunAvg', data: vals, backgroundColor: vals.map((v,i) => randoms[i] == null ? "#58a6ff" : v > randoms[i] ? 'rgba(63,185,80,0.6)' : 'rgba(248,81,73,0.6)') },
       { label: 'Random', data: randoms, backgroundColor: 'rgba(139,148,158,0.3)' },
     ]},
     options: { responsive: true, maintainAspectRatio: false,
@@ -912,107 +1078,204 @@ function renderEpochTimeChart(history) {
   });
 }
 
-function renderRewardHeadChart(history) {
-  const pts = history.filter(h => h.reward_mae != null);
-  if (!pts.length) return;
-  const labels = pts.map(h => h.epoch);
-  const maeData = pts.map(h => h.reward_mae);
-  const corrData = pts.map(h => h.reward_corr != null ? h.reward_corr : null);
-  const ctx = document.getElementById('rewardHeadChart').getContext('2d');
-  if (rewardHeadChartInst) rewardHeadChartInst.destroy();
-  rewardHeadChartInst = new Chart(ctx, {
-    type: 'line',
-    data: { labels, datasets: [
-      { label: 'MAE', data: autoSmooth(maeData), borderColor: '#f85149', backgroundColor: 'rgba(248,81,73,0.1)', fill: true, tension: 0.3, pointRadius: autoRadius(maeData), yAxisID: 'y' },
-      { label: 'Correlation', data: autoSmooth(corrData), borderColor: '#3fb950', borderDash: [5, 3], borderWidth: 2, tension: 0.3, pointRadius: autoRadius(corrData), fill: false, yAxisID: 'y1', spanGaps: true }
-    ] },
-    options: { responsive: true, maintainAspectRatio: false,
-      interaction: { mode: 'index', intersect: false },
-      plugins: { legend: { labels: { color: '#8b949e', font: { size: 11 }, boxWidth: 12 } },
-        tooltip: { backgroundColor: '#1c2128', titleColor: '#e6edf3', bodyColor: '#e6edf3', borderColor: '#30363d', borderWidth: 1,
-          callbacks: { label: c => c.dataset.label === 'MAE' ? `MAE: ${c.parsed.y.toFixed(4)}` : `Corr: ${c.parsed.y >= 0 ? '+' : ''}${c.parsed.y.toFixed(3)}` } } },
-      scales: {
-        x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
-        y: { position: 'left', min: 0, max: 1.0, grid: { color: '#21262d' }, ticks: { color: '#f85149' },
-          title: { display: true, text: 'MAE (lower = better)', color: '#f85149', font: { size: 11 } } },
-        y1: { position: 'right', min: -1.0, max: 1.0, grid: { drawOnChartArea: false }, ticks: { color: '#3fb950', callback: v => (v >= 0 ? '+' : '') + v.toFixed(1) },
-          title: { display: true, text: 'Correlation (higher = better)', color: '#3fb950', font: { size: 11 } } }
-      } }
-  });
+// ═══════════════════ HEAD PERFORMANCE (AN TAB) ═══════════════════
+
+function _headChartOpts(yLabel) {
+  return {
+    responsive: true, maintainAspectRatio: false,
+    interaction: { mode: 'index', intersect: false },
+    plugins: {
+      legend: { labels: { color: '#8b949e', font: { size: 10 }, boxWidth: 12 } },
+      tooltip: { backgroundColor: '#1c2128', titleColor: '#e6edf3', bodyColor: '#e6edf3', borderColor: '#30363d', borderWidth: 1,
+        callbacks: { label: c => `${c.dataset.label}: ${c.parsed.y != null ? (c.parsed.y >= 0 ? '+' : '') + c.parsed.y.toFixed(4) : '—'}` } }
+    },
+    scales: {
+      x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
+      y: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' }, title: { display: true, text: yLabel, color: '#8b949e', font: { size: 10 } } }
+    }
+  };
+}
+function _headChartOptsDual(yLabel, y1Label, y1Color) {
+  const opts = _headChartOpts(yLabel);
+  opts.scales.y.position = 'left';
+  opts.scales.y1 = { position: 'right', grid: { drawOnChartArea: false }, ticks: { color: y1Color, callback: v => v.toFixed(2) },
+    title: { display: true, text: y1Label, color: y1Color, font: { size: 10 } } };
+  return opts;
 }
 
-function renderHeadAlignChart(history) {
-  const allPts = history.filter(h => h.head_alignment != null);
-  if (!allPts.length) return;
-  const pts = allPts.slice(-30);  // trailing 30 epochs only
+function renderHeadPerformance(history) {
+  const allHeadRows = history.filter(h => h.head_alignment != null).map(h => {
+    const a = {...h.head_alignment};
+    for (const side of ['correct', 'wrong']) {
+      if (!a['n_' + side]) for (const head of ['conf','nov','rew']) a[head + '_' + side] = null;
+    }
+    if (!h.head_target) a.mean_familiarity = null;
+    return {...h, head_alignment:a};
+  });
+  const pts = chartWindows.rows(allHeadRows, 'epoch');
+  const gap = (x, y) => x == null || y == null ? null : x - y;
+  if (!pts.length) return;
   const labels = pts.map(h => h.epoch);
-  // Confidence gap: correct - wrong (positive = head is more confident on correct submits)
-  const confGap = pts.map(h => {
-    const a = h.head_alignment;
-    return a.conf_correct - a.conf_wrong;
-  });
-  // Reward pred gap
-  const rewGap = pts.map(h => {
-    const a = h.head_alignment;
-    return a.rew_correct - a.rew_wrong;
-  });
-  // Familiarity (mean WM state familiarity across all steps)
-  const famData = pts.map(h => {
-    const a = h.head_alignment;
-    return a.mean_familiarity != null ? a.mean_familiarity : null;
-  });
-  // Novelty MAE (prediction error of familiarity head)
-  const novMaeData = pts.map(h => {
-    const a = h.head_alignment;
-    return a.nov_mae != null ? a.nov_mae : null;
-  });
-  // Value explained variance (1.0 = perfect, 0.0 = useless, negative = harmful)
-  const valEV = pts.map(h => {
-    const a = h.head_alignment;
-    return a.value_explained_var != null ? a.value_explained_var : 0;
-  });
-  // Value MAE (should trend down)
-  const valMAE = pts.map(h => {
-    const a = h.head_alignment;
-    return a.value_mae != null ? a.value_mae : null;
-  });
-  // Conf verification accuracy (should trend up toward 1.0)
-  const confVerify = pts.map(h => {
-    const a = h.head_alignment;
-    return a.conf_verification_acc != null ? a.conf_verification_acc : null;
-  });
-  const ctx = document.getElementById('headAlignChart').getContext('2d');
-  if (headAlignChartInst) headAlignChartInst.destroy();
-  headAlignChartInst = new Chart(ctx, {
-    type: 'line',
+  const pr = autoRadius(labels);
+  const latest = pts[pts.length - 1];
+  const a = latest.head_alignment;
+  const _runAvg = (arr) => arr.length ? arr.reduce((s,v) => s+v, 0) / arr.length : null;
+
+  // ── Head KPIs ──
+  const confSep = gap(a.conf_correct, a.conf_wrong);
+  const rewGap = gap(a.rew_correct, a.rew_wrong);
+  const ppl = latest.perplexity;
+  document.getElementById('headKpiRow').innerHTML = `
+    <div class="kpi"><div class="label">Conf Separation</div><div class="value ${confSep > 0.01 ? 'green' : confSep < -0.01 ? 'red' : ''}">${confSep == null ? '—' : (confSep >= 0 ? '+' : '') + confSep.toFixed(4)}</div><div class="sub">${a.n_correct}C / ${a.n_wrong}W</div></div>
+    <div class="kpi"><div class="label">Conf Verify %</div><div class="value ${a.conf_verification_acc > Math.max(.70,a.conf_baseline ?? 1) ? 'green' : a.conf_verification_acc > 0.5 ? 'yellow' : 'red'}">${(a.conf_verification_acc * 100).toFixed(1)}%</div><div class="sub">baseline ${a.conf_baseline == null ? "—" : (100*a.conf_baseline).toFixed(1)+"%"}</div></div>
+    <div class="kpi"><div class="label">Predicted / actual increases</div><div class="value">${a.conf_up_rate == null ? '—' : (100*a.conf_up_rate).toFixed(1) + '% / ' + (100*a.conf_actual_up_rate).toFixed(1)+'%'}</div></div>
+    <div class="kpi"><div class="label">Empty / forced submissions</div><div class="value">${a.empty_submits ?? '—'} / ${a.forced_submits ?? '—'}</div></div>
+    <div class="kpi"><div class="label">Conf MAE</div><div class="value ${ppl != null ? (ppl < 0.2 ? 'green' : ppl < 0.4 ? 'yellow' : 'red') : ''}">${ppl != null ? ppl.toFixed(4) : '—'}</div></div>
+    <div class="kpi"><div class="label">Nov MAE</div><div class="value">${a.nov_mae != null ? a.nov_mae.toFixed(4) : '—'}</div></div>
+    <div class="kpi"><div class="label">Rew Corr</div><div class="value ${latest.reward_corr > 0.3 ? 'green' : latest.reward_corr > 0 ? 'yellow' : 'red'}">${latest.reward_corr != null ? (latest.reward_corr >= 0 ? '+' : '') + latest.reward_corr.toFixed(4) : '—'}</div></div>
+    <div class="kpi"><div class="label">Rew Gap (C-W)</div><div class="value ${rewGap > 0 ? 'green' : rewGap < -0.01 ? 'red' : ''}">${rewGap == null ? '—' : (rewGap >= 0 ? '+' : '') + rewGap.toFixed(4)}</div></div>
+    <div class="kpi"><div class="label">Model / baseline MAE</div><div class="value ${a.rate_baseline_mae == null ? '' : a.rate_model_mae < a.rate_baseline_mae ? 'green' : 'yellow'}">${a.rate_model_mae == null ? '—' : a.rate_model_mae.toFixed(3) + ' / ' + a.rate_baseline_mae.toFixed(3)}</div><div class="sub">${a.value_baseline_samples ?? 0} paired forecasts</div></div>
+    <div class="kpi"><div class="label">Net reward per action</div><div class="value">${a.net_per_action?.toFixed(3) ?? '—'}</div><div class="sub">Current epoch</div></div>
+    <div class="kpi"><div class="label">Reward trend</div><div class="value">${a.rate_trend?.toFixed(3) ?? '—'}</div><div class="sub">Last 64 minus last 256</div></div>
+    <div class="kpi"><div class="label">Value Expl Var</div><div class="value ${a.value_explained_var > 0.1 ? 'green' : a.value_explained_var > 0 ? 'yellow' : 'red'}">${a.value_explained_var != null ? a.value_explained_var.toFixed(4) : '—'}</div></div>
+    <div class="kpi"><div class="label">WM Growth</div><div class="value">${a.wm_growth_rate != null ? a.wm_growth_rate.toFixed(4) : '—'}</div></div>
+    <div class="kpi"><div class="label">Intrinsic Rew</div><div class="value">${a.mean_intrinsic_reward != null ? (a.mean_intrinsic_reward >= 0 ? '+' : '') + a.mean_intrinsic_reward.toFixed(4) : '—'}</div><div class="sub">blend: ${a.intrinsic_blend != null ? (a.intrinsic_blend * 100).toFixed(0) + '%' : '0%'}</div></div>
+    <div class="kpi"><div class="label">Familiarity</div><div class="value ${a.mean_familiarity > 0.3 ? 'green' : ''}">${a.mean_familiarity != null ? a.mean_familiarity.toFixed(4) : '—'}</div></div>
+  `;
+
+  // ── Confidence Head Chart ──
+  const confCorrect = autoSmooth(pts.map(h => h.head_alignment.conf_correct));
+  const confWrong = autoSmooth(pts.map(h => h.head_alignment.conf_wrong));
+  const confVerify = autoSmooth(pts.map(h => h.head_alignment.conf_verification_acc));
+  const pplData = autoSmooth(pts.map(h => h.perplexity));
+  const ctx1 = document.getElementById('confHeadChart').getContext('2d');
+  if (confHeadChartInst) confHeadChartInst.destroy();
+  confHeadChartInst = new Chart(ctx1, { type: 'line',
     data: { labels, datasets: [
-      { label: 'Conf gap (C-W)', data: confGap, borderColor: '#6cb6ff', tension: 0.3, pointRadius: 2, fill: false },
-      { label: 'Reward gap', data: rewGap, borderColor: '#f85149', tension: 0.3, pointRadius: 2, fill: false },
-      { label: 'Familiarity', data: famData, borderColor: '#e3b341', tension: 0.3, pointRadius: 2, fill: false },
-      { label: 'Nov MAE', data: novMaeData, borderColor: '#f0883e', borderDash: [5, 3], tension: 0.3, pointRadius: 2, fill: false },
-      { label: 'Value expl. var', data: valEV, borderColor: '#57ab5a', tension: 0.3, pointRadius: 2, fill: false },
-      { label: 'Value MAE', data: valMAE, borderColor: '#d2a8ff', borderDash: [5, 3], tension: 0.3, pointRadius: 2, fill: false },
-      { label: 'Conf verify %', data: confVerify, borderColor: '#56d4dd', tension: 0.3, pointRadius: 2, fill: false },
+      { label: 'Conf@Correct', data: confCorrect, borderColor: '#3fb950', borderWidth: 2, tension: 0.3, pointRadius: pr, fill: false },
+      { label: 'Conf@Wrong', data: confWrong, borderColor: '#f85149', borderWidth: 2, tension: 0.3, pointRadius: pr, fill: false },
+      { label: 'Verify %', data: confVerify, borderColor: '#56d4dd', borderDash: [5,3], borderWidth: 1.5, tension: 0.3, pointRadius: pr, fill: false, yAxisID: 'y1' },
+      { label: 'MAE (ppl)', data: pplData, borderColor: '#f0883e', borderDash: [3,3], borderWidth: 1.5, tension: 0.3, pointRadius: pr, fill: false },
     ] },
-    options: { responsive: true, maintainAspectRatio: false,
-      interaction: { mode: 'index', intersect: false },
-      plugins: { legend: { labels: { color: '#8b949e', font: { size: 11 }, boxWidth: 12 } },
-        tooltip: { backgroundColor: '#1c2128', titleColor: '#e6edf3', bodyColor: '#e6edf3', borderColor: '#30363d', borderWidth: 1,
-          callbacks: { label: c => `${c.dataset.label}: ${c.parsed.y >= 0 ? '+' : ''}${c.parsed.y.toFixed(4)}` } },
-        annotation: { annotations: { zeroLine: { type: 'line', yMin: 0, yMax: 0, borderColor: '#484f58', borderWidth: 1, borderDash: [4,4] } } }
-      },
-      scales: {
-        x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
-        y: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' },
-          title: { display: true, text: 'gap (pos = aligned) / expl. var (1.0 = perfect)', color: '#8b949e', font: { size: 11 } } }
-      } }
+    options: _headChartOptsDual('Confidence output (0-1)', 'Verification accuracy', '#56d4dd'),
   });
+
+  // ── Novelty Head Chart ──
+  const novCorrect = autoSmooth(pts.map(h => h.head_alignment.nov_correct));
+  const novWrong = autoSmooth(pts.map(h => h.head_alignment.nov_wrong));
+  const novMae = autoSmooth(pts.map(h => h.head_alignment.nov_mae));
+  const famData = autoSmooth(pts.map(h => h.head_alignment.mean_familiarity));
+  const ctx2 = document.getElementById('novHeadChart').getContext('2d');
+  if (novHeadChartInst) novHeadChartInst.destroy();
+  novHeadChartInst = new Chart(ctx2, { type: 'line',
+    data: { labels, datasets: [
+      { label: 'Nov@Correct', data: novCorrect, borderColor: '#3fb950', borderWidth: 2, tension: 0.3, pointRadius: pr, fill: false },
+      { label: 'Nov@Wrong', data: novWrong, borderColor: '#f85149', borderWidth: 2, tension: 0.3, pointRadius: pr, fill: false },
+      { label: 'Nov MAE', data: novMae, borderColor: '#f0883e', borderDash: [5,3], borderWidth: 1.5, tension: 0.3, pointRadius: pr, fill: false },
+      { label: 'Mean Familiarity', data: famData, borderColor: '#e3b341', borderDash: [3,3], borderWidth: 1.5, tension: 0.3, pointRadius: pr, fill: false },
+    ] },
+    options: _headChartOpts('Novelty output / MAE'),
+  });
+
+  // ── Reward Head Chart ──
+  const rewMae = autoSmooth(pts.map(h => h.reward_mae));
+  const rewCorr = autoSmooth(pts.map(h => h.reward_corr));
+  const rewCorrect = autoSmooth(pts.map(h => h.head_alignment.rew_correct));
+  const rewWrong = autoSmooth(pts.map(h => h.head_alignment.rew_wrong));
+  const ctx3 = document.getElementById('rewHeadChart').getContext('2d');
+  if (rewHeadChartInst) rewHeadChartInst.destroy();
+  rewHeadChartInst = new Chart(ctx3, { type: 'line',
+    data: { labels, datasets: [
+      { label: 'Rew@Correct', data: rewCorrect, borderColor: '#3fb950', borderWidth: 2, tension: 0.3, pointRadius: pr, fill: false },
+      { label: 'Rew@Wrong', data: rewWrong, borderColor: '#f85149', borderWidth: 2, tension: 0.3, pointRadius: pr, fill: false },
+      { label: 'MAE', data: rewMae, borderColor: '#f0883e', borderDash: [5,3], borderWidth: 1.5, tension: 0.3, pointRadius: pr, fill: false, yAxisID: 'y1' },
+      { label: 'Correlation', data: rewCorr, borderColor: '#58a6ff', borderDash: [3,3], borderWidth: 1.5, tension: 0.3, pointRadius: pr, fill: false, yAxisID: 'y1' },
+    ] },
+    options: _headChartOptsDual('Reward pred at submit', 'MAE / Correlation', '#f0883e'),
+  });
+
+  // ── Value Head Chart ──
+  const ctx4 = document.getElementById('valHeadChart').getContext('2d');
+  if (valHeadChartInst) valHeadChartInst.destroy();
+  const pairs = pts.filter(h => h.head_alignment.rate_baseline_mae != null);
+  valHeadChartInst = new Chart(ctx4, { type: 'line',
+    data: { labels: pairs.map(h => h.epoch), datasets: [
+      { label: 'Model MAE', data: pairs.map(h => h.head_alignment.rate_model_mae), borderColor: '#d2a8ff', borderWidth: 2, pointRadius: autoRadius(pairs), fill: false },
+      { label: 'Baseline MAE', data: pairs.map(h => h.head_alignment.rate_baseline_mae), borderColor: '#e3b341', borderDash: [5,3], borderWidth: 2, pointRadius: autoRadius(pairs), fill: false },
+    ] },
+    options: _headChartOpts('Mean absolute error'),
+  });
+
+  // ── Expandable per-head history tables (newest first) ──
+  const reversed = [...allHeadRows].reverse();
+  const fmt = (v, dp=4) => v != null ? v.toFixed(dp) : '—';
+  const fmtSigned = (v, dp=4) => v != null ? (v >= 0 ? '+' : '') + v.toFixed(dp) : '—';
+  const colorCell = (v, good, bad) => {
+    if (v == null) return '';
+    if (good != null && v > good) return 'style="color:var(--green)"';
+    if (bad != null && v < bad) return 'style="color:var(--red)"';
+    return '';
+  };
+
+  // Confidence history
+  document.getElementById('confHistoryBody').innerHTML = reversed.map(h => {
+    const ha = h.head_alignment;
+    const sep = gap(ha.conf_correct, ha.conf_wrong);
+    return `<tr>
+      <td>${h.epoch}</td>
+      <td ${colorCell(ha.conf_correct, 0.6, null)}>${fmt(ha.conf_correct)}</td>
+      <td ${colorCell(ha.conf_wrong, null, null)}>${fmt(ha.conf_wrong)}</td>
+      <td ${colorCell(sep, 0.01, -0.01)}>${fmtSigned(sep)}</td>
+      <td ${colorCell(ha.conf_verification_acc, 0.6, 0.5)}>${ha.conf_verification_acc != null ? (ha.conf_verification_acc * 100).toFixed(1) + '%' : '—'}</td>
+      <td>${fmt(h.perplexity)}</td>
+    </tr>`;
+  }).join('');
+
+  // Novelty history
+  document.getElementById('novHistoryBody').innerHTML = reversed.map(h => {
+    const ha = h.head_alignment;
+    return `<tr>
+      <td>${h.epoch}</td>
+      <td>${fmt(ha.nov_correct)}</td>
+      <td>${fmt(ha.nov_wrong)}</td>
+      <td>${fmt(ha.nov_mae)}</td>
+      <td>${fmt(ha.mean_familiarity)}</td>
+    </tr>`;
+  }).join('');
+
+  // Reward history
+  document.getElementById('rewHistoryBody').innerHTML = reversed.map(h => {
+    const ha = h.head_alignment;
+    const rg = gap(ha.rew_correct, ha.rew_wrong);
+    return `<tr>
+      <td>${h.epoch}</td>
+      <td>${fmt(ha.rew_correct)}</td>
+      <td>${fmt(ha.rew_wrong)}</td>
+      <td ${colorCell(rg, 0.01, -0.01)}>${fmtSigned(rg)}</td>
+      <td>${fmt(h.reward_mae)}</td>
+      <td ${colorCell(h.reward_corr, 0.3, 0)}>${fmtSigned(h.reward_corr, 3)}</td>
+    </tr>`;
+  }).join('');
+
+  // Value history
+  document.getElementById('valHistoryBody').innerHTML = reversed.map(h => {
+    const ha = h.head_alignment;
+    return `<tr>
+      <td>${h.epoch}</td>
+      <td ${colorCell(ha.value_mae, null, null)}>${fmt(ha.value_mae, 3)}</td>
+      <td ${colorCell(ha.value_explained_var, 0.1, 0)}>${fmt(ha.value_explained_var)}</td>
+      <td>${fmt(ha.rate_64)}</td><td>${fmt(ha.rate_256)}</td><td>${fmtSigned(ha.rate_trend)}</td>
+      <td>${fmt(ha.rate_model_mae)}</td><td>${fmt(ha.rate_baseline_mae)}</td><td>${ha.value_baseline_samples ?? '—'}</td>
+      <td>${fmt(ha.wm_growth_rate)}</td>
+      <td>${fmtSigned(ha.mean_intrinsic_reward)}</td>
+    </tr>`;
+  }).join('');
 }
 
 function renderQtypeChart(history) {
   const allPts = history.filter(h => h.qtype_stats != null);
   if (!allPts.length) return;
-  const pts = allPts.slice(-30);
+  const pts = allPts;
 
   // Collect all q_types seen across the window
   const allTypes = new Set();
@@ -1124,16 +1387,17 @@ function renderTable(history) {
   tbody.querySelectorAll('.domain-row.expanded').forEach(row => wasExpanded.add(row.dataset.domain));
   for (const key of Object.keys(domainDetailCharts)) { domainDetailCharts[key].destroy(); delete domainDetailCharts[key]; }
   tbody.innerHTML = rows.map(g => {
-    const d = levels[g] || 1, ra = avgs[g] || 0, rand = randomForDiff(d);
-    const pp = ((ra - rand) * 100).toFixed(0), e = eps[g] || 0, maxD = MAX_DIFF[g] || 10;
+    const d = levels[g] || 1, ra = avgs[g] || 0, rand = g === "TextProd" ? null : randomForDiff(d);
+    const pp = rand == null ? '—' : ((ra - rand) * 100).toFixed(0), e = eps[g] || 0, maxD = MAX_DIFF[g] || 10;
     let status = '';
-    if (d >= maxD) status = '<span class="tag cap">CAP</span>';
+    if (rand == null) status = 'Next token';
+    else if (d >= maxD) status = '<span class="tag cap">CAP</span>';
     else if (ra >= rand + 0.10) status = '<span class="tag esc">ESC</span>';
     else if (e > 20 && ra <= rand + 0.02) status = '<span class="tag stuck">STUCK</span>';
     const ppClass = pp > 0 ? 'pp-pos' : pp < 0 ? 'pp-neg' : 'pp-zero';
     return `<tr class="domain-row" data-domain="${g}">
       <td><strong>${g}</strong></td><td>D${d}</td>
-      <td>${(ra*100).toFixed(0)}%</td><td>${(rand*100).toFixed(0)}%</td>
+      <td>${(ra*100).toFixed(3)}%</td><td>${rand == null ? '—' : (rand*100).toFixed(0)+'%'}</td>
       <td class="${ppClass}">${pp > 0 ? '+' : ''}${pp}</td>
       <td>${e}</td><td>${status}</td>
     </tr>
@@ -1162,7 +1426,7 @@ function renderDomainDetail(domain, history, currentDiff) {
   const canvas = document.getElementById(`detail-${domain}`);
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
-  const points = history.filter(h => h.acc != null);
+  const points = chartWindows.rows(history, 'epoch').filter(h => h.acc != null);
   domainDetailCharts[domain] = new Chart(ctx, {
     type: 'line',
     data: { labels: points.map(h => h.epoch), datasets: [{ label: 'Accuracy', data: points.map(h => h.acc * 100), borderColor: '#58a6ff', pointRadius: 3, borderWidth: 2, tension: 0.1 }] },
@@ -1175,6 +1439,7 @@ function renderDomainDetail(domain, history, currentDiff) {
 // ═══════════════════ DATA LOADING ═══════════════════
 
 async function loadData() {
+  workspace.refreshTransfer();
   try {
     const resp = await fetch('/data?t=' + Date.now());
     if (resp.ok) { render(await resp.json()); return; }
@@ -1210,14 +1475,22 @@ let logTimer = null;
 async function checkTrainStatus() {
   try {
     const resp = await fetch('/status?t=' + Date.now());
-    if (!resp.ok) return;
+    if (!resp.ok) throw Error('Status unavailable');
     const data = await resp.json();
     const btn = document.getElementById('trainBtn');
     const status = document.getElementById('trainStatus');
+    const disk = document.getElementById('diskWarning');
+    disk.hidden = !data.storage?.low;
+    disk.textContent = disk.hidden ? '' : 'Low disk space · ' + data.storage.free_gib.toFixed(2) + ' GiB free';
     trainRunning = data.running;
+    const session = data.running ? data.session : null;
+    if (session !== activeSession) {
+      activeSession = session;
+      if (cachedHistory) renderKPIs(cachedHistory);
+    }
     if (data.running) {
       btn.className = 'train-btn stop'; btn.textContent = 'Stop Train';
-      status.className = 'train-status running'; status.textContent = '\u25CF Running (PID ' + data.pid + ')';
+      status.className = 'train-status running'; status.textContent = data.stopping ? 'Stopping after block' : '● Running' + (data.pid ? ' (PID ' + data.pid + ')' : '');
       document.getElementById('logBox').style.display = 'block';
       startLogPolling();
     } else {
@@ -1227,8 +1500,9 @@ async function checkTrainStatus() {
     }
     btn.disabled = false;
   } catch(e) {
-    document.getElementById('trainBtn').style.display = 'none';
-    document.getElementById('trainStatus').style.display = 'none';
+    document.getElementById('trainBtn').disabled = true;
+    document.getElementById('trainStatus').className = 'train-status';
+    document.getElementById('trainStatus').textContent = 'Trainer unavailable';
   }
 }
 
@@ -1276,18 +1550,90 @@ async function toggleTrain() {
   setTimeout(() => checkTrainStatus(), 500);
 }
 
-async function newCheckpoint() {
+async function newCheckpoint(direct = false) {
   if (trainRunning) { alert('Stop training first'); return; }
-  if (!confirm('Create fresh checkpoint? This clears all training history and resets the model.')) return;
-  const btn = document.getElementById('newCkptBtn');
+  if (!confirm('Archive the current run and start at epoch zero with ' + (direct ? 'direct packing and byte shutter' : 'standard bands') + '? This resets all weights, the graph, optimizer state and run history. All question databases and their statistics stay unchanged.')) return;
+  const buttons = ['directCkptBtn','newCkptBtn'].map(id => document.getElementById(id));
+  const btn = buttons[direct ? 0 : 1];
+  const label = btn.textContent;
+  buttons.forEach(b => b.disabled = true);
   btn.disabled = true; btn.textContent = 'Building...';
   try {
-    const resp = await fetch('/new-checkpoint?t=' + Date.now());
+    const resp = direct ? await fetch('/new-direct-checkpoint', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({mode:'direct_v1'})
+    }) : await fetch('/new-checkpoint?t=' + Date.now());
+    if (direct && !resp.ok) throw new Error('Restart the dashboard server to load direct packing.');
     const data = await resp.json();
-    if (data.ok) { alert('Fresh checkpoint created.'); loadData(); }
+    if (data.ok) { alert(data.msg || 'Fresh checkpoint created.'); loadData(); }
     else alert('Error: ' + (data.error || 'Unknown'));
   } catch(e) { alert('Failed: ' + e.message); }
-  btn.disabled = false; btn.textContent = 'New Checkpoint';
+  buttons.forEach(b => b.disabled = false); btn.textContent = label;
+}
+
+// ═══════════════════ RESTORE CHECKPOINT ═══════════════════
+
+async function showRestoreCheckpoint() {
+  if (trainRunning) { alert('Stop training first'); return; }
+  try {
+    const resp = await fetch('/checkpoints/list?t=' + Date.now());
+    const data = await resp.json();
+    const ckpts = data.checkpoints || [];
+    if (!ckpts.length) { alert('No checkpoints found'); return; }
+
+    const active = data.active || '';
+    let html = '<div style="max-height:400px;overflow-y:auto;font-family:monospace;font-size:12px;">';
+    html += '<table style="width:100%;border-collapse:collapse;">';
+    html += '<tr style="color:var(--muted);border-bottom:1px solid var(--border)"><th style="text-align:left;padding:4px">Name</th><th style="text-align:right;padding:4px">Size</th><th style="text-align:right;padding:4px">Modified</th><th></th></tr>';
+    for (const c of ckpts) {
+      const isActive = c.name === active;
+      const d = new Date(c.modified * 1000);
+      const dateStr = d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+      const rowStyle = isActive ? 'background:rgba(99,210,151,0.1);' : '';
+      const label = isActive ? ' (active)' : '';
+      html += `<tr style="${rowStyle}">`;
+      html += `<td style="padding:4px">${c.name}${label}</td>`;
+      html += `<td style="padding:4px;text-align:right">${c.size_mb} MB</td>`;
+      html += `<td style="padding:4px;text-align:right;color:var(--muted)">${dateStr}</td>`;
+      html += `<td style="padding:4px;text-align:right">`;
+      if (!isActive) {
+        html += `<button onclick="restoreCheckpoint('${c.name}')" style="font-size:11px;padding:2px 8px;cursor:pointer;background:var(--surface);border:1px solid var(--border);color:var(--text);border-radius:4px;">Restore</button>`;
+      }
+      html += `</td></tr>`;
+    }
+    html += '</table></div>';
+
+    // Show in a simple modal overlay
+    let overlay = document.getElementById('ckptOverlay');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = 'ckptOverlay';
+      overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;z-index:999;';
+      document.body.appendChild(overlay);
+    }
+    overlay.innerHTML = `<div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:20px;max-width:700px;width:90%;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h3 style="margin:0;color:var(--text);">Restore Checkpoint</h3>
+        <button onclick="document.getElementById('ckptOverlay').style.display='none'" style="background:none;border:none;color:var(--muted);font-size:18px;cursor:pointer;">&times;</button>
+      </div>
+      ${html}
+    </div>`;
+    overlay.style.display = 'flex';
+  } catch(e) { alert('Failed: ' + e.message); }
+}
+
+async function restoreCheckpoint(name) {
+  if (!confirm('Restore checkpoint: ' + name + '?\\n\\nThis replaces the active model. Question databases stay unchanged.')) return;
+  try {
+    const resp = await fetch('/checkpoints/restore?name=' + encodeURIComponent(name) + '&t=' + Date.now());
+    const data = await resp.json();
+    if (data.ok) {
+      alert(data.msg);
+      document.getElementById('ckptOverlay').style.display = 'none';
+      loadData();
+    } else {
+      alert('Error: ' + (data.error || 'Unknown'));
+    }
+  } catch(e) { alert('Failed: ' + e.message); }
 }
 
 // ═══════════════════ DOMAIN PICKER ═══════════════════
@@ -1365,7 +1711,7 @@ function ddSelectStuck() {
   const randomMap = {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20};
   document.querySelectorAll('#domainCheckboxes input[type=checkbox]').forEach(b => {
     const d = b.dataset.domain, lvl = levels[d] || 1, avg = avgs[d] || 0;
-    b.checked = (avg <= (randomMap[lvl] || 0.20) + 0.05);
+    b.checked = d !== "TextProd" && (avg <= (randomMap[lvl] || 0.20) + 0.05);
   });
   onDomainCheck();
 }
@@ -1389,6 +1735,9 @@ async function loadANData() {
       renderANState(cachedANState);
     }
   } catch(e) {}
+
+  // Render head performance charts and history
+  if (cachedHistory) renderHeadPerformance(cachedHistory);
 
   // Render control token charts from training history
   if (cachedHistory) {
@@ -1461,9 +1810,32 @@ function clearControlTotals() {
 }
 
 function _aggregateControls(history) {
-  // Controls are cumulative within training blocks but reset at block boundaries.
-  // Sum the last entry of each block to get lifetime totals.
-  // Respects ctrlClearEpoch — only counts epochs after the clear point.
+  // TextProd records one transition per control. Use this to identify restarts
+  // and subtract the prior snapshot even when Clear falls inside a block.
+  if (history.length && history.every(r => r.control_counts_scope === 'block' &&
+      r.controls?.TextProd && Object.keys(r.controls).length === 1 &&
+      Number.isInteger(r.head_alignment?.n_transitions))) {
+    const totals = {};
+    for (let i = 0; i < history.length; i++) {
+      const row = history[i];
+      if (row.epoch <= ctrlClearEpoch) continue;
+      const current = row.controls.TextProd;
+      const expected = row.head_alignment.n_transitions;
+      const fresh = Object.values(current).reduce((s,n) => s+n,0) === expected;
+      if (!fresh && history[i-1]?.epoch !== row.epoch-1) return null;
+      const prior = fresh ? {} : history[i-1].controls.TextProd;
+      let sum = 0;
+      for (const name of new Set([...Object.keys(current), ...Object.keys(prior)])) {
+        const n = (current[name] ?? 0) - (prior[name] ?? 0);
+        if (!Number.isInteger(n) || n < 0) return null;
+        totals[name] = (totals[name] ?? 0) + n;
+        sum += n;
+      }
+      if (sum !== expected) return null;
+    }
+    return Object.keys(totals).length ? {TextProd:totals} : {};
+  }
+  // Legacy and multi-domain snapshots lack per-domain transition totals.
   const controls = {};
   for (let i = 0; i < history.length; i++) {
     const entry = history[i];
@@ -1488,6 +1860,10 @@ function _aggregateControls(history) {
 function renderControlTokenTotals(history) {
   const container = document.getElementById('ctrlTokenTotals');
   const controls = _aggregateControls(history);
+  if (!controls) {
+    container.textContent = 'Control counts unavailable. Check epoch continuity and transition totals.';
+    return;
+  }
   if (!Object.keys(controls).length) {
     container.innerHTML = '<p style="color:var(--muted)">No control token data in history</p>';
     return;
@@ -1512,7 +1888,7 @@ function renderControlTokenTotals(history) {
 
   // Category mapping: Functional vs Algorithmic
   const FUNCTIONAL = new Set([
-    'submit','optionState','generate','generateConstrained',
+    'submit','optionState','generate','generateConstrained','runPython',
     'absorb','absorbWeak','rewind',
     'writeText','appendText','clearText','readActivation','readFiltered',
     'writeTop','writePivot','writeSequence',
@@ -1592,6 +1968,10 @@ function renderControlTokenTotals(history) {
 function renderControlTokenCharts(history) {
   const container = document.getElementById('ctrlTokenCharts');
   const controls = _aggregateControls(history);
+  if (!controls) {
+    container.textContent = 'Control counts unavailable. Check epoch continuity and transition totals.';
+    return;
+  }
   if (!Object.keys(controls).length) {
     container.innerHTML = '<p style="color:var(--muted)">No control token data in history</p>';
     return;
@@ -1623,6 +2003,7 @@ function renderControlTokenCharts(history) {
 }
 
 function renderScoringAccChart(history) {
+  history = chartWindows.rows(history, 'epoch');
   // Plot per-domain epoch accuracy over time
   const allDomains = Object.keys(history[history.length - 1].running_avgs || {}).sort();
   const labels = history.map(h => h.epoch);
@@ -1692,6 +2073,8 @@ const WM_FEED_SOURCES = [
   {id: 'causal', label: 'Causal Patterns', desc: 'If-then pairs: weather, nature, physical, human (cause→effect)', default: true},
   {id: 'sequential', label: 'Sequential Ordering', desc: 'Counting 1-25, evens, odds, alphabet, days of week, months (sliding windows)', default: true},
   {id: 'corpus', label: 'Text Corpus Sample', desc: '500 random sequences from corpus (78K seqs, 2.5M tokens — Gutenberg books, Wikipedia, Llama, math)', default: true, detail: 'gutenberg_11, gutenberg_35, gutenberg_74, gutenberg_84, gutenberg_244, gutenberg_1232, gutenberg_1952, gutenberg_17208, wikipedia, llama, math_generated, factual_qa'},
+  {id: 'web_archive', label: 'Archived web articles', desc: 'Use eight 4 KiB excerpts from Wikipedia, wikiHow, news and blogs instead of the three local examples. Applies to the next sandbox. Enable Webpage source bytes separately for initialization.', default: false},
+  {id: 'web_pages', label: 'Webpage source bytes', desc: 'Seed a fresh byte-enabled model with the selected HTML collection. No live browsing.', default: false},
   {id: 'taxonomy', label: 'Category Taxonomy', desc: 'Category→member pairs (fruit→apple, mammal→dog, Europe→France, gas→hydrogen) with 5x reinforcement', default: true},
 ];
 
@@ -1718,7 +2101,7 @@ async function loadWMData() {
         const srcList = Object.entries(d.corpus_sources).map(([k,v]) => `${k}: ${v}`).join(', ');
         const detailEl = document.querySelector('#wmFeed_corpus')?.closest('label')?.querySelector('div > div:last-child');
         if (detailEl && detailEl.style.opacity === '0.7') {
-          detailEl.textContent = `${total.toLocaleString()} seqs — ${srcList}`;
+          detailEl.textContent = `Database passages · ${total.toLocaleString()} historical sequences · ${srcList}`;
         }
       }
     }
@@ -1780,15 +2163,6 @@ async function loadWMData() {
       document.getElementById('tgStatus').style.color = 'var(--red)';
     }
 
-    // Load TextGen retrain toggle from config
-    try {
-      const cfgResp = await fetch('/config');
-      const cfg = await cfgResp.json();
-      if (cfg.textgen_retrain !== undefined) {
-        document.getElementById('tgRetrainToggle').checked = cfg.textgen_retrain;
-      }
-    } catch(e) {}
-
   } catch(e) {
     document.getElementById('wmNodes').textContent = 'Error';
     console.error('WM load error:', e);
@@ -1800,7 +2174,7 @@ async function buildWMCheckpoint() {
   const status = document.getElementById('wmBuildStatus');
   btn.disabled = true;
   btn.textContent = 'Building...';
-  status.textContent = 'Building enriched WM + fresh AN (may take ~30s)...';
+  status.textContent = 'Archiving model and starting at epoch zero. Database counts stay unchanged.';
   status.style.color = 'var(--muted)';
   try {
     const resp = await fetch('/new-checkpoint');
@@ -1888,7 +2262,7 @@ async function saveWMFeedConfig() {
     const data = await resp.json();
     const statusEl = document.getElementById('wmFeedStatus');
     if (data.ok) {
-      statusEl.textContent = 'Saved! Will apply on next fresh checkpoint.';
+      statusEl.textContent = 'Saved. Web collection applies to the next sandbox. Initialization applies to a fresh checkpoint.';
       statusEl.style.color = 'var(--green)';
     } else {
       statusEl.textContent = 'Error: ' + (data.error || 'Unknown');
@@ -1900,32 +2274,40 @@ async function saveWMFeedConfig() {
   }
 }
 
-// ═══════════════════ TEXTGEN CONFIG ═══════════════════
+// ═══════════════════ SLEEPSTATE TOGGLE ═══════════════════
 
-async function saveTGConfig() {
-  const enabled = document.getElementById('tgRetrainToggle').checked;
-  try {
-    const resp = await fetch('/an-config', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({textgen_retrain: enabled})
-    });
-    const data = await resp.json();
-    const statusEl = document.getElementById('tgConfigStatus');
-    if (data.ok) {
-      statusEl.textContent = enabled ? 'Retrain enabled — will run every 50 epochs.' : 'Retrain disabled.';
-      statusEl.style.color = 'var(--green)';
-    } else {
-      statusEl.textContent = 'Error: ' + (data.error || 'Unknown');
-      statusEl.style.color = 'var(--red)';
-    }
-    setTimeout(() => statusEl.textContent = '', 4000);
-  } catch(e) {
-    document.getElementById('tgConfigStatus').textContent = 'Save failed: ' + e.message;
-  }
+function showNodeLimit() {
+  const input = document.getElementById('wmNodeLimit');
+  const n = Number(input.value);
+  const label = n ? n.toLocaleString() : 'Off';
+  input.setAttribute('aria-valuetext', label);
+  document.getElementById('wmLimitValue').textContent = label;
+  document.getElementById('wmLimitStatus').textContent = '';
+  input.title = document.getElementById('wmLimitHint').textContent = n ?
+    'New admissions stop at the ceiling. Sleep gradually increases pruning above 80% occupancy. Changes apply next block.' :
+    'Node limit disabled. Link budget is independent.';
 }
 
-// ═══════════════════ SLEEPSTATE TOGGLE ═══════════════════
+async function saveNodeLimit() {
+  const input = document.getElementById('wmNodeLimit');
+  const status = document.getElementById('wmLimitStatus');
+  const edges = document.getElementById('wmEdgeLimit');
+  if (!edges.value || !edges.reportValidity()) { edges.value = edges.defaultValue; return; }
+  input.disabled = edges.disabled = true;
+  try {
+    const response = await fetch('/an-config', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({wm_node_limit:Number(input.value),wm_edge_limit:Number(edges.value)})});
+    if (!response.ok || !(await response.json()).ok) throw Error();
+    edges.defaultValue = edges.value;
+    input.defaultValue = input.value;
+    status.textContent = 'Saved';
+  } catch {
+    edges.value = edges.defaultValue;
+    input.value = input.defaultValue;
+    showNodeLimit();
+    status.textContent = 'Save failed. Previous limit restored.';
+  } finally { input.disabled = edges.disabled = false; }
+}
 
 async function saveSleepstateToggle() {
   const enabled = document.getElementById('sleepstateToggle').checked;
@@ -1943,11 +2325,19 @@ async function loadSleepstateToggle() {
     const resp = await fetch('/config');
     if (resp.ok) {
       const cfg = await resp.json();
+      const limit = document.getElementById('wmNodeLimit');
+      limit.value = limit.defaultValue = String(cfg.wm_node_limit ?? 15000);
+      const edges = document.getElementById('wmEdgeLimit');
+      edges.value = edges.defaultValue = String(cfg.wm_edge_limit ?? 1200000);
+      edges.disabled = false;
+      limit.disabled = false;
+      showNodeLimit();
       if (cfg.sleepstate_enabled !== undefined) {
         document.getElementById('sleepstateToggle').checked = cfg.sleepstate_enabled;
       }
     }
   } catch(e) {}
+  if (document.getElementById("wmNodeLimit").disabled) document.getElementById("wmLimitValue").textContent = "Unavailable";
 }
 
 // ═══════════════════ CORPUS REPLENISH TOGGLE ═══════════════════
@@ -1988,21 +2378,128 @@ let qDisplayCount = 100;
 let tierChartInst = null;
 let domainPieChartInst = null;
 
-async function loadQuestionsData() {
+async function dbAction(action) {
+  const db = document.getElementById('qDbSelect').value;
+  const versions = document.getElementById('dbVersions');
+  const status = document.getElementById('dbMessage');
+  const name = versions.value;
+  if (action === 'list') versions.replaceChildren();
+  if (action === 'restore' && !name) return;
+  const prompt = {
+    clear: 'Clear counts and reactivate retired training questions',
+    restore: 'Restore the selected database snapshot',
+    rerank: 'Recalculate difficulty tiers from current statistics'
+  }[action];
+  if (prompt && !confirm(prompt + ' for ' + db + '? A backup is saved first. Model weights stay unchanged.')) return;
+  try {
+    const response = await fetch('/db-checkpoint', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({db,action,name})
+    });
+    if (!response.ok || !response.headers.get('content-type')?.includes('json'))
+      throw new Error('Restart the dashboard server after training stops to enable database controls.');
+    const data = await response.json();
+    if (db !== document.getElementById('qDbSelect').value) return;
+    if (!data.ok) throw new Error(data.error);
+    if (action === 'list') {
+      versions.replaceChildren();
+      for (const file of data.files) {
+        const label = file.replace(/^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})_\d+_(.*)_(\d+)\.json$/, '$1-$2-$3 $4:$5:$6 · $7 · $8 attempts');
+        versions.add(new Option(label, file));
+      }
+      if (!versions.length) versions.add(new Option('No saved databases', ''));
+      status.textContent = 'Only the selected database changes. Save is available during training.';
+    } else {
+      await dbAction('list');
+      status.textContent = data.msg;
+      if (action !== 'save') loadQuestionsData();
+    }
+  } catch (error) { status.textContent = error.message; }
+}
+
+let qRequest = 0;
+function showImageQuestions(filter = '__images__') {
+  document.getElementById('qDbSelect').value = 'textprod';
+  document.getElementById('qFilterTier').value = 'all';
+  document.getElementById('qFilterStatus').value = 'all';
+  loadQuestionsData(filter);
+  dbAction('list');
+}
+
+function isImageQuestion(q) {
+  return Array.isArray(q.image) || (q.q_type || '').startsWith('image_');
+}
+
+function isAudioQuestion(q) {
+  return Array.isArray(q.audio) || (q.q_type || '').startsWith('audio_');
+}
+
+let previewContext;
+let previewSource;
+async function playAudioPreview(button) {
+  const levels = button.dataset.bytes.split(',').map(Number);
+  if (levels.length !== 64 || !levels.every(v => Number.isInteger(v) && v >= 0 && v < 256)) return;
+  previewContext ??= new (window.AudioContext || window.webkitAudioContext)();
+  await previewContext.resume();
+  if (previewSource) previewSource.stop();
+  const buffer = previewContext.createBuffer(1, 8000, 8000);
+  const wave = buffer.getChannelData(0);
+  const centers = [128,256,400,600,880,1280,1880,2920];
+  let peak = 1;
+  for (let i=0; i<8000; i++) {
+    const t = i%1000;
+    for (let j=0; j<8; j++) wave[i] += Math.sin(2*Math.PI*centers[j]*t/8000)*levels[8*Math.floor(i/1000)+j]/255;
+    wave[i] *= Math.min(1,t/39,(999-t)/39);
+    peak = Math.max(peak, Math.abs(wave[i]));
+  }
+  for (let i=0;i<wave.length;i++) wave[i] *= .25/peak;
+  previewSource = previewContext.createBufferSource();
+  previewSource.buffer = buffer;
+  previewSource.connect(previewContext.destination);
+  previewSource.start();
+}
+
+function imagePreview(q) {
+  if (isAudioQuestion(q)) {
+    if (!Array.isArray(q.audio) || q.audio.length!==64 || !q.audio.every(Number.isInteger)) return 'Reopen Labyrinth';
+    return `<button class="refresh-btn" data-bytes="${q.audio.join(',')}" onclick="playAudioPreview(this)">▶ Play</button>`;
+  }
+  if (!isImageQuestion(q)) return '';
+  if (!Array.isArray(q.image) || q.image.length !== 8 ||
+      !q.image.every(b => Number.isInteger(b) && b >= 0 && b <= 255)) {
+    return 'Preview unavailable. Reopen Labyrinth.';
+  }
+  let path = '';
+  q.image.forEach((row,y) => {
+    for (let x=0; x<8; x++) if (row & (128 >> x)) path += `M${x} ${y}h1v1h-1z`;
+  });
+  const bytes = q.image.map(b => b.toString(16).padStart(2,'0')).join(' ');
+  return `<svg viewBox="0 0 8 8" width="56" height="56" role="img" shape-rendering="crispEdges"
+    aria-label="8 by 8 monochrome image" style="display:block;border:1px solid var(--border)">
+    <title>${bytes}</title><rect width="8" height="8" fill="black"/><path d="${path}" fill="white"/></svg>`;
+}
+
+async function loadQuestionsData(mediaFilter = null) {
+  const request = ++qRequest;
   try {
     const dbType = document.getElementById('qDbSelect').value;
     const endpoints = {gentrain: '/gentrain-db', textprod: '/textprod-db', math: '/math-db', wikicomp: '/wikicomp-db'};
     const endpoint = endpoints[dbType] || '/gentrain-db';
     const resp = await fetch(endpoint + '?t=' + Date.now());
     if (!resp.ok) return;
-    qData = await resp.json();
+    const data = await resp.json();
+    if (request !== qRequest) return;
+    qData = data;
     if (qData.error) { console.error(qData.error); return; }
     renderQKPIs();
-    renderTierChart();
-    renderDomainPieChart();
     populateDomainFilter();
+    if (mediaFilter) document.getElementById('qFilterDomain').value = mediaFilter;
     qDisplayCount = 100;
     renderQTable();
+    if (typeof Chart !== 'undefined') {
+      renderTierChart();
+      renderDomainPieChart();
+    }
   } catch(e) { console.error('Failed to load questions:', e); }
 }
 
@@ -2081,10 +2578,18 @@ function populateDomainFilter() {
   const sel = document.getElementById('qFilterDomain');
   const current = sel.value;
   const src = qData.summary.domains || qData.summary.types || {};
-  const domains = Object.keys(src).sort();
-  sel.innerHTML = '<option value="all">All Domains</option>' +
-    domains.map(d => `<option value="${d}">${d} (${src[d].count})</option>`).join('');
-  sel.value = current || 'all';
+  const images = qData.questions.filter(isImageQuestion);
+  const sounds = qData.questions.filter(isAudioQuestion);
+  const types = new Set(Object.keys(src));
+  for (const q of images) if (q.q_type) types.add(q.q_type);
+  sel.replaceChildren(new Option('All Domains', 'all'));
+  if (sounds.length) sel.add(new Option(`All audio (${sounds.length})`, '__audio__'));
+  if (images.length) sel.add(new Option(`All images (${images.length})`, '__images__'));
+  for (const d of [...types].sort()) {
+    const count = src[d]?.count ?? images.filter(q => q.q_type === d).length;
+    sel.add(new Option(`${d.replaceAll('_',' ')} (${count})`, d));
+  }
+  if ([...sel.options].some(o => o.value === current)) sel.value = current;
 }
 
 function getFilteredQuestions() {
@@ -2098,7 +2603,9 @@ function getFilteredQuestions() {
 
   // Filter
   if (tier !== 'all') qs = qs.filter(q => q.tier == tier);
-  if (domain !== 'all') qs = qs.filter(q => (q.domains && q.domains.includes(domain)) || q.q_type === domain);
+  if (domain === '__audio__') qs = qs.filter(isAudioQuestion);
+  else if (domain === '__images__') qs = qs.filter(isImageQuestion);
+  else if (domain !== 'all') qs = qs.filter(q => (q.domains && q.domains.includes(domain)) || q.q_type === domain);
   if (status === 'active') qs = qs.filter(q => !q.retired);
   else if (status === 'retired') qs = qs.filter(q => q.retired);
 
@@ -2113,7 +2620,12 @@ function getFilteredQuestions() {
 
 function renderQTable() {
   const qs = getFilteredQuestions();
-  const show = qs.slice(0, qDisplayCount);
+  const imageView = document.getElementById('qFilterDomain').value === '__images__';
+  const limit = imageView ? Math.max(200, qDisplayCount) : qDisplayCount;
+  const show = qs.slice(0, limit);
+  const hasImages = show.some(q => isImageQuestion(q) || isAudioQuestion(q));
+  document.getElementById('qImageHeader').hidden = !hasImages;
+  document.getElementById('qImageRule').hidden = !hasImages;
   document.getElementById('qCount').textContent = `${qs.length} questions`;
 
   const tbody = document.getElementById('qTableBody');
@@ -2123,7 +2635,7 @@ function renderQTable() {
     const statusTag = q.retired
       ? `<span class="tag stuck">${esc(q.retire_reason || 'retired')}</span>`
       : '<span class="tag esc">active</span>';
-    const domTags = (q.domains || []).map(d => `<span style="color:var(--purple);font-size:10px;">${esc(d)}</span>`).join(' ');
+    const domTags = (q.domains || (q.q_type ? [q.q_type.replaceAll('_',' ')] : [])).map(d => `<span style="color:var(--purple);font-size:10px;">${esc(d)}</span>`).join(' ');
     return `<tr>
       <td>${i + 1}</td>
       <td>${q.tier}</td>
@@ -2131,16 +2643,17 @@ function renderQTable() {
       <td>${q.correct}</td>
       <td class="${rateClass}">${rate}</td>
       <td>${statusTag}</td>
-      <td>${domTags}</td>
-      <td style="font-weight:600;color:var(--accent);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(q.answer)}">${esc(q.answer)}</td>
+      <td>${domTags}${Number.isInteger(q.image_level ?? q.audio_level) ? `<br>Level ${q.image_level ?? q.audio_level}` : ''}</td>
+      ${hasImages ? `<td>${imagePreview(q)}</td>` : ''}
+      <td style="font-weight:600;color:var(--accent);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(q.answer)}">${esc(q.answer)}${Number.isInteger(q.label_attempts) ? `<br><small>Label ${Number(q.label_hits)} / ${q.label_attempts}</small>` : ''}</td>
       <td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);" title="${esc(q.context)}">${esc(q.context)}</td>
     </tr>`;
   }).join('');
 
   const btn = document.getElementById('qLoadMore');
-  if (qs.length > qDisplayCount) {
+  if (qs.length > limit) {
     btn.style.display = 'inline-block';
-    document.getElementById('qShowing').textContent = qDisplayCount;
+    document.getElementById('qShowing').textContent = limit;
     document.getElementById('qTotal').textContent = qs.length;
   } else {
     btn.style.display = 'none';
@@ -2159,6 +2672,7 @@ let sbPollTimer = null;
 let sbLastStepCount = 0;
 
 function sandboxStart() {
+  document.getElementById('sbSnapshotSelect').value = '';
   const rounds = parseInt(document.getElementById('sbRounds').value) || 20;
   const greedy = document.getElementById('sbGreedy').checked ? 1 : 0;
   sbLastStepCount = 0;
@@ -2190,8 +2704,77 @@ function sandboxStop() {
   });
 }
 
+let lastProgressRead = 0;
+function activityWindows() {
+  if (Date.now()-lastProgressRead < 30000) return;
+  lastProgressRead = Date.now();
+  fetch('/sandbox/progress').then(r=>r.json()).then(data=>{
+    if (!data.recent) throw Error();
+    const panels = [data.previous,data.recent].filter(p=>p.epochs.length);
+    const target = document.getElementById('sbWindows');
+    if (!panels.length) { target.textContent='No complete applied sessions in recent history'; return; }
+    const rate=(n,d)=>d ? (n||0)+' / '+d : '—';
+    const table=(headers,rows)=>'<table><thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join('')+
+      '</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(c=>'<td>'+esc(String(c))+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+    const range=p=>'E'+p.epochs[0]+'–'+p.epochs[p.epochs.length-1]+' ('+p.epochs.length+')';
+    target.innerHTML=table(['Window','Transfer','Voluntary submits','Forced','Named skips','Games won / chosen','Notes · words','Python OK / runs','Opens / searches','Value targets / actions'],
+      panels.map(p=>{const c=p.counts;return [range(p),p.delta_pp.toFixed(1)+' pp',c.voluntary||0,c.forced||0,rate(c.named,c.routes_observed),
+       rate(c.chosen_correct,c.chosen_games),(c.notes||0)+' · '+(c.words||0),rate(c.ok,c.runs),rate(c.opened,c.searches),rate(c.targets,c.actions)];}));
+    const p=data.recent, c=p.counts;
+    const recall=k=>c[k+'_n'] ? (c[k+'_pre']||0)+' → '+(c[k+'_post']||0)+' of '+c[k+'_n'] : '—';
+    document.getElementById('sbOpportunities').innerHTML=table(['Latest window','Visits','Actions','Voluntary submits','Forced submits','Skips'],
+      Object.entries(p.pages).map(([name,v])=>[name,v.visits,v.actions,v.voluntary||0,v.forced||0,v.skips||0]))+
+      '<p>Exact passage recall · Opened '+recall('opened')+' · Comparison '+recall('comparison')+' · Delayed '+recall('delayed')+'</p>'+
+      '<p>Completed games won '+rate(c.wins,c.matches)+' · Non-echo runs '+rate(c.non_echo,c.runs)+' · Search service failures '+(c.study_events ? c.offline||0 : '—')+'</p>'+
+      '<p>Changed revisions '+(c.study_events ? c.revisions||0 : '—')+' · Replies '+(c.replies||0)+' · Reading advances '+(c.advances||0)+
+      ' · Image renders '+(c.image_generated||0)+' · Sound renders '+(c.audio_generated||0)+' · Skipped records '+data.skipped+'</p>';
+  }).catch(()=>{document.getElementById('sbWindows').textContent='History unavailable · reopen Labyrinth to load the updated server';});
+}
+
+function renderExploration(steps, summary) {
+  activityWindows();
+  const chosen=steps.filter(s=>s.io?.game_result && !s.io.forced);
+  document.getElementById('sbChosen').textContent='Selected session · voluntary game successes '+
+    (chosen.length ? chosen.filter(s=>s.io.game_result==='correct').length+' / '+chosen.length : '—')+
+    ' · voluntary submits '+steps.filter(s=>s.executed==='submit' && !s.io?.forced).length+
+    ' · saved notes '+steps.filter(s=>s.io?.note==='saved').length+
+    ' · pages opened '+steps.filter(s=>s.io?.lookup==='opened').length;
+
+  const count = key => steps.filter(s => s.io?.absorption === key).length;
+  document.getElementById('sbAbsorptions').textContent = summary?.absorptions ?? count('saved');
+  const instrumented = steps.some(s => s.io?.absorption);
+  document.getElementById('sbAbsorbDetail').textContent = instrumented ?
+    count('empty')+' empty · '+count('capped')+' capped · '+count('unavailable')+' unavailable' : '';
+  const games = steps.filter(s => s.io?.game_result);
+  const n = summary?.game_attempts ?? games.length;
+  const won = summary?.game_correct ?? games.filter(s => s.io.game_result==='correct').length;
+  document.getElementById('sbGames').textContent = n ? won+'/'+n : '—';
+  const exits = steps.filter(s => s.io?.destination).length;
+  const forced = steps.filter(s => s.io?.forced).length;
+  document.getElementById('sbExits').textContent = steps.length ? exits+' / '+forced : '—';
+}
+
+function renderSandboxPair(summary) {
+    const pair = summary?.comparison;
+    const learned = pair?.protocol === "reward_head_online_v1" ? pair : null;
+    document.getElementById('sbLearning').textContent = learned?.n ? (100*learned.pre).toFixed(1)+'% → '+(100*learned.post).toFixed(1)+'%' : '—';
+    document.getElementById('sbLearningDetail').textContent = learned?.n ?
+      'E'+pair.epoch+' · '+learned.n+' matched prompts · '+learned.updates+' updates · '+
+      (learned.applied ? 'Applied to trainer' : learned.learning_mode === 'continual' ? 'Not applied' : 'Trial only') : 'Awaiting learning session';
+    document.getElementById('sbDelta').textContent = learned?.n ? pair.delta_pp.toFixed(2)+' pp' : '—';
+    document.getElementById('sbPanel').textContent = learned?.n ? 'E'+pair.epoch+' · '+pair.n+' prompts · '+pair.gained+' gained, '+pair.lost+' lost' : '';
+    const check = learned?.precision;
+    const pre = check?.before, post = check?.after;
+    const change = check?.adjusted_delta_pp;
+    document.getElementById('sbAdjusted').textContent = Number.isFinite(change) ? change.toFixed(2)+' pp' : '—';
+    document.getElementById('sbAdjustedN').textContent = pre ? pre.eligible+' eligible prompts' : 'No paired diagnostic';
+    document.getElementById('sbLength').textContent = post ? pre.mean_chars.toFixed(1)+' → '+post.mean_chars.toFixed(1) : '—';
+    document.getElementById('sbFirst').textContent = post ? 'Answer first '+(100*pre.prefix).toFixed(1)+'% → '+(100*post.prefix).toFixed(1)+'%' : '';
+}
+
 function loadSandboxData() {
   fetch('/sandbox/data').then(r => r.json()).then(d => {
+    if (document.getElementById('sbSnapshotSelect').value) return;
     if (d.error) {
       document.getElementById('sbLog').innerHTML = `<div style="color:var(--red);">${esc(d.error)}</div>`;
       return;
@@ -2199,6 +2782,8 @@ function loadSandboxData() {
 
     const steps = d.steps || [];
     const summary = d.summary;
+    renderSandboxPair(summary);
+    renderExploration(steps, summary);
     const info = d.info;
     const running = d.running;
 
@@ -2227,7 +2812,7 @@ function loadSandboxData() {
     // KPIs
     document.getElementById('sbSteps').textContent = steps.length;
     const maxRound = steps.length > 0 ? Math.max(...steps.map(s => s.round || 0)) : 0;
-    document.getElementById('sbRoundsVal').textContent = maxRound;
+    document.getElementById('sbRoundsVal').textContent = summary?.rounds_completed ?? maxRound;
 
     if (steps.length > 0) {
       const last = steps[steps.length - 1];
@@ -2239,17 +2824,6 @@ function loadSandboxData() {
       document.getElementById('sbNovelty').textContent = avgNov.toFixed(3);
     }
 
-    // Absorptions and games from summary or count from steps
-    if (summary) {
-      document.getElementById('sbAbsorptions').textContent = summary.absorptions || 0;
-      const ga = summary.game_attempts || 0;
-      const gc = summary.game_correct || 0;
-      document.getElementById('sbGames').textContent = ga > 0 ? `${gc}/${ga}` : '-';
-    } else {
-      const absorbs = steps.filter(s => s.control === 'absorb').length;
-      document.getElementById('sbAbsorptions').textContent = absorbs;
-    }
-
     document.getElementById('sbStepCount').textContent = `${steps.length} steps`;
 
     // Control chart
@@ -2258,9 +2832,7 @@ function loadSandboxData() {
     renderSBBarChart('sbControlChart', controlCounts, 'sbControlChartInst');
 
     // Page chart
-    const pageCounts = {};
-    steps.forEach(s => { pageCounts[s.page] = (pageCounts[s.page] || 0) + 1; });
-    renderSBBarChart('sbPageChart', pageCounts, 'sbPageChartInst');
+    renderVisits(steps);
 
     // Head chart (line)
     renderSBLineChart('sbHeadChart', steps, 'sbHeadChartInst',
@@ -2314,13 +2886,89 @@ function loadSandboxData() {
   }).catch(() => {});
 }
 
+let visitGroups = new Map(), selectedPage = null;
+function renderVisits(steps) {
+  visitGroups = new Map();
+  let last;
+  for (const step of steps) {
+    const page = step.page || 'unknown';
+    if (!visitGroups.has(page)) visitGroups.set(page, []);
+    if (!last || last.page !== step.page || last.round !== step.round)
+      visitGroups.get(page).push([]);
+    visitGroups.get(page).at(-1).push(step);
+    last = step;
+  }
+  const buttons = document.getElementById('visitButtons');
+  buttons.replaceChildren();
+  for (const [page, visits] of visitGroups) {
+    const button = document.createElement('button');
+    button.textContent = page + ' · ' + visits.length;
+    button.onclick = () => selectPage(page);
+    buttons.append(button);
+  }
+  renderSBBarChart('sbPageChart', Object.fromEntries([...visitGroups].map(([p,v])=>[p,v.length])), 'sbPageChartInst');
+  selectPage(selectedPage, false);
+}
+
+function selectPage(page, focus = true) {
+  const panel = document.getElementById('visitPanel');
+  panel.hidden = !visitGroups.has(page);
+  if (panel.hidden) { selectedPage = null; return; }
+  const visits = visitGroups.get(page), menu = document.getElementById('visitNumber');
+  const previous = selectedPage === page ? menu.value : '';
+  selectedPage = page;
+  document.getElementById('visitTitle').textContent = page + ' · I/O';
+  menu.replaceChildren();
+  visits.forEach((v,i) => menu.add(new Option(
+    'Visit '+(i+1)+' · steps '+v[0].step+'–'+v.at(-1).step, String(i))));
+  menu.value = previous && visits[previous] ? previous : String(visits.length-1);
+  showVisit(!focus);
+  if (focus) panel.scrollIntoView({block:'nearest'});
+}
+
+function showVisit(keepScroll = false) {
+  const body = document.getElementById('visitBody');
+  const rows = visitGroups.get(selectedPage)[document.getElementById('visitNumber').value];
+  const field = (label, text) => text == null ? '' :
+    '<div><span style="color:var(--muted)">'+label+' </span><code style="white-space:pre-wrap">'+esc(text || '∅')+'</code></div>';
+  let html = rows[0].io ? '' : '<p>Earlier log · drafts and inputs may be missing. A submit may be logged on the following page.</p>';
+  for (const s of rows) {
+    const io = s.io || {};
+    const action = s.executed || s.control;
+    const reward = s.net_reward ?? s.reward;
+    html += '<div style="border-top:1px solid var(--border);padding:8px 0">'+
+      '<strong>#'+esc(s.step)+' · '+esc(action)+'</strong>'+
+      (io.forced ? ' · round limit' : '')+
+      (s.requested && s.requested !== action ? ' · requested '+esc(s.requested) : '')+
+      (reward == null ? '' : ' · reward '+Number(reward).toFixed(4))+
+      field('Route',io.route)+field('Navigation',io.destination)+field('Game',io.game_type)+field('Match',io.match)+field('Lookup',io.lookup)+field('Network',io.network)+field('Titles',io.results?.join(' · '))+field('Document',io.document)+field('Gallery rows',io.image_rows?.join(' '))+field('Note',io.note_id)+field('Revises',io.parent)+field('Game result',io.game_result)+field('Absorption',io.absorption)+
+      field('Passage offset',io.passage_start)+field('Input',io.context)+field('Options',(io.options || s.content_options)?.join(' · ') || null)+
+      field('Article',io.page_title)+field('Original URL',io.page_url || null)+field('Ollama model',io.model)+
+      field('Initial source',io.source)+field('Token buffer',io.token)+
+      field('Draft before',io.before)+field('Draft after',io.after)+
+      field('Tool input',io.request)+field('Status',s.tool_status)+
+      field(io.passage_start != null ? 'Passage' : io.offset == null ? 'Tool output' : 'Source at byte '+Number(io.offset),io.response)+
+      field('Copied to slot '+Number(io.slot),io.copied)+
+      (io.note ? (io.note === 'saved' ? field('Saved note',s.text_output) :
+        field('Writing',({opened:'Opened last note',empty:'Empty draft · nothing saved',limit:'Step limit · nothing saved',failed:'Save failed · draft retained'})[io.note])) :
+       io.empty ? field('Submission','Empty') : s.text_output ? field(s.io ? 'Selected' : 'Recorded output',s.text_output) : '');
+    if (/^[a-f0-9]{128}$/.test(io.audio)) {
+      const levels = io.audio.match(/../g).map(b=>(parseInt(b,16)&31)*8);
+      html += '<button data-bytes="'+levels.join(',')+'" onclick="playAudioPreview(this)">Play input preview</button>';
+    }
+    html += '</div>';
+  }
+  body.innerHTML = html;
+  if (!keepScroll) body.scrollTop = 0;
+}
+
 function renderSBBarChart(canvasId, counts, instVar) {
   const canvas = document.getElementById(canvasId);
   if (!canvas) return;
   const labels = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
   const data = labels.map(l => counts[l]);
 
-  if (window[instVar]) window[instVar].destroy();
+  Chart.getChart?.(canvas)?.destroy();
   window[instVar] = new Chart(canvas, {
     type: 'bar',
     data: {
@@ -2333,6 +2981,10 @@ function renderSBBarChart(canvasId, counts, instVar) {
       }]
     },
     options: {
+      ...(canvasId === 'sbPageChart' ? {
+        onClick: (_, hits) => { if (hits.length) selectPage(labels[hits[0].index]); },
+        onHover: (_, hits) => { canvas.style.cursor = hits.length ? 'pointer' : 'default'; }
+      } : {}),
       responsive: true, maintainAspectRatio: false,
       plugins: { legend: { display: false } },
       scales: {
@@ -2344,6 +2996,8 @@ function renderSBBarChart(canvasId, counts, instVar) {
 }
 
 function renderSBLineChart(canvasId, steps, instVar, series) {
+  stepCharts.set(canvasId, [canvasId, steps, instVar, series]);
+  steps = chartWindows.rows(steps, 'step');
   const canvas = document.getElementById(canvasId);
   if (!canvas) return;
   const labels = steps.map(s => s.step);
@@ -2358,7 +3012,7 @@ function renderSBLineChart(canvasId, steps, instVar, series) {
     fill: false,
   }));
 
-  if (window[instVar]) window[instVar].destroy();
+  Chart.getChart?.(canvas)?.destroy();
   window[instVar] = new Chart(canvas, {
     type: 'line',
     data: { labels, datasets },
@@ -2371,6 +3025,125 @@ function renderSBLineChart(canvasId, steps, instVar, series) {
       }
     }
   });
+}
+
+// ═══════════════════ SANDBOX SNAPSHOTS ═══════════════════
+
+
+
+function loadSnapshotList() {
+  fetch('/sandbox/snapshots').then(r => r.json()).then(d => {
+    const sel = document.getElementById('sbSnapshotSelect');
+    sel.innerHTML = '<option value="">Live / latest session</option>';
+    const snaps = d.snapshots || [];
+    if (snaps.length === 0) {
+      sel.innerHTML = '<option value="">Live / latest session</option>';
+      return;
+    }
+    for (const s of snaps) {
+      const ts = s.timestamp ? new Date(s.timestamp * 1000).toLocaleString() : '?';
+      const opt = document.createElement('option');
+      opt.value = s.file;
+      opt.textContent = `${ts} — ${s.steps_count} steps, ${s.rounds} rounds, WM ${s.wm_nodes}n/${s.wm_edges}e` +
+        (s.greedy ? ' [greedy]' : '');
+      sel.appendChild(opt);
+    }
+  }).catch(() => {});
+}
+
+function loadSnapshot() {
+  const sel = document.getElementById('sbSnapshotSelect');
+  const fname = sel.value;
+  sbLastStepCount = 0;
+  selectPage(null);
+  if (!fname) {
+    document.getElementById('sbSnapInfo').textContent = '';
+    loadSandboxData();
+    return;
+  }
+  if (sbPollTimer) { clearInterval(sbPollTimer); sbPollTimer = null; }
+
+  fetch(`/sandbox/snapshots/data?file=${encodeURIComponent(fname)}`).then(r => r.json()).then(d => {
+    if (sel.value !== fname) return;
+    if (d.error) {
+      document.getElementById('sbLog').innerHTML = `<div style="color:var(--red);">${esc(d.error)}</div>`;
+      return;
+    }
+
+    const steps = d.steps || [];
+    const summary = d.summary || {};
+    renderSandboxPair(summary);
+    renderExploration(steps, summary);
+    const info = d.info;
+
+    // Info line
+    if (info) {
+      document.getElementById('sbSnapInfo').textContent =
+        `Epoch ${info.epoch} | WM: ${info.wm_nodes}n, ${info.wm_edges}e`;
+    }
+
+    // KPIs
+    document.getElementById('sbSteps').textContent = steps.length;
+    const maxRound = steps.length > 0 ? Math.max(...steps.map(s => s.round || 0)) : 0;
+    document.getElementById('sbRoundsVal').textContent = summary.rounds_completed || maxRound;
+
+    if (steps.length > 0) {
+      const avgFam = steps.reduce((a, s) => a + (s.familiarity || 0), 0) / steps.length;
+      const avgConf = steps.reduce((a, s) => a + (s.confidence || 0), 0) / steps.length;
+      const avgNov = steps.reduce((a, s) => a + (s.novelty || 0), 0) / steps.length;
+      document.getElementById('sbFamiliarity').textContent = avgFam.toFixed(3);
+      document.getElementById('sbConfidence').textContent = avgConf.toFixed(3);
+      document.getElementById('sbNovelty').textContent = avgNov.toFixed(3);
+    }
+
+    // Control chart
+    const ctrl = summary.control_counts || {};
+    if (Object.keys(ctrl).length > 0) {
+      renderSBBarChart('sbControlChart', ctrl, '_sbCtrlChart');
+    }
+    // Page chart
+    renderVisits(steps);
+    // Head line chart
+    if (steps.length > 0) {
+      renderSBLineChart('sbHeadChart', steps, '_sbHeadLine', [
+        { label: 'Confidence', key: 'confidence', color: '#58a6ff' },
+        { label: 'Novelty', key: 'novelty', color: '#f0883e' },
+        { label: 'Familiarity', key: 'familiarity', color: '#56d364' },
+      ]);
+      renderSBLineChart('sbValueChart', steps, '_sbValLine', [
+        { label: 'Value', key: 'value', color: '#bc8cff' },
+        { label: 'Reward Pred', key: 'reward_pred', color: '#f778ba' },
+      ]);
+    }
+
+    // Step log
+    const logDiv = document.getElementById('sbLog');
+    document.getElementById('sbStepCount').textContent = `${steps.length} steps`;
+    logDiv.innerHTML = '';
+    const fragment = document.createDocumentFragment();
+    for (const s of steps) {
+      const div = document.createElement('div');
+      div.style.borderBottom = '1px solid var(--border)';
+      div.style.padding = '3px 0';
+      const ctrlColor = s.control === 'submit' ? 'var(--green)' :
+                        s.control === 'absorb' ? 'var(--purple)' :
+                        s.control === 'skip' ? 'var(--muted)' :
+                        s.control === 'generate' ? 'var(--yellow)' :
+                        s.control === 'optionState' ? 'var(--accent)' : 'var(--text)';
+      let line = `<span style="color:var(--muted);">[${s.step}]</span> ` +
+        `<span style="color:var(--muted);">${s.page || ''}</span> ` +
+        `<span style="color:${ctrlColor};font-weight:600;">${esc(s.control)}</span>` +
+        `  <span style="color:var(--muted);font-size:11px;">` +
+        `conf=${(s.confidence||0).toFixed(2)} nov=${(s.novelty||0).toFixed(2)} fam=${(s.familiarity||0).toFixed(2)} val=${(s.value||0).toFixed(2)}</span>`;
+      if (s.text_output) {
+        line += ` <span style="color:var(--accent);">"${esc(s.text_output)}"</span>`;
+      }
+      div.innerHTML = line;
+      fragment.appendChild(div);
+    }
+    logDiv.appendChild(fragment);
+    logDiv.scrollTop = 0;
+  }).catch(() => {});
 }
 
 // ═══════════════════ INIT ═══════════════════

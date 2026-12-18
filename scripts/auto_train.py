@@ -16,7 +16,6 @@ GenTrain DB refresh runs every GENTRAIN_REFRESH_INTERVAL cycles.
 import sys
 import os
 import time
-import json
 import subprocess
 import argparse
 from datetime import datetime
@@ -25,15 +24,17 @@ from datetime import datetime
 GENTRAIN_REFRESH_INTERVAL = 5   # Refresh GenTrain DB every N cycles
 GENTRAIN_FETCH_COUNT = 30       # Passages to fetch each refresh
 PAUSE_BETWEEN_CYCLES = 5        # Seconds to pause between cycles (cool-down)
-SANDBOX_EPOCH_INTERVAL = 50     # Run sandbox snapshot every N epochs
-SANDBOX_BASE_STEPS = 100        # Starting action steps for sandbox
-SANDBOX_STEP_INCREMENT = 25     # Increase steps by this each snapshot
+if __package__:
+    from .transfer_kpi import INTERVAL
+else:
+    from transfer_kpi import INTERVAL
 
 _TRAIN_EXTRA_ARGS = []  # Set by main() from --only flag
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+from pathlib import Path
+STOP_REQUEST = Path(PROJECT_ROOT) / "checkpoints" / ".stop_after_cycle"
 TRAIN_SCRIPT = os.path.join(PROJECT_ROOT, "scripts", "train_incremental.py")
 FETCH_SCRIPT = os.path.join(PROJECT_ROOT, "scripts", "fetch_general_train.py")
-SANDBOX_SCRIPT = os.path.join(PROJECT_ROOT, "scripts", "run_sandbox_snapshot.py")
 LOG_DIR = os.path.join(PROJECT_ROOT, "logs")
 LOG_FILE = os.path.join(LOG_DIR, "auto_train.log")
 
@@ -44,6 +45,12 @@ def log(msg, also_print=True):
     line = f"[{ts}] {msg}"
     if also_print:
         print(line, flush=True)
+        # Dashboard redirects stdout to this same file.
+        try:
+            if os.path.samestat(os.fstat(sys.stdout.fileno()), os.stat(LOG_FILE)):
+                return
+        except (OSError, AttributeError):
+            pass
     os.makedirs(LOG_DIR, exist_ok=True)
     with open(LOG_FILE, "a") as f:
         f.write(line + "\n")
@@ -67,49 +74,6 @@ def run_training_cycle():
         return "max_epoch_reached"
     else:
         return "failed"
-
-
-def get_current_epoch():
-    """Read current epoch from training history."""
-    history_path = os.path.join(PROJECT_ROOT, "checkpoints", "training_history.json")
-    if not os.path.exists(history_path):
-        return 0
-    try:
-        with open(history_path) as f:
-            history = json.load(f)
-        return history[-1]["epoch"] if history else 0
-    except (json.JSONDecodeError, KeyError, IndexError):
-        return 0
-
-
-def get_sandbox_session_count():
-    """Count existing sandbox snapshots to calculate step progression."""
-    index_path = os.path.join(PROJECT_ROOT, "data", "sandbox_snapshots", "index.json")
-    if not os.path.exists(index_path):
-        return 0
-    try:
-        with open(index_path) as f:
-            return len(json.load(f))
-    except (json.JSONDecodeError, IOError):
-        return 0
-
-
-def run_sandbox_snapshot(epoch):
-    """Run a sandbox snapshot with progressively increasing steps."""
-    session_num = get_sandbox_session_count()
-    steps = SANDBOX_BASE_STEPS + session_num * SANDBOX_STEP_INCREMENT
-    log(f"Running sandbox snapshot #{session_num + 1} at epoch {epoch} ({steps} steps)...")
-    result = subprocess.run(
-        [sys.executable, "-u", SANDBOX_SCRIPT, "--steps", str(steps)],
-        cwd=PROJECT_ROOT,
-        capture_output=False,
-        text=True,
-    )
-    if result.returncode == 0:
-        log(f"Sandbox snapshot complete ({steps} steps).")
-    else:
-        log(f"Sandbox snapshot failed (exit {result.returncode}) — continuing anyway.")
-    return result.returncode == 0
 
 
 def run_gentrain_refresh():
@@ -172,7 +136,9 @@ def main():
     log(f"Auto-train starting — {'indefinite' if args.cycles == 0 else f'{args.cycles} cycles'}")
     log(f"  Train script: {TRAIN_SCRIPT}")
     log(f"  GenTrain refresh: every {gentrain_interval} cycles ({GENTRAIN_FETCH_COUNT} passages)" if not args.no_gentrain else "  GenTrain refresh: disabled")
-    log(f"  Sandbox snapshots: every {SANDBOX_EPOCH_INTERVAL} epochs (base={SANDBOX_BASE_STEPS} steps, +{SANDBOX_STEP_INCREMENT}/session)" if not args.no_sandbox else "  Sandbox snapshots: disabled")
+    if args.no_sandbox:
+        os.environ["LABYRINTH_SKIP_SNAPSHOT"] = "1"
+    log(f"  Online sandbox and TextProd retest every {INTERVAL} epochs inside the training block")
     log(f"  Log file: {LOG_FILE}")
 
     if args.dry_run:
@@ -184,10 +150,12 @@ def main():
     cycle_num = 0
     cycle_times = []
     total_start = time.time()
-    _last_sandbox_epoch = 0  # Track last sandbox epoch to avoid duplicates
 
     try:
         while True:
+            if STOP_REQUEST.exists():
+                log("Stop requested by dashboard. Training block complete.")
+                break
             cycle_num += 1
             if args.cycles > 0 and cycle_num > args.cycles:
                 log(f"Reached {args.cycles} cycles — stopping.")
@@ -217,13 +185,6 @@ def main():
 
             log(f"Cycle {cycle_num} complete in {cycle_time/60:.1f} min")
 
-            # Sandbox snapshot every N epochs
-            if not args.no_sandbox:
-                current_epoch = get_current_epoch()
-                if current_epoch > 0 and current_epoch - _last_sandbox_epoch >= SANDBOX_EPOCH_INTERVAL:
-                    run_sandbox_snapshot(current_epoch)
-                    _last_sandbox_epoch = current_epoch
-
             print_summary(cycle_num, time.time() - total_start, cycle_times)
 
             # Brief pause between cycles
@@ -240,4 +201,18 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.path.insert(0, PROJECT_ROOT)
+    from src.utils.run_io import exclusive_run
+    with exclusive_run(os.path.join(PROJECT_ROOT, "checkpoints", ".auto_train.lock")):
+        from uuid import uuid4
+        from src.utils.run_io import atomic_output
+        session = os.environ['SUMMERTALK_SESSION'] = uuid4().hex
+        marker = STOP_REQUEST.with_name('.dashboard-session')
+        with atomic_output(marker) as f:
+            f.write(session)
+        STOP_REQUEST.unlink(missing_ok=True)
+        try:
+            main()
+        finally:
+            marker.unlink(missing_ok=True)
+            STOP_REQUEST.unlink(missing_ok=True)

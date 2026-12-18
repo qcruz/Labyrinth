@@ -24,7 +24,7 @@ Outputs: forward(state) -> (logits, value)
   - logits: per-option action scores
   - value: estimated return (PPO critic)
   - last_confidence: scalar transition confidence (will next state be more familiar?)
-  - last_novelty: scalar state familiarity (how well-known is current WM state?)
+  - last_novelty: predicted magnitude of the activation change
 """
 
 import torch
@@ -48,23 +48,17 @@ def _sinusoidal_pe(n_positions: int, d_model: int, device: torch.device) -> torc
 
 class TransformerActionNetwork(nn.Module):
     """
-    Transformer-based Actor-Critic with state-level confidence and novelty heads.
-
-    forward(state) -> (logits, value)           — backward compatible
-    an.last_confidence                          — scalar transition confidence
-    an.last_novelty                             — scalar state familiarity
-
-    Confidence head: Predicts whether next state will be more familiar (transition confidence).
-    Novelty head: Predicts how familiar the current WM activation state is (state familiarity).
-    Both are scalar outputs from the context token, active in ALL environments every step.
-    Supports variable option counts via structured (context, options) input.
+    Actor-critic with optional per-control transition forecasts. Call
+    select_transition after choosing an action to expose its familiarity
+    direction and activation-change estimates to the environment.
     """
 
     def __init__(self, input_size: int, num_actions: int, hidden_size: int = 64,
                  num_layers: int = 2, num_heads: int = 4,
                  component_splits: list[int] | None = None,
                  context_size: int | None = None,
-                 num_signals: int | None = None):
+                 num_signals: int | None = None,
+                 control_ids=None):
         super().__init__()
         self.num_actions = num_actions
         self.d_model = hidden_size
@@ -110,34 +104,26 @@ class TransformerActionNetwork(nn.Module):
         if self.num_extra_actions > 0:
             self.extra_action_head = nn.Linear(self.d_model, self.num_extra_actions)
 
-        # Value head: from context token + scalar heads + reward pred stats + growth
-        # confidence(1) + novelty(1) + reward_pred (mean, max, std)(3) + wm_growth(1) = 6
+        # Value head: from context token + scalar heads + reward pred stats + reserved channel
+        # confidence(1) + novelty(1) + reward_pred (mean, max, std)(3) + reserved(1) = 6
         self.value_head = nn.Sequential(
             nn.Linear(self.d_model + 6, self.d_model),
             nn.ReLU(),
             nn.Linear(self.d_model, 1),
         )
 
-        # Confidence head: predicts direction of familiarity change.
-        # >0.5 = "this action will move to more familiar WM state"
-        # <0.5 = "this action will move to less familiar WM state"
-        # Trained via MSE against sigmoid(fam_delta * scale).
-        # Active every step in ALL environments.
+        # Raw WM context predicts sigmoid(10 * change in familiarity).
         self.confidence_head = nn.Sequential(
-            nn.Linear(self.d_model, self.d_model),
+            nn.Linear(ctx_input_dim, self.d_model),
             nn.ReLU(),
             nn.Linear(self.d_model, 1),
             nn.Sigmoid(),
         )
 
-        # Novelty head: predicts magnitude of activation landscape change.
-        # High = "this action will cause a big state transition"
-        # Low = "state will stay similar after this action"
-        # Trained via MSE against sigmoid(L1_fingerprint_delta * scale).
-        # Independent from confidence (magnitude vs direction).
-        # Active every step in ALL environments.
+        # Context path for the magnitude of activation change.
+        # High = big state change expected, Low = state will stay similar.
         self.novelty_head = nn.Sequential(
-            nn.Linear(self.d_model, self.d_model),
+            nn.Linear(ctx_input_dim, self.d_model),
             nn.ReLU(),
             nn.Linear(self.d_model, 1),
             nn.Sigmoid(),
@@ -167,6 +153,71 @@ class TransformerActionNetwork(nn.Module):
             nn.ReLU(),
             nn.Linear(32, 1),
         )
+
+        # The extra weights start at zero so existing predictions survive migration.
+        self.transition_offset = None
+        if control_ids is not None:
+            ids = torch.tensor(sorted(control_ids), dtype=torch.float32)
+            self.register_buffer("transition_ids", ids)
+            self.transition_offset = nn.Parameter(torch.zeros(len(ids) + self._num_signals - 1, 2))
+
+        # Direct reward readout of the same raw bands and policy/value signals.
+        # Append last to preserve parameter order in existing Adam checkpoints.
+        self.reward_evidence = nn.Linear(ctx_input_dim + opt_input_dim + 2, 1, bias=False)
+        nn.init.zeros_(self.reward_evidence.weight)
+
+    def upgrade_controls(self, state, optimizer=None, prefix=""):
+        """Insert zero rows for new controls, preserving IDs and trailing signal rows."""
+        key = prefix + "transition_offset"
+        old = state.get(prefix + "transition_ids")
+        if old is None or key not in state or self.transition_offset is None:
+            return
+        ids = self.transition_ids.to(old.device)
+        if len(ids) <= len(old) or not torch.isin(old, ids).all():
+            return
+        shape = state[key].shape
+        if shape[0] - len(old) != self.transition_offset.shape[0] - len(ids):
+            return
+
+        def expand(tensor):
+            result = tensor.new_zeros(self.transition_offset.shape)
+            result[torch.searchsorted(ids, old).to(tensor.device)] = tensor[:len(old)]
+            result[len(ids):] = tensor[len(old):]
+            return result
+
+        state[key] = expand(state[key])
+        state[prefix + "transition_ids"] = ids.clone()
+        if optimizer and len(optimizer["param_groups"]) > 1:
+            index = optimizer["param_groups"][1]["params"][0]
+            moments = optimizer["state"].get(index, {})
+            for name, tensor in moments.items():
+                if torch.is_tensor(tensor) and tensor.shape == shape:
+                    moments[name] = expand(tensor)
+
+    def _load_from_state_dict(self, state_dict, prefix, *args):
+        self.upgrade_controls(state_dict, prefix=prefix)
+        # Preserve the old reward estimate exactly on the first resumed step.
+        key = prefix + "reward_evidence.weight"
+        if key not in state_dict and prefix + "reward_head.0.weight" in state_dict:
+            state_dict[key] = torch.zeros_like(self.reward_evidence.weight)
+        super()._load_from_state_dict(state_dict, prefix, *args)
+
+    def transition_predictions(self, context, options=None):
+        """Return context logits and predictions for selected or candidate actions."""
+        logits = torch.cat((self.confidence_head[:-1](context),
+                            self.novelty_head[:-1](context)), dim=-1)
+        if options is None or self.transition_offset is None:
+            return logits, logits.sigmoid()
+        identities = (options[..., -2:-1] == self.transition_ids).to(options.dtype)
+        signals = torch.cat((options[..., :-2], options[..., -1:]), dim=-1).tanh()
+        effects = torch.cat((identities, signals), dim=-1) @ self.transition_offset
+        base = logits.unsqueeze(-2) if options.ndim == context.ndim + 1 else logits
+        return logits, (base + effects).sigmoid()
+
+    def select_transition(self, action):
+        """Select the forecast made before the environment executed this action."""
+        if self.transition_offset is not None:
+            self.last_confidence, self.last_novelty = self.last_transitions[action].unbind(-1)
 
     def _parse_flat_state(self, state: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Parse flat state into context token and option tokens (legacy format)."""
@@ -268,23 +319,15 @@ class TransformerActionNetwork(nn.Module):
         # Context token output — used by scalar heads and value head
         ctx_output = output[:, 0, :]
 
-        # Scalar confidence: transition confidence from context token.
-        # Predicts if next action moves to more familiar WM state.
-        scalar_confidence = self.confidence_head(ctx_output).squeeze(-1)  # [batch]
-
-        # Scalar novelty: state familiarity from context token.
-        # Predicts how familiar the current WM activation state is.
-        scalar_novelty = self.novelty_head(ctx_output).squeeze(-1)  # [batch]
-
-        # Reward prediction: per-option, conditioned on (detached_ctx, option, conf, nov).
-        # All inputs detached so reward head trains independently.
-        ctx_detached = ctx_output.detach()  # [batch, d_model]
-        ctx_expanded = ctx_detached.unsqueeze(1).expand_as(opt_output)  # [batch, n_opts, d_model]
-        # Expand scalar heads to per-option for reward input
-        conf_expanded = scalar_confidence.detach().unsqueeze(-1).unsqueeze(-1).expand(
-            batch_size, num_options, 1)  # [batch, n_opts, 1]
-        nov_expanded = scalar_novelty.detach().unsqueeze(-1).unsqueeze(-1).expand(
-            batch_size, num_options, 1)  # [batch, n_opts, 1]
+        # A state value precedes action selection. Reward uses each candidate's
+        # own forecasts, detached from the independent transition optimizer.
+        base, transitions = self.transition_predictions(context, options)
+        scalar_confidence, scalar_novelty = base.sigmoid().unbind(-1)
+        if self.transition_offset is None:
+            transitions = transitions.unsqueeze(1).expand(-1, num_options, -1)
+        self.last_transitions = (transitions if is_batched_original else transitions[0]).detach()
+        ctx_expanded = ctx_output.detach().unsqueeze(1).expand_as(opt_output)
+        conf_expanded, nov_expanded = transitions.detach().split(1, dim=-1)
         rew_input = torch.cat([
             ctx_expanded,
             opt_output.detach(),
@@ -293,27 +336,37 @@ class TransformerActionNetwork(nn.Module):
         ], dim=-1)  # [batch, n_opts, 2*d_model + 2]
         reward_pred = self.reward_head(rew_input).squeeze(-1)  # [batch, n_opts]
 
+        # One feed-forward pass. Value summarizes the preliminary rewards,
+        # then its detached estimate completes the immediate reward prediction.
+        # No action outcome or ground truth enters either forecast.
+        evidence = torch.cat((context.detach().unsqueeze(1).expand(-1, num_options, -1),
+                              options.detach(), option_logits.detach().unsqueeze(-1)), dim=-1)
+        weights = self.reward_evidence.weight
+        reward_pred = reward_pred + F.linear(evidence, weights[:, :-1]).squeeze(-1)
+
         # Value head: ctx + scalar heads + reward pred stats — all detached.
         def _head_stats(t):
             """Compute (mean, max, std) across options dim for value head input."""
             return torch.cat([
                 t.detach().mean(dim=-1, keepdim=True),
                 t.detach().max(dim=-1, keepdim=True)[0],
-                t.detach().std(dim=-1, keepdim=True).clamp(min=1e-6),
+                t.detach().std(dim=-1, keepdim=True, correction=int(t.shape[-1] > 1)).clamp(min=1e-6),
             ], dim=-1)  # [batch, 3]
 
-        # WM growth rate — set externally by training loop, default 0.5 (neutral)
-        growth_rate = getattr(self, '_wm_growth_rate', 0.5)
-        growth_t = torch.full((batch_size, 1), growth_rate, device=device)
+        # Retain the legacy input width without feeding global growth or
+        # realized reward history into the predictor.
+        reserved = ctx_output.new_zeros((batch_size, 1))
 
         val_input = torch.cat([
             ctx_output.detach(),                         # [batch, d_model]
             scalar_confidence.detach().unsqueeze(-1),  # [batch, 1]
             scalar_novelty.detach().unsqueeze(-1),      # [batch, 1]
             _head_stats(reward_pred),                   # [batch, 3]
-            growth_t,                                    # [batch, 1]
+            reserved,                                    # [batch, 1]
         ], dim=-1)  # [batch, d_model + 6]
+        self.last_value_input = (val_input if is_batched_original else val_input[0]).detach()
         value = self.value_head(val_input).squeeze(-1)
+        reward_pred = reward_pred + weights[0, -1] * value.detach().unsqueeze(-1)
 
         if not is_batched_original:
             logits = logits.squeeze(0)

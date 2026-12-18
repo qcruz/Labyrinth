@@ -10,6 +10,9 @@ distractors (4 wrong options). Sources:
 Same tier system: 10 tiers, percentile-ranked, freshness-weighted sampling.
 """
 
+from src.utils.run_io import atomic_output, read_json_retry
+from src.data_generators.arithmetic import validate as validate_arithmetic
+
 import hashlib
 import json
 import os
@@ -51,13 +54,12 @@ class TextProdDB:
         """Load DB from disk. Import from sources if empty, refresh on every load."""
         if os.path.exists(self.db_path):
             try:
-                with open(self.db_path) as f:
-                    data = json.load(f)
+                data = read_json_retry(self.db_path)
                 if isinstance(data, dict):
                     self.questions = data.get("questions", [])
                     self.stats = data.get("stats", self.stats)
-            except (json.JSONDecodeError, IOError):
-                pass
+            except (json.JSONDecodeError, IOError) as exc:
+                raise RuntimeError(f"Unable to read TextProd database {self.db_path}") from exc
         self._loaded = True
 
         if not self.questions:
@@ -71,13 +73,16 @@ class TextProdDB:
         self.retire_hopeless()
         self.unretire_sample()
         self.rerank_questions()
-        os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
+        self.flush()
+
+    def flush(self):
+        """Persist attempts without changing sampling, retirement or tier state."""
         data = {
             "version": 2,
             "questions": self.questions,
             "stats": self.stats,
         }
-        with open(self.db_path, "w") as f:
+        with atomic_output(self.db_path) as f:
             json.dump(data, f)
 
     def _import_all_sources(self):
@@ -89,6 +94,10 @@ class TextProdDB:
         self._import_from_analogies()
         self._import_from_sequences()
         self._import_from_word_relations()
+        self._import_python()
+        self._import_vision()
+        self._import_audio()
+        self._import_media_curriculum()
         if self.questions:
             self.save()
 
@@ -125,6 +134,13 @@ class TextProdDB:
 
             correct = mq.get("correct", "")
             if not correct:
+                continue
+
+            # A restored older source database may still contain left-to-right labels.
+            try:
+                validate_arithmetic(mq.get("context_tokens", []), correct,
+                                    mq.get("distractors", []), mq.get("q_type"))
+            except ValueError:
                 continue
 
             # Truncate at first "?" to make it a pure prefix (last-token format)
@@ -199,7 +215,9 @@ class TextProdDB:
         existing_ids = {q.get("id") for q in self.questions}
         answer_counts: dict[str, int] = {}
         for q in self.questions:
-            answer_counts[q["answer"]] = answer_counts.get(q["answer"], 0) + 1
+            _ans = q.get("answer") or (q.get("masked_tokens", [None])[0] if q.get("masked_tokens") else "")
+            if _ans:
+                answer_counts[_ans] = answer_counts.get(_ans, 0) + 1
 
         imported = 0
         for gq in gt_questions:
@@ -283,7 +301,9 @@ class TextProdDB:
         existing_ids = {q.get("id") for q in self.questions}
         answer_counts: dict[str, int] = {}
         for q in self.questions:
-            answer_counts[q["answer"]] = answer_counts.get(q["answer"], 0) + 1
+            _ans = q.get("answer") or (q.get("masked_tokens", [None])[0] if q.get("masked_tokens") else "")
+            if _ans:
+                answer_counts[_ans] = answer_counts.get(_ans, 0) + 1
 
         imported = 0
         for wq in wc_questions:
@@ -349,7 +369,9 @@ class TextProdDB:
         existing_ids = {q.get("id") for q in self.questions}
         answer_counts: dict[str, int] = {}
         for q in self.questions:
-            answer_counts[q["answer"]] = answer_counts.get(q["answer"], 0) + 1
+            _ans = q.get("answer") or (q.get("masked_tokens", [None])[0] if q.get("masked_tokens") else "")
+            if _ans:
+                answer_counts[_ans] = answer_counts.get(_ans, 0) + 1
 
         imported = 0
         questions_to_add = []
@@ -471,7 +493,9 @@ class TextProdDB:
         existing_ids = {q.get("id") for q in self.questions}
         answer_counts: dict[str, int] = {}
         for q in self.questions:
-            answer_counts[q["answer"]] = answer_counts.get(q["answer"], 0) + 1
+            _ans = q.get("answer") or (q.get("masked_tokens", [None])[0] if q.get("masked_tokens") else "")
+            if _ans:
+                answer_counts[_ans] = answer_counts.get(_ans, 0) + 1
 
         imported = 0
         pairs_by_relation: dict[str, list[tuple[str, str]]] = {}
@@ -545,7 +569,9 @@ class TextProdDB:
         existing_ids = {q.get("id") for q in self.questions}
         answer_counts: dict[str, int] = {}
         for q in self.questions:
-            answer_counts[q["answer"]] = answer_counts.get(q["answer"], 0) + 1
+            _ans = q.get("answer") or (q.get("masked_tokens", [None])[0] if q.get("masked_tokens") else "")
+            if _ans:
+                answer_counts[_ans] = answer_counts.get(_ans, 0) + 1
 
         imported = 0
         sequences = []
@@ -639,7 +665,9 @@ class TextProdDB:
         existing_ids = {q.get("id") for q in self.questions}
         answer_counts: dict[str, int] = {}
         for q in self.questions:
-            answer_counts[q["answer"]] = answer_counts.get(q["answer"], 0) + 1
+            _ans = q.get("answer") or (q.get("masked_tokens", [None])[0] if q.get("masked_tokens") else "")
+            if _ans:
+                answer_counts[_ans] = answer_counts.get(_ans, 0) + 1
 
         imported = 0
         questions_to_add = []
@@ -733,6 +761,95 @@ class TextProdDB:
 
         return imported
 
+    def _import_python(self):
+        path = os.path.join(os.path.dirname(DB_PATH), "coding", "pilot.json")
+        if os.path.abspath(self.db_path) != os.path.abspath(DB_PATH) or not os.path.exists(path):
+            return 0
+        ids = {q["id"] for q in self.questions}
+        try:
+            new = [q for q in read_json_retry(path)["questions"] if q["id"] not in ids]
+        except TimeoutError:
+            print("Coding import deferred until next refresh", flush=True)
+            return 0
+        self.questions.extend(new)
+        return len(new)
+
+    def _import_vision(self):
+        """Import only the exposure split, preserving all existing counters and retirements."""
+        path = os.path.join(os.path.dirname(DB_PATH), "vision", "pilot.json")
+        if os.path.abspath(self.db_path) != os.path.abspath(DB_PATH) or not os.path.isfile(path):
+            return 0
+        try:
+            pilot = read_json_retry(path)
+        except TimeoutError:
+            print("Image import deferred until next refresh", flush=True)
+            return 0
+        if pilot["split"] != "train":
+            raise ValueError("Expected the training split of the image pilot")
+        ids = {q["id"] for q in self.questions}
+        new = []
+        for q in pilot["questions"]:
+            if q["id"] in ids:
+                continue
+            if (q["source"] not in {"bitmap_v1", "mnist_train"} or len(q["image"]) != 8
+                    or any(type(x) is not int or not 0 <= x < 256 for x in q["image"])):
+                raise ValueError("Invalid image pilot row")
+            ids.add(q["id"])
+            new.append(q)
+        self.questions.extend(new)
+        return len(new)
+
+    def _import_audio(self):
+        path = os.path.join(os.path.dirname(DB_PATH), "audio", "pilot.json")
+        if os.path.abspath(self.db_path) != os.path.abspath(DB_PATH) or not os.path.isfile(path):
+            return 0
+        try:
+            pilot = read_json_retry(path)
+        except TimeoutError:
+            print("Audio import deferred until next refresh",flush=True)
+            return 0
+        if pilot["split"] != "train":
+            raise ValueError("Expected audio training data")
+        from src.tools.audio_gen import encode
+        ids = {q["id"] for q in self.questions}
+        new = []
+        for q in pilot["questions"]:
+            if q["id"] in ids:
+                continue
+            if q["source"] != "tones_train":
+                raise ValueError("Unexpected audio source")
+            encode(q["audio"])
+            ids.add(q["id"])
+            new.append(q)
+        self.questions.extend(new)
+        return len(new)
+
+    def _import_media_curriculum(self):
+        path = os.path.join(os.path.dirname(self.db_path), "media_v2.json")
+        if not os.path.isfile(path):
+            return 0
+        data = read_json_retry(path)
+        if data["split"] != "train":
+            raise ValueError("Expected media training split")
+        ids = {q["id"] for q in self.questions}
+        new = []
+        for q in data["questions"]:
+            if q["id"] in ids:
+                continue
+            kind = q["q_type"].split("_")[0]
+            generation = "_generate_" in q["q_type"]
+            frame = q["media_target" if generation else kind]
+            if (q["source"] != "media_v2_train" or kind not in ("image", "audio")
+                    or q.get("generate") != (kind if generation else None)
+                    or (generation and ("image" in q or "audio" in q))
+                    or len(frame) != (8 if kind == "image" else 64)
+                    or any(type(x) is not int or not 0 <= x <= 255 for x in frame)):
+                raise ValueError("Invalid media example")
+            ids.add(q["id"])
+            new.append(q)
+        self.questions.extend(new)
+        return len(new)
+
     def refresh(self):
         """Re-import any new questions from all sources."""
         added = 0
@@ -743,12 +860,25 @@ class TextProdDB:
         added += self._import_from_analogies() or 0
         added += self._import_from_sequences() or 0
         added += self._import_from_word_relations() or 0
+        added += self._import_python()
+        vision = self._import_vision() + self._import_audio() + self._import_media_curriculum()
         if added:
             self.save()
-        return added
+        elif vision:
+            self.flush()
+        return added + vision
 
     def active_questions(self) -> list[dict]:
-        return [q for q in self.questions if not q.get("retired", False)]
+        result = []
+        for q in self.questions:
+            if q.get("retired", False):
+                continue
+            # Ensure question has a valid answer
+            ans = q.get("answer") or (q.get("masked_tokens", [None])[0] if q.get("masked_tokens") else None)
+            if not ans:
+                continue
+            result.append(q)
+        return result
 
     def sample_question(self, difficulty: int = 1) -> dict | None:
         """Sample a question randomly from the full active pool.
@@ -785,15 +915,25 @@ class TextProdDB:
                 return q
         return pool[-1]
 
-    def record_attempt(self, question_id: str, correct: bool):
+    def record_attempt(self, question_id: str, correct: bool) -> bool:
+        """Record an attempt. Returns True if this was the first correct answer."""
+        first_correct = False
         for q in self.questions:
             if q.get("id") == question_id:
+                if "audio" in q or "image" in q:
+                    self.stats["image_scoring"] = "exact_label_v2"
+                    q["label_attempts"] = q.get("label_attempts",0) + 1
+                    q["label_hits"] = q.get("label_hits",0) + int(correct)
                 q["attempts"] = q.get("attempts", 0) + 1
                 if correct:
-                    q["correct_count"] = q.get("correct_count", 0) + 1
+                    old_cc = q.get("correct_count", 0)
+                    q["correct_count"] = old_cc + 1
+                    if old_cc == 0:
+                        first_correct = True
                 q["last_used"] = int(time.time())
                 self.stats["total_attempts"] = self.stats.get("total_attempts", 0) + 1
                 break
+        return first_correct
 
     def retire_hopeless(self):
         """Retire a sample of questions that have never been answered correctly.
@@ -830,7 +970,9 @@ class TextProdDB:
         Each save, ~1% of retired questions are checked. Each checked
         question has a 10% chance of being unretired (attempts/correct reset).
         """
-        retired = [q for q in self.questions if q.get("retired", False)]
+        # A deliberate curation decision must survive random second chances.
+        retired = [q for q in self.questions if q.get("retired", False)
+                   and not str(q.get("retire_reason", "")).startswith("curated_")]
         if not retired:
             return 0
 
@@ -858,7 +1000,7 @@ class TextProdDB:
         if not rankable:
             return
 
-        to_rank = [(q["correct_count"] / q["attempts"], q) for q in rankable]
+        to_rank = [(q.get("correct_count", q.get("correct", 0)) / q["attempts"], q) for q in rankable]
         to_rank.sort(key=lambda x: x[0], reverse=True)
         n = len(to_rank)
         for i, (rate, q) in enumerate(to_rank):

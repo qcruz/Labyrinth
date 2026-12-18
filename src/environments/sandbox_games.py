@@ -187,6 +187,7 @@ SCRAMBLE_WORDS = [
     "dance", "smile", "sleep", "watch", "think", "speak", "write", "plant",
     "train", "brain", "chain", "grain", "plain", "saint", "paint", "faint",
     "mount", "count", "found", "sound", "round", "bound", "ground", "hound",
+    "garden", "window", "forest", "planet", "bridge",
 ]
 
 
@@ -205,8 +206,9 @@ def generate_scramble() -> dict:
     same_len = [w for w in SCRAMBLE_WORDS if len(w) == len(word) and w != word]
     random.shuffle(same_len)
     distractors = same_len[:4]
-    while len(distractors) < 4:
-        distractors.append(word[::-1])  # reversed as fallback
+    if len(distractors) < 4:
+        others = [w for w in SCRAMBLE_WORDS if w != word and w not in distractors]
+        distractors.extend(random.sample(others, 4 - len(distractors)))
 
     options = list(distractors)
     correct_pos = random.randint(0, 4)
@@ -309,7 +311,7 @@ def generate_odd_one_out() -> dict:
     odd_cat = random.choice([c for c in categories if c != main_cat])
 
     main_items = list(ODD_ONE_OUT_CATEGORIES[main_cat])
-    odd_items = list(ODD_ONE_OUT_CATEGORIES[odd_cat])
+    odd_items = [word for word in ODD_ONE_OUT_CATEGORIES[odd_cat] if word not in main_items]
 
     random.shuffle(main_items)
     group = main_items[:4]
@@ -363,7 +365,7 @@ def _c4_drop(board: list[list[int]], col: int, player: int) -> int:
     return -1
 
 
-def generate_connect4() -> dict:
+def generate_connect4(position=None) -> dict:
     """Generate a Connect 4 position and ask for best move.
 
     Creates a mid-game board (few random moves played), then identifies
@@ -371,39 +373,36 @@ def generate_connect4() -> dict:
     """
     board = [[0] * 7 for _ in range(6)]
 
-    # Play 4-8 random moves to create a mid-game position
-    num_moves = random.randint(4, 8)
-    for m in range(num_moves):
-        player = 1 if m % 2 == 0 else 2
-        valid = [c for c in range(7) if board[0][c] == 0]
-        if not valid:
-            break
-        col = random.choice(valid)
-        _c4_drop(board, col, player)
-
-    # Find if there's a winning move for player 1
-    best_col = None
-    valid_cols = [c for c in range(7) if board[0][c] == 0]
-
-    for col in valid_cols:
-        test_board = [row[:] for row in board]
-        _c4_drop(test_board, col, 1)
-        if _c4_check_win(test_board, 1):
-            best_col = col
-            break
-
-    # If no winning move, check for blocking move
-    if best_col is None:
-        for col in valid_cols:
-            test_board = [row[:] for row in board]
-            _c4_drop(test_board, col, 2)
-            if _c4_check_win(test_board, 2):
-                best_col = col
+    # Keep X to move. Skip a pair that would end the game.
+    for _ in range(random.randint(2, 4) if position is None else 0):
+        trial = [row[:] for row in board]
+        for player in (1, 2):
+            col = random.choice([c for c in range(7) if not trial[0][c]])
+            _c4_drop(trial, col, player)
+            if _c4_check_win(trial, player):
                 break
+        else:
+            board = trial
 
-    # If no tactical move, pick center-ish
-    if best_col is None:
-        best_col = random.choice(valid_cols) if valid_cols else 3
+    if position is not None:
+        board = [row[:] for row in position]
+
+    valid_cols = [c for c in range(7) if not board[0][c]]
+
+    def winning_moves(player):
+        wins = []
+        for col in valid_cols:
+            trial = [row[:] for row in board]
+            _c4_drop(trial, col, player)
+            if _c4_check_win(trial, player):
+                wins.append(col)
+        return wins
+
+    best = winning_moves(1) or winning_moves(2)
+    if not best:
+        distance = min(abs(c-3) for c in valid_cols)
+        best = [c for c in valid_cols if abs(c-3) == distance]
+    best_col = best[0]
 
     # Present board as tokens
     sym = {0: ".", 1: "X", 2: "O"}
@@ -413,7 +412,7 @@ def generate_connect4() -> dict:
         for val in row:
             tokens.append(sym[val])
 
-    tokens += ["play", "column", "?"]
+    tokens += ["X", "play", "column", "win", "or", "block", "else", "center", "?"]
 
     # Options: 5 valid columns (or fewer if board is mostly full)
     if len(valid_cols) >= 5:
@@ -425,8 +424,6 @@ def generate_connect4() -> dict:
         option_cols.insert(correct_pos, best_col)
     else:
         option_cols = list(valid_cols)
-        while len(option_cols) < 5:
-            option_cols.append(best_col)  # pad
         correct_pos = option_cols.index(best_col)
 
     options = [str(c + 1) for c in option_cols]  # 1-indexed for display
@@ -436,7 +433,8 @@ def generate_connect4() -> dict:
         "tokens": tokens,
         "options": options,
         "correct": correct,
-        "type": "connect4",
+        "accepted": [str(c + 1) for c in best if c in option_cols],
+        "type": "connect4", "board": board,
     }
 
 
@@ -473,20 +471,17 @@ def generate_snake() -> dict:
 
     # Determine best move (toward food, avoiding walls/tail)
     move_map = {"up": (-1, 0), "down": (1, 0), "left": (0, -1), "right": (0, 1)}
-    best_move = None
-    best_dist = float("inf")
+    distances = {}
     blocked = set(tail)
 
     for move_name, (dx, dy) in move_map.items():
         nx, ny = hx + dx, hy + dy
         if 0 <= nx < grid_size and 0 <= ny < grid_size and (nx, ny) not in blocked:
             dist = abs(nx - food[0]) + abs(ny - food[1])
-            if dist < best_dist:
-                best_dist = dist
-                best_move = move_name
+            distances[move_name] = dist
 
-    if best_move is None:
-        best_move = "up"
+    shortest = min(distances.values())
+    best_moves = [move for move, distance in distances.items() if distance == shortest]
 
     # Present board as tokens
     tokens = ["snake", f"{grid_size}x{grid_size}"]
@@ -508,7 +503,8 @@ def generate_snake() -> dict:
     return {
         "tokens": tokens,
         "options": options,
-        "correct": best_move,
+        "correct": best_moves[0],
+        "accepted": best_moves,
         "type": "snake",
     }
 
@@ -557,6 +553,7 @@ def generate_tamagotchi() -> dict:
         "tokens": tokens,
         "options": options,
         "correct": correct_action,
+        "accepted": [TAMA_ACTION_MAP[k] for k, v in needs.items() if v == needs[urgent_need]],
         "type": "tamagotchi",
     }
 
@@ -590,3 +587,18 @@ def generate_game(game_type: str | None = None) -> dict:
     if game_type is None or game_type not in GAME_GENERATORS:
         game_type = random.choice(GAME_TYPES)
     return GAME_GENERATORS[game_type]()
+
+
+def continue_connect4(board, move):
+    board = [row[:] for row in board]
+    if move not in list("1234567") or _c4_drop(board, int(move)-1, 1)<0:
+        return board,"invalid"
+    if _c4_check_win(board,1):
+        return None,"win"
+    legal = [i for i in range(7) if not board[0][i]]
+    if not legal:
+        return None,"draw"
+    _c4_drop(board,random.choice(legal),2)
+    if _c4_check_win(board,2):
+        return None,"loss"
+    return (board,"playing") if 0 in board[0] else (None,"draw")

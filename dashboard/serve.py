@@ -17,6 +17,11 @@ import sys
 import signal
 import subprocess
 import argparse
+from pathlib import Path
+if __package__:
+    from . import experience
+else:
+    import experience
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DASHBOARD_DIR = os.path.join(ROOT, "dashboard")
@@ -31,21 +36,41 @@ _autotrain_proc = None
 _sandbox_proc = None
 
 
+def _find_checkpoint():
+    """Find the active checkpoint file."""
+    for name in ["incremental_v44_rewhead.pt", "incremental_v43_ctx_only.pt", "leading_model.pt"]:
+        p = os.path.join(ROOT, "checkpoints", name)
+        if os.path.exists(p):
+            return p
+    return None
+
+
 def _is_running():
     global _autotrain_proc
-    if _autotrain_proc is None:
-        return False
-    poll = _autotrain_proc.poll()
-    if poll is not None:
+    if _autotrain_proc is not None:
+        if _autotrain_proc.poll() is None:
+            return True
         _autotrain_proc = None
+    # An auto-trainer can outlive the applet or be started from a terminal.
+    import fcntl
+    try:
+        with open(os.path.join(ROOT, "checkpoints", ".auto_train.lock"), "rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except FileNotFoundError:
         return False
-    return True
+    except BlockingIOError:
+        return True
+    return False
+
+
+def _stop_request():
+    return os.path.join(ROOT, "checkpoints", ".stop_after_cycle")
 
 
 def _start_autotrain(max_epoch=0, only=""):
     global _autotrain_proc
     if _is_running():
-        return {"ok": False, "error": "Already running", "pid": _autotrain_proc.pid}
+        return {"ok": False, "error": "Already running", "pid": _autotrain_proc.pid if _autotrain_proc else None}
     os.makedirs(os.path.dirname(AUTOTRAIN_LOG), exist_ok=True)
     # Trim log if over 1MB
     if os.path.exists(AUTOTRAIN_LOG):
@@ -82,6 +107,10 @@ def _stop_autotrain():
     global _autotrain_proc
     if not _is_running():
         return {"ok": True, "msg": "Not running"}
+    if _autotrain_proc is None:
+        with open(_stop_request(), "a"):
+            pass
+        return {"ok": True, "msg": "Stopping after this training block"}
     pid = _autotrain_proc.pid
     # Kill the autotrain wrapper and any child train_incremental processes
     try:
@@ -99,21 +128,15 @@ def _stop_autotrain():
     return {"ok": True, "pid": pid, "msg": "Stopped"}
 
 
-def _new_checkpoint():
+def _new_checkpoint(direct_pack=False):
     """Clear dashboard history and create a fresh checkpoint with preloaded WM."""
     if _is_running():
         return {"ok": False, "error": "Stop training first"}
 
-    # Clear history
-    if os.path.exists(HISTORY_PATH):
-        with open(HISTORY_PATH, "w") as f:
-            f.write("[]")
-
     # Build fresh checkpoint via subprocess
-    # Uses build_wm_enriched() from train_incremental to get the standard WM
     script = os.path.join(ROOT, "scripts", "new_checkpoint.py")
     result = subprocess.run(
-        [sys.executable, "-u", script],
+        [sys.executable, "-u", script] + (["--direct-pack"] if direct_pack else []),
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -121,7 +144,94 @@ def _new_checkpoint():
     )
     if result.returncode != 0:
         return {"ok": False, "error": result.stderr[-500:] if result.stderr else "Unknown error"}
-    return {"ok": True, "msg": "Fresh checkpoint created, history cleared"}
+    return {"ok": True, "msg": result.stdout.strip().splitlines()[-1]}
+
+
+def _db_checkpoint(db, action, name=""):
+    if action not in ("list", "save") and _is_running():
+        return {"ok": False, "error": "Stop training before changing the active database."}
+    try:
+        if ROOT not in sys.path:
+            sys.path.insert(0, ROOT)
+        from scripts.db_checkpoint import manage
+        return manage(db, action, name)
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def _list_checkpoints():
+    """List available .pt checkpoint files, newest first."""
+    ckpt_dir = os.path.join(ROOT, "checkpoints")
+    if not os.path.isdir(ckpt_dir):
+        return {"checkpoints": []}
+    files = []
+    for name in os.listdir(ckpt_dir):
+        if not name.endswith(".pt"):
+            continue
+        p = os.path.join(ckpt_dir, name)
+        stat = os.stat(p)
+        files.append({
+            "name": name,
+            "size_mb": round(stat.st_size / 1_048_576, 1),
+            "modified": int(stat.st_mtime),
+        })
+    files.sort(key=lambda f: f["modified"], reverse=True)
+    # Mark which one is currently active
+    active = _find_checkpoint()
+    active_name = os.path.basename(active) if active else None
+    return {"checkpoints": files, "active": active_name}
+
+
+def _restore_checkpoint(name):
+    """Restore a checkpoint by making it the active one.
+
+    Copies the selected file to the active checkpoint path.
+    Training must be stopped first.
+    """
+    if _is_running():
+        return {"ok": False, "error": "Stop training first"}
+
+    ckpt_dir = os.path.join(ROOT, "checkpoints")
+    if os.path.basename(name) != name or not name.endswith(".pt"):
+        return {"ok": False, "error": "Invalid checkpoint name"}
+    if name.startswith("saved_ep"):
+        result = subprocess.run(
+            [sys.executable, os.path.join(ROOT, "scripts", "new_checkpoint.py"), "--restore", name],
+            cwd=ROOT, capture_output=True, text=True, timeout=120)
+        if result.returncode:
+            return {"ok": False, "error": result.stderr[-500:]}
+        return {"ok": True, "msg": result.stdout.strip().splitlines()[-1]}
+    source = os.path.join(ckpt_dir, name)
+    if not os.path.exists(source):
+        return {"ok": False, "error": f"Checkpoint not found: {name}"}
+
+    # Target is always the first entry in _find_checkpoint's search list
+    target = os.path.join(ckpt_dir, "incremental_v44_rewhead.pt")
+
+    if os.path.abspath(source) == os.path.abspath(target):
+        return {"ok": True, "msg": "Already the active checkpoint"}
+
+    import shutil
+    import time
+    if ROOT not in sys.path:
+        sys.path.insert(0, ROOT)
+    from src.utils.run_io import atomic_output, check_space, exclusive_run
+    try:
+        with exclusive_run(os.path.join(ckpt_dir, ".auto_train.lock")), \
+                exclusive_run(os.path.join(ckpt_dir, ".trainer.lock")):
+            size = os.path.getsize(source)
+            if os.path.exists(target):
+                check_space(ckpt_dir, size + os.path.getsize(target))
+                backup = os.path.join(ckpt_dir, f"pre_restore_backup_{time.time_ns()}.pt")
+                with open(target, "rb") as src, atomic_output(backup, "wb") as dest:
+                    shutil.copyfileobj(src, dest)
+            check_space(ckpt_dir, size)
+            with open(source, "rb") as src, atomic_output(target, "wb") as dest:
+                shutil.copyfileobj(src, dest)
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+    return {"ok": True, "msg": f"Restored {name} → {os.path.basename(target)}"}
 
 
 def _is_sandbox_running():
@@ -139,9 +249,8 @@ def _start_sandbox(rounds=20, greedy=False):
     global _sandbox_proc
     if _is_sandbox_running():
         return {"ok": False, "error": "Sandbox already running"}
-    # Stop training first if running
     if _is_running():
-        _stop_autotrain()
+        return {"ok": False, "error": "Use Stop Train before starting a manual sandbox session."}
     os.makedirs(os.path.dirname(SANDBOX_LOG), exist_ok=True)
     cmd = [sys.executable, "-u", SANDBOX_SCRIPT, "--rounds", str(rounds)]
     if greedy:
@@ -174,6 +283,83 @@ def _stop_sandbox():
     return {"ok": True, "pid": pid, "msg": "Stopped"}
 
 
+SNAPSHOT_DIR = os.path.join(ROOT, "data", "sandbox_snapshots")
+
+
+def _list_snapshots():
+    """List available sandbox snapshots with metadata."""
+    if not os.path.isdir(SNAPSHOT_DIR):
+        return {"snapshots": []}
+    files = sorted(
+        [f for f in os.listdir(SNAPSHOT_DIR) if f.endswith(".json")],
+        key=lambda f: os.path.getmtime(os.path.join(SNAPSHOT_DIR, f)),
+        reverse=True,
+    )
+    snapshots = []
+    for f in files[:50]:  # last 50
+        path = os.path.join(SNAPSHOT_DIR, f)
+        try:
+            with open(path) as fh:
+                d = json.load(fh)
+            snapshots.append({
+                "file": f,
+                "epoch": d.get("epoch"),
+                "timestamp": d.get("timestamp"),
+                "max_steps": d.get("max_steps"),
+                "greedy": d.get("greedy"),
+                "wm_nodes": d.get("wm_nodes"),
+                "wm_edges": d.get("wm_edges"),
+                "steps_count": len(d.get("steps", [])),
+                "rounds": d.get("summary", {}).get("rounds_completed", 0),
+            })
+        except Exception:
+            continue
+    return {"snapshots": snapshots}
+
+
+def _read_snapshot(filename):
+    """Read a specific sandbox snapshot file."""
+    if not filename or ".." in filename or "/" in filename:
+        return {"error": "Invalid filename"}
+    path = os.path.join(SNAPSHOT_DIR, filename)
+    if not os.path.exists(path):
+        return {"error": "Snapshot not found"}
+    try:
+        with open(path) as f:
+            d = json.load(f)
+        # Adapt to dashboard format
+        steps = d.get("steps", [])
+        summary = d.get("summary", {})
+        return {
+            "running": False,
+            "info": {
+                "epoch": d.get("epoch"),
+                "wm_nodes": d.get("wm_nodes"),
+                "wm_edges": d.get("wm_edges"),
+            },
+            "steps": steps,
+            "summary": {
+                "status": "done",
+                "comparison": summary.get("comparison"),
+                "absorptions": summary.get("absorptions"),
+                "game_attempts": summary.get("game_attempts"),
+                "game_correct": summary.get("game_correct"),
+                "control_counts": summary.get("control_counts", {}),
+                "page_visits": summary.get("page_visits", {}),
+                "rounds_completed": summary.get("rounds_completed", 0),
+                "total_steps": summary.get("total_steps", len(steps)),
+                "elapsed_sec": summary.get("elapsed_sec", 0),
+                "avg_confidence": summary.get("avg_confidence"),
+                "avg_novelty": summary.get("avg_novelty"),
+                "avg_familiarity": summary.get("avg_familiarity"),
+                "avg_value": summary.get("avg_value"),
+                "text_outputs": summary.get("text_outputs", []),
+            },
+        }
+    except Exception as e:
+        return {"error": str(e)}
+
+
 def _read_sandbox_data():
     """Read sandbox JSONL output for the dashboard."""
     if not os.path.exists(SANDBOX_LOG):
@@ -202,6 +388,8 @@ def _read_sandbox_data():
             steps.append(entry)
         elif t == "summary":
             summary = entry
+        elif t == "comparison" and summary is not None:
+            summary["comparison"] = entry
         elif t == "error":
             return {"running": False, "steps": [], "header": header,
                     "summary": None, "error": entry.get("msg")}
@@ -219,8 +407,20 @@ def _run_sleepstate():
     """Run sleepstate on the WM in the current checkpoint."""
     if _is_running():
         return {"ok": False, "error": "Stop training first"}
-    ckpt_path = os.path.join(ROOT, "checkpoints", "incremental_v43_ctx_only.pt")
-    if not os.path.exists(ckpt_path):
+    sys.path.insert(0, ROOT)
+    from src.utils.run_io import exclusive_run
+    try:
+        with exclusive_run(os.path.join(ROOT, "checkpoints", ".trainer.lock")):
+            return _sleep_checkpoint()
+    except RuntimeError as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def _sleep_checkpoint():
+    from src.utils.run_io import atomic_output
+    from src.world_model.capacity import budgets
+    ckpt_path = _find_checkpoint()
+    if not ckpt_path:
         return {"ok": False, "error": "No checkpoint found"}
     try:
         import torch
@@ -232,17 +432,20 @@ def _run_sleepstate():
         wm = TokenGraphWorldModel()
         wm.load_state_dict(ckpt["wm_state"])
         before_nodes = len(wm.vocab)
-        before_edges = len(wm._edges)
-        wm.forget_pressure = 1.0
-        wm.forget_target_edges = 100000
-        wm.forget_target_nodes = 20000
+        before_edges = len(wm._edges) + wm.split_count
+        limit, edges = budgets({})
+        config = os.path.join(DASHBOARD_DIR, "config.json")
+        if os.path.exists(config):
+            with open(config) as f:
+                limit, edges = budgets(json.load(f))
         stats = wm.sleepstate(consolidate=True, decompose=True,
-                              recompose=True, forget=True,
+                              recompose=True, forget=True, node_limit=limit, edge_limit=edges,
                               forget_chance=1.0, verbose=False)
         after_nodes = len(wm.vocab)
-        after_edges = len(wm._edges)
+        after_edges = len(wm._edges) + wm.split_count
         ckpt["wm_state"] = wm.state_dict()
-        torch.save(ckpt, ckpt_path)
+        with atomic_output(ckpt_path, "wb") as out:
+            torch.save(ckpt, out)
         return {"ok": True,
                 "before_nodes": before_nodes, "before_edges": before_edges,
                 "after_nodes": after_nodes, "after_edges": after_edges,
@@ -257,10 +460,24 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
         super().__init__(*args, directory=DASHBOARD_DIR, **kwargs)
 
     def do_GET(self):
+        if self.path.split('?',1)[0] == '/experience':
+            if self.client_address[0] not in ('127.0.0.1','::1'):
+                return self._json_response({"error":"Open this dashboard on localhost"})
+            return self._json_response(experience.inventory())
         if self.path.startswith("/data"):
             self._json_response(self._read_history())
         elif self.path.startswith("/status"):
-            self._json_response({"running": _is_running(),
+            if ROOT not in sys.path:
+                sys.path.insert(0, ROOT)
+            from src.utils.run_io import training_storage
+            storage = training_storage(os.path.join(ROOT, "checkpoints", "incremental_v44_rewhead.pt"))
+            running = _is_running()
+            try:
+                with open(os.path.join(ROOT, "checkpoints", ".dashboard-session")) as f:
+                    session = f.read().strip() if running else None
+            except OSError:
+                session = None
+            self._json_response({"running": running, "session": session, "storage": storage, "stopping": os.path.exists(_stop_request()),
                                  "pid": _autotrain_proc.pid if _autotrain_proc else None})
         elif self.path.startswith("/start"):
             # Parse query params (e.g. /start?max_epoch=300&only=Sequence,TokenMath)
@@ -291,6 +508,22 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             self._json_response(self._read_math_db())
         elif self.path.startswith("/wikicomp-db"):
             self._json_response(self._read_wikicomp_db())
+        elif self.path.startswith("/clear-db-stats"):
+            self._json_response({"ok": False, "error": "Refresh the Questions tab to manage database checkpoints."})
+        elif self.path.startswith("/checkpoints/list"):
+            self._json_response(_list_checkpoints())
+        elif self.path.startswith("/checkpoints/restore"):
+            from urllib.parse import urlparse, parse_qs
+            qs = parse_qs(urlparse(self.path).query)
+            name = qs.get("name", [""])[0]
+            self._json_response(_restore_checkpoint(name))
+        elif self.path.startswith("/sandbox/snapshots/data"):
+            from urllib.parse import urlparse, parse_qs
+            qs = parse_qs(urlparse(self.path).query)
+            fname = qs.get("file", [""])[0]
+            self._json_response(_read_snapshot(fname))
+        elif self.path.startswith("/sandbox/snapshots"):
+            self._json_response(_list_snapshots())
         elif self.path.startswith("/sandbox/start"):
             from urllib.parse import urlparse, parse_qs
             qs = parse_qs(urlparse(self.path).query)
@@ -299,12 +532,57 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             self._json_response(_start_sandbox(rounds=rounds, greedy=greedy))
         elif self.path.startswith("/sandbox/stop"):
             self._json_response(_stop_sandbox())
+        elif self.path == "/sandbox/progress":
+            from pathlib import Path
+            if ROOT not in sys.path:
+                sys.path.insert(0,ROOT)
+            from scripts.sandbox_progress import windows
+            try:
+                self._json_response(windows(Path(ROOT)))
+            except (OSError, ValueError, KeyError, TypeError):
+                self._json_response({"error":"Session history unavailable"})
         elif self.path.startswith("/sandbox/data"):
             self._json_response(_read_sandbox_data())
         else:
             super().do_GET()
 
     def do_POST(self):
+        if self.path == "/experience":
+            try:
+                host=self.headers.get('Host','')
+                if (self.client_address[0] not in ('127.0.0.1','::1')
+                        or host.split(':')[0] not in ('localhost','127.0.0.1')
+                        or self.headers.get('Origin') != 'http://'+host):
+                    raise ValueError("Start jobs from the local dashboard")
+                n=int(self.headers.get('Content-Length',0))
+                if self.headers.get_content_type()!='application/json' or not 0<n<=2048:
+                    raise ValueError("Expected JSON job settings")
+                experience.start(json.loads(self.rfile.read(n)))
+                return self._json_response({"ok":True})
+            except (ValueError,TypeError,OSError) as exc:
+                return self._json_response({"ok":False,"error":str(exc)})
+        if self.path == "/new-direct-checkpoint":
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if self.headers.get_content_type() != "application/json" or not 0 < size <= 128:
+                    raise ValueError("Expected a JSON request")
+                if json.loads(self.rfile.read(size)) != {"mode": "direct_v1"}:
+                    raise ValueError("Expected direct_v1")
+            except ValueError as exc:
+                return self._json_response({"ok": False, "error": str(exc)})
+            return self._json_response(_new_checkpoint(direct_pack=True))
+        if self.path == "/db-checkpoint":
+            try:
+                if self.headers.get_content_type() != "application/json":
+                    raise ValueError("Expected a JSON request")
+                length = int(self.headers.get("Content-Length", 0))
+                if not 0 < length <= 4096:
+                    raise ValueError("Invalid request size")
+                req = json.loads(self.rfile.read(length))
+                result = _db_checkpoint(req["db"], req["action"], req.get("name", ""))
+            except (ValueError, KeyError, TypeError) as exc:
+                result = {"ok": False, "error": str(exc)}
+            return self._json_response(result)
         if self.path.startswith("/an-config"):
             length = int(self.headers.get("Content-Length", 0))
             body = self.rfile.read(length)
@@ -316,8 +594,13 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
                 if os.path.exists(config_path):
                     with open(config_path) as f:
                         existing = json.load(f)
+                if ROOT not in sys.path:
+                    sys.path.insert(0, ROOT)
+                from src.utils.run_io import atomic_output
+                from src.world_model.capacity import budgets
+                budgets(config)
                 existing.update(config)
-                with open(config_path, "w") as f:
+                with atomic_output(config_path) as f:
                     json.dump(existing, f, indent=2)
                 self._json_response({"ok": True})
             except Exception as e:
@@ -355,7 +638,7 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
     def _read_wm_state(self):
         """Read WM diagnostics from checkpoint."""
         import torch
-        ckpt_path = os.path.join(ROOT, "checkpoints", "incremental_v43_ctx_only.pt")
+        ckpt_path = _find_checkpoint()
 
         # Read feed config
         config_path = os.path.join(ROOT, "dashboard", "config.json")
@@ -400,7 +683,7 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
         # state_dict keys don't have leading underscores
         vocab = wm_state.get("vocab", {})
         edges_dict = wm_state.get("edges", {})
-        nodes = len(wm_state.get("node_embedding", vocab))  # fallback to vocab len
+        nodes = len(vocab)  # Live nodes, excluding forgotten slots
         edges = len(edges_dict)
         source = "checkpoint" if nodes > 0 else "empty"
 
@@ -480,8 +763,8 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
     def _read_an_state(self):
         """Read AN weight stats from checkpoint."""
         import torch
-        ckpt_path = os.path.join(ROOT, "checkpoints", "incremental_v43_ctx_only.pt")
-        if not os.path.exists(ckpt_path):
+        ckpt_path = _find_checkpoint()
+        if not ckpt_path:
             return {"policy_weights": [], "scoring_weights": [],
                     "policy_lr": None, "scoring_lr": None}
         try:
@@ -624,6 +907,11 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
         def _get_correct(q):
             return q.get("correct_count", q.get("correct", 0))
 
+        types = {}
+        for q in qs:
+            kind = q.get("q_type") or "other"
+            types.setdefault(kind, {"count": 0})["count"] += 1
+
         q_list = []
         for q in sorted(qs, key=lambda q: (
                 1 if q.get("retired") else 0,
@@ -646,11 +934,21 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
                 "retire_reason": q.get("retire_reason"),
                 "context": " ".join(q.get("context_tokens", []))[:80],
                 "answer": answer,
-                "q_type": q.get("q_type", ""),
+                "q_type": q.get("q_type") or "other",
+                **({q["generate"]: q["media_target"],
+                    q["generate"]+"_level": q.get(q["generate"]+"_level"),
+                    "answer": "Target " + answer} if q.get("generate") in ("image","audio") else {}),
+                **({"audio": q["audio"], "audio_level": q.get("audio_level")}
+                   if "audio" in q else {}),
+                **({"label_attempts": q.get("label_attempts",0), "label_hits": q.get("label_hits",0)}
+                   if "audio" in q or "image" in q else {}),
+                **({"image": q["image"], "image_level": q.get("image_level")}
+                   if "image" in q else {}),
                 "source": q.get("source", ""),
             })
 
         summary = {
+            "types": types,
             "total": len(qs),
             "active": len(active),
             "retired": len(retired),
@@ -837,9 +1135,6 @@ def main():
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        if _is_running():
-            print("\nStopping autotrain...")
-            _stop_autotrain()
         print("Done.")
 
 

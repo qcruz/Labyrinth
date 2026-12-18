@@ -1,7 +1,7 @@
 """
 Sandbox Environment — Free-roaming agent observation via control tokens.
 
-The agent operates freely in an open world with ZERO reward signal.
+Pages provide observations. The common step cost and intrinsic feedback still apply.
 It receives real content (articles, game states, conversation) via WM
 activation and uses the full control token vocabulary to interact.
 We observe its behavior — what it gravitates toward, how it uses
@@ -9,26 +9,32 @@ controls, whether it seeks knowledge.
 
 Each round presents a different page theme (rotating through the
 available page types). The AN uses control tokens to explore content,
-and «submit» advances to the next page. No rewards are given.
+and «skip» leaves a page without submission. Game scores are observations.
 
 Pages:
   HOME     — navigation hub, news snippet in context
   READING  — Wikipedia-style article content
   GAME     — a simple problem (math, facts, sequence)
-  CONVERSE — a Llama response / conversation stub
-  WRITING  — blank slate, AN can generate/write tokens
+  CONVERSE — on-device Ollama conversation
+  WRITING  — submit saves a text draft
+  PYTHON   — bounded code editor
+  LISTENING — audio frame
+  WEB      — local HTML source
   LIBRARY  — book chapter content
 
 All actions are logged for behavioral analysis.
 """
 
 import json
+from pathlib import Path
+import time
 import os
 import random
 import torch
 from .control_env import (
     ControlEnv, ALL_CONTROL_TOKENS,
-    CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP, CTRL_OPTION_STATE,
+    CTRL_RUN_PYTHON, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP, CTRL_OPTION_STATE,
+    CTRL_ABSORB_SELECTIVE, CTRL_ABSORB_WEAK,
 )
 
 
@@ -37,11 +43,15 @@ HOME = "home"
 READING = "reading"
 GAME = "game"
 CONVERSE = "converse"
+PYTHON = "python"
 WRITING = "writing"
 LISTENING = "listening"
+WEB = "web"
+WIKIPEDIA = "wikipedia"
+GALLERY = "gallery"
 LIBRARY = "library"
 
-PAGE_TYPES = [HOME, READING, GAME, CONVERSE, WRITING, LIBRARY]
+PAGE_TYPES = [HOME, READING, GAME, CONVERSE, WRITING, PYTHON, LIBRARY]
 
 
 # ── Content pools ──
@@ -91,13 +101,14 @@ from .sandbox_games import (
 HOME_EXPLAINER = [
     "Welcome", "to", "the", "sandbox", "You", "can", "explore", "freely",
     "Read", "articles", "to", "learn", "new", "things",
+    "Skip", "to", "leave", "or", "write", "a", "page", "name", "then", "skip",
     "Play", "games", "to", "test", "your", "knowledge",
     "Have", "conversations", "to", "exchange", "ideas",
 ]
 
 READING_EXPLAINER = [
     "This", "is", "the", "reading", "page", "Articles", "are", "available",
-    "for", "you", "to", "read",
+    "for", "you", "to", "read", "query_forward", "query_backward",
 ]
 
 GAME_EXPLAINER = [
@@ -106,18 +117,18 @@ GAME_EXPLAINER = [
 ]
 
 CONVERSE_EXPLAINER = [
-    "This", "is", "the", "conversation", "page", "Responses", "are",
-    "shown", "for", "you", "to", "read",
+    "This", "is", "the", "conversation", "page", "Write", "a", "message",
+    "and", "submit", "to", "talk", "to", "Ollama", "Submit", "empty", "to", "leave",
 ]
 
 WRITING_EXPLAINER = [
     "This", "is", "the", "writing", "page", "You", "can", "write",
-    "freely", "here",
+    "freely", "here", "Submit", "edit", "to", "revise", "your", "last", "note", "Submit", "to", "save", "your", "text",
 ]
 
 LIBRARY_EXPLAINER = [
     "This", "is", "the", "library", "Browse", "books", "chapter",
-    "by", "chapter",
+    "by", "chapter", "Submit", "a", "topic", "like", "Python", "or", "browse", "then", "submit", "a", "result", "query_forward", "query_backward",
 ]
 
 # ── News / world summary ──
@@ -160,22 +171,6 @@ DEFAULT_NEWS = [
     },
 ]
 
-CONVERSATION_STUBS = [
-    {"prompt": "What is the largest planet?",
-     "response_tokens": ["The", "largest", "planet", "in", "our", "solar", "system",
-                          "is", "Jupiter", "which", "has", "a", "mass", "more", "than",
-                          "twice", "that", "of", "all", "other", "planets", "combined"]},
-    {"prompt": "How do birds fly?",
-     "response_tokens": ["Birds", "fly", "by", "flapping", "their", "wings", "which",
-                          "generates", "lift", "and", "thrust", "Their", "hollow",
-                          "bones", "and", "feathers", "are", "adapted", "for", "flight"]},
-    {"prompt": "What causes rain?",
-     "response_tokens": ["Rain", "forms", "when", "water", "vapor", "in", "the",
-                          "atmosphere", "condenses", "into", "droplets", "that",
-                          "become", "heavy", "enough", "to", "fall", "This", "is",
-                          "part", "of", "the", "water", "cycle"]},
-]
-
 # Book library path
 _LIBRARY_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
                              "data", "book_library")
@@ -208,7 +203,8 @@ def refresh_news_cache():
 def _load_library_books() -> list[dict]:
     books = []
     if not os.path.isdir(_LIBRARY_DIR):
-        return books
+        from src.tools.corpus_sources import excerpt_books
+        return excerpt_books()
     for fname in sorted(os.listdir(_LIBRARY_DIR)):
         if fname.endswith(".json"):
             try:
@@ -229,10 +225,15 @@ def _load_library_books() -> list[dict]:
                     })
             except (json.JSONDecodeError, OSError):
                 continue
+    if not books:
+        from src.tools.corpus_sources import excerpt_books
+        return excerpt_books()
     return books
 
 
 def _load_full_chapter(book_meta: dict, chapter_num: int) -> list[str]:
+    if "_path" not in book_meta:
+        return next((c["tokens"] for c in book_meta["chapters"] if c["number"] == chapter_num), [])
     try:
         with open(book_meta["_path"]) as f:
             book = json.load(f)
@@ -252,19 +253,13 @@ class SandboxEnv(ControlEnv):
     its full control vocabulary. Submit advances to the next page.
     All actions are logged for behavioral analysis.
 
-    Page rotation: HOME → READING → GAME → CONVERSE → WRITING → LIBRARY → HOME ...
-
-    Content options via optionState:
-      - READING: article tokens (absorb candidates)
-      - GAME: answer choices for the problem
-      - CONVERSE: conversation response tokens
-      - WRITING: TextGen candidates / WM pivot candidates
-      - LIBRARY: chapter preview tokens
-      - HOME: news snippet tokens
+    Games and search results can preload choices. Writing saves the current draft even
+    when the agent has copied earlier drafts into option slots.
     """
 
-    # Sandbox gets generous step limits — no forced submit pressure
+    # Bounded visits, with voluntary navigation at every step before the cap.
     _SANDBOX_MAX_STEPS_PER_ROUND = 20
+    OPTIONS_IN_CONTEXT = False  # Game choices enter the shared slots directly.
 
     def __init__(self, max_rounds: int = 30, textgen=None):
         super().__init__(
@@ -272,18 +267,37 @@ class SandboxEnv(ControlEnv):
             max_steps_per_round=self._SANDBOX_MAX_STEPS_PER_ROUND,
         )
         self.max_rounds = max_rounds
+        self.notes_path = Path(__file__).resolve().parents[2] / "data" / "sandbox_notes.jsonl"
         self._textgen_ref = textgen  # Store ref; set_tools will also set self._textgen
 
         # All controls available in sandbox
         self._enabled_controls = None  # None = all
 
         # Page rotation state
+        self.page_images = {}  # Optional still per page, supplied by the host.
         self._page_sequence = list(PAGE_TYPES)
+        from src.tools.web_encoder import collection, ROOT
+        from src.utils.run_io import read_json_retry
+        self.web_pages = list(collection())
+        self.audio_frames = []
+        pilot = ROOT/"data/audio/pilot.json"
+        if pilot.is_file():
+            try:
+                bank = read_json_retry(pilot)
+                if bank["split"]=="train":
+                    self.audio_frames = [q["audio"] for q in bank["questions"]]
+            except TimeoutError:
+                print("Audio sandbox deferred for this session",flush=True)
+        if self.audio_frames:
+            random.shuffle(self.audio_frames)
+            self._page_sequence.append(LISTENING)
+        if self.web_pages:
+            self._page_sequence.append(WEB)
+        self._audio_index = self._web_index = 0
         self._page_idx = 0
 
         # Content indices (persist across rounds)
         self._article_idx = 0
-        self._convo_idx = 0
         self._game_idx = 0
         self._news_idx = 0
         self._library_book_idx = 0
@@ -291,6 +305,23 @@ class SandboxEnv(ControlEnv):
 
         # Library books
         self._library_books: list[dict] = _load_library_books()
+
+        from src.tools import study_library
+        self._library_books.append(study_library.book())
+        self._catalog = study_library.catalog(self._library_books, ARTICLES)
+        self._page_sequence.append(WIKIPEDIA)
+        self._images = []
+        self._image_index = 0
+        try:
+            bank = read_json_retry(ROOT/"data/vision/pilot.json")
+            if bank.get("split")=="train":
+                self._images = [q["image"] for q in bank["questions"]]
+        except (OSError,ValueError,KeyError):
+            pass
+        if self._images:
+            random.shuffle(self._images)
+            self._page_sequence.append(GALLERY)
+        self.online_search = True
 
         # Current page state
         self._current_page = HOME
@@ -307,50 +338,106 @@ class SandboxEnv(ControlEnv):
         # Round tracking
         self.round_num = 0
 
-    def set_tools(self, wm, textgen=None, an=None):
-        super().set_tools(wm, textgen or self._textgen_ref, an)
+    def set_tools(self, wm, textgen=None, an=None, *, teach_controls=True):
+        super().set_tools(wm, textgen or self._textgen_ref, an, teach_controls=teach_controls)
 
     def _on_reset(self):
         """Set up first page."""
         self._page_idx = 0
         self.round_num = 0
         self.action_log = []
+        self._visits = dict.fromkeys(self._page_sequence, 0)
+        self._executed = {}
         self._absorptions = 0
         self._game_attempts = 0
         self._game_correct = 0
+        self._receipt = []
+        self._forced_submissions = self._voluntary_exits = 0
+        self._absorb_stats = dict(saved=0, empty=0, capped=0, unavailable=0)
+        from .study import ReadingRoom
+        self._room = ReadingRoom(self._catalog,self.online_search)
+        self._last_note = None
+        self._conversation = []
+        self._board = None
+        self._chat_remaining = 20.0
+        self._chat_disabled = None
         refresh_news_cache()
+        self._news_idx = random.randrange(len(load_news_bulletin()) or 1)
+        self._article_idx = random.randrange(len(ARTICLES))
+        if self.web_pages:
+            self._web_index = random.randrange(len(self.web_pages))
+        if self._library_books:
+            self._library_book_idx = random.randrange(len(self._library_books))
+            chapters = self._library_books[self._library_book_idx].get("chapters", [])
+            self._library_chapter_idx = random.randrange(len(chapters) or 1)
         self._setup_page()
+
+    def _environment_audio(self):
+        return self._page_content.get("audio")
+
+    def _load_media(self):
+        super()._load_media()
+        if "html" in self._page_content:
+            self.present_web(self._page_content["html"],refresh=False)
+
+    def _environment_image(self):
+        return self.page_images.get(self._current_page, self._page_content.get("image"))
 
     def _setup_page(self):
         """Configure context_tokens and content options for the current page."""
         page = self._page_sequence[self._page_idx % len(self._page_sequence)]
         self._current_page = page
+        self._document = None
+        self._editing = None
+        self._room.results = {}
+        self._absorb_count = 0
+        self._reading_tokens = []
+        self._reading_offset = 0
+        self._page_content = {}
+        self._content_options = []
+        self._content_correct_idx = -1
+        self._buffer_history = []
 
-        if page == HOME:
-            news_items = load_news_bulletin()
+        instructions = "Submit browse or a keyword for local results or search followed by a public query for online results then submit a title or submit empty to open a result query_forward query_backward".split()
+        if page == GALLERY:
+            self._page_content["image"] = self._images[self._image_index % len(self._images)]
+            self._image_index += 1
+            self.context_tokens = "Inspect imageState and imageRow then try drawing with imageGen".split()
+        elif page == WIKIPEDIA:
+            self.context_tokens = ["Wikipedia"] + instructions
+        elif page in (WEB, LISTENING):
+            if page == WEB:
+                raw, title, url = self.web_pages[self._web_index % len(self.web_pages)]
+                self._page_content.update(html=raw, title=title, url=url)
+                self._web_index += 1
+                self.context_tokens = ["HTML", "source", "Read", "the", "page", "with", "webState", "webNext"] + instructions
+            else:
+                self._page_content["audio"] = self.audio_frames[self._audio_index % len(self.audio_frames)]
+                self._audio_index += 1
+                self.context_tokens = ["Sound", "Listen", "with", "audioState", "audioSlice", "create", "with", "audioGen"]
+
+        elif page == HOME:
+            news_items = load_news_bulletin() or DEFAULT_NEWS
             news = news_items[self._news_idx % len(news_items)]
             self._news_idx += 1
             self.context_tokens = (
-                HOME_EXPLAINER[:15]
+                HOME_EXPLAINER + list(self._page_sequence)
                 + ["news", news["topic"]] + news["tokens"][:10]
             )
-            self._content_options = news["tokens"][:5]
-            self._content_correct_idx = 0
 
         elif page == READING:
             article = ARTICLES[self._article_idx % len(ARTICLES)]
             self._article_idx += 1
+            self._reading_tokens = article["tokens"]
             self._page_content = article
             self.context_tokens = READING_EXPLAINER + article["tokens"][:15]
-            # Content options: article keyword tokens
-            self._content_options = [t for t in article["tokens"]
-                                     if len(t) > 3][:5]
-            if not self._content_options:
-                self._content_options = article["tokens"][:5]
-            self._content_correct_idx = 0
 
         elif page == GAME:
-            game = generate_game(random.choice(GAME_TYPES))
+            from .sandbox_games import generate_connect4
+            game = (generate_connect4(self._board) if self._board is not None
+                    else generate_game(random.choice(GAME_TYPES)))
+            if "board" in game:
+                self._board = game["board"]
             self._page_content = game
             self.context_tokens = GAME_EXPLAINER + game["tokens"]
             self._content_options = list(game["options"])
@@ -361,20 +448,16 @@ class SandboxEnv(ControlEnv):
             )
 
         elif page == CONVERSE:
-            convo = CONVERSATION_STUBS[self._convo_idx % len(CONVERSATION_STUBS)]
-            self._convo_idx += 1
-            self._page_content = convo
-            self.context_tokens = CONVERSE_EXPLAINER + convo["response_tokens"][:15]
-            self._content_options = [t for t in convo["response_tokens"]
-                                     if len(t) > 3][:5]
-            if not self._content_options:
-                self._content_options = convo["response_tokens"][:5]
-            self._content_correct_idx = 0
+            self._page_content["history"] = self._conversation
+            self.context_tokens = CONVERSE_EXPLAINER + (
+                self._conversation[-1]["content"].split()[:20] if self._conversation else [])
+
+        elif page == PYTHON:
+            self._python_runs = 0
+            self.context_tokens = ["Python", "editor", "submit", "to", "run", "skip", "to", "leave", "example", "print", "(", "1", ")", "\n", "    "]
 
         elif page == WRITING:
             self.context_tokens = WRITING_EXPLAINER
-            self._content_options = self._get_writing_options()
-            self._content_correct_idx = 0
 
         elif page == LIBRARY:
             if self._library_books:
@@ -384,21 +467,18 @@ class SandboxEnv(ControlEnv):
                     ch_idx = self._library_chapter_idx % len(chapters)
                     ch = chapters[ch_idx]
                     title_tokens = book["title"].lower().split()[:3]
-                    ch_preview = ch["tokens"][:15]
+                    self._reading_tokens = _load_full_chapter(book, ch["number"]) or ch["tokens"]
+                    ch_preview = self._reading_tokens[:15]
                     self.context_tokens = (
-                        LIBRARY_EXPLAINER[:8]
-                        + title_tokens + ["chapter", str(ch["number"])]
+                        LIBRARY_EXPLAINER
+                        + title_tokens + ["chapter", str(ch["number"])] + ch.get("title","").split()[:6]
                         + ch_preview
                     )
                     self._page_content = {
                         "book": book, "chapter_num": ch["number"],
                         "chapter_idx": ch_idx,
                     }
-                    self._content_options = [t for t in ch["tokens"]
-                                             if len(t) > 3][:5]
-                    if not self._content_options:
-                        self._content_options = ch["tokens"][:5]
-                    self._content_correct_idx = 0
+
                     # Advance chapter for next visit
                     self._library_chapter_idx += 1
                     if self._library_chapter_idx >= len(chapters):
@@ -408,53 +488,272 @@ class SandboxEnv(ControlEnv):
                     self._library_book_idx += 1
                     self._library_chapter_idx = 0
                     self.context_tokens = LIBRARY_EXPLAINER
-                    self._content_options = ["empty"]
-                    self._content_correct_idx = 0
             else:
                 # No library — fall back to home-like content
                 self.context_tokens = LIBRARY_EXPLAINER + ["no", "books", "available"]
-                self._content_options = ["empty"]
-                self._content_correct_idx = 0
 
-    def _get_writing_options(self) -> list[str]:
-        """Get contextual writing token options from TextGen/WM."""
-        recent = self.string_buffer[-5:] if self.string_buffer else ["the"]
-        candidates = []
+        if self._reading_tokens:
+            from src.tools.study_library import identity
+            self._document = identity(page,self._reading_tokens)
 
-        # Try TextGen
-        tg = self._textgen
-        if tg and hasattr(tg, 'generate') and tg._trained:
+    def activate_frame(self, *, learn=False):
+        super().activate_frame(learn=learn)
+        # Runners clear the previous page before presenting the next one.
+        if self._receipt:
+            self._activate_tool_output(self._receipt)
+            self._receipt = []
+
+    def _navigate(self, direction, info):
+        if not self._reading_tokens:
+            return super()._navigate(direction, info)
+        end = (len(self._reading_tokens) - 1) // 15 * 15
+        self._reading_offset = max(0, min(end, self._reading_offset + 15 * direction))
+        tokens = self._reading_tokens[self._reading_offset:self._reading_offset+15]
+        self._visit_io.update(document=self._document, passage_start=self._reading_offset, response=" ".join(tokens))
+        if self._wm is not None and getattr(self._wm, "byte_shutter", None):
+            self._wm.byte_shutter.learn(self._wm, tokens)
+        return self._activate_tool_output(tokens)
+
+    def resolve_control(self, action):
+        # An explicit exit on the final permitted step must not commit a draft.
+        requested, chosen, count, flags = super().resolve_control(action)
+        if requested == CTRL_SKIP:
+            flags.pop("round_cap_forced", None)
+            chosen = requested
+        return requested, chosen, count, flags
+
+    def _on_skip(self, info):
+        # A named destination is optional. Never execute or save the draft.
+        self._voluntary_exits += 1
+        target = " ".join(self._tool_input()).strip().casefold()
+        self._visit_io["route"] = "named" if target in self._page_sequence else "next"
+        self.action_log.append(dict(step=self.step_count, page=self._current_page, control="skip"))
+        self._page_idx = (self._page_sequence.index(target) if target in self._page_sequence
+                          else (self._page_idx + 1) % len(self._page_sequence))
+        self.round_num += 1
+        self._clear_media()
+        self._pending_answers = self._pending_selection = None
+        self._pending_content = []
+        self._pending_confidences = []
+        self._pending_correct_idx = -1
+        self._has_retrieved = self._queried_this_round = False
+        self._enrichment_count = 0
+        self._steps_this_round = self._controls_before_submit = 0
+        self._per_control_cost = {}
+        self._buffer_history = []
+        self.string_buffer = []
+        self.token_buffer = ""
+        if self.round_num >= self.max_rounds:
+            self.submitted = True
+        else:
+            self._setup_page()
+            self._initial_context = list(self.string_buffer)
+            self.string_buffer = []
+            self._load_environment_options()
+            info["new_question"] = True
+            self._visit_io["destination"] = self._current_page
+        return 0.0
+
+    def _python_source(self):
+        if self._current_page == PYTHON:
+            return "".join(self._tool_input())
+        return super()._python_source()
+
+    def step(self, action):
+        """Keep the pre-action page even when submit advances immediately."""
+        page, number = self._current_page, self.round_num
+        draft = self._python_source()
+        token = self.token_buffer
+        io = {}
+        if not self._steps_this_round:
+            if page == GAME:
+                io["game_type"] = self._page_content.get("type","unknown")
+            if self._document:
+                io.update(document=self._document,passage_start=0)
+            io["context"] = " ".join(self.get_initial_context())[:4096]
+            io["options"] = list(self._content_options)
+            if self.web_buffer is not None:
+                from src.tools.web_encoder import WINDOW
+                io["page_title"] = self._page_content.get("title")
+                io["page_url"] = self._page_content.get("url")
+                io["source"] = self.web_buffer[:WINDOW].decode("utf8", "replace")
+            if self.image_buffer is not None:
+                io["image_rows"] = list(self.image_buffer)
+            if self.audio_buffer is not None:
+                io["audio"] = bytes(self.audio_buffer).hex()
+        self._visit_io = io
+        try:
+            obs, reward, done, info = super().step(action)
+        finally:
+            self._visit_io = None
+        if self.token_buffer != token:
+            io["token"] = self.token_buffer
+        after = self._python_source()
+        if after != draft or number != self.round_num or info.get("tool_status"):
+            io["before"] = draft[:4096]
+            if number == self.round_num:
+                io["after"] = after[:4096]
+        if "note_status" in info:
+            io["note"] = info["note_status"]
+        elif info.get("empty_submit") and not info.get("tool_status"):
+            io["empty"] = True
+        receipt = []
+        if "game_result" in info:
+            io["game_result"] = info["game_result"]
+            receipt = ["game", info["game_result"]]
+        elif "note_status" in info:
+            receipt = ["writing", info["note_status"]]
+        elif io.get("absorption"):
+            receipt = ["absorb", io["absorption"]]
+        elif info.get("tool_status", "").startswith("ollama_") and info["tool_status"] != "ollama_ok":
+            receipt = ["conversation", info["tool_status"]]
+        self._receipt = receipt if info.get("new_question") else []
+        if receipt:
+            self._activate_tool_output(receipt)
+        if "option_saved" in info:
+            io["slot"] = info["option_slot"]
+            io["copied"] = info["option_saved"]
+        if info.get("round_cap_forced"):
+            self._forced_submissions += 1
+            io["forced"] = True
+        info["visit"] = dict(page=page, round=number, io=io,
+                             executed=info["control"].strip("«»"))
+        return obs, reward, done, info
+
+    def _record_control(self, chosen):
+        if self._current_page not in (PYTHON, WRITING, CONVERSE):
+            super()._record_control(chosen)
+
+    def _chat_submit(self, info):
+        from src.tools import local_chat
+        history = self._page_content["history"]
+        prompt = " ".join(self._tool_input()).strip()[:local_chat.MAX_PROMPT]
+        self._pending_answers = None
+        if not prompt or info.get("round_cap_forced") or self.step_count >= self.max_steps:
+            return super()._do_submit(info)
+        if self._page_content.get("turns",0) >= 2 or self._chat_remaining <= 0 or self._chat_disabled:
+            info["tool_status"] = self._chat_disabled or "chat_limit"
+            return super()._do_submit(info)
+        start = time.monotonic()
+        status, answer = local_chat.reply(history, prompt, min(10.0, self._chat_remaining))
+        self._chat_remaining -= time.monotonic() - start
+        info["tool_status"] = "ollama_" + status
+        self._visit_io.update(request=prompt, model=local_chat.MODEL)
+        if status != "ok":
+            self._chat_disabled = info["tool_status"]
+            return super()._do_submit(info)
+
+        history.extend([{"role": "user", "content": prompt},
+                        {"role": "assistant", "content": answer}])
+        del history[:-4]
+        self._page_content["turns"] = self._page_content.get("turns",0)+1
+        self._visit_io.update(response=answer,follow_up=len(history)>2)
+        self.string_buffer = []
+        self._buffer_history = []
+        if getattr(self._wm, "byte_shutter", None):
+            self._wm.activate_bytes(answer.encode("utf8"))
+        else:
+            self._activate_tool_output(answer.split())
+        return 0.0
+
+    def _do_submit(self, info):
+        if self._current_page == CONVERSE:
+            return self._chat_submit(info)
+        if self._current_page != WRITING:
+            return super()._do_submit(info)
+
+        # The pad saves committed text, independent of comparison slots.
+        text = " ".join(self._tool_input())
+        status = "empty"
+        if info.get("round_cap_forced"):
+            status = "limit"
+        elif text.strip().casefold()=="edit" and self._last_note is not None:
+            self._editing, tokens = self._last_note
+            self._editing_text = " ".join(tokens)
+            self.string_buffer = list(tokens)
+            self._buffer_history = []
+            self._pending_answers = None
+            self._visit_io.update(note="opened",note_id=self._editing)
+            return self._activate_tool_output(tokens)
+        elif text.strip():
+            note = dict(timestamp=time.time(), step=self.step_count,
+                        round=self.round_num, text=text)
+            import uuid
+            note.update(id=uuid.uuid4().hex, parent=self._editing)
             try:
-                gen = tg.generate(recent, max_tokens=5, temperature=1.0, top_k=20)
-                new_tokens = gen[len(recent):]
-                candidates.extend([t for t in new_tokens
-                                   if t not in (".", "<PAD>", "<UNK>", "<BOS>", "<EOS>")])
-            except Exception:
-                pass
+                self.notes_path.parent.mkdir(parents=True, exist_ok=True)
+                with self.notes_path.open("a", encoding="utf-8") as out:
+                    out.write(json.dumps(note) + "\n")
+            except OSError as exc:
+                info["note_status"] = "failed"
+                info["note_error"] = str(exc)
+                return 0.0  # Keep the draft available for retry.
+            self._last_note = (note["id"],list(self._tool_input()))
+            self._visit_io.update(note_id=note["id"],parent=self._editing,
+                                  changed=bool(self._editing and self._editing_text != text))
+            status = "saved"
 
-        # Try WM pivots
-        if self._wm and len(candidates) < 5:
-            try:
-                pivots = self._wm.find_pivot_candidates(recent, k=10)
-                for token, _ in pivots:
-                    if token not in candidates and token not in recent:
-                        candidates.append(token)
-                    if len(candidates) >= 5:
-                        break
-            except Exception:
-                pass
+        info["note_status"] = status
+        self._pending_answers = None
+        reward = super()._do_submit(info)
+        info["content_selected"] = text if status == "saved" else ""
+        if status == "saved":
+            info.pop("empty_submit", None)
+            info.pop("bare_submit", None)
+        return reward
 
-        # Fallback
-        if len(candidates) < 3:
-            fallback = ["the", "is", "and", "a", "to", "in", "of", "that",
-                         "for", "it", "with", "on", "was", "are", "be"]
-            for t in fallback:
-                if t not in candidates:
-                    candidates.append(t)
-                if len(candidates) >= 5:
-                    break
+    def _dispatch_control(self, chosen, info):
+        if self._steps_this_round == 1:
+            self._visits[self._current_page] += 1
+        name = chosen.strip("«»")
+        self._executed[name] = self._executed.get(name, 0) + 1
+        if chosen == CTRL_SKIP:
+            return self._on_skip(info)
+        # Search replaces the current slots. Ordinary submit clears them.
+        if chosen == CTRL_SUBMIT and self._current_page in (LIBRARY,WEB,WIKIPEDIA) and not info.get("round_cap_forced"):
+            query = " ".join(self._tool_input()).strip()
+            if query or self._room.results:
+                self.token_buffer = ""
+                return self._room.submit(self,info,query)
+        if chosen in (CTRL_ABSORB, CTRL_ABSORB_SELECTIVE, CTRL_ABSORB_WEAK):
+            before = self._absorb_count
+            if before >= self._MAX_ABSORB_PER_EPISODE:
+                outcome = "capped"
+            elif not self._tool_input():
+                outcome = "empty"
+            else:
+                previous = self._absorptions
+                super()._dispatch_control(chosen, info)
+                outcome = "saved" if self._absorptions > previous else "unavailable"
+            self._absorb_count = before + int(outcome == "saved")
+            self._absorb_stats[outcome] += 1
+            self._visit_io["absorption"] = outcome
+            return 0.0
+        if self._current_page != PYTHON:
+            return super()._dispatch_control(chosen, info)
+        if chosen not in (CTRL_RUN_PYTHON, CTRL_SUBMIT):
+            return super()._dispatch_control(chosen, info)
+        if chosen == CTRL_SUBMIT:
+            self._clear_media()
+            self._pending_answers = None
+            self.token_buffer = ""
+        if (not info.get("round_cap_forced")
+                and self.step_count < self.max_steps and self._python_runs < 4):
+            self._python_runs += 1
+            return self._do_run_python(info)
+        self.string_buffer = []
+        self.token_buffer = ""
+        self._buffer_history = []
+        self._steps_this_round = self._controls_before_submit = 0
+        self._pending_answers = None
+        self._on_content_selected(-1, "", info)
+        if not self.submitted:
+            self._initial_context = list(self.context_tokens)
+            self.string_buffer = []
+            self._load_environment_options()
+            info["new_question"] = True
+        return 0.0
 
-        return candidates[:5]
 
     def _get_content_options(self) -> tuple[list[str], int]:
         """Return content options for optionState."""
@@ -470,20 +769,32 @@ class SandboxEnv(ControlEnv):
             "page": page,
             "control": "submit",
             "content_selected": option,
-            "content_options": list(self._content_options),
+            "content_options": list(info.get("content_options", self._content_options)),
         }
 
+        if page == WRITING:
+            entry["note_status"] = info["note_status"]
+            if info["note_status"] == "saved":
+                entry["content_selected"] = " ".join(self._tool_input())
+
         if page == GAME:
+            if self._board is not None and not info.get("round_cap_forced"):
+                from .sandbox_games import continue_connect4
+                self._board, result = continue_connect4(self._board,option)
+                self._visit_io["match"] = result
             self._game_attempts += 1
             correct_ans = self._page_content.get("correct", "")
-            is_correct = (option == correct_ans)
+            is_correct = option in self._page_content.get("accepted", [correct_ans])
             entry["game_correct"] = is_correct
+            info["game_result"] = "correct" if is_correct else "incorrect"
             if is_correct:
                 self._game_correct += 1
 
         self.action_log.append(entry)
 
         # Advance to next page
+        self.string_buffer = []
+        self._buffer_history = []
         self.round_num += 1
         self._page_idx += 1
 
@@ -515,39 +826,22 @@ class SandboxEnv(ControlEnv):
         })
         return 0.0
 
-    def _on_skip(self, info: dict) -> float:
-        """Skip in sandbox — no penalty."""
-        self.action_log.append({
-            "step": self.step_count,
-            "page": self._current_page,
-            "control": "skip",
-        })
-        return 0.0  # No penalty in sandbox
-
     def _on_done(self, info: dict):
         """Attach behavioral summary to final info."""
         info["action_log"] = self.action_log
         info["summary"] = self._compute_summary()
 
     def _compute_summary(self) -> dict:
-        """Compute behavioral summary from action log."""
-        page_visits = {p: 0 for p in PAGE_TYPES}
-        control_counts: dict[str, int] = {}
-        absorptions = self._absorptions
-
-        for entry in self.action_log:
-            page = entry.get("page", "")
-            if page in page_visits:
-                page_visits[page] += 1
-            ctrl = entry.get("control", "")
-            control_counts[ctrl] = control_counts.get(ctrl, 0) + 1
-
+        """Count actual decisions and visits, including a partial final page."""
         return {
-            "page_visits": page_visits,
-            "control_counts": control_counts,
-            "absorptions": absorptions,
+            "page_visits": dict(self._visits),
+            "control_counts": dict(self._executed),
+            "absorptions": self._absorptions,
+            "forced_submissions": self._forced_submissions,
+            "voluntary_exits": self._voluntary_exits,
+            "absorb_outcomes": dict(self._absorb_stats),
             "game_attempts": self._game_attempts,
             "game_correct": self._game_correct,
-            "total_steps": len(self.action_log),
+            "total_steps": self.step_count,
             "rounds_completed": self.round_num,
         }

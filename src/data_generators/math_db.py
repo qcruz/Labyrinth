@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import random
+from src.data_generators.arithmetic import solve as solve_arithmetic, validate as validate_arithmetic
 import time
 
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
@@ -139,16 +140,8 @@ def _gen_three_step(count: int = 150) -> list[dict]:
         d = random.randint(1, 10)
         ops = [random.choice(["+", "-", "*"]) for _ in range(3)]
 
-        result = a
-        for op, val in zip(ops, [b, c, d]):
-            if op == "+":
-                result += val
-            elif op == "-":
-                result -= val
-            else:
-                result *= val
-
         context = [str(a), ops[0], str(b), ops[1], str(c), ops[2], str(d), "=", "?"]
+        result = solve_arithmetic(context[:-2])
         key = f"{a}{ops[0]}{b}{ops[1]}{c}{ops[2]}{d}"
         if key in seen:
             continue
@@ -752,6 +745,7 @@ def _make_distractors(answer: int, nearby: set, min_val: int | None = None,
 def _build_question(context: list[str], answer: int, distractors: list[int],
                     q_type: str) -> dict:
     """Build a question dict with numeric answer."""
+    validate_arithmetic(context, answer, distractors, q_type)
     q_id = _make_id(" ".join(context) + "|" + str(answer))
     return {
         "id": q_id,

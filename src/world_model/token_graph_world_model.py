@@ -1,9 +1,8 @@
 """
 World Model v2 — Token Graph.
 
-An unbounded co-occurrence graph over discrete tokens. Every unique token
-ever observed gets a permanent node. The only things that change over time
-are edge weights between nodes and node metadata.
+A co-occurrence graph over discrete tokens. Optional sleepstate pruning
+compacts live nodes, so node IDs are local to a graph maintenance interval.
 
 This is NOT a neural network — it is a pure data structure. There are no
 trainable parameters. The action network learns to read from this structure.
@@ -88,6 +87,7 @@ class TokenGraphWorldModel(nn.Module):
         self._sequences_since_decay = 0   # counter for batch decay
 
         # ── Token vocabulary (grows unbounded) ──
+        self._growth_snapshots = []
         self.vocab: dict[str, int] = {}
         self.reverse_vocab: dict[int, str] = {}
         self.next_id: int = 0
@@ -131,7 +131,6 @@ class TokenGraphWorldModel(nn.Module):
         self._ctx_activation_count: dict[int, int] = {}  # times activated in context
         self._ctx_emb_centroid: torch.Tensor | None = None
         self._ctx_emb_dirty: bool = True
-        self._baseline_fp_cache: list[float] | None = None
         # EMA for activation confidence normalization
         self._act_conf_ema: float = 0.0
         self._act_conf_ema_var: float = 1e-4  # running variance
@@ -148,10 +147,12 @@ class TokenGraphWorldModel(nn.Module):
 
         # ── Compound tokens (created by sleepstate_recompose) ──
         self._compound_tokens: set[str] = set()
+        self.input_mode = "bands"
+        self.byte_shutter = None
 
         # ── Control tokens ──
         self._control_tokens: set[str] = set()
-        # Fixed ID per control token — appended as last channel, always present
+        # Fixed IDs in the penultimate channel. Preserve existing assignments across runs.
         self._control_token_ids: dict[str, float] = {
             "«retrieve»": 0.1,
             "«generate»": 0.2,
@@ -172,6 +173,50 @@ class TokenGraphWorldModel(nn.Module):
             "«dampen»": 0.75,
             "«prune»": 0.85,
             "«scatter»": 0.95,
+            # Fill unused values without renumbering the original controls.
+            "«sharpen»": 0.025,
+            "«normalize»": 0.075,
+            "«gate»": 0.125,
+            "«isolate»": 0.175,
+            "«writeText»": 0.225,
+            "«appendText»": 0.275,
+            "«clearText»": 0.325,
+            "«readActivation»": 0.375,
+            "«query_edge»": 0.425,
+            "«amplify»": 0.475,
+            "«contrast»": 0.525,
+            "«sweep»": 0.575,
+            "«refine»": 0.625,
+            "«probe»": 0.675,
+            "«converge»": 0.725,
+            "«writeTop»": 0.775,
+            "«readFiltered»": 0.825,
+            "«absorbSelective»": 0.875,
+            "«absorbWeak»": 0.925,
+            "«query_rank»": 0.975,
+            "«writePivot»": 0.012,
+            "«writeSequence»": 0.062,
+            "«generateConstrained»": 0.112,
+            "«rewind»": 0.162,
+            "«sampleBuffer»": 0.212,
+            "«equilibrate»": 0.262,
+            "«spread»": 0.312,
+            "«bridge»": 0.362,
+            "«cluster»": 0.412,
+            "«sortByEdge»": 0.462,
+            "«consensus»": 0.512,
+            "«histogram»": 0.562,
+            "«runPython»": 0.612,
+            "«query_forward»": 0.662,
+            "«query_backward»": 0.712,
+            "«imageState»": 0.762,
+            "«imageRow»": 0.812,
+            "«imageGen»": 0.862,
+            "«audioState»": 0.912,
+            "«audioSlice»": 0.962,
+            "«audioGen»": 0.018,
+            "«webState»": 0.068,
+            "«webNext»": 0.118,
         }
 
         # ── Channel overrides (Phase 2: AN-directed retrieval) ──
@@ -187,12 +232,28 @@ class TokenGraphWorldModel(nn.Module):
         self._total_tokens_observed: int = 0
         self._max_seq_pos: int = 0  # cached max position in _token_pos_sequences
 
-    def _get_or_create(self, token: str) -> int:
+        self.node_limit = self.edge_limit = self.split_count = 0
+        self.pack_nodes = {}
+        self.pack_links = {}
+
+    def edge_full(self):
+        full = bool(self.edge_limit and len(self._edges) + self.split_count >= self.edge_limit)
+        if full and hasattr(self, 'pack_counts'):
+            self.pack_counts['blocked_link_attempts'] += 1
+        return full
+
+    def _get_or_create(self, token: str) -> int | None:
         """Get existing node ID or create a new one for this token."""
         if token in self.vocab:
             return self.vocab[token]
 
+        if self.node_limit and len(self.vocab) >= self.node_limit:
+            if hasattr(self, 'pack_counts'):
+                self.pack_counts['blocked_node_attempts'] += 1
+            return None
         node_id = self.next_id
+        if self.byte_shutter:
+            self.byte_shutter.counts["created"] += 1
         self.next_id += 1
         self.vocab[token] = node_id
         self.reverse_vocab[node_id] = token
@@ -212,6 +273,15 @@ class TokenGraphWorldModel(nn.Module):
 
         return node_id
 
+    def enable_shutter(self, counts=None):
+        from .shutter import Shutter
+        self.byte_shutter = Shutter(self, counts)
+
+    def register_prompt_tokens(self, tokens):
+        """Allow unseen input to activate without teaching answers or associations."""
+        for token in tokens:
+            self._get_or_create(token)
+
     def register_control_tokens(self, tokens: list[str]) -> None:
         """Register control tokens for ctrl_id channel injection.
 
@@ -219,7 +289,20 @@ class TokenGraphWorldModel(nn.Module):
         corpus vocabulary. Their WM signals reflect actual usage patterns
         and context-dependent relationships — no zeroing needed.
         """
-        self._control_tokens.update(tokens)
+        tokens = list(tokens)
+        required = set(tokens)
+        if self.byte_shutter:
+            required.update(self.byte_shutter.alphabet)
+        if self.node_limit and len(self.vocab) + len(required.difference(self.vocab)) > self.node_limit:
+            raise ValueError("Not enough room for protected controls and byte alphabet")
+        if self.byte_shutter and not self.byte_shutter.alphabet.issubset(self.vocab):
+            self.register_prompt_tokens(sorted(self.byte_shutter.alphabet))
+        # Allocate missing nodes even during inference. Registration itself
+        # must not teach associations or increment observation counts.
+        for token in tokens:
+            if self._get_or_create(token) is None:
+                raise ValueError("Reserve capacity for control tokens before training")
+            self._control_tokens.add(token)
 
     def disable_channel(self, channel_idx: int) -> None:
         """Disable a pre-computed channel. It will be zero unless overridden."""
@@ -250,7 +333,8 @@ class TokenGraphWorldModel(nn.Module):
     def observe_sequence(self, tokens: list[str],
                          weight_multiplier: float = 1.0,
                          bulk: bool = False,
-                         edge_sample_rate: float = 1.0) -> None:
+                         edge_sample_rate: float = 1.0,
+                         index_sequence: bool = True) -> None:
         """
         Feed a sequence of tokens. Build/strengthen nodes and edges.
         This is the primary learning mechanism — no backprop needed.
@@ -273,13 +357,16 @@ class TokenGraphWorldModel(nn.Module):
 
         for i, token in enumerate(tokens):
             node_id = self._get_or_create(token)
+            if node_id is None:
+                continue
             self._node_frequency[node_id] += 1
             self._node_recency[node_id] = 1.0
             self._total_tokens_observed += 1
-            self._token_sequences[node_id].add(seq_id)
-            self._token_pos_sequences[(node_id, i)].add(seq_id)
-            if i > getattr(self, '_max_seq_pos', 0):
-                self._max_seq_pos = i
+            if index_sequence:
+                self._token_sequences[node_id].add(seq_id)
+                self._token_pos_sequences[(node_id, i)].add(seq_id)
+                if i > getattr(self, '_max_seq_pos', 0):
+                    self._max_seq_pos = i
             token_ids.append(node_id)
 
             # Connect to nearby tokens in the sequence
@@ -290,6 +377,8 @@ class TokenGraphWorldModel(nn.Module):
                 if i == j:
                     continue
                 other_id = self._get_or_create(tokens[j])
+                if other_id is None:
+                    continue
                 distance = abs(i - j)
                 weight = (1.0 / distance) * weight_multiplier
 
@@ -333,6 +422,8 @@ class TokenGraphWorldModel(nn.Module):
                 elif edge_sample_rate >= 1.0 or random.random() < edge_sample_rate:
                     # New edge — skip probabilistically if sparse
                     # [weight, distance, count, recency, conn_strength, threshold, edge_activation]
+                    if self.edge_full():
+                        continue
                     self._edges[edge_key] = [weight, float(distance), 1, 1.0, 1.0, 0.0, 1.0]
                     self._neighbors[node_id].add(other_id)
                     self._neighbors[other_id].add(node_id)
@@ -484,6 +575,7 @@ class TokenGraphWorldModel(nn.Module):
 
         for key in keys_to_prune:
             del self._edges[key]
+            self.pack_links.pop(key, None)
             src, dst = key
             # Also remove any split edges for this key
             self._split_edges.pop(key, None)
@@ -512,6 +604,7 @@ class TokenGraphWorldModel(nn.Module):
                 split_keys_to_prune.append(key)
         for key in split_keys_to_prune:
             del self._split_edges[key]
+        self.split_count = sum(map(len, self._split_edges.values()))
 
     def sleepstate_consolidate(self, max_new_edges: int = 1000,
                                discount: float = 0.3,
@@ -538,10 +631,11 @@ class TokenGraphWorldModel(nn.Module):
         strengthened = 0
         pivots_examined = 0
 
-        # Sort nodes by connectivity — high-connectivity nodes make the best pivots
-        # because they connect many pairs that could benefit from transitive edges
+        # Give repeatedly packed pivots priority, preserving random tie breaks.
         node_ids = list(range(len(self._node_embedding)))
-        random.shuffle(node_ids)  # randomize to spread consolidation evenly
+        random.shuffle(node_ids)
+        if self.pack_nodes:
+            node_ids.sort(key=lambda i: self.pack_nodes.get(i, 0), reverse=True)
 
         for pivot_id in node_ids:
             if new_created >= max_new_edges:
@@ -618,6 +712,8 @@ class TokenGraphWorldModel(nn.Module):
                         strengthened += 1
                     else:
                         # Create new transitive edge
+                        if self.edge_full():
+                            continue
                         self._edges[edge_key] = [trans_weight, trans_dist, 1, 0.5, 1.0, 0.0, 0.5]
                         self._neighbors[a_id].add(c_id)
                         self._neighbors[c_id].add(a_id)
@@ -717,6 +813,8 @@ class TokenGraphWorldModel(nn.Module):
 
                 is_new = part not in self.vocab
                 part_id = self._get_or_create(part)
+                if part_id is None:
+                    continue
                 if is_new:
                     created_nodes += 1
                     # Seed embedding from parent (blend with random init)
@@ -748,6 +846,8 @@ class TokenGraphWorldModel(nn.Module):
                         self._nb_total_weight[nb_id] += boost
                     else:
                         # Create new edge
+                        if self.edge_full():
+                            continue
                         self._edges[edge_key] = [trans_weight, dist, 1, recency * 0.5]
                         self._neighbors.setdefault(part_id, set()).add(nb_id)
                         self._neighbors.setdefault(nb_id, set()).add(part_id)
@@ -840,6 +940,8 @@ class TokenGraphWorldModel(nn.Module):
 
             # Create compound node
             compound_id = self._get_or_create(compound)
+            if compound_id is None:
+                continue
             created_nodes += 1
             compounds_made += 1
             self._compound_tokens.add(compound)
@@ -875,6 +977,8 @@ class TokenGraphWorldModel(nn.Module):
                         # Strengthen (other parent may have already added)
                         self._edges[edge_key][_E_W] += trans_weight * 0.5
                     else:
+                        if self.edge_full():
+                            continue
                         self._edges[edge_key] = [
                             trans_weight, e[_E_D], 1, e[_E_R] * 0.5
                         ]
@@ -897,6 +1001,8 @@ class TokenGraphWorldModel(nn.Module):
                 edge_key = (compound_id, parent_id)
                 if edge_key not in self._edges:
                     pw = weight * discount
+                    if self.edge_full():
+                        continue
                     self._edges[edge_key] = [pw, 0.5, count, 1.0]
                     self._neighbors.setdefault(compound_id, set()).add(parent_id)
                     self._neighbors.setdefault(parent_id, set()).add(compound_id)
@@ -939,6 +1045,8 @@ class TokenGraphWorldModel(nn.Module):
                     triple = compound + tok_c
                     if triple not in self.vocab:
                         triple_id = self._get_or_create(triple)
+                        if triple_id is None:
+                            continue
                         created_nodes += 1
                         compounds_made += 1
                         self._compound_tokens.add(triple)
@@ -955,6 +1063,8 @@ class TokenGraphWorldModel(nn.Module):
                             ek = (triple_id, pid)
                             if ek not in self._edges:
                                 pw = min(weight, c_count) * discount * 0.5
+                                if self.edge_full():
+                                    continue
                                 self._edges[ek] = [pw, 0.5, 1, 1.0]
                                 self._neighbors.setdefault(triple_id, set()).add(pid)
                                 self._neighbors.setdefault(pid, set()).add(triple_id)
@@ -977,199 +1087,89 @@ class TokenGraphWorldModel(nn.Module):
             "recompose_candidates_found": len(candidates),
         }
 
-    # ── Forgetting pressure ──
-    # Controls how aggressively sleepstate removes edges.
-    # 0.0 = no forgetting. 1.0 = maximum aggressiveness.
-    # Higher pressure → looser thresholds → more edges qualify for removal.
-    # Training: 0.7-1.0 (keep WM small/fast). Production: 0.1-0.3 (preserve knowledge).
-    forget_pressure: float = 0.5
-
-    # Soft caps — pressure ramps continuously as WM approaches these.
-    # Starts gentle at 50% of cap, aggressive at 100%, very aggressive above.
-    forget_target_edges: int = 100000
-    forget_target_nodes: int = 20000
-
     def sleepstate(self, consolidate: bool = True, forget: bool = True,
                    decompose: bool = True, recompose: bool = True,
-                   forget_chance: float = 0.3, verbose: bool = False) -> dict:
-        """Run a full sleepstate pass — consolidation + recompose + decomposition + forgetting.
+                   forget_chance: float = 0.3, verbose: bool = False,
+                   node_limit=None, edge_limit=None) -> dict:
+        """Sweep inactivity, rank under pressure, then consolidate within remaining space.
 
-        Four phases:
-          1. Consolidate: create transitive edges (A→B→C becomes A→C)
-          2. Recompose: join frequent sequential pairs/triples into compound nodes
-          3. Decompose: split tokens into sub-tokens, transfer edges
-          4. Forget: remove weak/old edges, tombstone orphan nodes
-
-        Args:
-            consolidate: Run transitive edge consolidation.
-            forget: Run probabilistic edge/node forgetting.
-            decompose: Run sub-token decomposition.
-            recompose: Run compound node creation.
-            forget_chance: Probability that forgetting actually runs this call.
-            verbose: Print details.
-
-        Returns:
-            Combined stats dict.
+        None keeps the current ceiling. Zero explicitly disables it. The optional
+        inactivity sweep never disables admission bounds or capacity ranking.
         """
         import random
         stats = {}
-        if consolidate:
-            stats.update(self.sleepstate_consolidate())
-        if recompose:
-            stats.update(self.sleepstate_recompose(verbose=verbose))
-        if decompose:
-            stats.update(self.sleepstate_decompose(verbose=verbose))
+        from .capacity import trim, pressure
+        if node_limit is not None:
+            self.node_limit = node_limit
+        if edge_limit is not None:
+            self.edge_limit = edge_limit
+        protected = self.byte_shutter.alphabet if self.byte_shutter else ()
+        self.split_count = sum(map(len, self._split_edges.values()))
+        load = max(pressure(len(self.vocab), self.node_limit),
+                   pressure(len(self._edges) + self.split_count, self.edge_limit))
         if forget and random.random() < forget_chance:
-            stats.update(self.sleepstate_forget(verbose=verbose))
+            stats.update(self.sleepstate_forget(verbose=verbose, pressure=load))
+        stats.update(trim(self, self.node_limit, protected, self.edge_limit))
+        stats["edges_removed"] = stats.get("edges_removed", 0) + stats["capacity_edges_removed"]
+        # Surviving exposure counters have already been remapped by compact().
+        for counts in (self.pack_nodes, self.pack_links):
+            for key in list(counts):
+                counts[key] *= .5
+                if counts[key] < .5:
+                    del counts[key]
+        if self.byte_shutter:
+            self.byte_shutter.refresh(self)
+        if consolidate:
+            stats.update(self.sleepstate_consolidate(max_new_edges=int(1000 * (1 - .75 * load))))
+        if recompose:
+            if self.byte_shutter:
+                stats.update(self.byte_shutter.consolidate(self, load))
+            else:
+                stats.update(self.sleepstate_recompose(verbose=verbose))
+        if decompose and not self.byte_shutter:
+            stats.update(self.sleepstate_decompose(verbose=verbose))
+        if self.byte_shutter:
+            self.byte_shutter.refresh(self)
         stats["compound_tokens"] = len(self._compound_tokens)
         return stats
 
-    def sleepstate_forget(self, verbose: bool = False) -> dict:
-        """Adaptive probabilistic forgetting with continuous pressure ramp.
+    def sleepstate_forget(self, verbose: bool = False, pressure=0.) -> dict:
+        """One inactivity sweep. Only the explicit ceiling may rank by capacity."""
+        from .capacity import compact
 
-        Pressure scales continuously as WM approaches soft caps:
-          - Starts ramping at 50% of cap (gentle)
-          - Linear increase to 100% (moderate)
-          - Superlinear above cap (aggressive, no upper bound)
-          - Multi-pass: runs multiple forgetting sweeps when far above cap
+        threshold = .08 + .12 * pressure
+        def stale(edge):
+            return (edge[_E_W] < threshold and edge[_E_R] < threshold and edge[_E_C] < 3
+                    and (len(edge) <= _E_CS or edge[_E_CS] < 3)
+                    and (len(edge) <= _E_EA or edge[_E_EA] < threshold))
 
-        Recency and dependency (edge count) requirements increase with WM size —
-        only well-connected, recently-used knowledge survives at large scale.
-        """
-        import random
-        import math
+        # A primary edge holds its parallel links. Keep it if any is still useful.
+        drop = {key for key, edge in self._edges.items()
+                if not self.pack_links.get(key) and stale(edge) and all(stale(e) for e in self._split_edges.get(key, ()))}
+        protected = self._control_tokens | set(self._control_token_ids)
+        if self.byte_shutter:
+            protected |= self.byte_shutter.alphabet
+        active = set(self._activated_ids) | set(self._ctx_activation)
+        # Registration alone starts with zero recency. It is not evidence of age.
+        orphans = {i for token, i in self.vocab.items()
+                   if token not in protected and i not in active and not self.pack_nodes.get(i)
+                   and self._node_recency[i] < threshold and self._node_frequency[i] < 3
+                   and (self._node_frequency[i] > 0 or self._node_recency[i] > 0)}
+        for key in self._edges:
+            if key not in drop:
+                orphans.difference_update(key)
 
-        # Base thresholds (conservative)
-        BASE_MAX_WEIGHT = 0.08
-        BASE_MAX_RECENCY = 0.08
-        BASE_MAX_COUNT = 3
-        BASE_FORGET_PROB = 0.2
-
-        pressure = self.forget_pressure
-        if pressure <= 0:
-            return {"edges_removed": 0, "edges_checked": 0,
-                    "nodes_tombstoned": 0}
-
-        n_edges = len(self._edges)
-        n_nodes = len(self.vocab)
-
-        # Continuous pressure ramp for edges
-        edge_ratio = n_edges / max(self.forget_target_edges, 1)
-        if edge_ratio > 0.5:
-            edge_scale = (edge_ratio - 0.5) * 2.0  # 0 at 50%, 1.0 at 100%
-            if edge_ratio > 1.0:
-                # Superlinear above cap — grows faster the further above
-                edge_scale = 1.0 + (edge_ratio - 1.0) ** 1.5 * 3.0
-        else:
-            edge_scale = 0.0
-
-        # Continuous pressure ramp for nodes
-        node_ratio = n_nodes / max(self.forget_target_nodes, 1)
-        if node_ratio > 0.5:
-            node_scale = (node_ratio - 0.5) * 2.0  # 0 at 50%, 1.0 at 100%
-            if node_ratio > 1.0:
-                node_scale = 1.0 + (node_ratio - 1.0) ** 1.5 * 3.0
-        else:
-            node_scale = 0.0
-
-        size_scale = max(edge_scale, node_scale)
-
-        # Scale factor — linear with size (no sqrt damping)
-        scale = pressure * (1.0 + size_scale)
-
-        # Effective thresholds — grow with scale
-        max_weight = BASE_MAX_WEIGHT * (1.0 + scale * 2.0)
-        max_recency = BASE_MAX_RECENCY * (1.0 + scale * 2.0)
-        max_count = BASE_MAX_COUNT + int(scale * 1.5)
-        forget_prob = min(0.98, BASE_FORGET_PROB + scale * 0.2)
-
-        # Multi-pass: run more sweeps when far above cap
-        n_passes = 1
-        if size_scale > 1.0:
-            n_passes = min(5, 1 + int(size_scale))
-
-        total_edges_removed = 0
-        total_edges_checked = 0
-        total_nodes_tombstoned = 0
-
-        for pass_num in range(n_passes):
-            keys_to_remove = []
-
-            for key, edge in self._edges.items():
-                w, dist, count, recency = edge[_E_W], edge[_E_D], edge[_E_C], edge[_E_R]
-                if w < max_weight and recency < max_recency and count < max_count:
-                    total_edges_checked += 1
-                    if random.random() < forget_prob:
-                        keys_to_remove.append(key)
-
-            # Remove edges
-            for key in keys_to_remove:
-                del self._edges[key]
-                src, dst = key
-                if (dst, src) not in self._edges:
-                    self._neighbors.get(src, set()).discard(dst)
-                    self._neighbors.get(dst, set()).discard(src)
-                total_edges_removed += 1
-
-            # Tombstone orphan nodes
-            if keys_to_remove:
-                touched = set()
-                for src, dst in keys_to_remove:
-                    touched.add(src)
-                    touched.add(dst)
-
-                for node_id in touched:
-                    if self._neighbors.get(node_id):
-                        continue
-                    token = self.reverse_vocab.get(node_id)
-                    if token and token in self._control_tokens:
-                        continue
-
-                    if token and token in self.vocab:
-                        del self.vocab[token]
-                    if node_id in self.reverse_vocab:
-                        del self.reverse_vocab[node_id]
-                    if node_id < len(self._node_embedding):
-                        self._node_embedding[node_id] = torch.zeros(self.node_dim)
-                        self._node_frequency[node_id] = 0.0
-                        self._node_recency[node_id] = 0.0
-                        self._node_stability[node_id] = 0.0
-                        self._edge_weight_ema[node_id] = 0.0
-                        self._nb_embedding_sum[node_id] = torch.zeros(self.node_dim)
-                        self._nb_total_weight[node_id] = 0.0
-                    keys_to_del = [k for k in self._token_sequences if k == node_id]
-                    for k in keys_to_del:
-                        del self._token_sequences[k]
-                    keys_to_del = [k for k in self._token_pos_sequences
-                                   if isinstance(k, tuple) and k[0] == node_id]
-                    for k in keys_to_del:
-                        del self._token_pos_sequences[k]
-
-                    total_nodes_tombstoned += 1
-                    if verbose:
-                        print(f"    Tombstoned node {node_id} ({token})")
-
-            # Stop early if we're now under cap
-            if len(self.vocab) <= self.forget_target_nodes and len(self._edges) <= self.forget_target_edges:
-                break
-
-        if verbose and (total_edges_removed or total_nodes_tombstoned):
-            print(f"    Forget: {total_edges_removed} edges removed "
-                  f"({total_edges_checked} qualified, {n_passes} passes), "
-                  f"{total_nodes_tombstoned} nodes tombstoned")
-
-        return {
-            "edges_removed": total_edges_removed,
-            "edges_checked": total_edges_checked,
-            "nodes_tombstoned": total_nodes_tombstoned,
-            "pressure": pressure,
-            "size_scale": round(size_scale, 2),
-            "n_passes": n_passes,
-            "eff_max_weight": round(max_weight, 4),
-            "eff_max_recency": round(max_recency, 4),
-            "eff_max_count": max_count,
-            "eff_forget_prob": round(forget_prob, 3),
-        }
+        # Reclaim slots left by earlier tombstone-based checkpoints. Remapping
+        # preserves surviving labels, posting lists and both directions of links.
+        holes = self.next_id - len(self.vocab)
+        if drop or orphans or holes:
+            compact(self, set(self.vocab.values()) - orphans, drop)
+            if self.byte_shutter:
+                self.byte_shutter.refresh(self)
+        if verbose:
+            print(f"    Inactivity sweep removed {len(drop)} edges and {len(orphans)} orphan nodes")
+        return dict(edges_removed=len(drop), nodes_tombstoned=len(orphans),
+                    slots_reclaimed=holes, n_passes=1)
 
     def activate(self, token_ids: list[int]) -> None:
         """
@@ -1302,7 +1302,7 @@ class TokenGraphWorldModel(nn.Module):
                     return True
 
         # No matching split — create new if under limit
-        if len(splits) >= _SPLIT_MAX_PER_PAIR:
+        if self.edge_full() or len(splits) >= _SPLIT_MAX_PER_PAIR:
             # At limit — reinforce the primary edge instead
             edge = list(self._edges[edge_key])
             edge[_E_CS] += 1.0
@@ -1313,6 +1313,7 @@ class TokenGraphWorldModel(nn.Module):
         # Create new split edge — starts weak
         new_split = [weight * 0.5, float(distance), 1, 1.0,
                      1.0, act_diff, 1.0]
+        self.split_count += 1
         splits.append(new_split)
         self._split_edges[edge_key] = splits
         return True
@@ -2873,6 +2874,58 @@ class TokenGraphWorldModel(nn.Module):
 
     # ── WM-State Scoring (Phase 1) ──────────────────────────────────
 
+    def activate_image(self, rows):
+        self.activate_bytes(rows)
+
+    def activate_bytes(self, rows):
+        """Use existing byte nodes, preserving raw bytes even across learned merges."""
+        from .shutter import label
+        names = [label(bytes([b])) for b in rows]
+        self.register_prompt_tokens(names)
+        for distance, name in enumerate(reversed(names)):
+            nid = self.vocab.get(name)
+            if nid is None:
+                continue
+            self._ctx_activation[nid] = max(self._ctx_activation.get(nid, 0), .97**distance)
+            self._ctx_activation_count[nid] = self._ctx_activation_count.get(nid, 0) + 1
+        if self.byte_shutter:
+            # Activate learned multi-byte chunks too, without observing tool output.
+            for frame in self.byte_shutter.segment(rows):
+                for token in frame:
+                    if token not in names:
+                        nid = self.vocab.get(token)
+                        if nid is None:
+                            continue
+                        self._ctx_activation[nid] = max(self._ctx_activation.get(nid, 0), .9)
+        self._ctx_emb_dirty = True
+        self._cached_activation_summary = self._cached_familiarity = None
+
+    def navigate_sequence(self, anchor, direction):
+        """One hop using indexed adjacency. Ordinary co-occurrence is often symmetric."""
+        from heapq import nlargest
+        if anchor is None or direction not in (-1, 1):
+            return 0
+        index = self._token_pos_sequences
+        positions = [(p + direction, index[anchor, p])
+                     for p in range(getattr(self, "_max_seq_pos", 0) + 1)
+                     if p + direction >= 0 and (anchor, p) in index]
+        if not positions:
+            return 0
+        neighbors = (i for i in self._neighbors.get(anchor, ())
+                     if self.reverse_vocab.get(i) not in self._control_tokens)
+        def support(i):
+            return sum(len(seqs & other) for p, seqs in positions
+                       if (other := index.get((i, p))))
+        hits = nlargest(8, ((count, -i) for i in neighbors if (count := support(i))))
+        for count, neg_id in hits:
+            i = -neg_id
+            self._ctx_activation[i] = max(self._ctx_activation.get(i, 0), count / hits[0][0])
+            self._ctx_activation_count[i] = self._ctx_activation_count.get(i, 0) + 1
+        if hits:
+            self._ctx_emb_dirty = True
+            self._cached_activation_summary = self._cached_familiarity = None
+        return len(hits)
+
     def activate_context(self, tokens: list[str]) -> None:
         """Absorb context tokens into WM activation state.
 
@@ -2931,6 +2984,9 @@ class TokenGraphWorldModel(nn.Module):
             if nb_id not in self._ctx_activation:
                 self._ctx_activation[nb_id] = weight
 
+        if self.byte_shutter:
+            self.byte_shutter.activate(self, tokens)
+
         # Refresh edge_activation for edges between co-activated nodes.
         # When two nodes are both active, their edge "lights up" — connection_strength
         # and threshold get updated, edge_activation refreshes to 1.0.
@@ -2959,7 +3015,7 @@ class TokenGraphWorldModel(nn.Module):
         # Cache embedding centroid for scoring
         self._ctx_emb_centroid = None
         self._ctx_emb_dirty = True
-        self._baseline_fp_cache = None
+        self._cached_activation_summary = None
 
     def step_decay_activation(self, factor: float = 0.995) -> None:
         """Apply small decay to all activations. Call once per step.
@@ -2977,13 +3033,9 @@ class TokenGraphWorldModel(nn.Module):
         for nid in to_remove:
             del self._ctx_activation[nid]
             self._ctx_activation_count.pop(nid, None)
-        # Invalidate caches only when nodes are actually removed
-        if to_remove:
-            self._ctx_emb_dirty = True
-            self._baseline_fp_cache = None
-        # Decay changes activation values but not the activated set —
-        # baseline fingerprint cache stays valid (stats shift marginally)
-            self._cached_activation_summary = None
+        self._ctx_emb_dirty = True
+        self._cached_familiarity = None
+        self._cached_activation_summary = None
 
     def clear_context_activation(self) -> None:
         """Reset context activation state (call between episodes)."""
@@ -2991,14 +3043,13 @@ class TokenGraphWorldModel(nn.Module):
         self._ctx_activation_count.clear()
         self._ctx_emb_centroid = None
         self._ctx_emb_dirty = True
-        self._baseline_fp_cache = None
+        self._cached_activation_summary = None
         self._cached_familiarity = None
 
     _cached_activation_summary: list[float] | None = None
     _cached_familiarity: float | None = None
 
     # Growth tracking — sliding window for growth rate computation
-    _growth_snapshots: list[tuple[int, int]] = []  # [(nodes, edges), ...]
     _GROWTH_WINDOW: int = 50  # number of snapshots to keep
 
     def record_growth_snapshot(self):
@@ -3014,7 +3065,7 @@ class TokenGraphWorldModel(nn.Module):
     def compute_growth_rate(self) -> float:
         """Compute normalized WM growth rate over the sliding window.
 
-        Returns 0-1 value. 0 = no growth (stagnant), 1 = rapid growth.
+        Returns 0-1 value. 0.5 = neutral (including warm-up), 1 = rapid growth.
         Uses sigmoid-like normalization so it's scale-invariant.
 
         Growth is measured as (current - earliest) / earliest for both
@@ -3022,7 +3073,7 @@ class TokenGraphWorldModel(nn.Module):
         """
         import math
         if len(self._growth_snapshots) < 2:
-            return 0.0
+            return 0.5
 
         old_nodes, old_edges = self._growth_snapshots[0]
         new_nodes, new_edges = self._growth_snapshots[-1]
@@ -3034,8 +3085,8 @@ class TokenGraphWorldModel(nn.Module):
         # Combined growth (edges weighted more — they carry more information)
         raw_growth = 0.4 * node_growth + 0.6 * edge_growth
 
-        # Sigmoid normalization: 0 at no growth, approaches 1 at high growth
-        # Scale factor 10 means ~5% growth → ~0.38, ~20% growth → ~0.88
+        # Sigmoid normalization: 0.5 at no growth, approaches 1 at high growth
+        # Scale factor 10 means ~5% growth → ~0.62, ~20% growth → ~0.88
         return 1.0 / (1.0 + math.exp(-10.0 * raw_growth))
 
     def compute_familiarity(self) -> float:
@@ -3346,19 +3397,24 @@ class TokenGraphWorldModel(nn.Module):
         _inf = float('inf')
         result = []
 
+        # Preserve node order for reductions and capped samples. Only scan
+        # active IDs, even when the vocabulary has grown much larger.
+        from bisect import bisect_left
+        active_ids = sorted(nid for nid, value in act.items() if value > 0)
         for band_nodes in band_node_ids:
-            bl = len(band_nodes) if not isinstance(band_nodes, range) else (band_nodes.stop - band_nodes.start)
+            bl = len(band_nodes)
 
             if bl == 0:
                 result.extend([0.0] * K)
                 continue
 
-            # Collect activated nodes in this band
-            activated_in_band = []
-            for nid in band_nodes:
-                av = act.get(nid, 0.0)
-                if av > 0.0:
-                    activated_in_band.append((nid, av))
+            if isinstance(band_nodes, range) and band_nodes.step == 1:
+                start = bisect_left(active_ids, band_nodes.start)
+                end = bisect_left(active_ids, band_nodes.stop, start)
+                activated_in_band = [(nid, act[nid]) for nid in active_ids[start:end]]
+            else:
+                activated_in_band = [(nid, act[nid]) for nid in band_nodes
+                                     if act.get(nid, 0.0) > 0.0]
 
             n_act = len(activated_in_band)
 
@@ -3623,13 +3679,13 @@ class TokenGraphWorldModel(nn.Module):
                 # 46: harmonic_nb_overlap — for each activated node, compute
                 # |opt_nbs ∩ node_nbs| / |opt_nbs ∪ node_nbs|, then harmonic mean
                 if opt_nbs:
+                    shared_counts = []
                     ovlp_scores = []
                     for nid, _ in activated_in_band[:50]:  # cap
                         nid_nbs = self._neighbors.get(nid, set())
-                        if not nid_nbs:
-                            continue
                         isect = len(opt_nbs & nid_nbs)
-                        union = len(opt_nbs | nid_nbs)
+                        shared_counts.append(isect)
+                        union = len(opt_nbs) + len(nid_nbs) - isect
                         if union > 0:
                             ovlp_scores.append(isect / union)
                     if ovlp_scores:
@@ -3658,13 +3714,8 @@ class TokenGraphWorldModel(nn.Module):
                         gap_bridge = 0.5
 
                 # 49: triangulation_density — mean shared-neighbor count
-                if opt_nbs:
-                    shared_counts = []
-                    for nid, _ in activated_in_band[:50]:  # cap
-                        nid_nbs = self._neighbors.get(nid, set())
-                        shared_counts.append(len(opt_nbs & nid_nbs))
-                    if shared_counts:
-                        triang_density = sum(shared_counts) / len(shared_counts)
+                if opt_nbs and shared_counts:
+                    triang_density = sum(shared_counts) / len(shared_counts)
 
             _l = _math.log1p
             _L10K = _l(10000); _L500 = _l(500); _L1K = _l(1000)
@@ -3786,11 +3837,7 @@ class TokenGraphWorldModel(nn.Module):
         if total_nodes == 0:
             return [0.0] * (P * K)
 
-        # Use cache for the default activation state (not simulated, no opt_id)
-        is_default = activation is None and direct_ctx_ids is None and opt_id < 0
-        if is_default and self._baseline_fp_cache is not None:
-            return self._baseline_fp_cache
-
+        # Controls can change activation and edges in place between decisions.
         act = activation if activation is not None else self._ctx_activation
         act_set = set(act.keys()) if act else set()
 
@@ -3807,9 +3854,6 @@ class TokenGraphWorldModel(nn.Module):
                                           act_threshold=act_threshold,
                                           direct_ctx_ids=direct_ctx_ids,
                                           opt_id=opt_id)
-
-        if is_default:
-            self._baseline_fp_cache = result
 
         return result
 
@@ -3875,19 +3919,14 @@ class TokenGraphWorldModel(nn.Module):
                                      ) -> tuple[torch.Tensor, torch.Tensor | None]:
         """Activation-based compact state — band fingerprint encoding.
 
-        410 channels per option:
-          0-407: band diffs (P=8 × K=51 = 408)
-                 Fixed contiguous partitions of ALL WM nodes by node_id.
-                 Per band K=51: activation shape (6) + node properties (17) +
-                 edge properties (8) + counts (1) + chains (3) + act_weighted (3) +
-                 context_exclusive (2) + structural (2) + directional (2) +
-                 new discriminative (7: opt_nb_act, seq_chain, harmonic_ovlp,
-                 act_exclusion, gap_bridge, triang_density, inv_freq_awe)
-           408: ctrl_id
-           409: activation_rank
-
-        Context: 408-dim baseline band fingerprint (P*K).
+        Context is the P*K baseline fingerprint. Each option carries P*K
+        differences followed by its fixed control ID and activation rank.
         """
+        if self.input_mode == "direct_v1":
+            from .direct_pack import pack
+            context, options, self.last_pack_stats = pack(self, option_tokens)
+            self._last_novelty_targets = None
+            return context, options
         if option_tokens is None:
             _baseline_fp = self._compute_activation_fingerprint()
             context = torch.tensor(_baseline_fp, dtype=torch.float32)
@@ -4021,7 +4060,7 @@ class TokenGraphWorldModel(nn.Module):
             "concept_similarity": concept_sim,
             "relation_density": edge_density,
             "memory_utilization": len(self._activated_ids) / max(self.max_window_nodes, 1),
-            "total_nodes": num_nodes,
+            "total_nodes": len(self.vocab),
             "total_edges": num_edges,
             "split_edges": sum(len(v) for v in self._split_edges.values()),
             "split_pairs": len(self._split_edges),
@@ -4054,6 +4093,9 @@ class TokenGraphWorldModel(nn.Module):
         token_pos_seqs = {f"{k[0]},{k[1]}": list(v) for k, v in self._token_pos_sequences.items()}
 
         return {
+            "pack_nodes": dict(self.pack_nodes), "pack_links": dict(self.pack_links),
+            "node_limit": self.node_limit, "edge_limit": self.edge_limit,
+            "growth_snapshots": list(self._growth_snapshots),
             "vocab": dict(self.vocab),
             "reverse_vocab": dict(self.reverse_vocab),
             "next_id": self.next_id,
@@ -4070,10 +4112,21 @@ class TokenGraphWorldModel(nn.Module):
             "timestamp": self._timestamp,
             "total_tokens_observed": self._total_tokens_observed,
             "compound_tokens": list(self._compound_tokens),
+            "input_mode": self.input_mode,
+            "byte_shutter": dict(self.byte_shutter.counts) if self.byte_shutter else None,
         }
 
     def load_state_dict(self, state: dict, strict: bool = True) -> None:
         """Deserialize graph state."""
+        self.node_limit = state.get("node_limit", 0)
+        self.edge_limit = state.get("edge_limit", 0)
+        self.pack_nodes = dict(state.get("pack_nodes", {}))
+        self.pack_links = dict(state.get("pack_links", {}))
+        self.split_count = sum(map(len, state.get("split_edges", {}).values()))
+        self.input_mode = state.get("input_mode", "bands")
+        if self.input_mode not in ("bands", "direct_v1"):
+            raise ValueError(f"Unsupported graph representation {self.input_mode}")
+        self._growth_snapshots = list(state.get("growth_snapshots", []))[-self._GROWTH_WINDOW:]
         self.vocab = state["vocab"]
         self.reverse_vocab = {int(k): v for k, v in state.get("reverse_vocab", {}).items()}
         if not self.reverse_vocab:
@@ -4132,3 +4185,6 @@ class TokenGraphWorldModel(nn.Module):
         self._max_seq_pos = max((pos for (_, pos) in self._token_pos_sequences), default=0)
         # Restore compound tokens
         self._compound_tokens = set(state.get("compound_tokens", []))
+        self.byte_shutter = None
+        if state.get("byte_shutter") is not None:
+            self.enable_shutter(state["byte_shutter"])

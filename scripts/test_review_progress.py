@@ -45,3 +45,24 @@ class ReviewTests(unittest.TestCase):
         self.assertAlmostEqual(result["growth_bonus_estimate"],.0075)
         self.assertAlmostEqual(result["direction_reward_estimate"],.0175)
         self.assertIsNone(result["reward_corr"])
+
+    def test_restart_and_partial_window(self):
+        rows = history()[:20]
+        for row in rows[5:]:
+            row["controls"]["TextProd"] = {"«writeTop»": (row["epoch"]-6)%10+1}
+        self.assertEqual(controls(rows), {"submit":5, "writeTop":15})
+        self.assertEqual(controls(rows[10:], rows[9]), {"writeTop":10})
+        with self.assertRaisesRegex(ValueError, "E11"):
+            controls(rows[10:])
+
+    def test_restart_can_have_larger_total(self):
+        rows = history()[:2]
+        rows[1]["head_alignment"]["n_transitions"] = 3
+        rows[1]["controls"]["TextProd"] = {"«writeTop»":3}
+        self.assertEqual(controls(rows), {"submit":1,"writeTop":3})
+
+    def test_reject_negative_delta_even_when_totals_match(self):
+        rows = history()[:2]
+        rows[1]["controls"]["TextProd"] = {"«writeTop»":2}
+        with self.assertRaisesRegex(ValueError, "E2"):
+            controls(rows)

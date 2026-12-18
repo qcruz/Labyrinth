@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Run a sandbox snapshot — fixed number of action steps, save full data.
 
-Called by auto_train.py every N epochs for long-term behavioral tracking.
-Step count increases each session to observe how the model uses more time.
+Standalone observations only. Automatic milestones save the learning trace directly.
 
 Usage:
     python3 -u scripts/run_sandbox_snapshot.py --steps 100
@@ -27,67 +26,41 @@ SNAPSHOT_DIR = os.path.join(ROOT, "data", "sandbox_snapshots")
 
 from src.environments.sandbox import SandboxEnv
 from src.environments.control_env import CTRL_DISPLAY_NAMES
-from scripts.train_focused import build_wm, build_an
+from scripts.sandbox_eval import feedback, start_growth_window
+from scripts.train_focused import build_an
+from scripts.train_incremental import CKPT_PATH
+from src.world_model.token_graph_world_model import TokenGraphWorldModel
 
 
-def load_checkpoint():
-    """Load AN + WM from the current training checkpoint."""
-    candidates = [
-        os.path.join(ROOT, "checkpoints", "incremental_v43_ctx_only.pt"),
-        os.path.join(ROOT, "checkpoints", "leading_model.pt"),
-    ]
-    ckpt_path = None
-    for c in candidates:
-        if os.path.exists(c):
-            ckpt_path = c
-            break
-    if ckpt_path is None:
-        return None, None, None, None, None
+def load_checkpoint(expected_epoch=None):
+    """Use the trainer's checkpoint only. Never substitute a different run."""
+    path = os.path.join(ROOT, CKPT_PATH)
+    ckpt = torch.load(path, weights_only=False, map_location="cpu")
+    epoch = ckpt["epoch"]
+    if expected_epoch is not None and epoch != expected_epoch:
+        raise ValueError(f"Expected epoch {expected_epoch}, found {epoch} in {path}")
+    wm = TokenGraphWorldModel()
+    wm.load_state_dict(ckpt["wm_state"])
 
-    ckpt = torch.load(ckpt_path, weights_only=False, map_location="cpu")
+    def network(key):
+        model = build_an(wm)
+        state = dict(ckpt[key])
+        # Older checkpoints predate the zero-initialized action effects.
+        if "transition_offset" not in state and "transition_ids" not in state:
+            state.update(transition_offset=model.transition_offset.detach(),
+                         transition_ids=model.transition_ids)
+        model.load_state_dict(state)
+        return model.eval()
 
-    # Load WM from checkpoint
-    wm = None
-    if "wm_state" in ckpt:
-        from src.world_model.token_graph_world_model import TokenGraphWorldModel
-        wm = TokenGraphWorldModel()
-        wm.load_state_dict(ckpt["wm_state"])
-    else:
-        wm = build_wm()
-
-    # Build AN
-    an = build_an(wm)
-    if "an_state" in ckpt:
-        state = ckpt["an_state"]
-        new_sd = an.state_dict()
-        for k in list(state):
-            if k in new_sd and state[k].shape != new_sd[k].shape:
-                del state[k]
-        an.load_state_dict(state, strict=False)
-
-    # Scoring AN
-    scoring_an = build_an(wm)
-    if "scoring_an_state" in ckpt:
-        sc_state = ckpt["scoring_an_state"]
-        sc_sd = scoring_an.state_dict()
-        for k in list(sc_state):
-            if k in sc_sd and sc_state[k].shape != sc_sd[k].shape:
-                del sc_state[k]
-        scoring_an.load_state_dict(sc_state, strict=False)
-
-    # TextGen
+    an = network("an_state")
+    scoring_an = network("scoring_an_state") if "scoring_an_state" in ckpt else None
     textgen = None
-    if "textgen_state" in ckpt:
-        try:
-            from src.tools.text_gen import TextGenTool
-            tg = TextGenTool(embed_dim=128, hidden_dim=256, num_layers=2)
-            tg.load_state_dict(ckpt["textgen_state"])
-            if tg._trained:
-                textgen = tg
-        except Exception:
-            pass
-
-    return wm, an, scoring_an, textgen, ckpt.get("epoch", 0)
+    if ckpt.get("textgen_state", {}).get("trained"):
+        from src.tools.text_gen import TextGenTool
+        textgen = TextGenTool()
+        textgen.load_state_dict(ckpt["textgen_state"])
+        textgen.model.eval()
+    return wm, an, scoring_an, textgen, epoch
 
 
 def update_index(entry):
@@ -106,27 +79,35 @@ def update_index(entry):
 
 
 def run(args):
+    # A long-running pre-migration auto_train process may still request an
+    # extra observation after the trainer has already captured this milestone.
+    if args.expected_epoch is not None:
+        from scripts.transfer_kpi import read_history
+        recent = read_history(ROOT)
+        if (recent and 0 <= args.expected_epoch - recent[-1]["epoch"] < 10
+                and 0 <= time.time() - recent[-1]["timestamp"] < 3600):
+            print("Learning session already recorded for this block.")
+            return
     os.makedirs(SNAPSHOT_DIR, exist_ok=True)
 
-    wm, an, scoring_an, textgen, epoch = load_checkpoint()
-    if wm is None:
-        print("No checkpoint found — skipping sandbox snapshot.")
-        return
+    wm, an, scoring_an, textgen, epoch = load_checkpoint(args.expected_epoch)
 
     print(f"Sandbox snapshot: epoch={epoch}, max_steps={args.steps}, "
           f"greedy={args.greedy}, WM={len(wm.vocab)}n/{len(wm._edges)}e")
 
     # Use a large round limit — we're step-limited, not round-limited
     sandbox = SandboxEnv(max_rounds=9999, textgen=textgen)
-    sandbox.set_tools(wm, textgen=textgen, an=an)
+    sandbox.set_tools(wm, textgen=textgen, an=an, teach_controls=False)
     sandbox._scoring_an = scoring_an
 
     sandbox.reset()
     wm.reset_memory()
+    start_growth_window(wm)
 
     ctx_tokens = sandbox.get_initial_context()
     if ctx_tokens:
         wm.activate_context(ctx_tokens)
+    sandbox.activate_frame()
 
     steps = []
     start = time.time()
@@ -158,6 +139,11 @@ def run(args):
                 action = torch.distributions.Categorical(probs).sample().item()
 
         # Head values
+        requested = action
+        requested_token, executed, _, _ = sandbox.resolve_control(requested)
+        action = sandbox.options.index(executed)
+        context_nov = an.last_novelty.item()
+        an.select_transition(action)
         conf = getattr(an, 'last_confidence', None)
         conf_val = conf.item() if conf is not None and conf.dim() == 0 else (
             conf.mean().item() if conf is not None else 0.5)
@@ -177,33 +163,36 @@ def run(args):
         chosen_option = sandbox.options[action] if action < len(sandbox.options) else "?"
         display_name = CTRL_DISPLAY_NAMES.get(chosen_option, chosen_option)
 
-        obs, reward, done, info = sandbox.step(action)
+        fingerprint = wm.compute_activation_fingerprint()
+        obs, reward, done, info = sandbox.step(requested)
+        measured = feedback(wm, familiarity, fingerprint, conf_val, nov_val, rew_pred_val, reward, context_nov)
         step_num += 1
 
         text_output = ""
-        if info.get("generated_text"):
-            text_output = " ".join(info["generated_text"])
-        elif info.get("content_selected"):
+        if info.get("content_selected") and not info.get("empty_submit"):
             text_output = info["content_selected"]
 
         steps.append({
             "step": step_num,
-            "round": sandbox.round_num,
-            "page": sandbox._current_page,
+            **info["visit"],
+            "requested": requested_token.strip("«»"),
             "control": display_name,
             "confidence": round(conf_val, 4),
             "novelty": round(nov_val, 4),
             "familiarity": round(familiarity, 4),
             "value": round(value.item(), 4),
+            **measured,
             "reward_pred": round(rew_pred_val, 4),
             "reward": round(reward, 4),
             "text_output": text_output,
+            "tool_status": info.get("tool_status"),
         })
 
         if info.get("new_question"):
             new_ctx = sandbox.get_initial_context()
             wm.clear_context_activation()
             wm.activate_context(new_ctx)
+            sandbox.activate_frame()
             skip_decay = True
 
     elapsed = time.time() - start
@@ -211,7 +200,7 @@ def run(args):
     # Compute summary stats
     from collections import Counter
     control_counts = Counter(s["control"] for s in steps)
-    page_visits = Counter(s["page"] for s in steps)
+    page_visits = Counter(sandbox._compute_summary()["page_visits"])
     avg_conf = sum(s["confidence"] for s in steps) / len(steps) if steps else 0
     avg_nov = sum(s["novelty"] for s in steps) / len(steps) if steps else 0
     avg_fam = sum(s["familiarity"] for s in steps) / len(steps) if steps else 0
@@ -241,6 +230,7 @@ def run(args):
 
     snapshot = {
         "epoch": epoch,
+        "checkpoint": CKPT_PATH,
         "timestamp": timestamp,
         "max_steps": args.steps,
         "greedy": args.greedy,
@@ -256,6 +246,7 @@ def run(args):
     # Update index
     index_entry = {
         "epoch": epoch,
+        "checkpoint": CKPT_PATH,
         "timestamp": timestamp,
         "filename": filename,
         "max_steps": args.steps,
@@ -286,5 +277,6 @@ if __name__ == "__main__":
                         help="Number of action steps to run")
     parser.add_argument("--greedy", action="store_true",
                         help="Use greedy (argmax) instead of stochastic sampling")
+    parser.add_argument("--expected-epoch", type=int, help="Require this completed training epoch")
     args = parser.parse_args()
     run(args)

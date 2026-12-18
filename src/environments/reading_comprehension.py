@@ -52,7 +52,8 @@ def load_book_library() -> list[dict]:
     """Load all books from the library directory."""
     books = []
     if not os.path.isdir(LIBRARY_DIR):
-        return books
+        from src.tools.corpus_sources import excerpt_books
+        return excerpt_books()
     for fname in sorted(os.listdir(LIBRARY_DIR)):
         if fname.endswith(".json"):
             try:
@@ -60,6 +61,9 @@ def load_book_library() -> list[dict]:
                     books.append(json.load(f))
             except (json.JSONDecodeError, OSError):
                 continue
+    if not books:
+        from src.tools.corpus_sources import excerpt_books
+        return excerpt_books()
     return books
 
 

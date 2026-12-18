@@ -74,7 +74,7 @@ def summary(rows):
         return sum(x*w for x,w in pairs)/n if n else None
     values = {}
     for weight, keys in [
-        ("n_transitions", "conf_verification_acc conf_baseline conf_up_rate conf_actual_up_rate perplexity conf_mse conf_context_mse nov_mae nov_mse nov_context_mse nov_target_mean step_reward_mae net_per_action mean_intrinsic_reward growth_bonus_estimate direction_reward_estimate"),
+        ("n_transitions", "conf_verification_acc conf_baseline conf_up_rate conf_actual_up_rate perplexity conf_mse conf_context_mse nov_mae nov_mse nov_context_mse nov_target_mean step_reward_mae net_per_action mean_intrinsic_reward novelty_skill_shadow growth_bonus_estimate direction_reward_estimate"),
         ("work", "nonterminal_reward_mae"),
         ("value_baseline_samples", "rate_model_mae rate_baseline_mae"),
         ("value_rate_samples", "value_mae"),
@@ -101,14 +101,28 @@ def show(x):
     return f"{x:.5f}" if isinstance(x,float) else str(x)
 
 
-def controls(rows):
+def controls(rows, previous=None):
+    """Undo cumulative counters across arbitrary trainer restarts and window cuts."""
     counts = Counter()
-    for i in range(0,len(rows),10):
-        group = rows[i:i+10]
-        block = group[-1]["controls"]["TextProd"]
-        if sum(block.values()) != sum(r["head_alignment"]["n_transitions"] for r in group):
-            raise ValueError("Block controls disagree with transition totals")
-        counts.update({k.strip("«»"):v for k,v in block.items()})
+    for row in rows:
+        epoch = row["epoch"]
+        expected = row["head_alignment"]["n_transitions"]
+        current = Counter(row["controls"]["TextProd"])
+        if any(type(n) is not int or n < 0 for n in current.values()):
+            raise ValueError(f"E{epoch}: invalid control count")
+        # A fresh block contains exactly one epoch, even if the total increased.
+        if sum(current.values()) != expected:
+            if (not previous or previous["epoch"] != epoch - 1
+                    or previous.get("control_counts_scope") != "block"
+                    or set(previous.get("controls", {})) != {"TextProd"}):
+                raise ValueError(f"E{epoch}: missing preceding control counters")
+            # Counter subtraction with '-' silently discards negative differences.
+            current.subtract(previous["controls"]["TextProd"])
+        if min(current.values(), default=0) < 0 or sum(current.values()) != expected:
+            raise ValueError(f"E{epoch}: controls disagree with transition totals")
+        for name, count in current.items():
+            counts[name.strip("«»")] += count
+        previous = row
     return counts
 
 
@@ -125,6 +139,11 @@ def report(history, end=None):
     transfer_report(ROOT)
     print(f"\nLineage starts at Unix time {history[0]['timestamp']}. D{last['domain_levels']['TextProd']} at close. Open text production with containment and exact-match tracking.")
     print("\nTargets and inputs", ", ".join(last[k] for k in ("head_target","head_inputs","reward_target")), last["head_alignment"]["value_target"])
+    costs = [(r["epoch"],r.get("extra_char_cost")) for r in rows[-20:]]
+    if any(v is not None for _,v in costs):
+        print("\nExcess character cost by effective epoch", ", ".join(
+            f"E{ep} {v if v is not None else 'unrecorded'}" for i,(ep,v) in enumerate(costs)
+            if not i or v!=costs[i-1][1]))
     versions = [(r["epoch"],r.get("reward_inputs","encoded_v1")) for r in rows[-20:]]
     if any(v != "encoded_v1" for _,v in versions):
         print("\nReward inputs by effective epoch", ", ".join(
@@ -146,8 +165,8 @@ def report(history, end=None):
         rew_correct rew_wrong value_mae rate_model_mae rate_baseline_mae value_baseline_samples
         value_wins value_explained_var policy_entropy top_action_probability""")
     print("\nPerplexity here is confidence MAE. Reward MAE and correlation without a step prefix describe submits. Value wins count epochs beating the trailing rate baseline.")
-    table("2. Intrinsic feedback", "net_per_action rate_64 rate_256 rate_trend predicted_trend mean_intrinsic_reward growth_bonus_estimate direction_reward_estimate positive_epochs intrinsic_blend wm_growth_rate")
-    print("\nGrowth and direction components are estimates from rounded per-epoch growth and intrinsic means, using the current TextProd formula. Novelty accuracy does not yet enter that formula.")
+    table("2. Intrinsic feedback", "net_per_action rate_64 rate_256 rate_trend predicted_trend mean_intrinsic_reward novelty_skill_shadow growth_bonus_estimate direction_reward_estimate positive_epochs intrinsic_blend wm_growth_rate")
+    print("\nGrowth and direction components are estimates from rounded per-epoch growth and intrinsic means, using the current TextProd formula. Novelty skill is an unblended diagnostic against the context baseline.")
     print("\n| Epochs | Growth | Actions | Estimated direction reward / action |\n|---|---|---:|---:|")
     for window in (rows[-20:-10],rows[-10:]):
         for growing in (False,True):
@@ -158,7 +177,8 @@ def report(history, end=None):
     print("\nReview confidence above both 70% and baseline, reward correlation above 0.30, sustained matched value improvement, positive intrinsic reward and growth above 0.5. No automatic blend change.")
     table("3. Composite scores", "accuracy")
     print("\nTextProd is the only domain. Chance, PI and multiple-choice escalation are inapplicable. MSI and CLS require separate runs.")
-    counts = controls(rows)
+    previous = next((r for r in history if r["epoch"] == rows[0]["epoch"] - 1), None)
+    counts = controls(rows, previous)
     enabled = next(ast.literal_eval(node.value) for node in ast.parse((ROOT/'scripts/train_incremental.py').read_text()).body
                    if isinstance(node,ast.Assign) and getattr(node.targets[0],'id',None)=='ENABLED_CONTROLS')
     for token in sorted(enabled):
@@ -171,10 +191,10 @@ def report(history, end=None):
         print(f"| {name} | {n} | {n/counts.total():.3%} | {group} |")
     print("\nBelow 0.1% of actions including currently configured controls with no observations. Availability may vary within this window.")
     print(", ".join(k for k,v in counts.items() if v < counts.total()/1000) or "None")
-    recent = controls(rows[-10:])
+    recent = controls(rows[-10:], rows[-11])
     if recent["submit"]:
         queries = sum(n for k,n in recent.items() if k.startswith("query") or k in ("decompose","rephrase"))
-        print(f"\nLatest block per explicit submit · optionState {recent['optionState']/recent['submit']:.3f}, queries {queries/recent['submit']:.3f}, actions {recent.total()/recent['submit']:.3f}. Forced outcomes are separate.")
+        print(f"\nLatest ten epochs per explicit submit · optionState {recent['optionState']/recent['submit']:.3f}, queries {queries/recent['submit']:.3f}, actions {recent.total()/recent['submit']:.3f}. Forced outcomes are separate.")
     log = ROOT/"logs/auto_train.log"
     text = log.read_text(errors="replace") if log.exists() else ""
     chunk = re.split(rf"(?m)^ +ep +{e}:",text)
@@ -211,6 +231,12 @@ def report(history, end=None):
                       "net_reward_mae","value_mae","value_rate_samples","conf_mae","nov_mae")
             print(f"- E{epoch} online learning · panel {online['panel_id'][:12]} · "+
                   ", ".join(k+" "+show(online.get(k)) for k in fields))
+            check = online.get("precision")
+            if check:
+                pre, post = check["before"], check["after"]
+                print(f"  - Matched alternatives n={pre['eligible']}, adjusted change {show(check['adjusted_delta_pp'])} pp. " +
+                      ", ".join(f"{k} {show(pre[k])} → {show(post[k])}" for k in
+                                ("matched","swapped","prefix","mean_chars","distinct_digits")))
             continue
         if (epoch,True) not in panels and not online:
             print(f"- E{epoch} online session pending or unavailable")

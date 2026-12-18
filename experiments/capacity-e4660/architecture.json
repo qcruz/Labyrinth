@@ -1,0 +1,518 @@
+[
+  {
+    "profile": "dual96",
+    "seed": 11,
+    "passes": 1,
+    "mode": "full",
+    "parameters": 1098960,
+    "initial": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "learned": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "slept": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "delayed": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retained": null,
+    "recombination": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "code": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retrieval_recall": 0.25,
+    "choice_recall": 0.625,
+    "empty_graph": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "seconds": 1.687,
+    "nodes": 628,
+    "primary": 3267,
+    "splits": 0,
+    "links": 3267
+  },
+  {
+    "profile": "shared96",
+    "seed": 11,
+    "passes": 1,
+    "mode": "full",
+    "parameters": 549577,
+    "initial": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "learned": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "slept": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "delayed": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retained": null,
+    "recombination": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "code": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retrieval_recall": 0.25,
+    "choice_recall": 0.0,
+    "empty_graph": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "seconds": 1.673,
+    "nodes": 628,
+    "primary": 3267,
+    "splits": 0,
+    "links": 3267
+  },
+  {
+    "profile": "shared64",
+    "seed": 11,
+    "passes": 1,
+    "mode": "full",
+    "parameters": 349321,
+    "initial": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "learned": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "slept": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "delayed": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retained": null,
+    "recombination": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "code": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retrieval_recall": 0.125,
+    "choice_recall": 0.0,
+    "empty_graph": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "seconds": 1.137,
+    "nodes": 628,
+    "primary": 3279,
+    "splits": 0,
+    "links": 3279
+  },
+  {
+    "profile": "shared64x1",
+    "seed": 11,
+    "passes": 1,
+    "mode": "full",
+    "parameters": 299337,
+    "initial": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "learned": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "slept": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "delayed": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retained": null,
+    "recombination": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "code": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retrieval_recall": 0.125,
+    "choice_recall": 0.0,
+    "empty_graph": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "seconds": 0.939,
+    "nodes": 628,
+    "primary": 3279,
+    "splits": 0,
+    "links": 3279
+  },
+  {
+    "profile": "dual96",
+    "seed": 22,
+    "passes": 1,
+    "mode": "full",
+    "parameters": 1098960,
+    "initial": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "learned": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "slept": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "delayed": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retained": null,
+    "recombination": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "code": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retrieval_recall": 0.125,
+    "choice_recall": 0.0,
+    "empty_graph": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "seconds": 1.914,
+    "nodes": 628,
+    "primary": 3292,
+    "splits": 0,
+    "links": 3292
+  },
+  {
+    "profile": "shared96",
+    "seed": 22,
+    "passes": 1,
+    "mode": "full",
+    "parameters": 549577,
+    "initial": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "learned": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "slept": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "delayed": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retained": null,
+    "recombination": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "code": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retrieval_recall": 0.125,
+    "choice_recall": 0.0,
+    "empty_graph": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "seconds": 1.89,
+    "nodes": 628,
+    "primary": 3292,
+    "splits": 0,
+    "links": 3292
+  },
+  {
+    "profile": "shared64",
+    "seed": 22,
+    "passes": 1,
+    "mode": "full",
+    "parameters": 349321,
+    "initial": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "learned": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "slept": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "delayed": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retained": null,
+    "recombination": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "code": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retrieval_recall": 0.125,
+    "choice_recall": 0.125,
+    "empty_graph": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "seconds": 1.779,
+    "nodes": 627,
+    "primary": 3277,
+    "splits": 0,
+    "links": 3277
+  },
+  {
+    "profile": "shared64x1",
+    "seed": 22,
+    "passes": 1,
+    "mode": "full",
+    "parameters": 299337,
+    "initial": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "learned": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "slept": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "delayed": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retained": null,
+    "recombination": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "code": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retrieval_recall": 0.125,
+    "choice_recall": 0.125,
+    "empty_graph": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "seconds": 1.443,
+    "nodes": 627,
+    "primary": 3267,
+    "splits": 0,
+    "links": 3267
+  },
+  {
+    "profile": "dual96",
+    "seed": 33,
+    "passes": 1,
+    "mode": "full",
+    "parameters": 1098960,
+    "initial": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "learned": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "slept": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "delayed": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retained": null,
+    "recombination": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "code": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retrieval_recall": 0.125,
+    "choice_recall": 0.125,
+    "empty_graph": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "seconds": 1.739,
+    "nodes": 627,
+    "primary": 3322,
+    "splits": 0,
+    "links": 3322
+  },
+  {
+    "profile": "shared96",
+    "seed": 33,
+    "passes": 1,
+    "mode": "full",
+    "parameters": 549577,
+    "initial": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "learned": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "slept": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "delayed": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retained": null,
+    "recombination": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "code": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retrieval_recall": 0.125,
+    "choice_recall": 0.125,
+    "empty_graph": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "seconds": 1.78,
+    "nodes": 627,
+    "primary": 3322,
+    "splits": 0,
+    "links": 3322
+  },
+  {
+    "profile": "shared64",
+    "seed": 33,
+    "passes": 1,
+    "mode": "full",
+    "parameters": 349321,
+    "initial": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "learned": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "slept": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "delayed": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retained": null,
+    "recombination": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "code": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retrieval_recall": 0.125,
+    "choice_recall": 0.125,
+    "empty_graph": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "seconds": 1.036,
+    "nodes": 624,
+    "primary": 3345,
+    "splits": 0,
+    "links": 3345
+  },
+  {
+    "profile": "shared64x1",
+    "seed": 33,
+    "passes": 1,
+    "mode": "full",
+    "parameters": 299337,
+    "initial": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "learned": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "slept": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "delayed": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retained": null,
+    "recombination": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "code": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "retrieval_recall": 0.125,
+    "choice_recall": 0.125,
+    "empty_graph": {
+      "hit": 0.0,
+      "exact": 0.0
+    },
+    "seconds": 1.195,
+    "nodes": 624,
+    "primary": 3356,
+    "splits": 0,
+    "links": 3356
+  }
+]

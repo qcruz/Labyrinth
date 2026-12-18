@@ -43,7 +43,19 @@ from .base import Environment
 # These are registered in WM vocabulary by set_tools()
 
 CTRL_RETRIEVE = "«retrieve»"       # Spread activation to WM neighbors
-CTRL_GENERATE = "«generate»"       # Call TextGen, write to string_buffer
+CTRL_RUN_PYTHON = "«runPython»"
+CTRL_FORWARD = "«query_forward»"
+CTRL_BACKWARD = "«query_backward»"
+CTRL_IMAGE_STATE = "«imageState»"
+CTRL_IMAGE_ROW = "«imageRow»"
+CTRL_IMAGE_GEN = "«imageGen»"
+CTRL_AUDIO_STATE = "«audioState»"
+CTRL_AUDIO_SLICE = "«audioSlice»"
+CTRL_AUDIO_GEN = "«audioGen»"
+CTRL_WEB_STATE = "«webState»"
+CTRL_WEB_NEXT = "«webNext»"
+STREAM_CONTROLS = (CTRL_AUDIO_STATE, CTRL_AUDIO_SLICE, CTRL_AUDIO_GEN, CTRL_WEB_STATE, CTRL_WEB_NEXT)
+CTRL_GENERATE = "«generate»"       # Activate TextGen results
 CTRL_REVIEW = "«review»"           # Suppress weakly-connected activations
 CTRL_SUBMIT = "«submit»"           # Commit answer to environment
 CTRL_ABSORB = "«absorb»"           # Observe string_buffer tokens into WM
@@ -129,7 +141,8 @@ CTRL_DISPLAY_NAMES = {t: t.strip("«»") for t in [
     CTRL_WRITE_PIVOT, CTRL_WRITE_SEQUENCE, CTRL_GENERATE_CONSTRAINED,
     CTRL_REWIND, CTRL_SAMPLE_BUFFER,
     CTRL_EQUILIBRATE, CTRL_SPREAD,
-    CTRL_BRIDGE, CTRL_CLUSTER, CTRL_SORT_EDGE, CTRL_CONSENSUS, CTRL_HISTOGRAM,
+    CTRL_BRIDGE, CTRL_CLUSTER, CTRL_SORT_EDGE, CTRL_CONSENSUS, CTRL_HISTOGRAM, CTRL_RUN_PYTHON,
+    CTRL_FORWARD, CTRL_BACKWARD, CTRL_IMAGE_STATE, CTRL_IMAGE_ROW, CTRL_IMAGE_GEN, *STREAM_CONTROLS,
 ]}
 
 ALL_CONTROL_TOKENS = [
@@ -147,8 +160,56 @@ ALL_CONTROL_TOKENS = [
     CTRL_WRITE_PIVOT, CTRL_WRITE_SEQUENCE, CTRL_GENERATE_CONSTRAINED,
     CTRL_REWIND, CTRL_SAMPLE_BUFFER,
     CTRL_EQUILIBRATE, CTRL_SPREAD,
-    CTRL_BRIDGE, CTRL_CLUSTER, CTRL_SORT_EDGE, CTRL_CONSENSUS, CTRL_HISTOGRAM,
+    CTRL_BRIDGE, CTRL_CLUSTER, CTRL_SORT_EDGE, CTRL_CONSENSUS, CTRL_HISTOGRAM, CTRL_RUN_PYTHON,
+    CTRL_FORWARD, CTRL_BACKWARD, CTRL_IMAGE_STATE, CTRL_IMAGE_ROW, CTRL_IMAGE_GEN, *STREAM_CONTROLS,
 ]
+
+
+def _sample_combinations(tokens, limit, *, triples=False):
+    """Sample the original pairs-then-triples ordering without allocating it."""
+    from itertools import combinations
+    from math import comb
+    from random import sample
+
+    n = len(tokens)
+    pairs = comb(n, 2)
+    total = pairs + (comb(n, 3) if triples else 0)
+    if total <= limit:
+        result = list(combinations(tokens, 2))
+        if triples:
+            result.extend(combinations(tokens, 3))
+        return result
+
+    def unrank(rank):
+        k = 2
+        if rank >= pairs:
+            rank -= pairs
+            k = 3
+        indices = []
+        start = 0
+        while k > 1:
+            # Skipping to index i skips C(n-start,k) - C(n-i,k) tuples.
+            base = comb(n-start, k)
+            low, high = start, n-k+1
+            while low+1 < high:
+                mid = (low+high)//2
+                if base - comb(n-mid, k) <= rank:
+                    low = mid
+                else:
+                    high = mid
+            rank -= base - comb(n-low, k)
+            indices.append(low)
+            start = low+1
+            k -= 1
+        indices.append(start+rank)
+        return tuple(tokens[i] for i in indices)
+
+    return [unrank(rank) for rank in sample(range(total), limit)]
+
+
+def novelty_skill(prediction, context_prediction, observed):
+    """Measure change prediction improvement relative to the same state without the action."""
+    return 0.1 * ((context_prediction - observed)**2 - (prediction - observed)**2)
 
 
 def compute_intrinsic_reward(conf_pred: float, nov_before: float, nov_after: float,
@@ -220,6 +281,8 @@ class ControlEnv(Environment):
     """
 
     OBS_SIZE = 32
+    OPTION_SLOTS = 7
+    OPTIONS_IN_CONTEXT = True
 
     # ── context_tokens property: alias for string_buffer ──
     @property
@@ -253,6 +316,9 @@ class ControlEnv(Environment):
         self._textgen = None
         self._an = None
         self._scoring_an = None
+        self.audio_path = None
+        self.image_path = None  # Optional host-owned sink. Never supplied by the policy.
+        self._clear_media()
 
         # State — canonical buffers
         self.string_buffer: list[str] = []   # Main text buffer (env fills, generate/writeText/appendText write)
@@ -276,7 +342,6 @@ class ControlEnv(Environment):
         self._pending_confidences: list[float] = []
         self._pending_selection: dict | None = None
         self._pending_answers: dict | None = None
-        self._last_submit_data: dict | None = None
 
         # Retrieve tracking
         self._has_retrieved: bool = False
@@ -290,6 +355,12 @@ class ControlEnv(Environment):
         [CTRL_RETRIEVE, "neighbors", "context", "pull", "gather"],
         [CTRL_OPTION_STATE, "choose", "pick", "select", "decide", "option"],
         [CTRL_OPTION_STATE, "answer", "content", "choice", "respond"],
+        [CTRL_FORWARD, "next", "after", "sequence"],
+        [CTRL_BACKWARD, "previous", "before", "sequence"],
+        [CTRL_IMAGE_STATE, "image", "pixels", "read"],
+        [CTRL_IMAGE_ROW, "image", "row", "next"],
+        [CTRL_IMAGE_GEN, "bytes", "draw", "image"],
+        [CTRL_RUN_PYTHON, "Python", "print", "code", "output"],
         [CTRL_GENERATE, "write", "compose", "create", "produce", "output"],
         [CTRL_GENERATE, "text", "words", "sentence", "draft"],
         [CTRL_REVIEW, "check", "assess", "quality", "confidence"],
@@ -358,18 +429,30 @@ class ControlEnv(Environment):
         [CTRL_READ_FILTERED, "connected", "shared", "multiple", "paths", "gather"],
     ]
 
-    def set_tools(self, wm, textgen=None, an=None):
+    def set_tools(self, wm, textgen=None, an=None, *, teach_controls=True):
         self._wm = wm
         self._textgen = textgen
         self._an = an
         if self._wm:
             self._wm.register_control_tokens(ALL_CONTROL_TOKENS)
+            if not teach_controls:
+                return
             for seq in self._CONTROL_IDENTITY_SEQS * 5:
                 self._wm.observe_sequence(seq)
 
     def _get_scoring_state(self, opt_tokens, context_tokens=None):
         """Get WM state for scoring using activation-based band fingerprint."""
-        return self._wm.get_compact_state_activated(opt_tokens)
+        if all(len(words) == 1 for words in opt_tokens):
+            return self._wm.get_compact_state_activated(opt_tokens)
+        # The WM API reads one token per row. Pool the ordered word rows
+        # into one fixed-width row per candidate, including its activation rank.
+        words = [[word] for phrase in opt_tokens for word in phrase]
+        ctx, rows = self._wm.get_compact_state_activated(words)
+        parts = rows.split([len(phrase) for phrase in opt_tokens])
+        def pool(part):
+            weights = torch.arange(1, len(part) + 1, device=part.device, dtype=part.dtype)
+            return (part * weights[:, None]).sum(0) / weights.sum()
+        return ctx, torch.stack([pool(part) for part in parts])
 
     def _get_absorb_weight(self) -> float:
         """AN confidence as absorption weight."""
@@ -429,9 +512,19 @@ class ControlEnv(Environment):
             if self._enabled_controls is not None and ct not in self._enabled_controls:
                 continue
 
-            if ct == CTRL_GENERATE and (not self._textgen or not hasattr(self._textgen, 'generate')):
+            if ct in (CTRL_GENERATE, CTRL_GENERATE_CONSTRAINED) and (
+                    not getattr(self._textgen, "_trained", False)
+                    or not hasattr(self._textgen, "generate")):
                 continue
 
+            if ct in (CTRL_IMAGE_STATE, CTRL_IMAGE_ROW) and self.image_buffer is None:
+                continue
+            if ct in (CTRL_AUDIO_STATE, CTRL_AUDIO_SLICE) and self.audio_buffer is None:
+                continue
+            if ct in (CTRL_WEB_STATE, CTRL_WEB_NEXT) and self.web_buffer is None:
+                continue
+            if ct in (CTRL_AUDIO_GEN, CTRL_IMAGE_GEN) and not (self._tool_input() or self.token_buffer):
+                continue
             if not self._is_control_available(ct):
                 continue
 
@@ -468,6 +561,7 @@ class ControlEnv(Environment):
         self._per_control_cost = {}
         self._decompose_count = 0
         self._buffer_history: list[list[str]] = []  # for rewind control
+        self._clear_media()
         self._on_reset()
         # Capture context for WM activation, then clear string_buffer.
         # Environment input activates the WM but does NOT fill the buffer.
@@ -475,6 +569,7 @@ class ControlEnv(Environment):
         self._initial_context = list(self.string_buffer)
         self.string_buffer = []
         self._setup_generate_round()
+        self._load_environment_options()
         self._refresh_options()
         return torch.zeros(self.OBS_SIZE)
 
@@ -485,52 +580,69 @@ class ControlEnv(Environment):
             self.options = [CTRL_SKIP, CTRL_SUBMIT]
         self.correct_idx = self._get_correct_idx()
 
-    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
-        self.step_count += 1
-        chosen = self.options[action] if action < len(self.options) else self.options[0]
-        correct = (action == self.correct_idx)
-
-        # Append chosen control to string_buffer (AN sees its own history)
-        self.string_buffer.append(chosen)
-
-        info = {"correct": correct, "control": chosen,
-                "step": self.step_count, "confidence": self._get_confidence()}
-
-        # Track consecutive same-control usage
-        _FREE_CONTROLS_CONSEC = {CTRL_OPTION_STATE, CTRL_SUBMIT, CTRL_SKIP}
-        if chosen == self._last_control and chosen not in _FREE_CONTROLS_CONSEC:
-            self._consecutive_count += 1
-        else:
-            self._consecutive_count = 1
-        self._last_control = chosen
-
-        # Consecutive cooldown
-        if (self._max_consecutive_same > 0
-                and self._consecutive_count > self._max_consecutive_same
-                and chosen not in _FREE_CONTROLS_CONSEC):
-            info["cooldown_forced"] = True
+    def resolve_control(self, action):
+        """Preview the next dispatch without changing state or consuming a step."""
+        requested = self.options[action] if action < len(self.options) else self.options[0]
+        consecutive = (self._consecutive_count + 1 if requested == self._last_control
+                       and requested not in (CTRL_OPTION_STATE, CTRL_SUBMIT, CTRL_SKIP) else 1)
+        chosen = requested
+        flags = {}
+        if self._max_consecutive_same > 0 and consecutive > self._max_consecutive_same:
+            flags["cooldown_forced"] = True
             chosen = CTRL_OPTION_STATE
-            info["control"] = chosen
-
-        # Per-round step cap
-        self._steps_this_round += 1
-        if (self.max_steps_per_round > 0
-                and self._steps_this_round >= self.max_steps_per_round
+        if (self.max_steps_per_round > 0 and self._steps_this_round + 1 >= self.max_steps_per_round
                 and chosen != CTRL_SUBMIT):
-            info["round_cap_forced"] = True
+            flags["round_cap_forced"] = True
             chosen = CTRL_SUBMIT
-            info["control"] = chosen
+        return requested, chosen, consecutive, flags
+
+    def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
+        requested, chosen, consecutive, flags = self.resolve_control(action)
+        self.step_count += 1
+        self._last_control = requested
+        self._consecutive_count = consecutive
+        self._steps_this_round += 1
+        self._record_control(chosen)
+        info = {"correct": action == self.correct_idx, "control": chosen,
+                "step": self.step_count, "confidence": self._get_confidence(), **flags}
 
         reward = 0.0
 
         if chosen != CTRL_SUBMIT:
             self._controls_before_submit += 1
 
+        reward = self._dispatch_control(chosen, info)
+
+        # Flat per-step cost (tiebreaker — real efficiency signal comes
+        # from per-round reward redistribution in the training loop)
+        _FREE_CONTROLS = {CTRL_SUBMIT}
+        if chosen not in _FREE_CONTROLS:
+            reward -= 0.01
+
+        # Check done conditions
+        done = False
+        if self.submitted:
+            done = True
+        elif self.step_count >= self.max_steps:
+            reward += self._timeout_penalty
+            info["timeout"] = True
+            done = True
+
+        if done:
+            self._on_done(info)
+
+        if not done:
+            self._refresh_options()
+
+        return torch.zeros(self.OBS_SIZE), reward, done, info
+
+    def _dispatch_control(self, chosen, info):
+        """Run a control using the same handlers across environments."""
         # Save buffer snapshot for rewind (cap history at 10)
-        _BUFFER_MODIFY = {CTRL_GENERATE, CTRL_WRITE_TOP, CTRL_WRITE_TEXT,
+        _BUFFER_MODIFY = {CTRL_WRITE_TOP, CTRL_WRITE_TEXT,
                           CTRL_APPEND_TEXT, CTRL_CLEAR_TEXT, CTRL_READ_ACTIVATION,
                           CTRL_READ_FILTERED, CTRL_WRITE_PIVOT, CTRL_WRITE_SEQUENCE,
-                          CTRL_GENERATE_CONSTRAINED, CTRL_QUERY_RANK}
+                          CTRL_QUERY_RANK}
         if chosen in _BUFFER_MODIFY:
             self._buffer_history.append(list(self.string_buffer))
             if len(self._buffer_history) > 10:
@@ -540,10 +652,24 @@ class ControlEnv(Environment):
         if chosen == CTRL_RETRIEVE:
             self._has_retrieved = True
             reward = self._do_retrieve(info)
+        elif chosen in (CTRL_FORWARD, CTRL_BACKWARD):
+            reward = self._navigate(1 if chosen == CTRL_FORWARD else -1, info)
+        elif chosen in STREAM_CONTROLS:
+            reward = self._stream_action(chosen, info)
+        elif chosen in (CTRL_IMAGE_STATE, CTRL_IMAGE_ROW, CTRL_IMAGE_GEN):
+            reward = self._image_action(chosen, info)
+        elif chosen == CTRL_RUN_PYTHON:
+            reward = self._do_run_python(info)
         elif chosen == CTRL_GENERATE:
             reward = self._do_generate(info)
         elif chosen == CTRL_SUBMIT:
+            if not getattr(self, "scores_media_on_submit", False):
+                self._clear_media()
             reward = self._do_submit(info)
+            self._pending_answers = None
+            self.token_buffer = ""
+            if not self.submitted and info.get("new_question"):
+                self._load_environment_options()
         elif chosen == CTRL_ABSORB:
             reward = self._do_absorb(info)
         elif chosen == CTRL_SKIP:
@@ -639,35 +765,12 @@ class ControlEnv(Environment):
         else:
             reward = self._on_control(chosen, info)
 
-        # Flat per-step cost (tiebreaker — real efficiency signal comes
-        # from per-round reward redistribution in the training loop)
-        _FREE_CONTROLS = {CTRL_SUBMIT}
-        if chosen not in _FREE_CONTROLS:
-            reward -= 0.01
-
-        # Check done conditions
-        done = False
-        if self.submitted:
-            done = True
-        elif self.step_count >= self.max_steps:
-            reward += self._timeout_penalty
-            info["timeout"] = True
-            done = True
-
-        if done:
-            self._on_done(info)
-
-        if not done:
-            self._refresh_options()
-
-        return torch.zeros(self.OBS_SIZE), reward, done, info
-
-    # ── Text buffer controls (only controls that modify text) ──
+        return reward
 
     def _do_write_text(self, info: dict) -> float:
         """Write the most-activated WM token to token_buffer.
 
-        No filtering — highest activation wins. The AN learns to manage
+        Exclude control IDs from generated content. The AN learns to manage
         activation state (via focus/suppress/dampen) to control what
         writeText produces.
         """
@@ -677,7 +780,8 @@ class ControlEnv(Environment):
 
         # Find most activated node
         act = self._wm._ctx_activation
-        best_id = max(act, key=act.get)
+        candidates = (n for n in act if self._wm.reverse_vocab.get(n) not in ALL_CONTROL_TOKENS)
+        best_id = max(candidates, key=act.get, default=None)
         best_token = self._wm.reverse_vocab.get(best_id, "")
 
         if not best_token:
@@ -799,9 +903,6 @@ class ControlEnv(Environment):
         2- and 3-token combinations, pivot-searches each, and activates
         the found pivot nodes. No text output — pure activation.
         """
-        import random as _rng
-        from itertools import combinations
-
         if not self._wm:
             return 0.0
 
@@ -813,12 +914,7 @@ class ControlEnv(Environment):
             info["decompose_empty"] = True
             return 0.0
 
-        combos = list(combinations(content, 2))
-        if len(content) >= 3:
-            combos.extend(combinations(content, 3))
-
-        if len(combos) > 15:
-            combos = _rng.sample(combos, 15)
+        combos = _sample_combinations(content, 15, triples=True)
 
         wm = self._wm
         activated_count = 0
@@ -854,9 +950,6 @@ class ControlEnv(Environment):
 
         Similar to decompose but only pairs. Pure activation.
         """
-        import random as _rng
-        from itertools import combinations
-
         if not self._wm:
             return 0.0
 
@@ -867,9 +960,7 @@ class ControlEnv(Environment):
             info["rephrase_empty"] = True
             return 0.0
 
-        all_pairs = list(combinations(content, 2))
-        if len(all_pairs) > 15:
-            all_pairs = _rng.sample(all_pairs, 15)
+        all_pairs = _sample_combinations(content, 15)
 
         wm = self._wm
         activated_count = 0
@@ -897,26 +988,196 @@ class ControlEnv(Environment):
         info["rephrase_pairs_searched"] = len(all_pairs)
         return 0.0
 
-    def _do_generate(self, info: dict) -> float:
-        """Call TextGen with string_buffer as prompt, write output to string_buffer."""
-        if not self._textgen or not self._textgen._trained:
-            return 0.0
+    def _record_control(self, chosen):
+        if chosen not in (CTRL_GENERATE, CTRL_GENERATE_CONSTRAINED, CTRL_RUN_PYTHON,
+                          CTRL_FORWARD, CTRL_BACKWARD, CTRL_IMAGE_STATE, CTRL_IMAGE_ROW, CTRL_IMAGE_GEN, *STREAM_CONTROLS):
+            self.string_buffer.append(chosen)
 
-        prompt = self.string_buffer[-15:] if self.string_buffer else []
-        if not prompt:
-            return 0.0
+    def _tool_input(self):
+        return [t for t in self.string_buffer if t not in ALL_CONTROL_TOKENS]
 
+    def _activate_tool_output(self, tokens):
+        wm = self._wm
+        tokens = [t for t in tokens if t and t not in ALL_CONTROL_TOKENS]
+        if wm is not None and tokens:
+            wm.register_prompt_tokens(tokens)
+            for token in tokens:
+                nid = wm.vocab.get(token)
+                if nid is not None:
+                    wm._ctx_activation[nid] = 1.0
+            wm._ctx_emb_dirty = True
+            wm._cached_activation_summary = wm._cached_familiarity = None
+        return 0.0
+
+    def _navigate(self, direction, info):
+        wm = self._wm
+        if wm is None:
+            return 0.0
+        draft = self._tool_input()
+        anchor = wm.vocab.get(draft[-1] if draft else self.token_buffer)
+        if anchor is None:
+            anchor = max((i for i in wm._ctx_activation if i not in wm._control_tokens
+                          and wm._token_sequences.get(i)), key=wm._ctx_activation.get, default=None)
+        info["navigation_hits"] = wm.navigate_sequence(anchor, direction)
+        return 0.0
+
+    def _clear_media(self):
+        self.audio_buffer = self.audio_output = self.web_buffer = None
+        self._audio_slice = self._web_position = 0
+        self.image_buffer = None
+        self.image_output = None
+        self._image_row = 0
+
+    def _environment_image(self):
+        return (getattr(self, "_current_question", None) or {}).get("image")
+
+    def _environment_audio(self):
+        return (getattr(self, "_current_question", None) or {}).get("audio")
+
+    def _load_media(self):
+        self._clear_media()
+        audio = self._environment_audio()
+        if audio is not None:
+            self.present_audio(audio, refresh=False)
+        source = self._environment_image()
+        if source is not None:
+            self.present_image(source, refresh=False)
+
+    def present_image(self, source, *, refresh=True):
+        """Present a host-provided still without copying pixels into text or answer slots."""
+        from src.tools.image_gen import encode
+        self.image_buffer = encode(source)
+        self._image_row = 0
+        if self._wm is not None:
+            self._wm.activate_image(self.image_buffer)
+        if refresh:
+            self._refresh_options()
+
+    def present_audio(self, source, *, refresh=True):
+        from src.tools.audio_gen import encode, stream_bytes
+        self.audio_buffer = stream_bytes(encode(source))
+        self._audio_slice = 0
+        if self._wm is not None:
+            self._wm.activate_bytes(self.audio_buffer)
+        if refresh:
+            self._refresh_options()
+
+    def present_web(self, source, *, refresh=True):
+        from src.tools.web_encoder import encode, WINDOW
+        self.web_buffer = encode(source)
+        self._web_position = 0
+        if self._wm is not None:
+            self._wm.activate_bytes(self.web_buffer[:WINDOW])
+        if refresh:
+            self._refresh_options()
+
+    def activate_frame(self, *, learn=False):
+        """Teach only environment exposure. Replays and tool results only activate."""
+        from src.tools.web_encoder import WINDOW
+        if self._wm is None:
+            return
+        for raw in (self.image_buffer,self.audio_buffer,self.web_buffer):
+            if raw is None:
+                continue
+            if learn and self._wm.byte_shutter:
+                self._wm.byte_shutter.learn(self._wm,raw)
+            self._wm.activate_bytes(raw[:WINDOW] if raw is self.web_buffer else raw)
+
+    def _stream_action(self, chosen, info):
+        if chosen == CTRL_AUDIO_GEN:
+            from src.tools.audio_gen import encode, generate, stream_bytes
+            draft = self._tool_input()
+            if not draft and self.token_buffer and self.token_buffer not in ALL_CONTROL_TOKENS:
+                draft = [self.token_buffer]
+            if not draft:
+                info["tool_status"] = "empty"
+                return 0.0
+            self.audio_output = generate(draft)
+            raw = stream_bytes(encode(self.audio_output))
+            info["tool_status"] = "audio_generated"
+            if self.audio_path:
+                from src.utils.run_io import atomic_output
+                try:
+                    with atomic_output(self.audio_path, "wb") as out:
+                        out.write(self.audio_output)
+                except OSError:
+                    info["tool_status"] = "audio_save_failed"
+        elif chosen == CTRL_AUDIO_STATE:
+            self._audio_slice = 0
+            raw = self.audio_buffer
+        elif chosen == CTRL_AUDIO_SLICE:
+            start = self._audio_slice * 8
+            raw = self.audio_buffer[start:start+8]
+            self._audio_slice = (self._audio_slice + 1) % 8
+        else:
+            from src.tools.web_encoder import WINDOW
+            self._web_position = 0 if chosen == CTRL_WEB_STATE else self._web_position + WINDOW
+            if self._web_position >= len(self.web_buffer):
+                self._web_position = 0
+            raw = self.web_buffer[self._web_position:self._web_position+WINDOW]
+            if getattr(self, "_visit_io", None) is not None:
+                self._visit_io.update(offset=self._web_position, response=raw.decode("utf8", "replace"))
+        if self._wm is not None:
+            self._wm.activate_bytes(raw)
+        return 0.0
+
+    def _image_action(self, chosen, info):
+        rows = self.image_buffer
+        if chosen == CTRL_IMAGE_GEN:
+            from src.tools.image_gen import generate
+            draft = self._tool_input()
+            if not draft and self.token_buffer and self.token_buffer not in ALL_CONTROL_TOKENS:
+                draft = [self.token_buffer]
+            if not draft:
+                info["tool_status"] = "empty"
+                return 0.0
+            rows, self.image_output = generate(draft)
+            info["tool_status"] = "image_generated"
+            if self.image_path:
+                from src.utils.run_io import atomic_output
+                try:
+                    with atomic_output(self.image_path, "wb") as out:
+                        out.write(self.image_output)
+                except OSError:
+                    info["tool_status"] = "image_save_failed"
+        elif rows is not None and chosen == CTRL_IMAGE_ROW:
+            rows = rows[self._image_row:self._image_row+1]
+            self._image_row = (self._image_row + 1) % 8
+        else:
+            self._image_row = 0
+        if rows is not None and self._wm is not None:
+            self._wm.activate_image(rows)
+        return 0.0
+
+    def _python_source(self):
+        return " ".join(self._tool_input())
+
+    def _do_run_python(self, info):
+        from src.tools.python_runner import run_python
+        source = self._python_source()
+        status, output = run_python(source)
+        if getattr(self, "_visit_io", None) is not None:
+            self._visit_io.update(request=source[:4096], response=output[:4096])
+        info["tool_status"] = status
+        return self._activate_tool_output([status, *output.split()])
+
+    def _do_generate(self, info, constrained=False):
+        prompt = self._tool_input()[-15:]
+        if not prompt or self._wm is None or not getattr(self._textgen, "_trained", False):
+            return 0.0
         try:
-            gen = self._textgen.generate(
-                prompt, max_tokens=15, temperature=0.8,
-                top_k=30, repetition_penalty=1.3)
-            new_tokens = gen[len(prompt):]
-            # Append generated tokens to string_buffer
-            self.string_buffer.extend(new_tokens)
-            info["generated"] = new_tokens
-            return 0.0
+            gen = self._textgen.generate(prompt, max_tokens=15, temperature=0.8,
+                                         top_k=30, repetition_penalty=1.3)
         except Exception:
+            info["tool_status"] = "unavailable"
             return 0.0
+        tokens = gen[len(prompt):]
+        if constrained:
+            tokens = [t for t in tokens if t in self._wm.vocab]
+        info["tool_status"] = "ok" if tokens else "empty"
+        if getattr(self, "_visit_io", None) is not None:
+            self._visit_io.update(request=" ".join(prompt)[:4096], response=" ".join(tokens)[:4096])
+        return self._activate_tool_output(tokens)
 
     def _do_review(self, info: dict) -> float:
         """Suppress weakly-connected activation nodes.
@@ -1002,6 +1263,7 @@ class ControlEnv(Environment):
         else:
             new_correct_idx = old_correct_idx
 
+        self._pending_answers["source_indices"].pop(worst_idx)
         self._pending_answers["candidates"] = new_candidates
         self._pending_answers["correct_idx"] = new_correct_idx
 
@@ -1021,51 +1283,49 @@ class ControlEnv(Environment):
         info["evaluate_logits"] = logits.tolist()
         return 0.0
 
+    def _select_option(self, info):
+        """Consume a snapshot. Labels never enter the scoring pass."""
+        answers, self._pending_answers = self._pending_answers, None
+        candidates = answers["candidates"]
+        info["content_options"] = candidates
+        info["wm_signal"] = []
+        scorer = self._scoring_an or self._an
+        selected = 0
+        if len(candidates) > 1 and self._wm and scorer is not None:
+            with torch.no_grad():
+                ctx, opts = self._get_scoring_state([t.split() or [t] for t in candidates])
+                logits, _ = scorer((ctx.unsqueeze(0), opts.unsqueeze(0)))
+                scores = logits.squeeze(0)
+            selected = scores.argmax().item()
+            info["wm_signal"] = scores.tolist()
+            info["submit_data"] = {
+                "ctx_t": ctx.detach(), "opt_t": opts.detach(),
+                "correct_idx": answers["correct_idx"],
+            }
+        info["selected_slot"] = selected + 1
+        info["content_selected"] = candidates[selected]
+        return selected, candidates[selected]
+
     def _do_submit(self, info: dict) -> float:
-        """Submit: WM-scored answer selection using AN scoring head."""
-        if self._pending_answers and self._wm:
-            ans = self._pending_answers
-            candidates = ans["candidates"]
-            correct_idx = ans["correct_idx"]
-            correct_answer = ans["correct_answer"]
-
-            opt_tokens = [t.split() if ' ' in t else [t] for t in candidates]
-            scoring_ctx = list(self.string_buffer)
-            ctx_t, opt_t = self._get_scoring_state(opt_tokens, context_tokens=scoring_ctx)
-
-            scorer = self._scoring_an or self._an
-            if scorer is not None and opt_t is not None and opt_t.numel() > 0:
-                with torch.no_grad():
-                    logits, _ = scorer.forward((ctx_t.unsqueeze(0), opt_t.unsqueeze(0)))
-                    wm_signal = logits.squeeze(0)
-                selected_idx = wm_signal.argmax().item()
-            else:
-                selected_idx = 0
-                wm_signal = None
-
-            if opt_t is not None:
-                # Capture novelty targets from content-option scoring pass
-                _nov_tgt = getattr(self._wm, '_last_novelty_targets', None)
-                self._last_submit_data = {
-                    "ctx_t": ctx_t.detach(),
-                    "opt_t": opt_t.detach(),
-                    "correct_idx": correct_idx,
-                    "novelty_targets": _nov_tgt.detach() if _nov_tgt is not None else None,
-                }
-
-            selected_option = candidates[selected_idx]
-            correct = (selected_idx == correct_idx)
-
-            info["correct"] = correct
-            info["content_selected"] = selected_option
-            info["content_options"] = candidates
-            info["wm_signal"] = wm_signal.tolist() if wm_signal is not None else []
-            if hasattr(self, '_last_submit_data') and self._last_submit_data:
-                info["submit_data"] = self._last_submit_data
-                self._last_submit_data = None
+        """Compare saved options using the same scorer across environments."""
+        if self._pending_answers:
+            bank = self._pending_answers
+            selected_idx, selected_option = self._select_option(info)
+            source_idx = bank["source_indices"][selected_idx]
+            info["correct"] = selected_idx == bank["correct_idx"]
+            if source_idx is None:
+                # A copied legal action should dispatch to its original index.
+                for i, option in enumerate(bank["candidates"]):
+                    if option == selected_option and bank["source_indices"][i] is not None:
+                        source_idx = bank["source_indices"][i]
+                        info["correct"] = i == bank["correct_idx"]
+                        break
+            if self._is_generate_mode():
+                self.string_buffer = selected_option.split()
+                return self._finish_generate_submit(info)
 
             reward = self._on_content_selected(
-                selected_idx, selected_option, info)
+                source_idx if source_idx is not None else selected_idx, selected_option, info)
 
             # Reset for next round
             self._pending_answers = None
@@ -1089,24 +1349,7 @@ class ControlEnv(Environment):
 
         # D6+ generate mode: grade string_buffer against correct answer
         if self._is_generate_mode():
-            reward = self._grade_generate_submit(info)
-            self._pending_answers = None
-            self._pending_selection = None
-            self._pending_content = []
-            self._pending_correct_idx = -1
-            self._pending_confidences = []
-            self._has_retrieved = False
-            self._queried_this_round = False
-            self._enrichment_count = 0
-            self._controls_before_submit = 0
-            self._steps_this_round = 0
-            self._per_control_cost = {}
-            info["new_question"] = True
-            # Capture new question context for WM activation, clear buffer
-            self._initial_context = list(self.string_buffer)
-            self.string_buffer = []
-            self._setup_generate_round()
-            return reward
+            return self._finish_generate_submit(info)
 
         # No pending answers — submitted without optionState
         if hasattr(self, '_on_content_selected'):
@@ -1130,6 +1373,26 @@ class ControlEnv(Environment):
         self.submitted = True
         info["output"] = list(self.string_buffer)
         return self._on_submit(info)
+
+    def _finish_generate_submit(self, info):
+        reward = self._grade_generate_submit(info)
+        self._pending_answers = None
+        self._pending_selection = None
+        self._pending_content = []
+        self._pending_correct_idx = -1
+        self._pending_confidences = []
+        self._has_retrieved = False
+        self._queried_this_round = False
+        self._enrichment_count = 0
+        self._controls_before_submit = 0
+        self._steps_this_round = 0
+        self._per_control_cost = {}
+        info["new_question"] = True
+        # Capture new question context for WM activation, clear buffer
+        self._initial_context = list(self.string_buffer)
+        self.string_buffer = []
+        self._setup_generate_round()
+        return reward
 
     def _get_num_submit(self) -> int:
         return 1
@@ -1222,30 +1485,59 @@ class ControlEnv(Environment):
         """Skip current content."""
         return self._on_skip(info)
 
-    def _do_option_state(self, info: dict) -> float:
-        """Activate answer candidates in WM. Pure activation — no text modification.
+    @property
+    def option_slots(self) -> tuple[str, ...]:
+        """Occupied slots in presentation order, without grading metadata."""
+        return tuple(self._pending_answers["candidates"]) if self._pending_answers else ()
 
-        Loads env-provided answer options, activates their tokens in
-        _ctx_activation, and stores metadata in _pending_answers for submit.
-        Does NOT append candidates to string_buffer.
-        """
-        # Generate-mode: no MC options
+    def _load_environment_options(self):
+        """Seed a fresh shared bank before the first control of a new round."""
+        self._load_media()
+        self._pending_answers = None
         if self._is_generate_mode():
-            info["option_state_blocked"] = True
-            info["generate_mode"] = True
-            return 0.0
+            return
+        options, correct_idx = self._get_content_options()
+        if not options:
+            return
+        if not 0 <= correct_idx < len(options):
+            correct_idx = -1
+        indices = list(range(min(len(options), self.OPTION_SLOTS)))
+        if len(options) > self.OPTION_SLOTS:
+            if correct_idx >= 0:
+                options, correct_idx, mapping = self._trim_options_for_difficulty(
+                    options, correct_idx, limit=self.OPTION_SLOTS)
+                indices = sorted(mapping, key=mapping.get)
+            else:
+                options = options[:self.OPTION_SLOTS]
+        self._pending_answers = {
+            "candidates": list(options), "source_indices": indices,
+            "correct_idx": correct_idx,
+        }
+        # The trainer activates this context after resetting WM memory.
+        # Include all alternatives equally and never insert them into output.
+        if self.OPTIONS_IN_CONTEXT:
+            self._initial_context.extend(word for option in options for word in option.split())
 
-        content_opts, correct_idx = self._get_content_options()
-        if not content_opts:
+    def _do_option_state(self, info: dict) -> float:
+        """Copy a draft into the next free slot and present the bank to the WM."""
+        candidates = list(self.option_slots)
+        draft = " ".join(t for t in self.string_buffer if t not in ALL_CONTROL_TOKENS)
+        # writeText stages one token before appendText commits it.
+        if not draft.strip() and self.token_buffer and self.token_buffer not in ALL_CONTROL_TOKENS:
+            draft = self.token_buffer
+        draft = " ".join(draft.split())
+        used = len(candidates)
+        if draft and used < self.OPTION_SLOTS:
+            candidates.append(draft)
+            used += 1
+            info["option_slot"] = used
+            info["option_saved"] = draft
+        elif draft:
+            info["option_slots_full"] = True
+        info["option_slots_used"] = used
+        if not candidates:
             info["option_state_empty"] = True
             return 0.0
-
-        # Trim options based on difficulty
-        content_opts, correct_idx, old_to_new = self._trim_options_for_difficulty(
-            content_opts, correct_idx)
-
-        correct_answer = content_opts[correct_idx]
-        candidates = list(content_opts)
 
         # Activate candidate tokens in WM
         if self._wm:
@@ -1262,19 +1554,17 @@ class ControlEnv(Environment):
             if activated:
                 wm._ctx_emb_dirty = True
                 wm._cached_activation_summary = None
+                wm._cached_familiarity = None
             info["option_state_activated"] = activated
 
-        # Store answer metadata for submit
-        self._pending_answers = {
-            "candidates": candidates,
-            "correct_idx": correct_idx,
-            "correct_answer": correct_answer,
-        }
-
+        if self._pending_answers is None:
+            self._pending_answers = {"correct_idx": -1, "source_indices": []}
+        if "option_slot" in info:
+            self._pending_answers["source_indices"].append(None)
+        self._pending_answers["candidates"] = candidates
         info["option_state_loaded"] = True
         info["num_candidates"] = len(candidates)
-        info["candidates"] = candidates
-        info["correct_answer"] = correct_answer
+        info["candidates"] = list(candidates)
         return 0.0
 
     # ── Pure-activation query controls ──
@@ -1334,9 +1624,6 @@ class ControlEnv(Environment):
         connections, boosts activation of tokens in their shared
         neighborhoods. Pure activation.
         """
-        import random as _rng
-        from itertools import combinations
-
         if not self._wm:
             return 0.0
 
@@ -1347,9 +1634,7 @@ class ControlEnv(Environment):
             info["query_compare_empty"] = True
             return 0.0
 
-        combos = list(combinations(content, 2))
-        if len(combos) > 10:
-            combos = _rng.sample(combos, 10)
+        combos = _sample_combinations(content, 10)
 
         strengthened = 0
         for combo in combos:
@@ -1523,32 +1808,26 @@ class ControlEnv(Environment):
         info["focus_pruned"] = len(pruned)
         return 0.0
 
-    def _do_suppress(self, info: dict) -> float:
-        """Remove answer option tokens from activation state."""
-        if not self._wm:
-            return 0.0
-
+    def _suppress_slots(self):
+        """Mirror optionState word activation, including repeated and multiword slots."""
         wm = self._wm
-        ans = self._pending_answers
-        if not ans:
+        ids = {wm.vocab.get(word) for phrase in self.option_slots for word in phrase.split()}
+        ids.discard(None)
+        removed = ids.intersection(wm._ctx_activation)
+        for nid in removed:
+            del wm._ctx_activation[nid]
+            wm._ctx_activation_count.pop(nid, None)
+        if removed:
+            wm._ctx_emb_dirty = True
+            wm._cached_activation_summary = wm._cached_familiarity = None
+        return len(removed)
+
+    def _do_suppress(self, info: dict) -> float:
+        if not self._wm or not self.option_slots:
             info["suppress_skip"] = "no_answers"
             return 0.0
-
-        candidates = ans.get("candidates", [])
-        suppressed = 0
-        for token in candidates:
-            nid = wm.vocab.get(token)
-            if nid is not None and nid in wm._ctx_activation:
-                del wm._ctx_activation[nid]
-                wm._ctx_activation_count.pop(nid, None)
-                suppressed += 1
-
-        if suppressed:
-            wm._ctx_emb_dirty = True
-            wm._cached_activation_summary = None
-
-        info["suppress_count"] = suppressed
-        info["suppress_candidates"] = len(candidates)
+        info["suppress_count"] = self._suppress_slots()
+        info["suppress_candidates"] = len(self.option_slots)
         return 0.0
 
     def _do_boost(self, info: dict) -> float:
@@ -1663,6 +1942,9 @@ class ControlEnv(Environment):
                     edge[0] *= 0.5
                     decayed_count += 1
                     if edge[0] < 0.01:
+                        for key in {(nid, nb_id), (nb_id, nid)}:
+                            wm.split_count -= len(wm._split_edges.pop(key, ()))
+                            wm.pack_links.pop(key, None)
                         del wm._edges[(nid, nb_id)]
                         nbs.discard(nb_id)
                         rev = wm._edges.get((nb_id, nid))
@@ -1984,15 +2266,7 @@ class ControlEnv(Environment):
             wm._ctx_activation[nb_id] = val
 
         # Step 2: Suppress — remove option tokens from activation
-        ans = self._pending_answers
-        suppressed = 0
-        if ans:
-            for token in ans.get("candidates", []):
-                nid = wm.vocab.get(token)
-                if nid is not None and nid in wm._ctx_activation:
-                    del wm._ctx_activation[nid]
-                    wm._ctx_activation_count.pop(nid, None)
-                    suppressed += 1
+        suppressed = self._suppress_slots()
 
         wm._ctx_emb_dirty = True
         wm._cached_activation_summary = None
@@ -2190,7 +2464,8 @@ class ControlEnv(Environment):
             return 0.0
 
         act = self._wm._ctx_activation
-        best_id = max(act, key=act.get)
+        candidates = (n for n in act if self._wm.reverse_vocab.get(n) not in ALL_CONTROL_TOKENS)
+        best_id = max(candidates, key=act.get, default=None)
         best_token = self._wm.reverse_vocab.get(best_id, "")
 
         if not best_token or best_token in ALL_CONTROL_TOKENS:
@@ -2331,12 +2606,12 @@ class ControlEnv(Environment):
         reward = self._on_content_selected(-1, answer if correct else "", info)
         return reward
 
-    def _trim_options_for_difficulty(self, options: list[str], correct_idx: int
+    def _trim_options_for_difficulty(self, options: list[str], correct_idx: int, *, limit=None
                                      ) -> tuple[list[str], int, dict | None]:
         """Reduce option count at lower difficulties."""
         import random
         difficulty = getattr(self, 'difficulty', 4)
-        max_opts = {1: 2, 2: 3, 3: 4, 4: 5}.get(difficulty, len(options))
+        max_opts = limit or {1: 2, 2: 3, 3: 4, 4: 5}.get(difficulty, len(options))
         if len(options) <= max_opts:
             return options, correct_idx, None
 
@@ -2625,42 +2900,8 @@ class ControlEnv(Environment):
         info["write_sequence_votes"] = next_token_votes.most_common(1)[0][1]
         return 0.0
 
-    def _do_generate_constrained(self, info: dict) -> float:
-        """Call TextGen but filter output to WM-known tokens only.
-
-        Like generate, but each output token must exist in WM vocabulary.
-        Forces generation to stay within known territory.
-        """
-        if not self._textgen or not self._textgen._trained:
-            return 0.0
-        if not self._wm:
-            return 0.0
-
-        prompt = self.string_buffer[-15:] if self.string_buffer else []
-        if not prompt:
-            return 0.0
-
-        try:
-            gen = self._textgen.generate(
-                prompt, max_tokens=15, temperature=0.8,
-                top_k=30, repetition_penalty=1.3)
-            new_tokens = gen[len(prompt):]
-
-            # Filter to WM-known tokens
-            wm_vocab = self._wm.vocab
-            filtered = [t for t in new_tokens
-                        if t in wm_vocab and t not in ALL_CONTROL_TOKENS]
-
-            if filtered:
-                self.string_buffer.extend(filtered)
-                info["generate_constrained"] = filtered
-                info["generate_constrained_filtered"] = len(new_tokens) - len(filtered)
-            else:
-                info["generate_constrained_all_filtered"] = True
-
-            return 0.0
-        except Exception:
-            return 0.0
+    def _do_generate_constrained(self, info):
+        return ControlEnv._do_generate(self, info, constrained=True)
 
     def _do_rewind(self, info: dict) -> float:
         """Restore string_buffer to its state before the last buffer-modifying control.

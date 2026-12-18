@@ -68,8 +68,11 @@ def main():
         print(f"Corpus not found: {CORPUS_PATH}")
         return
 
-    with open(CORPUS_PATH) as f:
-        corpus = json.load(f).get("sequences", [])
+    from src.tools.text_corpus import load_corpus
+    corpus = load_corpus()["sequences"]
+    if not corpus:
+        print("No database passages available. Keeping the existing questions.")
+        return
     print(f"Corpus: {len(corpus)} sequences")
 
     # Optionally load WM vocab for better gap selection

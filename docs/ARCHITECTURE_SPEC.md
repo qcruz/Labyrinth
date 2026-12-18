@@ -85,7 +85,7 @@ TextProd activates the prompt and keeps the target separate. The model can use `
 | Correct submission | +3 plus 0.5 divided by one plus the number of extra words |
 | Incorrect nonempty submission | −1 |
 | Empty submission | −1.5 |
-| Each non-whitespace character beyond the target length, including on misses | −0.005 |
+| Each non-whitespace character beyond the target length, including on misses | −0.01 |
 
 Since E2281 the trainer records the excess character price with the run. Precision bonuses remain unchanged. Sandbox traces distinguish the requested action from the executed one. The reward head learns the observed immediate outcome of the executed action. Forced substitutions contribute to the value history and are excluded from the policy objective and advantage normalization. The novelty comparison records 0.1 times the reduction in squared prediction error from conditioning on the action. It has no effect on reward.
 

@@ -64,6 +64,17 @@ BOOK_CATALOG = [
     (1260, "Jane Eyre", "Charlotte Bronte", 1847, "romance"),
     (158, "Emma", "Jane Austen", 1815, "classic"),
     (55, "The Wonderful Wizard of Oz", "L. Frank Baum", 1900, "fantasy"),
+    # Poetry
+    (1322, "Leaves of Grass", "Walt Whitman", 1855, "poetry"),
+    (1321, "Paradise Lost", "John Milton", 1667, "poetry"),
+    (100, "The Complete Works of Shakespeare", "William Shakespeare", 1623, "poetry"),
+    (10607, "The Waste Land and Other Poems", "T.S. Eliot", 1922, "poetry"),
+    (1058, "The Rime of the Ancient Mariner", "Samuel Taylor Coleridge", 1798, "poetry"),
+    (4800, "The Collected Poems of W.B. Yeats", "W.B. Yeats", 1933, "poetry"),
+    (1934, "Songs of Innocence and Experience", "William Blake", 1789, "poetry"),
+    (1112, "The Sonnets", "William Shakespeare", 1609, "poetry"),
+    (22120, "Poems by Emily Dickinson", "Emily Dickinson", 1890, "poetry"),
+    (564, "The Raven and Other Poems", "Edgar Allan Poe", 1845, "poetry"),
 ]
 
 

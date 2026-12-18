@@ -7,3 +7,14 @@ data/
 *.pt
 
 /dashboard/sandbox_transfer.json
+
+# Latest output from the model, replaced on every successful render
+/logs/training_image.png
+/logs/sandbox_image.png
+
+/logs/training_audio.wav
+/logs/sandbox_audio.wav
+
+# Local training output
+/logs/
+/auto_train*.log

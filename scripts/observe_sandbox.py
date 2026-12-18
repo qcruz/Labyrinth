@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src.environments.sandbox import SandboxEnv, PAGE_TYPES
 from src.environments.control_env import CTRL_DISPLAY_NAMES, ALL_CONTROL_TOKENS
 from scripts.train_focused import build_wm, build_an
+from scripts.sandbox_eval import feedback, start_growth_window
 
 
 def load_checkpoint_for_sandbox(ckpt_path: str):
@@ -114,9 +115,11 @@ def run_sandbox(wm, an, scoring_an, max_rounds=30, time_limit=120, greedy=False,
     ctx_tokens = sandbox.get_initial_context()
     if ctx_tokens:
         wm.activate_context(ctx_tokens)
+    sandbox.activate_frame()
 
     control_counts = {}
     step_log = []
+    start_growth_window(wm)
     skip_decay = True
 
     while not done:
@@ -143,6 +146,11 @@ def run_sandbox(wm, an, scoring_an, max_rounds=30, time_limit=120, greedy=False,
             else:
                 action = torch.distributions.Categorical(probs).sample().item()
 
+        requested = action
+        requested_token, executed, _, _ = sandbox.resolve_control(requested)
+        action = sandbox.options.index(executed)
+        context_nov = an.last_novelty.item()
+        an.select_transition(action)
         # Get reward head prediction for the chosen action
         rew_pred = getattr(an, 'last_reward_pred', None)
         if rew_pred is not None and rew_pred.dim() > 0:
@@ -159,12 +167,21 @@ def run_sandbox(wm, an, scoring_an, max_rounds=30, time_limit=120, greedy=False,
         display_name = CTRL_DISPLAY_NAMES.get(chosen_option, chosen_option)
         control_counts[display_name] = control_counts.get(display_name, 0) + 1
 
-        obs, reward, done, info = sandbox.step(action)
+        familiarity = wm.compute_familiarity()
+        fingerprint = wm.compute_activation_fingerprint()
+        nov_val = an.last_novelty.item()
+        obs, reward, done, info = sandbox.step(requested)
+        measured = feedback(wm, familiarity, fingerprint, conf_val, nov_val, rew_pred_val, reward, context_nov)
 
         step_entry = {
             "step": sandbox.step_count,
-            "page": sandbox._current_page,
+            **info["visit"],
+            "requested": requested_token.strip("«»"),
+            "text_output": "" if info.get("empty_submit") else info.get("content_selected", ""),
+            "tool_status": info.get("tool_status"),
             "control": display_name,
+            **measured,
+            "reward": reward, "novelty": nov_val,
             "confidence": round(conf_val, 3),
             "reward_pred": round(rew_pred_val, 3),
             "value": round(value.item(), 3),
@@ -172,7 +189,7 @@ def run_sandbox(wm, an, scoring_an, max_rounds=30, time_limit=120, greedy=False,
         step_log.append(step_entry)
 
         if verbose and sandbox.step_count <= 50:
-            print(f"  [{sandbox.step_count:3d}] {sandbox._current_page:<10} "
+            print(f"  [{sandbox.step_count:3d}] {step_entry['page']:<10} "
                   f"{display_name:<15} conf={conf_val:.2f} "
                   f"rew_pred={rew_pred_val:+.2f} val={value.item():+.2f}",
                   flush=True)
@@ -182,6 +199,7 @@ def run_sandbox(wm, an, scoring_an, max_rounds=30, time_limit=120, greedy=False,
             new_ctx = sandbox.get_initial_context()
             wm.clear_context_activation()
             wm.activate_context(new_ctx)
+            sandbox.activate_frame()
             skip_decay = True
 
     summary = info.get("summary", {})
@@ -215,10 +233,9 @@ def print_results(sb, label):
 
     # Page activity
     pv = sb.get("page_visits", {})
-    total = max(sb["total_steps"], 1)
+    total = max(sum(pv.values()), 1)
     print(f"\n  Page activity:")
-    for page in PAGE_TYPES:
-        count = pv.get(page, 0)
+    for page, count in pv.items():
         pct = count / total * 100
         bar = "#" * int(pct / 2)
         print(f"    {page:<12} {pct:>5.1f}% ({count:>3}) {bar}")

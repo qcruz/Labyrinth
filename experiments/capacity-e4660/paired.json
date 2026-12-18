@@ -1,0 +1,132 @@
+{
+  "graphtrial": [
+    {
+      "epoch": 4660,
+      "seed": 42,
+      "panel": "6514d922eca2be2d5a42491c09173c2fdb5195a4c9570e0a5b5b21e6d4a562b0",
+      "mode": "full",
+      "before": {
+        "nodes": 17250,
+        "primary": 1186644,
+        "splits": 22651,
+        "links": 1209295
+      }
+    },
+    {
+      "after": {
+        "nodes": 14250,
+        "primary": 1104683,
+        "splits": 22651,
+        "links": 1127334
+      },
+      "sleep_seconds": 8.715988750001998,
+      "removed_nodes": 3000,
+      "removed_links": 54566
+    },
+    {
+      "n": 100,
+      "pre": 0.21,
+      "pre_exact": 0.0,
+      "post_exact": 0.0,
+      "gained_ids": [],
+      "lost_ids": [],
+      "post": 0.21,
+      "delta_pp": 0.0,
+      "gained": 0,
+      "lost": 0,
+      "retention": 1.0,
+      "newly_available": 0,
+      "newly_used": 0,
+      "buffer_before": 0.99,
+      "buffer_after": 0.99
+    }
+  ],
+  "trialrank": [
+    {
+      "epoch": 4660,
+      "seed": 42,
+      "panel": "6514d922eca2be2d5a42491c09173c2fdb5195a4c9570e0a5b5b21e6d4a562b0",
+      "mode": "rank-only",
+      "before": {
+        "nodes": 17250,
+        "primary": 1186644,
+        "splits": 22651,
+        "links": 1209295
+      }
+    },
+    {
+      "after": {
+        "nodes": 14250,
+        "primary": 1117349,
+        "splits": 22651,
+        "links": 1140000
+      },
+      "sleep_seconds": 4.80164666699784,
+      "removed_nodes": 3000,
+      "removed_links": 69295
+    },
+    {
+      "n": 100,
+      "pre": 0.21,
+      "pre_exact": 0.0,
+      "post_exact": 0.0,
+      "gained_ids": [],
+      "lost_ids": [],
+      "post": 0.21,
+      "delta_pp": 0.0,
+      "gained": 0,
+      "lost": 0,
+      "retention": 1.0,
+      "newly_available": 0,
+      "newly_used": 0,
+      "buffer_before": 0.99,
+      "buffer_after": 0.99
+    }
+  ],
+  "trial600": [
+    {
+      "epoch": 4660,
+      "seed": 42,
+      "panel": "6514d922eca2be2d5a42491c09173c2fdb5195a4c9570e0a5b5b21e6d4a562b0",
+      "mode": "full",
+      "before": {
+        "nodes": 17250,
+        "primary": 1186644,
+        "splits": 22651,
+        "links": 1209295
+      }
+    },
+    {
+      "after": {
+        "nodes": 14250,
+        "primary": 547598,
+        "splits": 22651,
+        "links": 570249
+      },
+      "sleep_seconds": 7.306407666001178,
+      "removed_nodes": 3000,
+      "removed_links": 611651
+    },
+    {
+      "n": 100,
+      "pre": 0.21,
+      "pre_exact": 0.0,
+      "post_exact": 0.0,
+      "gained_ids": [],
+      "lost_ids": [
+        "python_v1_924",
+        "tp_22c976fa5e53",
+        "tp_d482f250c7bd"
+      ],
+      "post": 0.18,
+      "delta_pp": -3.0,
+      "gained": 0,
+      "lost": 3,
+      "retention": 0.8571428571428571,
+      "newly_available": 0,
+      "newly_used": 0,
+      "buffer_before": 0.99,
+      "buffer_after": 0.99
+    }
+  ]
+}

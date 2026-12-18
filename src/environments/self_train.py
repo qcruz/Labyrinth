@@ -68,7 +68,8 @@ def _load_corpus_sequences() -> list[list[str]]:
         return []
     with open(corpus_path) as f:
         data = json.load(f)
-    return data.get("sequences", [])
+    from src.tools.corpus_sources import sequences
+    return sequences(data)
 
 
 _CORPUS_CACHE: list[list[str]] | None = None
@@ -328,7 +329,7 @@ class SelfTrainEnv(ControlEnv):
         self.steps_this_round += 1
         obs, reward, done, info = super().step(action)
 
-
+        if not done:
             # Auto-transition from study to quiz after enough steps
             if (self._phase == self.PHASE_STUDY
                     and self.steps_this_round >= self.max_steps_per_round - 2):

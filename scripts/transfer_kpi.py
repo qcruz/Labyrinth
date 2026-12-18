@@ -34,7 +34,8 @@ def compact(row):
             and post-pre == gains-losses):
         raise ValueError("Paired counts disagree")
     result = {key:row[key] for key in ("timestamp","epoch","panel_id","actions","updates")}
-    return dict(result, before=pre, after=post, delta=post-pre, gained=gains,
+    return dict(result, learning_mode=row.get("learning_mode", "trial"),
+                applied=row.get("applied", False), before=pre, after=post, delta=post-pre, gained=gains,
                 lost=losses, retained=pre-losses, absorptions=row.get("absorption_count"),
                 complete=bool(row["updates"] and not row.get("timed_out")
                               and row["actions"] == row.get("planned_actions",320)))

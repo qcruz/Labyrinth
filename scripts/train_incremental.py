@@ -8,11 +8,17 @@ Usage: python3 -u scripts/train_incremental.py
        (run repeatedly to add 10 more epochs each time)
 """
 
-import sys, os, time, random, json, torch
+import sys, os, time, random, json, math, torch
 import torch.nn.functional as F
 from collections import Counter
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from src.utils.run_io import (LowCheckpointSpace, warn_training_space, retry_write,
+                              atomic_output, exclusive_run, read_json_retry, training_storage)
+from src.tools.corpus_sources import sequences as corpus_sequences
+from scripts.value_rate import TARGET as VALUE_TARGET, rate_batch, summarize
+from scripts import transfer_kpi
+from scripts.policy_health import entropy_coefficient, observe
 from scripts.train_focused import (
     build_wm, build_an, collect_episodes, ppo_update, evaluate, print_eval,
 )
@@ -54,19 +60,19 @@ MIGRATE_FROM = ""  # Fresh start
 EPOCHS_PER_RUN = 10
 SAVE_EVERY = 5           # Save checkpoint every N epochs during long runs
 SLEEPSTATE_ENABLED = True
-SANDBOX_INTERVAL = 50           # Run sandbox observation every N epochs (0 = disabled)
-SANDBOX_MAX_STEPS = 100         # Max steps per sandbox session
+HEAD_TARGET = "direction_fingerprint_v1"
+SANDBOX_INTERVAL = transfer_kpi.INTERVAL
+SANDBOX_MAX_STEPS = 320         # Sampled exposure gives 65 mature 256-action targets
 USE_SPARSE_WM = False           # Persistent WM — saves/loads from checkpoint
 CORPUS_REPLENISH_INTERVAL = 15  # Feed corpus to WM every N epochs
 CORPUS_SEQS_PER_REPLENISH = 200  # Random sequences to feed
-TEXTGEN_RETRAIN_INTERVAL = 0    # Retrain TextGen every N epochs (0 = disabled)
-TEXTGEN_RETRAIN_EPOCHS = 5      # Training epochs per retrain cycle
-
 # ── Configure these between runs ──
 ENABLED_CONTROLS = {
     # Core workflow
-    "«optionState»", "«submit»", "«generate»",
+    "«optionState»", "«submit»", "«generate»", "«runPython»",
     "«absorb»",
+    "«audioState»", "«audioSlice»", "«audioGen»", "«webState»", "«webNext»",
+    "«query_forward»", "«query_backward»", "«imageState»", "«imageRow»", "«imageGen»",
     # Context enrichment
     "«decompose»", "«rephrase»",
     # Queries
@@ -184,11 +190,13 @@ HISTORY_PATH = "checkpoints/training_history.json"
 def _random_for_diff(d):
     return {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20}.get(d, 0.20)
 
-def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_controls_snapshot=None, epoch_time_s=None, epoch_accs=None, max_epoch=0, wm_nodes=0, wm_edges=0, perplexity=None, reward_mae=None, reward_corr=None, head_alignment=None, qtype_stats=None, behavior=None):
+def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_controls_snapshot=None, epoch_time_s=None, epoch_accs=None, max_epoch=0, wm_nodes=0, wm_edges=0, perplexity=None, reward_mae=None, reward_corr=None, head_alignment=None, qtype_stats=None, behavior=None, shutter=None, input_mode="bands", packing=None):
     """Append a snapshot to the training history JSON file."""
     # Compute PI
     pi_scores = []
     for group, d in domain_levels.items():
+        if group == "TextProd":
+            continue
         if not isinstance(d, int):
             d = 1
         if d >= 4:
@@ -203,7 +211,15 @@ def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_co
     entry = {
         "epoch": epoch,
         "timestamp": time.time(),
-        "pi": round(pi, 2),
+        "training_session": os.environ.get("SUMMERTALK_SESSION"),
+        "pi": round(pi, 4) if pi_scores else None,
+        "head_target": HEAD_TARGET,
+        "input_mode": input_mode,
+        "head_inputs": "context_control_fingerprint_v1" if input_mode == "bands" else input_mode,
+        "reward_target": "immediate_environment_step_v1",
+        "extra_char_cost": TextProductionEnv.EXTRA_CHAR_COST,
+        "reward_inputs": "wm_policy_transition_value_v2",
+        "control_counts_scope": "block",
         "running_avgs": {g: round(v, 4) for g, v in running_avgs.items()},
         "domain_levels": dict(domain_levels),
         "episode_counts": dict(episode_counts),
@@ -216,6 +232,10 @@ def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_co
         entry["epoch_accs"] = {g: round(v, 4) for g, v in epoch_accs.items()}
     if max_epoch > 0:
         entry["max_epoch"] = max_epoch
+    if packing:
+        entry["packing"] = dict(packing)
+    if shutter is not None:
+        entry["byte_shutter"] = shutter
     if wm_nodes > 0:
         entry["wm_nodes"] = wm_nodes
         entry["wm_edges"] = wm_edges
@@ -243,16 +263,35 @@ def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_co
         try:
             with open(HISTORY_PATH) as f:
                 history = json.load(f)
-        except (json.JSONDecodeError, IOError):
-            history = []
+        except (json.JSONDecodeError, IOError) as exc:
+            raise RuntimeError("Unreadable training history, preserving the file") from exc
 
-    # Deduplicate: if last entry has same epoch, replace it instead of appending
-    if history and history[-1].get("epoch") == epoch:
-        history[-1] = entry
-    else:
-        history.append(entry)
-    with open(HISTORY_PATH, "w") as f:
-        json.dump(history, f)
+    # A stopped block can leave history ahead of the last saved weights.
+    history = [row for row in history if row["epoch"] < epoch]
+    if shutter is not None:
+        previous = history[-1] if history else {}
+        old = previous.get("byte_shutter", {})
+        created = shutter.get("created", 0) - old.get("created", 0)
+        size = shutter.get("bytes", 0) - old.get("bytes", 0)
+        symbols = shutter.get("symbols", 0) - old.get("symbols", 0)
+        shutter.update(new_nodes=created, removed_nodes=created + previous.get("wm_nodes", 0) - wm_nodes,
+                       input_bytes=size, epoch_bytes_per_symbol=size / max(1, symbols),
+                       nodes_per_mb=created * 1_000_000 / size if size else None)
+    history.append(entry)
+    def write_history():
+        with atomic_output(HISTORY_PATH) as f:
+            json.dump(history, f)
+    retry_write(write_history)
+
+
+def fidelity_articles(domains, corpus_path="data/text_corpus/corpus.json"):
+    if not any(cls is TextFidelityEnv for _, cls, _ in domains) or not os.path.exists(corpus_path):
+        return [], []
+    sequences = corpus_sequences(read_json_retry(corpus_path))
+    articles = [seq for seq in sequences if len(seq) >= 25]
+    split = int(len(articles) * 0.6)
+    print(f"  TextFidelity articles: {split} known, {len(articles)-split} unknown")
+    return articles[:split], articles[split:]
 
 
 def replenish_wm(wm, n_seqs=200):
@@ -262,34 +301,51 @@ def replenish_wm(wm, n_seqs=200):
     if not os.path.exists(corpus_path):
         print("  No corpus found for replenishment")
         return 0
-    with open(corpus_path) as f:
-        corpus = json.load(f)
-    seqs = corpus["sequences"]
-    sample = random.sample(seqs, min(n_seqs, len(seqs)))
+    try:
+        seqs = corpus_sequences(read_json_retry(corpus_path))
+    except TimeoutError:
+        print("  Corpus feed skipped this block after three read timeouts", flush=True)
+        return 0
+    coding = []
+    if os.path.exists("data/coding/pilot.json"):
+        try:
+            questions = read_json_retry("data/coding/pilot.json")["questions"]
+            coding = [q["context_tokens"] + [q["answer"]] for q in questions]
+        except TimeoutError:
+            print("  Coding feed timed out, using corpus alone this block", flush=True)
+    sample = random.sample(coding, min(n_seqs // 20, len(coding)))
+    sample += random.sample(seqs, min(n_seqs - len(sample), len(seqs)))
     before = len(wm._edges)
     for seq in sample:
         wm.observe_sequence(seq)
+        if wm.byte_shutter:
+            wm.byte_shutter.learn(wm, seq)
     after = len(wm._edges)
     print(f"  Replenished WM: fed {len(sample)} seqs, edges {before}→{after} (+{after-before})")
     return after - before
 
 
 def run_sandbox_observation(wm, an, scoring_an=None, textgen=None, epoch=0,
-                            max_steps=100, greedy=False):
+                            max_steps=100, greedy=False, learner=None, trace=None, *, trial_dir=None):
     """Run sandbox observation inline and log to sandbox_live.jsonl.
 
-    Called automatically every SANDBOX_INTERVAL epochs after sleepstate.
+    Called automatically at completed epoch milestones.
     Uses the same wm/an already in memory — no checkpoint reload needed.
     Logs step-by-step data for the dashboard sandbox tab.
     """
-    from src.environments.sandbox import SandboxEnv
+    from src.environments.sandbox import SandboxEnv, PAGE_TYPES
     from src.environments.control_env import CTRL_DISPLAY_NAMES
+    from scripts.sandbox_eval import feedback, start_growth_window
 
     log_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                             "logs", "sandbox_live.jsonl")
+    if trial_dir is not None:
+        log_path = os.path.join(trial_dir,"trial.jsonl")
     os.makedirs(os.path.dirname(log_path), exist_ok=True)
 
     def write_line(entry):
+        if trace is not None and entry["type"] in ("step","summary"):
+            trace.append(entry)
         with open(log_path, "a") as f:
             f.write(json.dumps(entry) + "\n")
 
@@ -304,7 +360,24 @@ def run_sandbox_observation(wm, an, scoring_an=None, textgen=None, epoch=0,
                 "wm_nodes": len(wm.vocab), "wm_edges": len(wm._edges)})
 
     sandbox = SandboxEnv(max_rounds=max_steps, textgen=textgen)
-    sandbox.set_tools(wm, textgen=textgen, an=an)
+    if trial_dir is not None:
+        from pathlib import Path
+        sandbox.notes_path = Path(trial_dir)/"notes.jsonl"
+        sandbox.online_search = False
+    sandbox.audio_path = os.path.join(os.path.dirname(log_path), "sandbox_audio.wav")
+    sandbox.image_path = os.path.join(os.path.dirname(log_path), "sandbox_image.png")
+    # Page names come from the fixed registry. The policy never supplies paths.
+    for page in PAGE_TYPES:
+        path = os.path.join(os.path.dirname(os.path.dirname(log_path)),
+                            "data", "sandbox_images", page + ".png")
+        if os.path.isfile(path):
+            from src.tools.image_gen import encode, MAX_FILE
+            try:
+                with open(path, "rb") as image:
+                    sandbox.page_images[page] = encode(image.read(MAX_FILE + 1))
+            except (OSError, ValueError) as exc:
+                print(f"Skipping sandbox image {page} ({exc})")
+    sandbox.set_tools(wm, textgen=textgen, an=an, teach_controls=False)
     if scoring_an is not None:
         sandbox._scoring_an = scoring_an
 
@@ -313,19 +386,29 @@ def run_sandbox_observation(wm, an, scoring_an=None, textgen=None, epoch=0,
     saved_dirty = wm._ctx_emb_dirty
 
     sandbox.reset()
+    if trial_dir is not None:
+        sandbox._chat_disabled = "trial_offline"
     wm.reset_memory()
 
     ctx_tokens = sandbox.get_initial_context()
     if ctx_tokens:
+        if getattr(wm, "byte_shutter", None):
+            wm.byte_shutter.learn(wm, ctx_tokens)
         wm.activate_context(ctx_tokens)
+    sandbox.activate_frame(learn=True)
 
     done = False
     t0 = time.time()
     skip_decay = True
     step_num = 0
+    outcomes = []
+    start_growth_window(wm)
+    histogram = Counter()
 
+    timed_out = False
     while not done and step_num < max_steps:
         if time.time() - t0 > 120:  # 2 min hard limit for auto-run
+            timed_out = True
             write_line({"type": "timeout"})
             break
 
@@ -340,6 +423,11 @@ def run_sandbox_observation(wm, an, scoring_an=None, textgen=None, epoch=0,
         ctx_t, opt_t = wm.get_compact_state_activated(sandbox.get_option_tokens())
 
         with torch.no_grad():
+            # Finish the previous batch with the next real decision state,
+            # before the optimizer changes the value predictor.
+            if learner is not None and len(learner.steps) >= 64:
+                _, boundary_value = an((ctx_t, opt_t))
+                learner.flush(next_value=boundary_value.item())
             logits, value = an((ctx_t, opt_t))
             probs = F.softmax(logits, dim=-1)
             if greedy:
@@ -347,6 +435,11 @@ def run_sandbox_observation(wm, an, scoring_an=None, textgen=None, epoch=0,
             else:
                 action = torch.distributions.Categorical(probs).sample().item()
 
+        requested = action
+        requested_token, executed, _, _ = sandbox.resolve_control(requested)
+        action = sandbox.options.index(executed)
+        context_nov = an.last_novelty.item()
+        an.select_transition(action)
         conf = getattr(an, 'last_confidence', None)
         conf_val = conf.item() if conf is not None and conf.dim() == 0 else (
             conf.mean().item() if conf is not None else 0.5)
@@ -363,20 +456,29 @@ def run_sandbox_observation(wm, an, scoring_an=None, textgen=None, epoch=0,
         chosen_option = sandbox.options[action] if action < len(sandbox.options) else "?"
         display_name = CTRL_DISPLAY_NAMES.get(chosen_option, chosen_option)
 
-        obs, reward, done, info = sandbox.step(action)
+        fingerprint = wm.compute_activation_fingerprint()
+        value_input = an.last_value_input.detach()
+        obs, reward, done, info = sandbox.step(requested)
+        measured = feedback(wm, familiarity, fingerprint, conf_val, nov_val, rew_pred_val, reward, context_nov)
+        measured["substituted"] = requested != action
+        outcomes.append(measured)
+        if learner is not None:
+            learner.record(ctx_t.detach(), opt_t.detach(), action,
+                            logits.log_softmax(-1)[action].item(), value_input,
+                            value.item(), rew_pred_val, measured, defer_update=True)
+        histogram[display_name] += 1
         step_num += 1
 
         text_output = ""
-        if info.get("generated_text"):
-            text_output = " ".join(info["generated_text"])
-        elif info.get("content_selected"):
+        if info.get("content_selected") and not info.get("empty_submit"):
             text_output = info["content_selected"]
 
         write_line({
             "type": "step", "step": step_num,
-            "round": sandbox.round_num,
-            "page": sandbox._current_page,
+            **info["visit"],
+            "requested": requested_token.strip("«»"),
             "control": display_name,
+            **measured,
             "confidence": round(conf_val, 4),
             "novelty": round(nov_val, 4),
             "familiarity": round(familiarity, 4),
@@ -384,20 +486,43 @@ def run_sandbox_observation(wm, an, scoring_an=None, textgen=None, epoch=0,
             "reward_pred": round(rew_pred_val, 4),
             "reward": round(reward, 4),
             "text_output": text_output,
+            "tool_status": info.get("tool_status"),
         })
 
         if info.get("new_question"):
             new_ctx = sandbox.get_initial_context()
             wm.clear_context_activation()
+            if getattr(wm, "byte_shutter", None):
+                wm.byte_shutter.learn(wm, new_ctx)
             wm.activate_context(new_ctx)
+            sandbox.activate_frame(learn=True)
             skip_decay = True
 
     # Write summary
     summary = sandbox._compute_summary()
+    def avg(items):
+        return sum(items) / len(items) if items else None
+    summary_metrics = {
+        **(learner.summary() if learner is not None else {}),
+        "timed_out": timed_out,
+        "absorption_count": summary.get("absorptions", 0),
+        "absorb_outcomes": summary.get("absorb_outcomes", {}),
+        "forced_submissions": summary.get("forced_submissions", 0),
+        "voluntary_exits": summary.get("voluntary_exits", 0),
+        "actions": len(outcomes),
+        "mean_intrinsic_reward": avg([v["intrinsic_reward"] for v in outcomes]),
+        "novelty_skill_shadow": avg([v["novelty_skill_shadow"] for v in outcomes]),
+        "mean_growth_bonus": avg([v["growth_bonus"] for v in outcomes]),
+        "conf_mae": avg([v["conf_error"] for v in outcomes]),
+        "nov_mae": avg([v["nov_error"] for v in outcomes]),
+        "external_reward_mae": avg([v["reward_error"] for v in outcomes]),
+        "net_reward_mae": avg([v["net_reward_error"] for v in outcomes]),
+        "control_counts": dict(histogram),
+    }
     elapsed = time.time() - t0
     write_line({
         "type": "summary", "status": "done",
-        "control_counts": summary.get("control_counts", {}),
+        **summary_metrics,
         "page_visits": summary.get("page_visits", {}),
         "absorptions": summary.get("absorptions", 0),
         "game_attempts": summary.get("game_attempts", 0),
@@ -408,7 +533,7 @@ def run_sandbox_observation(wm, an, scoring_an=None, textgen=None, epoch=0,
         "epoch": epoch,
     })
 
-    # Restore WM activation state (sandbox shouldn't affect training)
+    # Restore transient activation. The exposed copy keeps graph changes for evaluation.
     wm._ctx_activation = saved_activation
     wm._ctx_emb_dirty = saved_dirty
     wm._cached_activation_summary = None
@@ -416,7 +541,86 @@ def run_sandbox_observation(wm, an, scoring_an=None, textgen=None, epoch=0,
 
     print(f"  Sandbox observation: {step_num} steps, {elapsed:.1f}s, "
           f"controls: {summary.get('control_counts', {})}")
-    return step_num
+    return summary_metrics
+
+
+def sandbox_due(epoch):
+    return SANDBOX_INTERVAL > 0 and epoch > 0 and epoch % SANDBOX_INTERVAL == 0
+
+
+def paired_sandbox(wm, an, scoring_an, textgen, epoch, *, persist=False):
+    """One random benchmark, one learning session, one matched retest."""
+    import copy
+    from scripts.sandbox_eval import evaluation, probe_questions, probe, compare, panel_id, SandboxLearner, precision_check
+    questions = probe_questions()
+    print(f"  Sandbox E{epoch} policy credit: reward_rate_delta_v1", flush=True)
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs")
+    with evaluation(an, scoring_an, textgen):
+        graph = copy.deepcopy(wm)
+        model = build_an(graph)
+        model.load_state_dict(an.state_dict())
+        model.eval()
+        rng, torch_rng = random.getstate(), torch.get_rng_state()
+        prior_outputs, later_outputs = {}, {}
+        before = probe(graph, model, textgen, ENABLED_CONTROLS, questions, scoring_an,
+                       outputs=prior_outputs)
+        if len(before) != len(questions):
+            raise ValueError("Incomplete initial TextProd benchmark")
+        print(f"  Sandbox baseline E{epoch} · {sum(v[0] for v in before.values())}/{len(before)} correct", flush=True)
+        trace = []
+        stats = run_sandbox_observation(graph, model, scoring_an, textgen, epoch,
+                                        SANDBOX_MAX_STEPS, False, SandboxLearner(model), trace)
+        summary = trace.pop()
+        random.setstate(rng)
+        torch.set_rng_state(torch_rng)
+        after = probe(graph, model, textgen, ENABLED_CONTROLS, questions, scoring_an,
+                      outputs=later_outputs)
+        if before.keys() != after.keys():
+            raise ValueError("Mismatched TextProd retest")
+        result = dict(epoch=epoch, greedy=False, timestamp=time.time(),
+                      protocol=transfer_kpi.PROTOCOL, panel_id=panel_id(questions),
+                      planned_actions=SANDBOX_MAX_STEPS,
+                      precision=precision_check(questions, prior_outputs, later_outputs),
+                      **compare(before, after), **stats)
+        # The benchmark remains read-only. Its score never selects which updates survive.
+        complete = (len(before) == 100 and not stats["timed_out"]
+                    and stats["actions"] == SANDBOX_MAX_STEPS
+                    and stats["updates"] == (SANDBOX_MAX_STEPS + 63) // 64)
+        result["learning_mode"] = "continual" if persist else "trial"
+        result["applied"] = False
+        if persist and complete:
+            # Diagnostics on disposable copies never determine whether updates apply.
+            from scripts.passage_recall import measure
+            try:
+                result["reading"] = measure(trace,os.path.dirname(path),epoch,SANDBOX_INTERVAL,
+                    lambda qs: probe(wm,an,textgen,ENABLED_CONTROLS,qs,scoring_an),
+                    lambda qs: probe(graph,model,textgen,ENABLED_CONTROLS,qs,scoring_an))
+            except (OSError, KeyError, ValueError, TypeError, RuntimeError, IndexError) as exc:
+                print(f"Reading diagnostic unavailable ({exc})", flush=True)
+        if persist and complete:
+            learned = model.state_dict()
+            if not all(torch.isfinite(t).all().item() for t in learned.values() if t.is_floating_point()):
+                raise ValueError("Nonfinite sandbox weights")
+            # Keep the trainer's module/parameter identities, optimizer references
+            # and training growth baseline. Do not keep page-local activations.
+            graph_state = graph.state_dict()
+            graph_state["growth_snapshots"] = list(wm._growth_snapshots)
+            wm.load_state_dict(graph_state)
+            wm.reset_memory()
+            an.load_state_dict(learned)
+            result["applied"] = True
+            print(f"  Sandbox E{epoch} applied to training graph and policy", flush=True)
+        with open(os.path.join(path, "sandbox_comparisons.jsonl"), "a") as out:
+            out.write(json.dumps(result) + "\n")
+        with open(os.path.join(path, "sandbox_live.jsonl"), "a") as out:
+            out.write(json.dumps(dict(type="comparison", **result)) + "\n")
+        root = os.path.dirname(path)
+        transfer_kpi.record(result, root)
+        if os.getenv("LABYRINTH_SKIP_SNAPSHOT") != "1":
+            transfer_kpi.snapshot(root, result, trace, summary, len(graph.vocab), len(graph._edges))
+        print(f"  Sandbox E{epoch} n={result['n']} before={result['pre']:.2%} "
+              f"after={result['post']:.2%} updates={result['updates']}")
+        return result
 
 
 def build_wm_enriched():
@@ -581,10 +785,8 @@ def build_wm_enriched():
     # ReadComp) have WM signal from the start
     corpus_path = "data/text_corpus/corpus.json"
     if os.path.exists(corpus_path):
-        import json as _json
-        with open(corpus_path) as f:
-            corpus = _json.load(f)
-        seqs = corpus.get("sequences", [])
+        corpus = read_json_retry(corpus_path)
+        seqs = corpus_sequences(corpus)
         sample = random.sample(seqs, min(500, len(seqs)))
         for seq in sample:
             wm.observe_sequence(seq)
@@ -593,6 +795,50 @@ def build_wm_enriched():
     diag = wm.get_diagnostics()
     print(f"  Enriched WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
     return wm
+
+
+def build_optimizers(an, scoring_an):
+    # Separate optimizers: PPO for policy AN (excluding heads), CE for scoring AN, heads for conf/novelty
+    head_param_ids = set(id(p) for p in an.confidence_head.parameters()) | \
+                     set(id(p) for p in an.novelty_head.parameters())
+    head_param_ids.add(id(an.transition_offset))
+    ppo_params = [p for p in an.parameters() if id(p) not in head_param_ids]
+    optimizer = torch.optim.Adam(ppo_params, lr=5e-4)
+    scoring_optimizer = torch.optim.Adam(
+        [p for p in scoring_an.parameters() if p is not scoring_an.transition_offset], lr=3e-4)
+    head_optimizer = torch.optim.Adam(
+        list(an.confidence_head.parameters()) + list(an.novelty_head.parameters()),
+        lr=1e-3)
+    if an.transition_offset is not None:
+        head_optimizer.add_param_group({"params": [an.transition_offset]})
+    # The appended reward readout has no moments in v1. Preserve all old
+    # moments and let Adam initialize just that final parameter lazily.
+    def migrate_readout(opt, state):
+        groups = state["param_groups"]
+        if len(groups) == 1 and len(groups[0]["params"]) + 1 == len(opt.param_groups[0]["params"]):
+            ids = groups[0]["params"]
+            if ids == list(range(len(ids))):
+                return dict(state, param_groups=[dict(groups[0], params=ids + [len(ids)])])
+    optimizer.register_load_state_dict_pre_hook(migrate_readout)
+    scoring_optimizer.register_load_state_dict_pre_hook(migrate_readout)
+    return optimizer, scoring_optimizer, head_optimizer
+
+
+def restore_head_optimizer(optimizer, state):
+    # v1 has only the context parameters. Preserve their Adam moments and
+    # append a fresh group for action effects exactly once.
+    if len(state["param_groups"]) == 1 and len(optimizer.param_groups) == 2:
+        extra = optimizer.state_dict()["param_groups"][1]
+        state = dict(state, param_groups=[*state["param_groups"], extra])
+    optimizer.load_state_dict(state)
+
+
+def save_weights(state):
+    warn_training_space(CKPT_PATH)
+    def write_model():
+        with atomic_output(CKPT_PATH, "wb") as stream:
+            torch.save(state, stream)
+    retry_write(write_model)
 
 
 def main():
@@ -606,6 +852,7 @@ def main():
                         help="Stop training at this absolute epoch number (0 = no limit)")
     parser.add_argument("--eval", action="store_true")
     cli_args = parser.parse_args()
+    warn_training_space(CKPT_PATH)
 
     if cli_args.only:
         only_groups = set(cli_args.only.split(","))
@@ -616,6 +863,8 @@ def main():
         ALWAYS_INCLUDE_GROUPS = ALWAYS_INCLUDE_GROUPS & only_groups
         DOMAINS_PER_EPOCH = min(DOMAINS_PER_EPOCH, len(ALL_DOMAINS))
 
+    if not ALL_DOMAINS:
+        parser.error("No matching training domains")
     if cli_args.epochs > 0:
         global EPOCHS_PER_RUN
         EPOCHS_PER_RUN = cli_args.epochs
@@ -635,25 +884,26 @@ def main():
     if not USE_SPARSE_WM and ckpt and "wm_state" in ckpt:
         from src.world_model.token_graph_world_model import TokenGraphWorldModel
         wm = TokenGraphWorldModel()
-        wm.load_state_dict(ckpt["wm_state"])
+        wm.load_state_dict(ckpt.pop("wm_state"))
         wm_version = f"persistent (from epoch {ckpt.get('epoch', '?')})"
         diag = wm.get_diagnostics()
         print(f"  WM: {wm_version} — {diag['total_nodes']} nodes, {diag['total_edges']} edges")
     if wm is None:
-        wm = build_wm_enriched()
+        from src.world_model.token_graph_world_model import TokenGraphWorldModel
+        wm = build_wm_enriched() if USE_SPARSE_WM else TokenGraphWorldModel()
         diag = wm.get_diagnostics()
-        wm_version = "sparse enriched" if USE_SPARSE_WM else "fresh enriched"
+        wm_version = "sparse enriched" if USE_SPARSE_WM else "fresh empty"
         print(f"  WM: {wm_version} — {diag['total_nodes']} nodes, {diag['total_edges']} edges")
 
     an = build_an(wm)
     scoring_an = build_an(wm)  # Separate transformer for content scoring
-    # Separate optimizers: PPO for policy AN, CE for scoring AN
-    optimizer = torch.optim.Adam(an.parameters(), lr=5e-4)
-    scoring_optimizer = torch.optim.Adam(scoring_an.parameters(), lr=3e-4)
+    optimizer, scoring_optimizer, head_optimizer = build_optimizers(an, scoring_an)
     start_epoch = 0
 
     if ckpt:
         state = ckpt["an_state"]
+        an.upgrade_controls(state, ckpt.get("head_opt_state"))
+        scoring_an.upgrade_controls(ckpt.get("scoring_an_state", {}))
         # Shape-based migration: drop any checkpoint keys whose shape doesn't
         # match the new model. Handles d_model changes, channel count changes, etc.
         new_sd = an.state_dict()
@@ -708,6 +958,10 @@ def main():
                     scoring_optimizer.load_state_dict(ckpt["scoring_opt_state"])
                 except (ValueError, KeyError, RuntimeError):
                     print("  Scoring optimizer state mismatch — reinitializing")
+        if not needs_migrate and ckpt.get("head_target") == HEAD_TARGET and "head_opt_state" in ckpt:
+            restore_head_optimizer(head_optimizer, ckpt["head_opt_state"])
+        else:
+            print("  Starting fresh head optimizer for familiarity direction and activation change")
         start_epoch = ckpt["epoch"]
         print(f"Resumed from epoch {start_epoch}")
     elif os.path.exists(MIGRATE_FROM):
@@ -728,74 +982,64 @@ def main():
         print("Starting fresh")
         # Clear dashboard history for fresh checkpoint
         if os.path.exists(HISTORY_PATH):
-            os.remove(HISTORY_PATH)
-            print("  Cleared training history for dashboard")
+            from time import time_ns
+            os.rename(HISTORY_PATH, f"{HISTORY_PATH}.{time_ns()}.bak")
+            print("  Archived training history for dashboard")
 
-    # Load TextGen — try incremental checkpoint first, then leading_model, then standalone
-    textgen = None
-    _tg_source = None
-    if ckpt and "textgen_state" in ckpt and ckpt["textgen_state"].get("trained"):
-        textgen = TextGenTool()
+    # Apply max-epoch limit
+    if max_epoch_limit > 0 and start_epoch >= max_epoch_limit:
+        print(f"  Already at epoch {start_epoch} (limit {max_epoch_limit}) — nothing to train.")
+        sys.exit(2)  # Signal to auto_train.py that max-epoch was reached
+    if max_epoch_limit > 0:
+        remaining = max_epoch_limit - start_epoch
+        EPOCHS_PER_RUN = min(EPOCHS_PER_RUN, remaining)
+
+    # TextGen training is manual. Never import learned state from an unrelated run.
+    textgen = TextGenTool()
+    if ckpt and ckpt.get("textgen_state"):
         textgen.load_state_dict(ckpt["textgen_state"])
         _tg_source = "incremental checkpoint"
-    if textgen is None:
-        leading_ckpt = "checkpoints/leading_model.pt"
-        if os.path.exists(leading_ckpt):
-            lm = torch.load(leading_ckpt, weights_only=False)
-            if "textgen" in lm and lm["textgen"].get("trained"):
-                textgen = TextGenTool()
-                textgen.load_state_dict(lm["textgen"])
-                _tg_source = "leading_model.pt"
-            del lm
-    if textgen is None:
-        tg_path = "checkpoints/textgen.pt"
-        if os.path.exists(tg_path):
-            tg_state = torch.load(tg_path, weights_only=False)
-            if tg_state.get("trained"):
-                textgen = TextGenTool()
-                textgen.load_state_dict(tg_state)
-                _tg_source = "textgen.pt"
-            del tg_state
-    if textgen is not None:
-        # Sync vocab with current WM — add new tokens TextGen doesn't know about
-        wm_tokens = set(wm.vocab.keys()) if hasattr(wm, 'vocab') else set()
-        tg_tokens = set(textgen.token_to_id.keys())
-        new_tokens = wm_tokens - tg_tokens
-        if new_tokens:
-            for token in sorted(new_tokens):
-                tid = len(textgen.token_to_id)
-                textgen.token_to_id[token] = tid
-                textgen.id_to_token[tid] = token
-            # Rebuild model with expanded vocab
-            old_state = textgen.model.state_dict() if textgen.model else None
-            textgen._init_model()
-            if old_state:
-                # Copy old weights into expanded model — handle size mismatches
-                new_state = textgen.model.state_dict()
-                for k, v in old_state.items():
-                    if k not in new_state:
-                        continue
-                    ns = new_state[k]
-                    if ns.shape == v.shape:
-                        new_state[k] = v
-                    elif ns.dim() == 1 and ns.shape[0] >= v.shape[0]:
-                        # 1D (bias) — copy old values, rest stays init
-                        new_state[k][:v.shape[0]] = v
-                    elif ns.dim() == 2:
-                        # 2D (embedding or linear) — copy old block
-                        r = min(ns.shape[0], v.shape[0])
-                        c = min(ns.shape[1], v.shape[1])
-                        new_state[k][:r, :c] = v[:r, :c]
-                    else:
-                        new_state[k] = v
-                textgen.model.load_state_dict(new_state)
-            print(f"TextGen loaded from {_tg_source}: vocab={len(textgen.token_to_id)} "
-                  f"(+{len(new_tokens)} new from WM), trained={textgen._trained}")
-        else:
-            print(f"TextGen loaded from {_tg_source}: vocab={len(textgen.token_to_id)}, "
-                  f"trained={textgen._trained}")
     else:
-        print("TextGen: not found in any checkpoint — generate control will be unavailable")
+        textgen.build_vocab_from_wm(wm)
+        textgen._init_model()
+        _tg_source = "fresh untrained model"
+    # Sync vocab with current WM — add new tokens TextGen doesn't know about
+    wm_tokens = set(wm.vocab.keys()) if hasattr(wm, 'vocab') else set()
+    tg_tokens = set(textgen.token_to_id.keys())
+    new_tokens = wm_tokens - tg_tokens
+    if new_tokens:
+        for token in sorted(new_tokens):
+            tid = len(textgen.token_to_id)
+            textgen.token_to_id[token] = tid
+            textgen.id_to_token[tid] = token
+        # Rebuild model with expanded vocab
+        old_state = textgen.model.state_dict() if textgen.model else None
+        textgen._init_model()
+        if old_state:
+            # Copy old weights into expanded model — handle size mismatches
+            new_state = textgen.model.state_dict()
+            for k, v in old_state.items():
+                if k not in new_state:
+                    continue
+                ns = new_state[k]
+                if ns.shape == v.shape:
+                    new_state[k] = v
+                elif ns.dim() == 1 and ns.shape[0] >= v.shape[0]:
+                    # 1D (bias) — copy old values, rest stays init
+                    new_state[k][:v.shape[0]] = v
+                elif ns.dim() == 2:
+                    # 2D (embedding or linear) — copy old block
+                    r = min(ns.shape[0], v.shape[0])
+                    c = min(ns.shape[1], v.shape[1])
+                    new_state[k][:r, :c] = v[:r, :c]
+                else:
+                    new_state[k] = v
+            textgen.model.load_state_dict(new_state)
+        print(f"TextGen loaded from {_tg_source}: vocab={len(textgen.token_to_id)} "
+              f"(+{len(new_tokens)} new from WM), trained={textgen._trained}")
+    else:
+        print(f"TextGen loaded from {_tg_source}: vocab={len(textgen.token_to_id)}, "
+              f"trained={textgen._trained}")
 
     # ── Restore saved domain levels, then auto-escalate ──
     running_avgs = ckpt.get("running_avgs", {}) if ckpt else {}
@@ -834,7 +1078,7 @@ def main():
         max_d = MAX_DIFFICULTY.get(group, 19)
         rand_base = _OPTION_RANDOM.get(diff, 0.20)
         threshold = rand_base + 0.10  # 10pp above random at each level
-        if avg >= threshold and diff < max_d and eps >= MIN_EPISODES_TO_ESCALATE:
+        if group != "TextProd" and avg >= threshold and diff < max_d and eps >= MIN_EPISODES_TO_ESCALATE:
             new_diff = diff + 1
             new_name = f"{group}_lv{new_diff}"
             ALL_DOMAINS[i] = (new_name, cls, new_diff)
@@ -852,17 +1096,7 @@ def main():
     # Build all domains
     MAX_ROUNDS = 20  # Cap rounds to keep episodes fast
 
-    # Load corpus articles for TextFidelity
-    _fidelity_known, _fidelity_unknown = [], []
-    corpus_path = "data/text_corpus/corpus.json"
-    if os.path.exists(corpus_path):
-        with open(corpus_path) as f:
-            _corpus = json.load(f)
-        long_seqs = [s for s in _corpus["sequences"] if len(s) >= 25]
-        n_known = int(len(long_seqs) * 0.6)
-        _fidelity_known = long_seqs[:n_known]
-        _fidelity_unknown = long_seqs[n_known:]
-        print(f"  TextFidelity articles: {len(_fidelity_known)} known, {len(_fidelity_unknown)} unknown")
+    _fidelity_known, _fidelity_unknown = fidelity_articles(ALL_DOMAINS)
 
     all_domains = []
     for name, cls, diff in ALL_DOMAINS:
@@ -883,6 +1117,8 @@ def main():
         env.set_tools(wm, an=an, textgen=textgen)
         env._scoring_an = scoring_an
 
+        env.image_path = "logs/training_image.png"
+        env.audio_path = "logs/training_audio.wav"
         env._enabled_controls = set(ENABLED_CONTROLS)
         all_domains.append((name, env))
 
@@ -890,9 +1126,13 @@ def main():
     print(f"Controls: {ENABLED_CONTROLS}")
     print(f"Domains per epoch: {DOMAINS_PER_EPOCH} (always: {ALWAYS_INCLUDE_GROUPS})")
 
+    health = ckpt.get("policy_health", {}) if ckpt else {}
+    rate_state = ckpt.get("value_rate_state", {}) if ckpt and ckpt.get("value_target") == VALUE_TARGET else {}
+
     def run_training_block(wm, an, optimizer, all_domains,
                            start_ep, n_epochs, initial_rotate_idx=0,
                            scoring_an=None, scoring_optimizer=None,
+                           head_optimizer=None,
                            max_epoch=0):
         """Run N training epochs, return per-group averages."""
         t0 = time.time()
@@ -907,6 +1147,8 @@ def main():
         rotate_list = [(n, e) for n, e in all_domains if not _is_always(n)]
         rotate_idx = initial_rotate_idx
         for ep in range(start_ep, start_ep + n_epochs):
+            warn_training_space(CKPT_PATH)
+            wm.pack_counts = Counter(node_limit=wm.node_limit, edge_limit=wm.edge_limit)
             always = [(n, e) for n, e in all_domains if _is_always(n)]
             n_pick = max(0, DOMAINS_PER_EPOCH - len(always))
             picked = []
@@ -923,6 +1165,9 @@ def main():
             ep_rew_corrs = []
             ep_head_aligns = []
             ep_behavs = []
+            measurements = {}
+            milestones = []
+            save_on_warning = False
             ep_controls = Counter()
             ep_qtype_agg = {}  # aggregate question-type stats across domains
             for di, (name, env) in enumerate(domains):
@@ -930,20 +1175,35 @@ def main():
                 steps, acc, counts, combos, sub_samples, ppl, rew_mae, rew_corr, head_align, qtype_stats, head_samples, behav = collect_episodes(wm, an, env, batch_size=8, )
                 # Entropy decay: high early (explore), low later (exploit)
                 ent_coeff = max(0.02, 0.15 - 0.005 * ep)
+                value_batch = rate_batch(steps, rate_state, measurements)
+                if isinstance(env, TextProductionEnv):
+                    ent_coeff = entropy_coefficient(behav["policy_entropy"], ent_coeff)
+                    milestones = observe(health, ep + 1, behav, head_align["n_correct"],
+                                         head_align["exact_matches"],
+                                         head_align["n_correct"] + head_align["n_wrong"])
+                    save_on_warning |= health["streak"] == 3
+                    behav["entropy_coefficient"] = ent_coeff
+                    behav["collapse_streak"] = health["streak"]
+                    if health["streak"]:
+                        print(f"  Policy warning: empty={behav['empty_rate']:.1%}, "
+                              f"dominant={behav['top_action_probability']:.1%}, "
+                              f"streak={health['streak']}", flush=True)
                 ppo_update(an, steps, optimizer, entropy_coeff=ent_coeff,
                            submit_samples=sub_samples,
                            scoring_an=scoring_an, scoring_optimizer=scoring_optimizer,
-                           head_train_samples=head_samples)
+                           head_optimizer=head_optimizer,
+                           head_train_samples=head_samples, value_batch=value_batch)
                 ep_raw[name] = acc
                 if ppl is not None:
                     ep_ppls.append(ppl)
                 ep_rew_maes.append(rew_mae)
-                ep_rew_corrs.append(rew_corr)
+                if head_align["reward_corr_defined"]:
+                    ep_rew_corrs.append(rew_corr)
                 ep_head_aligns.append(head_align)
                 ep_behavs.append(behav)
                 ppl_tag = f" ppl={ppl:.3f}" if ppl is not None else ""
                 rew_tag = f" rew_mae={rew_mae:.3f} corr={rew_corr:+.2f}" if rew_mae > 0 else ""
-                print(f"    {name}: {acc:.0%}{ppl_tag}{rew_tag} spr={behav['steps_per_round']:.1f} buf={behav['buffer_hit_rate']:.0%} div={behav['control_diversity']:.1f} ({time.time()-dt0:.0f}s)", flush=True)
+                print(f"    {name}: {acc:.2%}{ppl_tag}{rew_tag} spr={behav['steps_per_round']:.2f} buf={behav['buffer_hit_rate']:.2%} div={behav['control_diversity']:.2f} ({time.time()-dt0:.0f}s)", flush=True)
 
                 ep_controls.update(counts)
                 session_combos.update(combos)
@@ -972,7 +1232,7 @@ def main():
                     # True cumulative average: total / count
                     old = running_avgs.get(group, 0)
                     running_avgs[group] = (old * n + avg) / (n + 1)
-                    ep_combined.append(f"{group}={avg:.0%}")
+                    ep_combined.append(f"{group}={avg:.2%}")
 
             session_controls.update(ep_controls)
             ep_ppl = sum(ep_ppls) / len(ep_ppls) if ep_ppls else None
@@ -986,6 +1246,8 @@ def main():
             for _n, _c, _d in ALL_DOMAINS:
                 _ep_levels[_n.rsplit("_", 1)[0]] = _d
             _wm_diag = wm.get_diagnostics()
+            wm.pack_counts['primary_links'] = len(wm._edges)
+            wm.pack_counts['parallel_links'] = wm.split_count
             ep_rew_mae = sum(ep_rew_maes) / len(ep_rew_maes) if ep_rew_maes else None
             ep_rew_corr = sum(ep_rew_corrs) / len(ep_rew_corrs) if ep_rew_corrs else None
             # Aggregate head alignment across domains
@@ -995,15 +1257,29 @@ def main():
                             "rew_correct","rew_wrong"]
                 ep_head_align = {}
                 for k in avg_keys:
-                    vals_k = [a[k] for a in ep_head_aligns if a.get("n_correct",0)+a.get("n_wrong",0) > 0]
-                    ep_head_align[k] = round(sum(vals_k)/len(vals_k), 4) if vals_k else 0.0
+                    count = "n_" + k.split("_")[-1]
+                    n = sum(a[count] for a in ep_head_aligns)
+                    total = sum(a[k] * a[count] for a in ep_head_aligns if a[count])
+                    ep_head_align[k] = round(total / n, 4) if n else None
+                for key in ("empty_submits", "forced_submits", "exact_matches", "n_transitions",
+                            "output_chars", "extra_chars", "correct_output_chars"):
+                    ep_head_align[key] = sum(a[key] for a in ep_head_aligns)
                 # Value explained variance: average across domains
                 ev_vals = [a["value_explained_var"] for a in ep_head_aligns if "value_explained_var" in a]
                 ep_head_align["value_explained_var"] = round(sum(ev_vals)/len(ev_vals), 4) if ev_vals else 0.0
                 n_c = sum(a.get("n_correct",0) for a in ep_head_aligns)
                 n_w = sum(a.get("n_wrong",0) for a in ep_head_aligns)
+                n_fc = sum(a.get("n_first_correct",0) or 0 for a in ep_head_aligns)
                 ep_head_align["n_correct"] = n_c
                 ep_head_align["n_wrong"] = n_w
+                ep_head_align["n_first_correct"] = n_fc
+                for key in ("step_reward_mae", "nonterminal_reward_mae"):
+                    weighted = [(a[key], a["n_transitions"] - (
+                        a["n_correct"] + a["n_wrong"] if key == "nonterminal_reward_mae" else 0))
+                        for a in ep_head_aligns if a[key] is not None]
+                    count = sum(n for _, n in weighted)
+                    ep_head_align[key] = (round(sum(v*n for v,n in weighted)/count, 6)
+                                          if count else None)
                 # New universal head metrics
                 fam_vals = [a.get("mean_familiarity", 0) for a in ep_head_aligns]
                 ep_head_align["mean_familiarity"] = round(sum(fam_vals)/len(fam_vals), 4) if fam_vals else 0.0
@@ -1011,29 +1287,54 @@ def main():
                 ep_head_align["mean_act_conf"] = round(sum(act_conf_vals)/len(act_conf_vals), 4) if act_conf_vals else 0.0
                 nov_mae_vals = [a.get("nov_mae", 0) for a in ep_head_aligns]
                 ep_head_align["nov_mae"] = round(sum(nov_mae_vals)/len(nov_mae_vals), 4) if nov_mae_vals else 0.0
+                # Same transitions and context weights, with and without action effects.
+                for key in ("conf_mse", "nov_mse", "conf_context_mse", "nov_context_mse", "novelty_skill_shadow"):
+                    total = sum(a[key] * a["n_transitions"] for a in ep_head_aligns)
+                    ep_head_align[key] = round(total / max(1, ep_head_align["n_transitions"]), 8)
                 # Closed-loop metrics (S85)
-                for ckey in ("value_mae", "conf_verification_acc", "wm_growth_rate",
+                for ckey in ("conf_baseline", "conf_up_rate", "conf_actual_up_rate",
+                             "nov_target_mean", "value_mae", "conf_verification_acc", "wm_growth_rate",
                              "mean_intrinsic_reward", "intrinsic_blend"):
                     cvals = [a[ckey] for a in ep_head_aligns if ckey in a]
                     if cvals:
                         ep_head_align[ckey] = round(sum(cvals)/len(cvals), 4)
+            if ep_head_align is not None:
+                # Replace the legacy within-question diagnostics with realized
+                # forward forecast errors. Do not report zero for immature labels.
+                ep_head_align.pop("value_mae", None)
+                ep_head_align.pop("value_explained_var", None)
+                ep_head_align.update(summarize(rate_state, measurements))
             # Aggregate behavioral metrics across domains
             ep_behavior = None
             if ep_behavs:
                 ep_behavior = {}
-                for k in ("steps_per_round", "buffer_hit_rate", "control_diversity"):
-                    vals_k = [b[k] for b in ep_behavs]
+                for k in sorted(set().union(*ep_behavs)):
+                    vals_k = [b[k] for b in ep_behavs if k in b]
                     ep_behavior[k] = round(sum(vals_k) / len(vals_k), 3)
+            # Persist completed attempts before publishing the epoch, including
+            # the final epoch of short blocks. Do not run extra maintenance.
+            for _, env in domains:
+                if isinstance(env, TextProductionEnv) and env._db is not None:
+                    env._db.flush()
+                    ep_head_align["textprod_db_attempts"] = env._db.stats["total_attempts"]
+            byte_metrics = None
+            if wm.byte_shutter:
+                counts = wm.byte_shutter.counts
+                byte_metrics = dict(counts, chunks=len(wm._compound_tokens),
+                                    bytes_per_symbol=counts['bytes']/max(1, counts['symbols']))
+                print(f"  Byte shutter {counts['bytes']} bytes · {counts['symbols']} symbols · "
+                      f"{byte_metrics['chunks']} learned chunks", flush=True)
             append_history(epoch_num, running_avgs, episode_counts, _ep_levels,
                            domain_controls, epoch_time_s=time.time()-ep_t0,
                            epoch_accs=ep_group_accs, max_epoch=max_epoch,
                            wm_nodes=_wm_diag['total_nodes'],
-                           wm_edges=_wm_diag['total_edges'],
+                           wm_edges=_wm_diag['total_edges'] + wm.split_count,
                            perplexity=ep_ppl,
                            reward_mae=ep_rew_mae, reward_corr=ep_rew_corr,
                            head_alignment=ep_head_align,
                            qtype_stats=ep_qtype_agg if ep_qtype_agg else None,
-                           behavior=ep_behavior)
+                           behavior=ep_behavior, shutter=byte_metrics,
+                           input_mode=wm.input_mode, packing=wm.pack_counts)
 
             # Periodic auto-escalation + checkpoint save during long runs
             if SAVE_EVERY > 0 and n_epochs > SAVE_EVERY and epoch_num % SAVE_EVERY == 0:
@@ -1046,7 +1347,7 @@ def main():
                     max_d = MAX_DIFFICULTY.get(dgroup, 19)
                     rand_base = {1: 0.50, 2: 0.33, 3: 0.25, 4: 0.20}.get(ddiff, 0.20)
                     thresh = rand_base + 0.10
-                    if davg >= thresh and ddiff < max_d and deps >= MIN_EPISODES_TO_ESCALATE:
+                    if dgroup != "TextProd" and davg >= thresh and ddiff < max_d and deps >= MIN_EPISODES_TO_ESCALATE:
                         new_diff = ddiff + 1
                         new_name = f"{dgroup}_lv{new_diff}"
                         ALL_DOMAINS[i] = (new_name, dcls, new_diff)
@@ -1072,6 +1373,8 @@ def main():
                         new_env.set_tools(wm, an=an, textgen=textgen)
                         new_env._scoring_an = scoring_an
 
+                        new_env.image_path = "logs/training_image.png"
+                        new_env.audio_path = "logs/training_audio.wav"
                         new_env._enabled_controls = set(ENABLED_CONTROLS)
                         # Update all_domains list and rotate_list
                         for ai, (an_name, _) in enumerate(all_domains):
@@ -1084,6 +1387,14 @@ def main():
                 if esc_msgs:
                     print(f"    Escalated: {', '.join(esc_msgs)}", flush=True)
 
+            # Run the paired trial before saving so a mid-block resume retains it.
+            sandbox_epoch = sandbox_due(epoch_num)
+            if sandbox_epoch:
+                try:
+                    paired_sandbox(wm, an, scoring_an, textgen, epoch_num, persist=True)
+                except Exception as exc:
+                    print(f"  Sandbox observation failed at epoch {epoch_num}: {exc}", flush=True)
+            if sandbox_epoch or milestones or save_on_warning or (SAVE_EVERY > 0 and n_epochs > SAVE_EVERY and epoch_num % SAVE_EVERY == 0):
                 _levels = {}
                 for _n, _c, _d in ALL_DOMAINS:
                     _g = _n.rsplit("_", 1)[0]
@@ -1098,17 +1409,30 @@ def main():
                     "domain_levels": _levels,
                     "episode_counts": episode_counts,
                     "rotate_idx": rotate_idx,
-                    "overall_accuracy": sum(v for v in running_avgs.values() if v > 0) / max(1, sum(1 for v in running_avgs.values() if v > 0)),
+                    "overall_accuracy": sum(running_avgs.values()) / max(1, len(running_avgs)),
                 }
                 if scoring_an is not None:
                     _save["scoring_an_state"] = scoring_an.state_dict()
                 if scoring_optimizer is not None:
                     _save["scoring_opt_state"] = scoring_optimizer.state_dict()
+                if head_optimizer is not None:
+                    _save.update(head_opt_state=head_optimizer.state_dict(), head_target=HEAD_TARGET)
                 if textgen is not None:
                     _save["textgen_state"] = textgen.state_dict()
-                torch.save(_save, CKPT_PATH)
+                _save.update(value_target=VALUE_TARGET, value_rate_state=rate_state)
+                _save["policy_health"] = health
+                save_weights(_save)
+                del _save
                 print(f"    [auto-save at epoch {epoch_num}]", flush=True)
 
+            if milestones:
+                from scripts.new_checkpoint import archive
+                try:
+                    folder = archive()
+                except LowCheckpointSpace as exc:
+                    print(f"WARNING skipped extra milestone archive. {exc} Continuing training.", flush=True)
+                else:
+                    print(f"  Policy milestone {milestones} saved to {folder}", flush=True)
         # Compute group averages
         group_avgs = {}
         for group, vals in session_accs.items():
@@ -1120,56 +1444,37 @@ def main():
 
     # ── Sleepstate: consolidation + forgetting ──
     # Check dashboard config for override
-    _sleepstate_on = SLEEPSTATE_ENABLED
+    from src.world_model.capacity import budgets, trim
     _config_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dashboard", "config.json")
+    _dash_config = {}
     if os.path.exists(_config_path):
-        try:
-            with open(_config_path) as _cf:
-                _dash_config = json.load(_cf)
-            if "sleepstate_enabled" in _dash_config:
-                _sleepstate_on = _dash_config["sleepstate_enabled"]
-        except Exception:
-            pass
-    if _sleepstate_on:
-        # Adaptive pressure: lighter trim when accuracy is improving,
-        # standard/heavier when flat or declining.
-        prev_overall = ckpt.get("overall_accuracy", 0.0) if ckpt else 0.0
-        curr_vals = [v for v in running_avgs.values() if v > 0]
-        curr_overall = sum(curr_vals) / len(curr_vals) if curr_vals else 0.0
-        acc_delta = curr_overall - prev_overall
-
-        if acc_delta > 0.02:
-            # Improving — light trim, preserve what's working
-            wm.forget_pressure = 0.3
-            pressure_reason = f"LIGHT (improving {acc_delta:+.3f})"
-        elif acc_delta > -0.01:
-            # Flat — standard trim
-            wm.forget_pressure = 0.7
-            pressure_reason = f"STANDARD (flat {acc_delta:+.3f})"
-        else:
-            # Declining — heavier trim, clear noise
-            wm.forget_pressure = 1.2
-            pressure_reason = f"HEAVY (declining {acc_delta:+.3f})"
-        print(f"  Sleepstate pressure: {wm.forget_pressure} — {pressure_reason} "
-              f"(prev={prev_overall:.3f} curr={curr_overall:.3f})")
-
-        wm.forget_target_edges = 100000
-        wm.forget_target_nodes = 20000
-        edges_before = len(wm._edges)
+        with open(_config_path) as _cf:
+            _dash_config = json.load(_cf)
+    _node_limit, _edge_limit = budgets(_dash_config)
+    wm.node_limit, wm.edge_limit = _node_limit, _edge_limit
+    print(f"  Graph limits: {_node_limit:,} nodes, {_edge_limit:,} directed links including splits (0 = off)")
+    if not _dash_config.get("sleepstate_enabled", SLEEPSTATE_ENABLED):
+        if ((_node_limit and len(wm.vocab) > _node_limit) or
+                (_edge_limit and len(wm._edges) + wm.split_count > _edge_limit)):
+            trim(wm, _node_limit, wm.byte_shutter.alphabet if wm.byte_shutter else (), _edge_limit)
+            if wm.byte_shutter:
+                wm.byte_shutter.refresh(wm)
+    else:
+        edges_before = len(wm._edges) + wm.split_count
         nodes_before = len(wm.vocab)
         sleep_stats = wm.sleepstate(consolidate=True, decompose=True,
-                                     recompose=True,
+                                     recompose=True, node_limit=_node_limit,
                                      forget=True, forget_chance=1.0,
                                      verbose=False)
-        edges_after = len(wm._edges)
+        if _node_limit or _edge_limit:
+            print(f"  Sleepstate ranked trim "
+                  f"{sleep_stats.get('capacity_nodes_removed', 0)} nodes, "
+                  f"{sleep_stats.get('capacity_edges_removed', 0)} edges")
+        edges_after = len(wm._edges) + wm.split_count
         nodes_after = len(wm.vocab)
         removed = sleep_stats.get('edges_removed', 0)
         created = sleep_stats.get('new_edges_created', 0)
         tombed = sleep_stats.get('nodes_tombstoned', 0)
-        pressure = sleep_stats.get('pressure', 0)
-        size_scale = sleep_stats.get('size_scale', 0)
-        eff_w = sleep_stats.get('eff_max_weight', 0)
-        eff_p = sleep_stats.get('eff_forget_prob', 0)
         dec_split = sleep_stats.get('decompose_tokens_split', 0)
         dec_nodes = sleep_stats.get('decompose_nodes_created', 0)
         dec_edges = sleep_stats.get('decompose_edges_created', 0)
@@ -1183,18 +1488,9 @@ def main():
               f"(+{created} consolidated, +{dec_nodes}n/{dec_edges}e decomposed, "
               f"+{rec_compounds}n/{rec_edges}e recomposed [{rec_cands} cands, {total_compounds} total], "
               f"-{removed} forgotten [{n_passes} passes], {tombed} tombstoned)")
-        print(f"    pressure={pressure} size_scale={size_scale} "
-              f"eff_weight<{eff_w:.3f} eff_prob={eff_p:.2f}")
-
-    # ── Sandbox observation (auto, every SANDBOX_INTERVAL epochs) ──
-    if (SANDBOX_INTERVAL > 0 and start_epoch > 0
-            and start_epoch % SANDBOX_INTERVAL == 0):
-        try:
-            run_sandbox_observation(
-                wm, an, scoring_an=scoring_an, textgen=textgen,
-                epoch=start_epoch, max_steps=SANDBOX_MAX_STEPS, greedy=False)
-        except Exception as e:
-            print(f"  Sandbox observation failed: {e}")
+        if not sleep_stats.get("capacity_nodes_removed"):
+            print(f"    Inactivity sweep · reclaimed {sleep_stats.get('slots_reclaimed', 0)} "
+                  "previously empty slots", flush=True)
 
     # ── Question DBs: rerank tiers + save ──
     import importlib
@@ -1233,44 +1529,6 @@ def main():
     elif not _corpus_replenish_on:
         print("  Corpus replenishment: DISABLED (dashboard toggle)")
 
-    # ── TextGen periodic retraining ──
-    # Check dashboard config for toggle
-    _textgen_retrain_on = TEXTGEN_RETRAIN_INTERVAL > 0
-    if os.path.exists(_config_path):
-        try:
-            with open(_config_path) as _cf:
-                _dash_cfg2 = json.load(_cf)
-            if "textgen_retrain" in _dash_cfg2:
-                _textgen_retrain_on = _dash_cfg2["textgen_retrain"]
-        except Exception:
-            pass
-    if (_textgen_retrain_on and textgen is not None
-            and start_epoch > 0 and TEXTGEN_RETRAIN_INTERVAL > 0
-            and start_epoch % TEXTGEN_RETRAIN_INTERVAL == 0):
-        corpus_path = "data/text_corpus/corpus.json"
-        if os.path.exists(corpus_path):
-            with open(corpus_path) as f:
-                _tg_corpus = json.load(f)
-            _tg_seqs = _tg_corpus.get("sequences", [])
-            if _tg_seqs:
-                print(f"  TextGen retrain: {len(_tg_seqs)} sequences, "
-                      f"{TEXTGEN_RETRAIN_EPOCHS} epochs...")
-                _tg_t0 = time.time()
-                tg_stats = textgen.train(
-                    _tg_seqs, epochs=TEXTGEN_RETRAIN_EPOCHS,
-                    lr=5e-4, batch_size=64, verbose=False)
-                print(f"    Done in {time.time()-_tg_t0:.0f}s — "
-                      f"loss={tg_stats.get('final_loss', '?'):.4f}, "
-                      f"vocab={len(textgen.token_to_id)}")
-
-    # Apply max-epoch limit
-    if max_epoch_limit > 0 and start_epoch >= max_epoch_limit:
-        print(f"  Already at epoch {start_epoch} (limit {max_epoch_limit}) — nothing to train.")
-        sys.exit(2)  # Signal to auto_train.py that max-epoch was reached
-    if max_epoch_limit > 0:
-        remaining = max_epoch_limit - start_epoch
-        EPOCHS_PER_RUN = min(EPOCHS_PER_RUN, remaining)
-
     end_epoch = start_epoch + EPOCHS_PER_RUN
     print(f"  Starting training block ep {start_epoch+1}-{end_epoch}...", flush=True)
 
@@ -1280,6 +1538,7 @@ def main():
         wm, an, optimizer, all_domains, start_epoch, EPOCHS_PER_RUN,
         initial_rotate_idx=saved_rotate_idx,
         scoring_an=scoring_an, scoring_optimizer=scoring_optimizer,
+        head_optimizer=head_optimizer,
         max_epoch=max_epoch_limit)
 
     # Random baselines — dynamic based on option count at current difficulty
@@ -1303,8 +1562,8 @@ def main():
         set(list(avgs.keys()) + list(running_avgs.keys())),
         key=lambda g: (-(current_diff.get(g, 0) if isinstance(current_diff.get(g), int) else 0), g)
     )
-    print(f"\n  {'Domain':<12} {'Lvl':>3} {'Avg':>6} {'Rand':>5} {'pp>R':>5} {'RunAvg':>6} {'Eps':>4} {'ESC':<6}")
-    print(f"  {'─'*12} {'─'*3} {'─'*6} {'─'*5} {'─'*5} {'─'*6} {'─'*4} {'─'*6}")
+    print(f"\n  {'Domain':<12} {'Lvl':>3} {'Avg':>8} {'Rand':>7} {'pp>R':>7} {'RunAvg':>8} {'Eps':>4} {'ESC':<6}")
+    print(f"  {'─'*12} {'─'*3} {'─'*8} {'─'*7} {'─'*7} {'─'*8} {'─'*4} {'─'*6}")
     for group in all_groups:
         d = current_diff.get(group, "?")
         sess_avg = avgs.get(group)
@@ -1313,10 +1572,13 @@ def main():
         rand = RANDOM_BASELINES.get(group, DEFAULT_RANDOM)
         max_d = MAX_DIFFICULTY.get(group, 19)
 
-        avg_str = f"{sess_avg:.0%}" if sess_avg is not None else "—"
+        avg_str = f"{sess_avg:.2%}" if sess_avg is not None else "—"
+        if group == "TextProd":
+            print(f"  {group:<12} D{d:<2} {avg_str:>8} {'—':>7} {'—':>7} {run_avg:>8.3%} {eps:>4}")
+            continue
         pp = (sess_avg - rand) * 100 if sess_avg is not None else 0
-        pp_str = f"{pp:+.0f}" if sess_avg is not None else "—"
-        run_str = f"{run_avg:.0%}"
+        pp_str = f"{pp:+.2f}" if sess_avg is not None else "—"
+        run_str = f"{run_avg:.2%}"
 
         if isinstance(d, int):
             rand_base = _random_for_diff(d)
@@ -1328,13 +1590,14 @@ def main():
         else:
             esc = ""
 
-        print(f"  {group:<12} D{d:<2} {avg_str:>5} {rand:>4.0%} {pp_str:>5} {run_str:>5} {eps:>4} {esc}")
+        print(f"  {group:<12} D{d:<2} {avg_str:>8} {rand:>6.2%} {pp_str:>7} {run_str:>8} {eps:>4} {esc}")
 
     # ── Progress Index: average distance from random across all domains ──
     # D1-D3 (reduced options): pp above random scaled to 100
     # D4+ (full 5-way): count as 100% (proven non-random at full difficulty)
+    choice_groups = [g for g in all_groups if g != "TextProd"]
     pi_scores = []
-    for group in all_groups:
+    for group in choice_groups:
         d = current_diff.get(group, 1)
         if not isinstance(d, int):
             d = 1
@@ -1347,10 +1610,13 @@ def main():
             pi_scores.append(min(pp, 100.0))  # cap at 100
     pi = sum(pi_scores) / len(pi_scores) if pi_scores else 0
     n_above_d4 = sum(1 for s in pi_scores if s == 100.0)
-    n_above_random = sum(1 for g in all_groups
+    n_above_random = sum(1 for g in choice_groups
                          if running_avgs.get(g, 0) > _random_for_diff(
                              current_diff.get(g, 1) if isinstance(current_diff.get(g), int) else 1))
-    print(f"\n  Progress Index: {pi:.1f}  ({n_above_d4} at D4+, {n_above_random}/{len(all_groups)} above random)")
+    if choice_groups:
+        print(f"\n  Progress Index: {pi:.4f}  ({n_above_d4} at D4+, {n_above_random}/{len(choice_groups)} above random)")
+    else:
+        print("  Progress Index: N/A for open production")
 
     # ── Per-domain control token breakout ──
     # Collect all control names used
@@ -1403,11 +1669,21 @@ def main():
         "domain_levels": domain_levels,
         "episode_counts": episode_counts,
         "rotate_idx": final_rotate_idx,
-        "overall_accuracy": sum(v for v in running_avgs.values() if v > 0) / max(1, sum(1 for v in running_avgs.values() if v > 0)),
+        "overall_accuracy": sum(running_avgs.values()) / max(1, len(running_avgs)),
     }
     if textgen is not None:
         _final_save["textgen_state"] = textgen.state_dict()
-    torch.save(_final_save, CKPT_PATH)
+    if head_optimizer is not None:
+        _final_save.update(head_opt_state=head_optimizer.state_dict(), head_target=HEAD_TARGET)
+    _final_save.update(value_target=VALUE_TARGET, value_rate_state=rate_state)
+    _final_save["policy_health"] = health
+    save_weights(_final_save)
+    del _final_save
+    import resource
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    print(f"Training block peak RSS {peak / (1048576 if sys.platform == 'darwin' else 1024):.1f} MiB", flush=True)
+    print(f"Disk free {training_storage(CKPT_PATH)['free_gib']:.2f} GiB, "
+          f"checkpoint {os.path.getsize(CKPT_PATH) / 1048576:.1f} MiB", flush=True)
     diag = wm.get_diagnostics()
     print(f"\nSaved checkpoint at epoch {end_epoch} "
           f"(WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges)")
@@ -1418,4 +1694,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    os.chdir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    with exclusive_run("checkpoints/.trainer.lock"):
+        main()

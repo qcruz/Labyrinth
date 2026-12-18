@@ -21,84 +21,16 @@ OUTPUT_PATH = os.path.join(ROOT, "logs", "sandbox_live.jsonl")
 
 from src.environments.sandbox import SandboxEnv, PAGE_TYPES
 from src.environments.control_env import CTRL_DISPLAY_NAMES
-from scripts.train_focused import build_wm, build_an
+from scripts.sandbox_eval import feedback, start_growth_window
 
 
 def load_checkpoint():
-    """Load AN + WM from checkpoint."""
-    candidates = [
-        os.path.join(ROOT, "checkpoints", "incremental_v44_rewhead.pt"),
-        os.path.join(ROOT, "checkpoints", "incremental_v43_ctx_only.pt"),
-        os.path.join(ROOT, "checkpoints", "leading_model.pt"),
-    ]
-    ckpt_path = None
-    for c in candidates:
-        if os.path.exists(c):
-            ckpt_path = c
-            break
-    if ckpt_path is None:
+    """Use the same active checkpoint and scorer as automatic snapshots."""
+    from scripts.run_sandbox_snapshot import load_checkpoint as active_checkpoint
+    try:
+        return active_checkpoint(None)
+    except FileNotFoundError:
         return None, None, None, None, None
-
-    ckpt = torch.load(ckpt_path, weights_only=False, map_location="cpu")
-
-    # Load WM
-    wm = None
-    if "wm_state" in ckpt:
-        from src.world_model.token_graph_world_model import TokenGraphWorldModel
-        wm = TokenGraphWorldModel()
-        wm.load_state_dict(ckpt["wm_state"])
-    else:
-        wm = build_wm()
-
-    # Try leading WM
-    leading_path = os.path.join(ROOT, "checkpoints", "leading_wm.pt")
-    if os.path.exists(leading_path):
-        try:
-            from src.world_model.token_graph_world_model import TokenGraphWorldModel
-            state = torch.load(leading_path, weights_only=False, map_location="cpu")
-            cfg = state["wm_config"]
-            leading_wm = TokenGraphWorldModel(
-                node_dim=cfg["node_dim"],
-                max_window_nodes=cfg["max_window_nodes"],
-            )
-            leading_wm.load_state_dict(state["world_model"])
-            wm = leading_wm
-        except Exception:
-            pass
-
-    # Build AN
-    an = build_an(wm)
-    if "an_state" in ckpt:
-        state = ckpt["an_state"]
-        new_sd = an.state_dict()
-        for k in list(state):
-            if k in new_sd and state[k].shape != new_sd[k].shape:
-                del state[k]
-        an.load_state_dict(state, strict=False)
-
-    # Scoring AN
-    scoring_an = build_an(wm)
-    if "scoring_an_state" in ckpt:
-        sc_state = ckpt["scoring_an_state"]
-        sc_sd = scoring_an.state_dict()
-        for k in list(sc_state):
-            if k in sc_sd and sc_state[k].shape != sc_sd[k].shape:
-                del sc_state[k]
-        scoring_an.load_state_dict(sc_state, strict=False)
-
-    # TextGen
-    textgen = None
-    if "textgen_state" in ckpt:
-        try:
-            from src.tools.text_gen import TextGenTool
-            tg = TextGenTool(embed_dim=128, hidden_dim=256, num_layers=2)
-            tg.load_state_dict(ckpt["textgen_state"])
-            if tg._trained:
-                textgen = tg
-        except Exception:
-            pass
-
-    return wm, an, scoring_an, textgen, ckpt.get("epoch", "?")
 
 
 def write_step(entry):
@@ -125,15 +57,18 @@ def run(args):
                 "wm_edges": len(wm._edges)})
 
     sandbox = SandboxEnv(max_rounds=args.rounds, textgen=textgen)
-    sandbox.set_tools(wm, textgen=textgen, an=an)
+    sandbox.audio_path = os.path.join(os.path.dirname(OUTPUT_PATH),"sandbox_audio.wav")
+    sandbox.set_tools(wm, textgen=textgen, an=an, teach_controls=False)
     sandbox._scoring_an = scoring_an
 
     sandbox.reset()
     wm.reset_memory()
+    start_growth_window(wm)
 
     ctx_tokens = sandbox.get_initial_context()
     if ctx_tokens:
         wm.activate_context(ctx_tokens)
+    sandbox.activate_frame()
 
     done = False
     start = time.time()
@@ -164,6 +99,11 @@ def run(args):
             else:
                 action = torch.distributions.Categorical(probs).sample().item()
 
+        requested = action
+        requested_token, executed, _, _ = sandbox.resolve_control(requested)
+        action = sandbox.options.index(executed)
+        context_nov = an.last_novelty.item()
+        an.select_transition(action)
         # Head values
         conf = getattr(an, 'last_confidence', None)
         conf_val = conf.item() if conf is not None and conf.dim() == 0 else (
@@ -185,32 +125,34 @@ def run(args):
         display_name = CTRL_DISPLAY_NAMES.get(chosen_option, chosen_option)
 
         # Get content options for context
-        content_opts = list(sandbox._content_options) if sandbox._content_options else []
+        content_opts = list(sandbox.option_slots)
 
-        obs, reward, done, info = sandbox.step(action)
+        fingerprint = wm.compute_activation_fingerprint()
+        obs, reward, done, info = sandbox.step(requested)
+        measured = feedback(wm, familiarity, fingerprint, conf_val, nov_val, rew_pred_val, reward, context_nov)
         step_num += 1
 
         # Check for text generation output
         text_output = ""
-        if info.get("generated_text"):
-            text_output = " ".join(info["generated_text"])
-        elif info.get("content_selected"):
+        if info.get("content_selected") and not info.get("empty_submit"):
             text_output = info["content_selected"]
 
         step_entry = {
             "type": "step",
             "step": step_num,
-            "round": sandbox.round_num,
-            "page": sandbox._current_page,
+            **info["visit"],
+            "requested": requested_token.strip("«»"),
             "control": display_name,
             "confidence": round(conf_val, 4),
             "novelty": round(nov_val, 4),
             "familiarity": round(familiarity, 4),
             "value": round(value.item(), 4),
+            **measured,
             "reward_pred": round(rew_pred_val, 4),
             "reward": round(reward, 4),
             "text_output": text_output,
-            "content_options": content_opts[:5],
+            "tool_status": info.get("tool_status"),
+            "content_options": content_opts,
             "probs": [round(p, 3) for p in probs.tolist()[:10]],
         }
         write_step(step_entry)
@@ -220,6 +162,7 @@ def run(args):
             new_ctx = sandbox.get_initial_context()
             wm.clear_context_activation()
             wm.activate_context(new_ctx)
+            sandbox.activate_frame()
             skip_decay = True
 
     # Write summary

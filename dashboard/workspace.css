@@ -1,0 +1,87 @@
+:root {
+  color-scheme:dark;
+  --bg:#0b1016; --surface:#131b24; --border:#263341; --muted:#9aaec2;
+  --text:#f1f6fb; --accent:#67e2c0; --green:#67e2c0; --purple:#baa4ff;
+}
+body {padding-left:202px; font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; font-variant-numeric:tabular-nums}
+.rail {position:fixed; inset:0 auto 0 0; width:202px; padding:24px 13px; background:#101720; border-right:1px solid var(--border); overflow:auto}
+.rail strong,.rail button {display:flex;align-items:center;gap:11px}
+.rail strong {font-size:20px;letter-spacing:-.6px;padding-left:10px}
+.rail svg {width:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+.rail strong svg {width:31px;color:var(--accent);stroke-width:3}
+.rail small {display:block;margin:34px 12px 10px;font-size:10px;font-weight:650;text-transform:uppercase;letter-spacing:1.7px;color:var(--muted)}
+.rail button {width:100%;padding:11px 12px;border:0;border-radius:8px;margin-bottom:4px}
+.rail button:hover,.rail button.active {background:#193331;color:var(--accent)}
+.topline,.fresh,.desk .line,.desk .pair {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.topline,.fresh,#runTools {padding:16px 28px;border-bottom:1px solid var(--border)}
+.topline h1 {margin-right:auto;font-size:21px;letter-spacing:-.5px}
+.fresh {justify-content:space-between;border:none;color:var(--muted);font-size:12px}
+#runTools {background:var(--surface)}
+.controls-row {flex-wrap:wrap}
+.desk {padding:4px 28px 36px;max-width:1700px;margin:auto}
+.fresh select,.desk button,.desk select,.desk input,.desk textarea,.topline button {
+  background:#19232f;color:var(--text);border:1px solid #314051;border-radius:7px;
+  padding:8px 12px;font:inherit;font-size:13px;cursor:pointer
+}
+.desk button:hover,.topline button:hover {border-color:var(--accent)}
+button.solid {background:var(--accent);color:#09261e;font-weight:650;border-color:transparent}
+.desk h2 {font-size:16px;letter-spacing:-.25px}
+.desk p,.desk label,.desk small {color:var(--muted);font-size:12px}
+.desk p {margin-top:5px}
+.desk .line>:first-child {margin-right:auto}
+.panel,.lane {padding:19px;background:var(--surface);border:1px solid var(--border);border-radius:13px;min-width:0}
+.tiles,.split,#lanes {display:grid;gap:15px;margin:14px 0}
+.tiles {grid-template-columns:repeat(4,minmax(0,1fr))}
+.split {grid-template-columns:1.95fr 1fr}
+.tile b {font-size:clamp(20px,2vw,32px);display:block;letter-spacing:-.6px;margin-top:6px;color:var(--ink)}
+.tile small {font-weight:550;font-size:13px}
+.tile {background:linear-gradient(130deg,color-mix(in srgb,var(--ink) 6%,var(--surface)),var(--surface) 70%)}
+.desk .pair {justify-content:space-between;margin-top:14px;font-size:13px}
+.desk i {display:inline-block;width:9px;height:9px;background:var(--ink);border-radius:50%;margin-right:7px}
+.track {height:6px;background:#263341;border-radius:5px;overflow:hidden;margin-top:6px}
+.track div {height:100%;background:var(--ink)}
+#plot svg {display:block;width:100%;margin:14px 0 0;overflow:visible}
+#plot text {font:12px -apple-system,sans-serif;fill:var(--muted)}
+#lanes {grid-template-columns:repeat(3,minmax(0,1fr));align-items:start}
+.lane {padding:14px}
+.lane button {display:block;text-align:left;width:100%;overflow-wrap:anywhere;margin-top:12px;padding:15px}
+.lane strong {display:block;margin:6px 0;font-size:15px}
+.lane p {white-space:pre-wrap}
+#editor {margin:auto;width:min(440px,94vw);border:1px solid var(--border);border-radius:14px;background:var(--surface);color:var(--text);padding:24px}
+#editor::backdrop {background:#010409aa}
+#editor label {display:block;margin:15px 0}
+#editor :is(input,textarea,select) {width:100%;margin-top:5px;cursor:auto}
+#editor .line {margin-top:20px}
+#removeTask {color:#ff928a}
+#editor button[hidden] {display:none}
+@media(max-width:1100px){
+  body {padding:0}
+  .rail {display:flex;position:static;width:100%;padding:8px;gap:4px;white-space:nowrap}
+  .rail small {display:none}
+  .rail button {margin:0;width:auto}
+  .rail strong {margin-right:14px}
+}
+@media(max-width:850px){
+  .split,#lanes {grid-template-columns:1fr}
+  .tiles {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .desk,.topline,.fresh,#runTools {padding:10px 14px}
+  .panel {padding:13px}
+  .tiles {gap:9px}
+  .topline h1 {font-size:18px}
+  .desk .pair {gap:4px}
+  #plot text {font-size:16px}
+}
+
+#transfer {margin-bottom:18px;border-left:3px solid var(--accent)}
+#transfer summary {display:flex;align-items:center;flex-wrap:wrap;gap:12px 22px;cursor:pointer}
+#transfer summary::after {content:"History ▾";margin-left:auto;color:var(--accent)}
+#transfer[open] summary::after {content:"Close ▴"}
+#transfer strong {font-size:16px}
+#transfer b {font-size:21px}
+#transfer span {color:var(--muted);font-size:13px}
+#transferHistory {overflow:auto;max-height:340px;margin-top:12px}
+#transferHistory table {white-space:nowrap;margin-top:10px;width:100%;font-size:12px}
+
+#transferPlot svg {display:block;width:100%;height:108px;margin-top:8px}
+#transferPlot .axis {display:flex;justify-content:space-between;color:var(--muted);font-size:12px}
+.fresh select {margin-left:6px}
