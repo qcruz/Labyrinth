@@ -2,6 +2,32 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 110 · Local migration, offline experience and live training through E1700
+
+18 December 2026 · The active checkout is now at `~/Projects/continual-learner`, with data, checkpoints, history and logs together outside Desktop sync. The current history has its own epoch sequence. The latest session starts at E1421. Earlier E4660 and E5115 experiments belong to the previous history.
+
+### Changes since Session 109
+
+- **Storage and graph capacity.** After disk-full retries and evidence of retained sync copies, moved training locally. Dashboard checkpoint links can reference archived models by relative path. The [capacity review](docs/reviews/2026-12-17-capacity-review.md) records the storage investigation. On the [E4660 fixed panel](experiments/capacity-e4660/README.md), full sleep at 15,000 nodes and 1.2 million directed links preserved 21/100 target hits. A 600,000-link ceiling yielded 18. All three runs had zero exact answers. The live run uses the larger link budget with ranked trimming.
+- **Offline Action Network experiments.** Commit e86b51a added experience collection, replay, auditing, fitting, evaluation and dashboard job tracking. The dashboard separates session counters from lifetime history. Excess characters now cost 0.01 each. The [E5115 pilot](docs/reviews/2026-12-18-experience-pilot.md) verified 500 retrieval demonstrations. A fresh policy solved 199/200 new retrieval prompts. Fine-tuning the source policy reached 196/200 but only 2/99 exact on separate text questions. All 28 exact historical replays copied answers from prompts. On selected ranking questions the fresh scorer improved from 56 to 131 correct out of 231. Keep experimental weights separate.
+- **Local training changes pending commit.** TextProd samples 10% fresh, 20% by source, 50% from the active tier and 20% across the pool. Retired questions can return for retry while curated exclusions stay retired. Exact answers earn 3.5 before costs. Partial credit falls as extra output grows, with the precision exponent rising from 0.5 to 2 over 48,000 answers. Advancement requires 20% voluntary exact answers in two consecutive ten-epoch windows with at least 100 eligible attempts each. Media and prompt copies are excluded. The dashboard now separates target hits and exact answers and shows tier, precision and reflection results.
+- **Reflection.** Every 50 training epochs, sleep reconstructs examples on a temporary graph copy from up to 32 safe policy routes and 64 ranking examples. Each network keeps an update only if held-out loss falls without losing top-choice hits. The local change includes regression tests. An isolated E5125 copy accepted a ranking update with 40 usable prompts and no qualifying policy routes.
+
+### Live evidence
+
+Each window contains 16,000 training answers. Target hits include partial answers.
+
+| Epochs | Exact | Partial | Misses | Target hit rate | Exact rate |
+|---|---:|---:|---:|---:|---:|
+| 1501–1600 | 204 | 4,750 | 11,046 | 30.96% | 1.28% |
+| 1601–1700 | 189 | 4,498 | 11,313 | 29.29% | 1.18% |
+
+At E1700 the curriculum remained at tier 1 with exponent 2. Ranking updates passed at E1600, E1650 and E1700. The last used 44 prompts and reduced held-out loss from 10.0037 to 9.9993. None had a usable policy route. Sleep trimmed 15,000 nodes to 14,255 and 863,309 edges to 837,540. Training continued past E1700.
+
+Across ten paired sandbox evaluations from E1475 through E1700, target hits fell from 70 to 58 per 1,000 and exact answers from four to two. One panel improved on target hits, four tied and five declined. At E1700 the agent took 320 actions and made five updates. Target hits held at 8/100 while exact answers fell from one to zero. Panels change between sessions, so these results measure immediate transfer only.
+
+**Next test.** Trace why exact training answers yield no eligible policy routes. Count prompt copies, forced submissions and route exclusions separately. Compare reflection on and off from the same checkpoint with equal training budgets and frozen unseen prompts by source. Include a no-sandbox control and retest after 25 epochs before further sandbox updates.
+
 ## Session 109 · Sandbox value change
 
 14 December 2026 · Installed `reward_rate_delta_v1` during the E3546–3555 cycle. Added the next decision’s change in predicted reward rate to sandbox PPO credit, with unit weight. The new trainer carries credit across batch boundaries. Value targets, reward calibration and TextProd remain unchanged. The first running process began before installation.
