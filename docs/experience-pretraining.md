@@ -1,4 +1,28 @@
-# Offline Action Network pre-training
+# Starting examples for new checkpoints
+
+Open **Experience library → New pretrained checkpoint** to archive the current run and initialize a fresh direct checkpoint. **New Direct Checkpoint** remains the matching blank start. Both leave training stopped. If the dashboard was already open during the update, restart its server to load the new endpoint behavior.
+
+TextProd automatically records voluntary exact answers when the target was absent from the text prompt. Each example contains the observed context and candidate tensors and the chosen action at each step. An exact selected draft can also supply a scorer example. The local SQLite library in `data/start_examples.sqlite3` survives checkpoint replacement. Keep it with the project when moving or backing up. One entry is retained per normalized prompt and representation, preferring shorter successful paths.
+
+The initializer fits the new action network for six passes over compatible examples and fits the scoring network only when labeled drafts exist. The graph, counters, TextGen and PPO optimizer state start fresh. Neither manual nor automatic Sleepstate uses the library. No validation split, reflection update or reward-based selection runs in the live collection path. Older frozen offline trials remain separate.
+
+## First comparison · 19 December 2026
+
+Twelve of 41 saved E3105 recipes could supply exact action traces on a frozen graph. These 28 steps were the starting set. New successful routes save their original tensors directly. The test used seed 42, identical initial weights and a shared panel of 200 distinct active text prompts outside the starting set. The two policies used the same available controls with Python and media generation disabled for evaluation. The graph was reset between models. There were 188 questions with the target absent from the prompt.
+
+| Test | Blank | Pretrained |
+|---|---:|---:|
+| Greedy exact | 0/200 | 0/200 |
+| Greedy empty | 200/200 | 200/200 |
+| Sampled exact | 1/200 | 0/200 |
+| Sampled forced submissions | 126/200 | 42/200 |
+| Sampled empty | 104/200 | 116/200 |
+| First online epoch exact | 0/160 | 0/160 |
+| First online epoch forced submissions | 107/160 | 47/160 |
+
+The one-epoch trials used isolated copies with identical starting databases and seeds. Training can sample different questions as the trajectories diverge. The pretrained model submitted sooner, including immediate empty submissions under greedy selection. This small pilot showed no accuracy advantage. To repeat the paired epoch-zero evaluation against the current library, run `PYTHONHASHSEED=0 python3 -m scripts.compare_starts` in the project directory. It does not install a checkpoint or start training.
+
+## Older offline Action Network trials
 
 These programs run separately from the trainer. Use a new local directory for each run. The collector copies a trusted checkpoint once, records its SHA-256 digest, and works on a disposable model. A shard contains up to 100 prompts. The manifest marks a complete collection. The retrieval set links to the frozen source file, so keep the two directories together.
 

@@ -273,7 +273,7 @@ There is ONE leading model — a fully trained WM+AN checkpoint that represents 
 - The leading model must include ALL validated architectural improvements (signal channels, confidence head, etc.). Experimental features stay in `experiments/` until validated, then get integrated into `src/` and the training script.
 - Never train from scratch per experiment. Train once, checkpoint, then observe/evaluate on that checkpoint.
 - When integrating a new improvement: update `src/`, update `train_leading_model.py`, retrain, confirm MSI >= previous, then observe sandbox.
-- Sandbox observation is read-only — zero reward, no training. Behavioral complexity must be emergent from the trained model, not engineered.
+- Manual sandbox observation is isolated. The local automated sandbox runs matched probes and applies complete learning sessions. See [the current protocol](docs/SANDBOX_LEARNING.md). Only the project owner starts or stops training through the dashboard.
 
 ### Integration & Update Sessions
 When the user requests an Integration & Update session (or one is triggered by accumulated validated improvements):

@@ -2,6 +2,17 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 111 · Exact answers, question rotation and earned sandbox time
+
+19 December 2026 · [Project review through E4265](docs/reviews/2026-12-19-project-status.md) · [Priority order](ROADMAP.md)
+
+The active direct checkpoint trains on exact answers at tier 1. Across the latest 48,000 attempts, 1,990 were exact and 19 were first successes. The composite reached 2.980. Recent accuracy was 4.15%, versus 4.20% in the previous window. Continue observing before adjusting training.
+
+- **Experience.** The [continual baseline](docs/reviews/2026-12-18-continual-flow.md) and [recipe audit](docs/reviews/2026-12-18-policy-routes.md) led to a trial of [internal observations and reflection](docs/reviews/2026-12-19-internal-replay.md). Reflection was subsequently disconnected from automatic and manual Sleepstate. The [starting library](docs/experience-pretraining.md) records voluntary exact routes with absent targets for new checkpoints. It holds 75 direct prompts and 171 steps.
+- **Questions.** Manual curation and conflict retirement remain separate from normal rotation. Added slow retirement of never-solved and highly accurate questions, infrequent retries, random source replenishment, rolling histories and a 50,000-row admission ceiling. TextProd is the default Questions view.
+- **Sandbox.** The last twelve pre-tripwire sessions gained one answer and lost five. Added a voluntary exact time request, diminishing extensions, a one-hour automated timeout, checkpoint persistence and dashboard counters. The simulated final-step test extended the session to 324 actions and six updates. At E4275 the first live session with the tripwire completed and saved 320 actions, five updates and zero hits. The matched benchmark was 0/100 both before and after.
+- **Release scope.** The local test suite passed 202 tests. This commit publishes documentation only. The local code, experiment artifacts and live checkpoint are outside this documentation release. Session 110 describes the previous reflection design.
+
 ## Session 110 · Local migration, offline experience and live training through E1700
 
 18 December 2026 · The active checkout is now at `~/Projects/continual-learner`, with data, checkpoints, history and logs together outside Desktop sync. The current history has its own epoch sequence. The latest session starts at E1421. Earlier E4660 and E5115 experiments belong to the previous history.

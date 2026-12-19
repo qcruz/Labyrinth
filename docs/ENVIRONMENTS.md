@@ -1,5 +1,7 @@
 # Labyrinth — Environment Catalog
 
+For the December 2026 local run see [TextProd rotation](ARCHITECTURE_SPEC.md#textprod-question-rotation) and [automated sandbox time](SANDBOX_LEARNING.md#earned-sandbox-time). Earlier environment descriptions below retain their original experiment settings.
+
 ## Current incremental training · Session 107
 
 The desktop byte experiment uses **TextProd**. The incremental trainer registers 27 selectable domain groups. A domain filter can narrow a run. Check the run log for the domains actually sampled. The first 20 registered groups appear in the historical table below. The other seven are TextProd, TicTacToe, RPS, RoomNav, CardWar, PatMatch and Trivia.

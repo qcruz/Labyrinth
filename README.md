@@ -1,5 +1,9 @@
 # Summertalk
 
+**19 December 2026** · [Current local run through E4265](docs/reviews/2026-12-19-project-status.md) · [Next priorities](ROADMAP.md) · [Session log](SESSION_LOG.md)
+
+The live checkout includes changes to exact-answer training, checkpoint initialization, question rotation and sandbox time. This documentation update records the local results. Those implementation changes are pending publication.
+
 **Summertalk** is a continual learning research project and AI model built with Python and PyTorch. The model combines a persistent graph of observations with a transformer that learns how to explore, update and use that graph.
 
 **Labyrinth** is the framework and dashboard for training and evaluating Summertalk. It provides the task environments, runs training sessions and tracks how the model’s memory and performance change over time.

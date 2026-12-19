@@ -1,5 +1,7 @@
 # Training Roadmap — Difficulty Progression
 
+Historical difficulty plan from Session 77. Use the [project roadmap](../ROADMAP.md) for the current experiment and priorities.
+
 Last updated: S77 (2026-11-22)
 
 ---

@@ -1,5 +1,7 @@
 # Summertalk documentation
 
+**Current status** · [Session 111 review](reviews/2026-12-19-project-status.md) · [Starting examples](experience-pretraining.md) · [Question rotation](ARCHITECTURE_SPEC.md#textprod-question-rotation) · [Sandbox time](SANDBOX_LEARNING.md#earned-sandbox-time)
+
 [Summertalk](../README.md) is the project and model. Labyrinth is its training and evaluation framework and dashboard. Within Summertalk, Summer stores knowledge, Talk selects actions and TextGen generates text.
 
 ## Goals and plans

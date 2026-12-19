@@ -1,8 +1,21 @@
 # Summertalk architecture specification
 
-**Session 107 · 14 December 2026** · [Project overview](../README.md) · [Review protocol](review_template.md) · [Earlier specification](archive/ARCHITECTURE_SPEC-S78-S87.md)
+**Session 111 update · 19 December 2026** · [Project overview](../README.md) · [Review protocol](review_template.md) · [Earlier specification](archive/ARCHITECTURE_SPEC-S78-S87.md)
 
 This specification describes the desktop incremental trainer and its experimental byte-enabled checkpoint. Code paths identify the local implementation. Some files and revisions, including the live shutter integration, have yet to be published on this branch. Check the checkpoint mode before interpreting a result.
+
+## TextProd question rotation
+
+The [local direct run](reviews/2026-12-19-project-status.md) uses exact answers. Automatic and manual Sleepstate no longer replay the experience library. [Starting examples](experience-pretraining.md) initialize new checkpoints. The value head receives no bonus from pool metrics or time requests.
+
+At a maintenance save after at least 1,600 additional attempts, the local database performs one rotation. It has a 10% chance to return one randomly chosen automatic retirement. Retries preserve lifetime counts and restart the minimum observation period. Curated retirements stay out.
+
+- Sample up to five questions with no lifetime success and at least 30 attempts since entry or return.
+- At 90% or better lifetime accuracy and at least ten attempts since entry or return, each candidate enters a draw with probability min(lifetime attempts / 1000, 0.10). Randomly retire at most one passing candidate. Mastered counts only currently retired rows with that reason.
+- Keep questions with a success below the mastery threshold in circulation unless curated. Conflicting labels are retired during database maintenance. Other quality review is manual.
+- At refresh, an existing pool admits up to 20 new items, sampling available sources at random. Initial population can fill available space. The 50,000-row ceiling includes retired items. At capacity, admission pauses and existing records remain intact. The scheduled GenTrain refresh requests up to ten passages when supply is healthy.
+
+Each question retains up to 100 recent binary outcomes. Older aggregate counts remain intact. The dashboard compares up to ten recent attempts with lifetime accuracy on the same active questions and separately reports the share ever solved. The epoch log also compares 10 and 100 attempts with weights of two minus lifetime accuracy as a fraction. That diagnostic includes automatic retirements with history and excludes curated rows.
 
 ## World model
 
@@ -202,7 +215,7 @@ Labyrinth remembers separate windows for epoch charts, sandbox head and value tr
 
 Every 25 completed epochs, sample 100 active TextProd questions without replacement. Score greedily, run a sampled sandbox session on a working copy, then score the same panel in the same order. Evaluation runs on disposable copies. Benchmark labels never train the sandbox learner.
 
-The planned session has 320 actions with updates every 64 actions and a final partial update if needed. With `reward_rate_delta_v1`, sandbox PPO uses predicted immediate reward minus the current predicted rate plus the change in predicted rate at the next decision. At a 64-action boundary the learner evaluates the next state before updating weights. The final action has no successor and receives only the immediate term. The value target continues to use generated reward alone. This changes policy learning, leaving action sampling and TextProd credit unchanged. Observed sandbox costs plus measured intrinsic feedback calibrate reward. The world model can absorb experience. TextGen and the content scorer stay fixed. Each automatic session works on a copy. After a matched retest, the trainer adopts the graph and network weights from a complete session with finite learned parameters, then saves the epoch checkpoint. Gains and losses are both retained. Neither score decides whether the session is applied. The trainer keeps its existing optimizer state. Sandbox optimizer moments are session-local. Timeouts and incomplete sessions do not transfer model updates. Manual observation remains isolated.
+The automated session starts at 320 actions and can earn [extra time](SANDBOX_LEARNING.md#earned-sandbox-time) with updates every 64 actions and a final partial update if needed. With `reward_rate_delta_v1`, sandbox PPO uses predicted immediate reward minus the current predicted rate plus the change in predicted rate at the next decision. At a 64-action boundary the learner evaluates the next state before updating weights. The final action has no successor and receives only the immediate term. The value target continues to use generated reward alone. This changes policy learning, leaving action sampling and TextProd credit unchanged. Observed sandbox costs plus measured intrinsic feedback calibrate reward. The world model can absorb experience. TextGen and the content scorer stay fixed. Each automatic session works on a copy. After a matched retest, the trainer adopts the graph and network weights from a complete session with finite learned parameters, then saves the epoch checkpoint. Gains and losses are both retained. Neither score decides whether the session is applied. The trainer keeps its existing optimizer state. Sandbox optimizer moments are session-local. Timeouts and incomplete sessions do not transfer model updates. Manual observation remains isolated.
 
 In the dashboard, Applied means the trainer accepted the changes in memory. Check the subsequent epoch save in the training log to confirm durability. Historical sessions without an applied flag are trials.
 

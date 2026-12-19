@@ -1,5 +1,7 @@
 # Summertalk — Milestones
 
+**Session 111 evidence** · [E4265 review](docs/reviews/2026-12-19-project-status.md). First answers continue to appear. Repeat success on unseen prompts, improvement from pretraining and positive sandbox transfer remain open. Count mastery only after the database retires a question for mastery.
+
 Use the [roadmap](ROADMAP.md) to pick the next experiment. The following checks update the evidence for the longer-term milestones below. Historical targets retain their original evaluation formats.
 
 ## Independent learning

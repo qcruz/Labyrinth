@@ -2,7 +2,7 @@
 
 [Roadmap](../ROADMAP.md) · [First five applied sessions](reviews/E3275-autonomy.md) · [Current implementation](ARCHITECTURE_SPEC.md#sandbox-transfer)
 
-**Research question.** Given a fixed budget of actions, can Summertalk choose a useful activity, learn from its consequences, and later do something it could not do before? The strongest test is an improvement on a fresh situation after a stretch of sandbox experience with no intervening answer labels. A second test asks whether that improvement survives ordinary training and sleep.
+**Research question.** Given a measured budget of actions, can Summertalk choose a useful activity, learn from its consequences, and later do something it could not do before? The strongest test is an improvement on a fresh situation after a stretch of sandbox experience with no intervening answer labels. A second test asks whether that improvement survives ordinary training and sleep.
 
 [Session 107 implementation and results](reviews/S107-training-pipeline.md) cover the first experiments. The shared progression is basic examples, access to reference material, then independent practice. The automatic schedule and live learning settings remain unchanged.
 
@@ -42,7 +42,17 @@ Track the stages separately for each skill. Strong reading can coexist with weak
 
 After execution, the graph receives the consequence. The two transition forecasts are checked against measured changes. The executed action's reward forecast is calibrated against observed step feedback plus intrinsic feedback from confidence and graph growth. Novelty skill is currently logged as a comparison signal. It does not directly earn a bonus. The policy uses predicted reward relative to value. Value learns from the mean of forward 64-action and 256-action rates of generated reward. A high predicted reward can therefore reinforce a mistaken forecast. Check predictions against outcomes independently.
 
-Every 25 epochs the trainer tests 100 matched questions, allows 320 sampled sandbox actions with five update batches, then retests the same questions. Complete, valid automatic sessions transfer graph and action-network state regardless of score. TextGen and the separate content scorer stay fixed. Sandbox optimizer moments and unfinished value targets are local to that session. Ordinary training maintains its own value history. See [the implementation contract](ARCHITECTURE_SPEC.md#sandbox-transfer).
+Every 25 epochs the trainer tests 100 matched questions, starts with 320 sampled sandbox actions and updates every 64 actions plus any final partial batch, then retests the same questions. Complete, valid automatic sessions transfer graph and action-network state regardless of score. TextGen and the separate content scorer stay fixed. Sandbox optimizer moments and unfinished value targets are local to that session. Ordinary training maintains its own value history. See [the implementation contract](ARCHITECTURE_SPEC.md#sandbox-transfer).
+
+### Earned sandbox time
+
+The local automated trainer accepts one voluntary submission of exactly `more time` per session. It checks the draft before dispatch. Forced submissions, page text and tool replies cannot trigger it by themselves. The phrase is undisclosed in the environment. Manual runs and evaluation probes do not earn time.
+
+A hit immediately adds four actions at 320–399, three at 400–479, two at 480–559 or one at 560–639, stopping at 640 for that increment. From 640 to 799 the chance of one more action is (800 − budget) / 320. At 800 the hit still counts and adds nothing. The automated loop checks a one-hour timeout between actions.
+
+Completed, applied sessions carry their budget and counts into the checkpoint. The dashboard shows lifetime hits, sessions since the last hit, budget, total earned and the session increment. A hit may occur without an extension. Earlier logs without the field are unmeasured. The completion check uses the extended budget and rounds the expected update count up to include a partial batch.
+
+Compare matched gains and losses at equal action counts. A single occurrence establishes only that the phrase was submitted. Look for repeated use after an extension and later gains on independent tasks.
 
 **Design direction.** Keep observations and head predictions shared. Let normal consequences such as a changed game board, a Python error or a retrieved passage enter activation. Keep task scores, answer keys, domain labels used by evaluators and benchmark changes outside the learning objective. Keep learned information in the graph and network. A page index, notebook or tool belongs to the environment. Test recall with those tools closed as well as performance with them open.
 

@@ -1,6 +1,21 @@
 # Summertalk roadmap
 
-**Start here · 14 December 2026 · Session 108 · Sandbox transfer through E3450**
+## Current priorities · Session 111 · 19 December 2026
+
+Start with the [E4265 evidence](docs/reviews/2026-12-19-project-status.md). Only the owner starts or stops live training through Labyrinth. Keep changes to the training mixture and value head on hold.
+
+1. **Check whether progress lasts.** Let the current run continue through the next comparable window ending E4565. Compare 300-epoch exact accuracy, first successes and subsequent correct responses. Keep question-type mix visible. The cumulative score can rise through a plateau.
+2. **Explain cloze failures.** Inspect a frozen sample for missing targets, empty drafts, forced submissions and incorrect choices. Compare with arithmetic successes before changing the curriculum.
+3. **Measure the starting library.** Compare blank and pretrained direct checkpoints on copies with shared seeds and an unseen panel. Track early exact accuracy and attempts to the same performance level. Keep collection independent of Sleepstate.
+4. **Recheck sandbox transfer.** Separate standard 320-action sessions from extended sessions. Report gains, losses and delayed retention alongside tripwire hits and actual actions. Compare equal action budgets before interpreting the effect of more time.
+
+Monitor the 15,000-node limit and disk usage. Keep capacity fixed until pruning and retention evidence justify a change. Reconcile the local implementation with GitHub in a separate code release before attempting reproduction from a clean clone.
+
+## Earlier plans and experiment history
+
+The following Session 108 notes and older queues describe prior runs. Their epoch numbers and settings belong to those checkpoints.
+
+**Historical baseline · 14 December 2026 · Session 108 · Sandbox transfer through E3450**
 
 **Current guide** — Follow the [training-to-sandbox map](docs/SANDBOX_LEARNING.md). Teach foundational actions with TextProd, then test whether the agent chooses useful activities, repairs mistakes and retains new skills without labels. Keep matched TextProd transfer alongside voluntary outcomes in each environment.
 
