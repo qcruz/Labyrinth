@@ -1,5 +1,7 @@
 # Summertalk
 
+[![License MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 **19 December 2026** · [Current local run through E4265](docs/reviews/2026-12-19-project-status.md) · [Next priorities](ROADMAP.md) · [Session log](SESSION_LOG.md)
 
 The live checkout includes changes to exact-answer training, checkpoint initialization, question rotation and sandbox time. This documentation update records the local results. Those implementation changes are pending publication.
@@ -83,3 +85,7 @@ The central evaluation asks whether the agent can learn from its own reward pred
 The comparison tracks newly correct answers, lost answers and retained knowledge. Measuring all three reveals whether gains on some questions come at the expense of others. The [evaluation report](docs/reviews/byte-model-evaluation.md) presents the observed results, scoring rules and limitations of the experiment.
 
 See the [documentation index](docs/README.md) for the technical specifications, research background and earlier experiments.
+
+## License
+
+Original project materials are available under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). This source-available license excludes Anthropic and the other parties defined in the license. Third-party materials retain their respective licenses.
