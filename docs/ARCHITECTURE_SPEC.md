@@ -1,6 +1,6 @@
 # Summertalk architecture specification
 
-**Session 111 update · 19 December 2026** · [Project overview](../README.md) · [Review protocol](review_template.md) · [Earlier specification](archive/ARCHITECTURE_SPEC-S78-S87.md)
+**Session 112 update · 20 December 2026** · [Project overview](../README.md) · [Review protocol](review_template.md) · [Earlier specification](archive/ARCHITECTURE_SPEC-S78-S87.md)
 
 This specification describes the desktop incremental trainer and its experimental byte-enabled checkpoint. Code paths identify the local implementation. Some files and revisions, including the live shutter integration, have yet to be published on this branch. Check the checkpoint mode before interpreting a result.
 
@@ -8,10 +8,13 @@ This specification describes the desktop incremental trainer and its experimenta
 
 The [local direct run](reviews/2026-12-19-project-status.md) uses exact answers. Automatic and manual Sleepstate no longer replay the experience library. [Starting examples](experience-pretraining.md) initialize new checkpoints. The value head receives no bonus from pool metrics or time requests.
 
+From Session 112, active questions are split across ten tiers as evenly as possible on load, maintenance and completed training epochs. Higher lifetime accuracy ranks easier, then fewer attempts, then stable ID. Fresh questions rank at zero accuracy and remain eligible for fresh sampling.
+
+After each result, an active question with more than 90% lifetime accuracy and at least two attempts since entry or return gets an independent mastery draw. Its probability is one percentage point per lifetime attempt up to certainty at 100. Saves do not repeat the draw. Mastered counts only currently retired rows with that reason.
+
 At a maintenance save after at least 1,600 additional attempts, the local database performs one rotation. It has a 10% chance to return one randomly chosen automatic retirement. Retries preserve lifetime counts and restart the minimum observation period. Curated retirements stay out.
 
 - Sample up to five questions with no lifetime success and at least 30 attempts since entry or return.
-- At 90% or better lifetime accuracy and at least ten attempts since entry or return, each candidate enters a draw with probability min(lifetime attempts / 1000, 0.10). Randomly retire at most one passing candidate. Mastered counts only currently retired rows with that reason.
 - Keep questions with a success below the mastery threshold in circulation unless curated. Conflicting labels are retired during database maintenance. Other quality review is manual.
 - At refresh, an existing pool admits up to 20 new items, sampling available sources at random. Initial population can fill available space. The 50,000-row ceiling includes retired items. At capacity, admission pauses and existing records remain intact. The scheduled GenTrain refresh requests up to ten passages when supply is healthy.
 

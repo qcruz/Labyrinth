@@ -2,6 +2,38 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 112 · 20 December 2026 · E2270 comparison baseline
+
+[Full KPI and configuration snapshot](docs/reviews/2026-12-20-E2270-baseline.json) · [Question rotation](docs/ARCHITECTURE_SPEC.md#textprod-question-rotation)
+
+The model, history and TextProd database were captured at E2270 before the local changes below. This is a comparison point during training. The new checkpoint and its node budget remain operator decisions. The snapshot includes source and artifact hashes, optimizer settings, tensor shapes, control inventory and usage, question types, epoch windows, behavior, head diagnostics, graph packing, library and sandbox totals. No weights or individual questions are included.
+
+### Starting conditions and results
+
+Fresh direct_v1 with no library initialization, exact-only TextProd, 10 epochs per process, 8 episodes of 20 rounds per epoch and up to 12 actions per round. The action transformer uses width 96, two layers and four attention heads. The control inventory has 71 entries and 59 enabled before environment gating, including suffix recall, context suppression and formatting edits. Sleepstate is enabled without library replay. The shared DB already had 719,200 attempts at launch.
+
+| Epochs | Exact / attempts | Accuracy | First solves | Epochs ending at node limit |
+|---|---:|---:|---:|---:|
+| 1–380 · tier 1 | 2,151 / 60,800 | 3.538% | 231 | 33 |
+| 381–2270 · tier 2 | 4,485 / 302,400 | 1.483% | 429 | 1,354 |
+| 1671–1970 | 846 / 48,000 | 1.763% | 37 | 230 |
+| 1971–2270 | 784 / 48,000 | 1.633% | 14 | 232 |
+| 2171–2270 | 236 / 16,000 | 1.475% | 5 | 77 |
+| Entire run | 6,636 / 363,200 | 1.827% | 660 | 1,387 |
+
+Windows overlap. Dashboard composite was 1.830 and first peaked at 3.540 at E380. Curriculum tier 2 began at E381 while the dashboard domain stayed D1. The active pool had 14,043 questions, including 1,193 solved at least once (8.50%). All solved items fit in tier 1. Tier 2 had zero lifetime hits at capture because a first success can move an item into tier 1 on reranking. This makes fixed question IDs important for comparisons.
+
+- The DB held 26,329 questions with 1,082,400 attempts. Of 12,286 retired, 9,490 were never solved, 2,796 were curated and zero were retired for mastery. Two active questions cleared the revised threshold. Mean active lifetime accuracy was 1.932%, recent ten 2.494%, gain +0.562 percentage points. The separate difficulty-weighted pool had 15,751 questions and gains of +0.517 and +0.176 points over ten and 100 attempts.
+- The graph first ended an epoch at capacity at E61. E2270 had 15,000 of 15,000 nodes and 1,073,602 of 1,200,000 edges including 49,250 parallel links. Packing recorded 266,782 blocked node attempts across training. The byte shutter processed 29,170,915 bytes across 5,655 chunks.
+- There were 1,709,194 transitions, 11,745 empty submissions and 28,508 forced submissions. Suffix recall appeared 131,108 times and context suppression 22,794 times. The library held 687 direct examples, including 532 using suffix recall, writeTop and submit. The run recorded 851 saves including replacements. Final 300 mean value MAE was 0.04341 against baseline 0.03126.
+- Across 90 sandbox sessions and 9,000 paired probes, exact hits went from 232 to 204. The separate target-hit measure gained 52 and lost 79. There were 28,800 actions, 450 updates, zero timeouts and zero time extensions. The budget stayed at 320 actions with a one-hour timeout.
+
+### Local fixes and next comparison
+
+Previously, tied accuracies kept database order. The new ranker balances all active items at load, maintenance and epoch boundaries by descending lifetime accuracy, then fewer attempts, then ID. Fresh questions enter at zero accuracy. The frozen DB test gave 1,404–1,405 items per tier. Mastery previously required ten attempts and a maintenance draw capped at 10% with one retirement per rotation. Each eligible new result now gets an independent draw as documented in the specification. The isolated suite passed all 219 tests. This commit records the local implementation and measurements.
+
+For the higher-limit run, record starting DB counts and library initialization. Compare at E100, E380 and E2270 and at equal attempts since promotion. Track first solves, exact accuracy, blocked growth, time per epoch and retention. To test generalization, freeze a panel of distinct related questions before mastery, track how many improve after the source retires and compare with matched questions lacking a retired example. Exclude the retired prompt and duplicates. No such transfer result is established here. The ranking and retirement changes also affect sampling, so a clean node-limit test would repeat 15,000 nodes under the same new rules and starting DB.
+
 ## Session 111 · Exact answers, question rotation and earned sandbox time
 
 19 December 2026 · [Project review through E4265](docs/reviews/2026-12-19-project-status.md) · [Priority order](ROADMAP.md)
