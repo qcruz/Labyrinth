@@ -1,12 +1,12 @@
 # Summertalk architecture specification
 
-**Session 112 update · 20 December 2026** · [Project overview](../README.md) · [Review protocol](review_template.md) · [Earlier specification](archive/ARCHITECTURE_SPEC-S78-S87.md)
+**Session 113 update · 20 December 2026** · [Project overview](../README.md) · [Review protocol](review_template.md) · [Earlier specification](archive/ARCHITECTURE_SPEC-S78-S87.md)
 
 This specification describes the desktop incremental trainer and its experimental byte-enabled checkpoint. Code paths identify the local implementation. Some files and revisions, including the live shutter integration, have yet to be published on this branch. Check the checkpoint mode before interpreting a result.
 
 ## TextProd question rotation
 
-The [local direct run](reviews/2026-12-19-project-status.md) uses exact answers. Automatic and manual Sleepstate no longer replay the experience library. [Starting examples](experience-pretraining.md) initialize new checkpoints. The value head receives no bonus from pool metrics or time requests.
+The [Session 113 direct run](../SESSION_LOG.md) uses exact answers. Each draw samples uniformly with replacement from active, valid questions. Accuracy, attempts, source and tier do not change draw probability. The trainer records `question_sampling=uniform_active`. Difficulty tiers are for review only. Automatic and manual Sleepstate no longer replay the experience library. [Starting examples](experience-pretraining.md) initialize new checkpoints. The value head receives no bonus from pool metrics or time requests.
 
 From Session 112, active questions are split across ten tiers as evenly as possible on load, maintenance and completed training epochs. Higher lifetime accuracy ranks easier, then fewer attempts, then stable ID. Fresh questions rank at zero accuracy and remain eligible for fresh sampling.
 
@@ -19,6 +19,14 @@ At a maintenance save after at least 1,600 additional attempts, the local databa
 - At refresh, an existing pool admits up to 20 new items, sampling available sources at random. Initial population can fill available space. The 50,000-row ceiling includes retired items. At capacity, admission pauses and existing records remain intact. The scheduled GenTrain refresh requests up to ten passages when supply is healthy.
 
 Each question retains up to 100 recent binary outcomes. Older aggregate counts remain intact. The dashboard compares up to ten recent attempts with lifetime accuracy on the same active questions and separately reports the share ever solved. The epoch log also compares 10 and 100 attempts with weights of two minus lifetime accuracy as a fraction. That diagnostic includes automatic retirements with history and excludes curated rows.
+
+## Current initialization and input paths
+
+The reviewed run uses `direct_v1`, a 33,000-node ceiling and 1,200,000 directed links including splits. These are run settings. The action transformer has width 96, two layers and four attention heads. Each TextProd epoch collects eight episodes of twenty rounds. Automatic training typically runs ten epochs per process.
+
+**Save Feed Config** persists the sources used for new checkpoints. The initial feed runs once before optional experience fitting. The current nine sources are math and facts starters, kinship, equivalence, word relations, causal and sequential patterns, taxonomy and up to 500 randomly sampled local corpus sequences. When enabled, webpage bytes go only to byte-enabled models. The web archive checkbox selects a collection. It is not itself an input source. Saving all sources off permits an empty graph.
+
+**Feed World Model** explicitly adds another pass to a stopped checkpoint. The worker holds the trainer locks and writes the replacement atomically. It preserves the epoch, policy, scorer and optimizer state. It observes token sequences and, for shutter-enabled graphs, their bytes. Webpage inputs are raw bytes. Restoring a checkpoint does not reapply the saved sources. Optional corpus replenishment during training is a separate setting.
 
 ## World model
 
@@ -79,26 +87,40 @@ Each candidate has an eight-value header describing the node, context slot and n
 
 | Output | Prediction or decision | Training signal |
 |---|---|---|
-| Policy | Select a control from the available options | PPO |
+| Policy | Select a control or predict a byte during a self-test | PPO for controls and sparse cross-entropy for revealed bytes |
 | Confidence | Will the next state become more familiar? | `sigmoid(10 × change in familiarity)` |
 | Novelty | How much will activation change? | `sigmoid(sum of absolute changes in the eight-value summary − 2)` |
-| Reward | Immediate reward for each candidate | Error on the executed action against observed feedback |
+| Reward | Immediate reward for each candidate | Observed action feedback and binary hit feedback on sampled byte guesses |
 | Value | Future net reward per action | Mean of the forward 64-action and 256-action reward rates, including the current action |
 
 Transition predictions combine context with action effects. Reward reads context, option features and transition forecasts, with a direct contribution from the raw bands and policy logit. Value reads context, scalar confidence and novelty, and the mean, maximum and standard deviation of preliminary candidate rewards. A reserved input stays zero. The detached value estimate contributes to the final immediate forecast in the same forward pass. No answer labels or realized future rewards enter those forecasts.
 
 The value target matures after 256 actions and spans task boundaries. Pending samples persist across checkpoints. Compare with the trailing 256-action baseline on the same mature samples. A separate scoring transformer learns from labeled content selections by cross-entropy.
 
+## Sparse next-byte self-tests
+
+A self-test is a training event triggered by input exposure. It consumes no sandbox action. Ordinary online collection, periodic corpus replenishment and applied sandbox sessions are eligible. Evaluation, manual observation, the initial feed and manual graph feeds run outside the test scope.
+
+1. Sample a geometric gap with probability 1/8,192 per eligible byte. Skip the first byte of each input and carry the random countdown across inputs. Keep document boundaries intact.
+2. At the sampled position, supply at most 32 preceding bytes and all 256 possible next bytes to a temporary graph using the normal input encoder. This keeps later bytes out of that prediction. The temporary graph also omits the persistent graph's learned context, a limitation to evaluate.
+3. Use the existing action network to choose the highest-scoring option. Start from its softmax log-odds. A learned linear correction uses a bias, transition confidence, novelty, predicted reward and value to estimate the probability of a hit.
+4. Reveal the byte. Weight the option cross-entropy by one plus absolute hit prediction error. Add 0.3 times the squared error of the selected option's immediate reward forecast against the binary hit. Apply one SGD step at 0.0001 with gradient norm capped at 0.5. Separately update the correction weights at 0.03 using the signed hit error. PPO momentum stays separate. This event supplies no delayed TextProd reward or direct value label.
+5. Complete normal input processing. A valid automatic session commits its graph, network and staged self-test state together. An incomplete session discards those model changes. The checkpoint stores the countdown, random state, calibration and cumulative statistics under `byte_self_test`. The learned network parameters remain in the ordinary policy state.
+
+**Measurement.** Head Performance reports cumulative pre-reveal accuracy, expected hit rate, raw byte confidence and adjusted versus raw Brier score. It also reports per-epoch Pearson correlations of novelty with value, confidence with value, and confidence with predicted and observed reward separately. Sandbox summaries record their own action correlations and per-session test counts. A constant signal has undefined correlation. Transition confidence forecasts a change in familiarity. Byte confidence is the chosen byte's probability. Neither correlation nor test count demonstrates transfer.
+
+The [sandbox-only experiment](SANDBOX_ONLY.md) is the next validation step. Its independent action schedule is proposed. The current automatic path still runs inside regular training.
+
 ## Controls and TextProd
 
-The trainer configures 48 of 60 defined controls. Availability depends on environment and tool state. The [registry](CONTROL_TOKENS.md) covers individual actions. Seven option slots accept environment choices first, then model drafts. For choice tasks, submit scores occupied slots. Writing saves the current draft and Python runs the editor contents. Slots clear on submission.
+The trainer configures 59 of 71 defined controls. Availability depends on environment and tool state. The [registry](CONTROL_TOKENS.md) covers individual actions. Seven option slots accept environment choices first, then model drafts. For choice tasks, submit scores occupied slots. Writing saves the current draft and Python runs the editor contents. Slots clear on submission.
 
-TextProd activates the prompt and keeps the target separate. The model can use `readActivation` to populate its draft before submitting. Grading compares case-folded whitespace-separated words. For text-only questions the full target must appear contiguously. Image and sound classification require an exact label. Generation questions require a matching render. Exact matches are reported separately.
+TextProd activates the prompt and keeps the target separate. The model can use `readActivation` to populate its draft before submitting. Grading compares case-folded whitespace-separated words. The current exact-only text mode requires the entire normalized answer to match. Legacy containment probes can accept a contiguous target within a longer response. Image and sound classification require an exact label. Generation questions require a matching render. Exact matches are reported separately.
 
 | Event | Reward contribution |
 |---|---:|
 | Each non-submit action, including one that triggers forced submission | −0.02 |
-| Correct submission | +3 plus 0.5 divided by one plus the number of extra words |
+| Exact text submission | +3 plus 0.5 precision bonus |
 | Incorrect nonempty submission | −1 |
 | Empty submission | −1.5 |
 | Each non-whitespace character beyond the target length, including on misses | −0.01 |
@@ -131,7 +153,7 @@ Submission checks the most recent in-memory output of the requested type in this
 
 **Media scoring · exact_label_v2.** The existing submit control grades the whole response against one private label, ignoring case and whitespace differences. For a picture of an 8, submit `8`. For a rising tone, submit `rising`. Extra guesses, prefixes and punctuation fail. The same rule applies to saved drafts, forced submission, scorer supervision and both halves of a sandbox comparison. Ordinary text retains containment scoring. Historical counters remain in place and the Questions view reports separate label-only hits and attempts. A coincidental exact byte match remains possible. Always check performance with swapped and blank inputs.
 
-The desktop TextProd loader imports `data/vision/pilot.json` by stable image ID. Existing attempts, retirement and tier records survive a repeated import. The held-out file `data/benchmarks/image_v1.json` is excluded from the loader. Each split has five images per class across 28 classes. The fixed `image_level` describes task complexity while the ordinary difficulty tier can change during reranking. Standard sampling remains freshness weighted.
+The desktop TextProd loader imports `data/vision/pilot.json` by stable image ID. Existing attempts, retirement and tier records survive a repeated import. The held-out file `data/benchmarks/image_v1.json` is excluded from the loader. Each split has five images per class across 28 classes. The fixed `image_level` describes task complexity while the ordinary difficulty tier can change during reranking. TextProd draws uniformly with replacement from all active, valid questions. Tiers are for review only. Source, attempt count and accuracy do not weight the draw.
 
 Run `python3 scripts/build_image_questions.py` from the desktop project root to rebuild both sets from the local MNIST archives and translated templates. Run `python3 -m scripts.preview_image_questions` to rebuild the offline gallery. Run `python3 -m scripts.review_image_questions` to test the current checkpoint on the held-out panel, then repeat with each image replaced by one of a different class from the same task. Both passes use the same prompts, targets and seed. The routine uses disposable graphs and greedy actions. It leaves the training DB and model unchanged.
 
@@ -149,7 +171,7 @@ By default the Web sandbox page rotates among three saved HTML slots. The host c
 
 The agent can read the current page in 32-byte windows. The online sandbox learns the saved page on the session graph. The dashboard feed setting **Webpage source bytes** is off by default. Enabling it seeds the next fresh shutter-enabled checkpoint from those same snapshots before training. Existing checkpoints do not re-import them at startup. Initial snapshots are local. Explicit sandbox search can contact public providers under the limits below.
 
-Under **Starting Data Sources**, select **Archived web articles** and save the feed configuration to switch the next sandbox to the collection below. Leave **Webpage source bytes** off to exclude it from fresh checkpoint initialization. An archived session starts at a randomly chosen article and advances sequentially. Each local binary file contains 4096 consecutive HTML bytes from the article body. The dashboard displays provenance separately. The model receives neither the manifest nor an added title or URL. The manifest at `data/web/archive_v1/manifest.json` identifies the source Git blob and SHA-256 digest of each excerpt. The offsets below are zero-based UTF-8 byte positions in those archived copies. These historical excerpts do not track publisher updates.
+Under **World model sources**, select **Use archived web articles** and save the feed configuration to switch the next sandbox to the collection below. Leave **Webpage source bytes** off to exclude it from fresh checkpoint initialization. An archived session starts at a randomly chosen article and advances sequentially. Each local binary file contains 4096 consecutive HTML bytes from the article body. The dashboard displays provenance separately. The model receives neither the manifest nor an added title or URL. The manifest at `data/web/archive_v1/manifest.json` identifies the source Git blob and SHA-256 digest of each excerpt. The offsets below are zero-based UTF-8 byte positions in those archived copies. These historical excerpts do not track publisher updates.
 
 | Source | Original page | Archived copy | Start byte |
 |---|---|---|---:|
@@ -233,7 +255,10 @@ The active desktop file is `checkpoints/incremental_v44_rewhead.pt`. It contains
 | Operation | Effect |
 |---|---|
 | Start Train | Resume the active checkpoint and its stored shutter mode |
-| New Checkpoint | Archive the run and reset to the standard empty token graph |
+| New Checkpoint | Archive the run and initialize a standard graph from saved token sources |
+| New Direct Checkpoint | Initialize direct graph inputs with the shutter and saved sources, skipping library fitting |
+| New pretrained checkpoint | Initialize the direct graph, then fit compatible starting examples for six passes |
+| Feed World Model | Add the selected material to the current graph without resetting the run |
 | `python3 scripts/new_checkpoint.py --byte-shutter` | With training stopped, archive and reset into byte mode on the configured desktop |
 | Restore | Load an archived run with its original graph mode |
 
@@ -265,6 +290,8 @@ Question databases and their counters have independent checkpoints. The cross-ru
 |---|---|
 | `src/world_model/token_graph_world_model.py` | Observation, activation, bands and serialization |
 | `src/world_model/shutter.py`, `capacity.py` | Live byte recognition, promotion and ranked pruning |
+| `src/world_model/byte_test.py` | Random prediction schedule, immediate feedback, calibration and correlation metrics |
+| `scripts/new_checkpoint.py`, `scripts/feed_world_model.py`, `scripts/start_examples.py` | Saved source initialization, additive feed and library fitting |
 | `src/world_model/byte_graph.py`, `scripts/byte_growth.py` | Isolated byte-only pilot |
 | `src/neural_net/transformer_action_network.py` | Action and head predictions |
 | `scripts/train_focused.py`, `scripts/value_rate.py` | Action collection, supervised targets and updates |

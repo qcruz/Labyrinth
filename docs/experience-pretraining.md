@@ -1,10 +1,10 @@
 # Starting examples for new checkpoints
 
-Open **Experience library → New pretrained checkpoint** to archive the current run and initialize a fresh direct checkpoint. **New Direct Checkpoint** remains the matching blank start. Both leave training stopped. If the dashboard was already open during the update, restart its server to load the new endpoint behavior.
+Open **Experience library → New pretrained checkpoint** to archive the current run and initialize a fresh direct checkpoint. **New Direct Checkpoint** skips library fitting. Both paths load the saved World Model sources first. To start with an empty graph, clear all sources and save the configuration. Restores retain the archived graph. Both leave training stopped. If the dashboard was already open during the update, restart its server to load the new endpoint behavior.
 
 TextProd automatically records voluntary exact answers when the target was absent from the text prompt. Each example contains the observed context and candidate tensors and the chosen action at each step. An exact selected draft can also supply a scorer example. The local SQLite library in `data/start_examples.sqlite3` survives checkpoint replacement. Keep it with the project when moving or backing up. One entry is retained per normalized prompt and representation, preferring shorter successful paths.
 
-The initializer fits the new action network for six passes over compatible examples and fits the scoring network only when labeled drafts exist. The graph, counters, TextGen and PPO optimizer state start fresh. Neither manual nor automatic Sleepstate uses the library. No validation split, reflection update or reward-based selection runs in the live collection path. Older frozen offline trials remain separate.
+The initializer fits the new action network for six passes over compatible examples and fits the scoring network only when labeled drafts exist. Fitting preserves the initialized graph. Training counters start at zero and PPO optimizer state starts fresh. For the [sandbox-only comparison](SANDBOX_ONLY.md), clone the same initialized artifact so random corpus sampling cannot change the starting graph. Neither manual nor automatic Sleepstate uses the library. No validation split, reflection update or reward-based selection runs in the live collection path. Older frozen offline trials remain separate.
 
 ## First comparison · 19 December 2026
 

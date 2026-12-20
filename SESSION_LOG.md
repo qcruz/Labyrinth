@@ -2,6 +2,63 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 113 · 20 December 2026 · Sandbox-only learning is the next major milestone
+
+**Decision.** Test whether sandbox experience alone improves unseen-task accuracy after initialization, and whether learned skills survive consolidation and restart. [Experiment and decision criteria](docs/SANDBOX_ONLY.md) · [Current local specification](docs/ARCHITECTURE_SPEC.md) · [Roadmap](ROADMAP.md)
+
+### Changes since Session 112
+
+- Restored uniform random sampling with replacement across valid active TextProd questions. Tiers remain balanced for review. Uniform selection began at E141 of the preceding run and was active from the start of the run below.
+- Replaced the World Model reset shortcut with an additive feed. Fresh checkpoints automatically use saved sources before optional library fitting. Graph exposure and example fitting remain separate operations. The earlier E2270 run started with zero graph nodes. Its later corpus replenishment was a separate process.
+- Introduced [sparse next-byte feedback](docs/ARCHITECTURE_SPEC.md#sparse-next-byte-self-tests) in ordinary collection, corpus replenishment and automatic sandbox reading. The shared network predicts before reveal and gets a bounded update from the revealed byte. The dashboard tracks hit rate, calibration and paired head correlations.
+- Verified the local implementation with 227 passing tests, including isolated evaluation, restart continuity and sandbox commit versus timeout. This Git update publishes documentation only. Some desktop implementation files remain ahead of the remote code.
+
+### Mixed training baseline · E1–550
+
+The following is a fixed review window from the direct checkpoint initialized with 880 library prompts. The trainer continued beyond the cutoff. It combined ordinary labeled practice with sandbox learning. No sandbox-only result is claimed.
+
+| Measurement | Result |
+|---|---:|
+| Saved starting sources | 9, including 500 local corpus sequences |
+| Initial graph | 9,095 nodes and 212,655 edges |
+| Library initialization | 880 prompts, 3,728 steps, 1 ranked example, 6 passes |
+| Training | 8,710 exact / 88,000 attempts (9.90%) |
+| First 100 → last 100 epochs | 835 → 1,912 exact / 16,000 each (5.22% → 11.95%) |
+| First solves / forced submissions / empty submissions | 1,946 / 77,784 / 13,543 |
+| E550 epoch graph before paired session | 28,186 / 33,000 nodes and 1,200,000 / 1,200,000 edges |
+| Applied automatic sandbox sessions | 22 / 22, 7,040 actions, 110 regular updates, 0 timeouts |
+| Dashboard target hits, E550 | 16 → 14 / 100 (−2.00 pp) |
+| Dashboard target hits, last five sessions of this run | 70 → 68 / 500 (−0.40 pp) |
+| Dashboard target hits, all 22 | 247 → 205 / 2,200 (−1.91 pp), 16 gained, 58 lost |
+| Exact answers, same 22 paired panels | 247 → 183 / 2,200 (11.23% → 8.32%, −2.91 pp) |
+| Sparse tests through the completed E550 session | 11 / 679 correct (1.62%) over 5,771,237 eligible bytes |
+| Test sources | 520 ordinary, 143 corpus, 16 sandbox |
+| Adjusted expected hit rate / raw confidence | 6.01% / 9.16% |
+| Adjusted / raw Brier score | 0.02428 / 0.03380 |
+
+The epoch history precedes that epoch's sandbox. Self-test totals above use the E550 **post-session** record. The active DB had 40,640 prior attempts at launch. The dashboard transfer metric accepts target hits, while exact matching requires the complete answer. Gains and losses in the table refer to target hits only. Paired panels are sampled per session and can overlap.
+
+| Mean of per-epoch Pearson correlations, E451–550 | r |
+|---|---:|
+| Novelty and predicted value | +0.1001 |
+| Transition confidence and predicted value | +0.0206 |
+| Transition confidence and predicted reward | −0.1073 |
+| Transition confidence and observed reward | −0.0196 |
+
+### Control usage and environment interaction
+
+| Scope | Observed behavior |
+|---|---|
+| 1,004,874 training actions | recallSuffix 134,237 · gate 118,220 · writeTop 99,204 · isolate 42,108 · converge 33,197 |
+| 7,040 sandbox actions | focus 488 · runPython 486 · writeTop 465 · submit 343 · rephrase 250 |
+| Absorption | 96 saved and 168 empty attempts. Passive byte learning is separate. |
+| Search | Three result lists, two misses and one opened result |
+| Writing | Five saves, five empty submissions, 30 limit events and no observed edit reopening |
+
+**Interpretation.** The mixed run improved during regular practice while immediate paired exact results fell. Neither pattern isolates self-test effects. Most tests came from outside sandbox, and the reward correction still overpredicted the hit rate. The earlier [E2270 baseline](docs/reviews/2026-12-20-E2270-baseline.json) also differs in seeding, pre-training, sampling, capacity and DB history.
+
+**Next session.** Build the isolated action-count runner and verify frozen evaluation. Branch a single initialized checkpoint, compare matched budgets with and without byte feedback, then test retention. Keep the existing control list stable. Review [note retrieval and proposed file limits](docs/SANDBOX_ONLY.md#does-the-agent-need-a-file-control) before introducing any new storage action.
+
 ## Session 112 · 20 December 2026 · E2270 comparison baseline
 
 [Full KPI and configuration snapshot](docs/reviews/2026-12-20-E2270-baseline.json) · [Question rotation](docs/ARCHITECTURE_SPEC.md#textprod-question-rotation)

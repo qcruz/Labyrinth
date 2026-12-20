@@ -2,9 +2,11 @@
 
 [![License MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
-**19 December 2026** · [Current local run through E4265](docs/reviews/2026-12-19-project-status.md) · [Next priorities](ROADMAP.md) · [Session log](SESSION_LOG.md)
+**20 December 2026** · [Session 113 and results](SESSION_LOG.md) · [Roadmap](ROADMAP.md)
 
-The live checkout includes changes to exact-answer training, checkpoint initialization, question rotation and sandbox time. This documentation update records the local results. Those implementation changes are pending publication.
+**Next major milestone — [sandbox-only learning](docs/SANDBOX_ONLY.md).** Can a model improve on unseen tasks and retain old skills after learning exclusively through sandbox experience? The next experiment starts from a single seeded, pretrained checkpoint, removes regular question training and measures transfer with frozen evaluations.
+
+The desktop trainer currently combines TextProd practice, sandbox exploration, sparse next-byte prediction and Sleepstate. This repository documents the local implementation. Several code changes still await publication. The sandbox-only runner is planned.
 
 **Summertalk** is a continual learning research project and AI model built with Python and PyTorch. The model combines a persistent graph of observations with a transformer that learns how to explore, update and use that graph.
 
@@ -70,19 +72,20 @@ For example, suppose the agent has written `print(6 * 7)` in its draft. Choosing
 
 ## Training and feedback
 
-Training tasks include sequence completion, arithmetic, word relationships and program output prediction. The agent learns at three levels.
+Training tasks include sequence completion, arithmetic, word relationships and program output prediction. The desktop run combines four forms of learning.
 
 - **Graph learning** updates connections as the agent encounters patterns. Consolidation combines recurring sequences, while decay and forgetting reduce the influence of weak associations.
 - **Reinforcement learning** uses Proximal Policy Optimization (PPO) to train action selection. Correct answers earn rewards, precise answers earn a bonus, and extra steps and excess output carry small costs.
 - **Supervised learning** trains a separate network to rank candidate answers when a correct choice is known. The same comparison mechanism handles choices supplied by an environment and alternatives the agent writes itself.
+- **Self-supervised learning** occasionally predicts the next incoming byte from the visible prefix. The revealed byte provides feedback to the same action network and its reward head. [How self-tests work](docs/ARCHITECTURE_SPEC.md#sparse-next-byte-self-tests)
 
 Four prediction heads help the agent anticipate the consequences of an action. **Confidence** estimates whether the next state will be more familiar. **Novelty** predicts how much activity will change. **Reward** estimates immediate feedback. **Value** predicts the rate of reward over longer sequences of actions.
 
 ## Testing learning through exploration
 
-The central evaluation asks whether the agent can learn from its own reward predictions. A copy of the trained agent answers a set of questions, explores a sandbox where it can read, write, play games and run restricted Python, then answers the same questions again. After a complete automatic session, the trainer retains the learned graph and network weights. The benchmark measures the change without supplying training labels.
+The current paired test measures immediate transfer during mixed training. A copy of the trained agent answers a set of questions, explores a sandbox where it can read, write, play games and run restricted Python, then answers the same questions again. After a complete automatic session, the trainer retains the learned graph and network weights. The benchmark measures the change without supplying training labels.
 
-The comparison tracks newly correct answers, lost answers and retained knowledge. Measuring all three reveals whether gains on some questions come at the expense of others. The [evaluation report](docs/reviews/byte-model-evaluation.md) presents the observed results, scoring rules and limitations of the experiment.
+Through E550, exact hits fell from 247 to 183 over 2,200 matched attempts. The planned [sandbox-only comparison](docs/SANDBOX_ONLY.md) will test whether changes persist and whether byte feedback contributes. The comparison tracks newly correct answers, lost answers and retained knowledge. Measuring all three reveals whether gains on some questions come at the expense of others. The [evaluation report](docs/reviews/byte-model-evaluation.md) presents the observed results, scoring rules and limitations of the experiment.
 
 See the [documentation index](docs/README.md) for the technical specifications, research background and earlier experiments.
 

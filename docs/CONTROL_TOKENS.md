@@ -1,6 +1,8 @@
 # Control Token Registry
 
-The Session 95 desktop trainer configures 48 of 60 defined controls. The [architecture spec](ARCHITECTURE_SPEC.md#tools) describes the local tool paths. The shutter runs during input processing and sleepstate without consuming a control action. Usage figures below are historical snapshots. A configured token may be unavailable on a particular step.
+The local incremental trainer configures 59 of 71 defined controls as of 19 December 2026. The [architecture spec](ARCHITECTURE_SPEC.md#tools) describes the local tool paths. The shutter runs during input processing and sleepstate without consuming a control action. Usage figures below are historical snapshots. A configured token may be unavailable on a particular step.
+
+Sparse byte tests run automatically on eligible input. They do not add a control. The [sandbox-only plan](SANDBOX_ONLY.md#does-the-agent-need-a-file-control) evaluates the existing Writing page before introducing any file action.
 
 ## Sandbox controls
 
@@ -45,6 +47,31 @@ Session 98 updated `suppress` and `sweep` to cover the words in multiword option
 All five use the existing action cost and leave the answer buffer intact. The host supplies page bytes. Actions cannot choose URLs or file paths. For image and sound classification, write one exact label and select `submit`. No text prefix or separate classification token is required. See the [media protocols](ARCHITECTURE_SPEC.md#audio-byte-protocol).
 
 On [generation questions](ARCHITECTURE_SPEC.md#media-curriculum), prepare the draft, call `imageGen` or `audioGen`, then select `submit`. A new render of the same type replaces the previous attempt. Typing PNG or WAV cannot satisfy the task. The next question clears both outputs.
+
+### Draft formatting · 19 December 2026
+
+These actions operate on the last visible draft item, skipping control history. They are unavailable with an empty draft. The two staged joins require a nonempty token buffer. Case actions are offered only when they would change the item. Rewind restores the previous draft and staging slot.
+
+| Action | Effect |
+|---|---|
+| joinText | Attach the staged piece without a separator and consume the staging slot. |
+| joinTop | Attach the most active content token directly, preserving the staging slot. |
+| prependText | Attach the staged piece to the front and consume it. |
+| backspace | Delete the last character or one byte of an unfinished UTF-8 sequence. |
+| upperText, lowerText | Change the case of the last item. |
+| capitalizeText | Uppercase the first character and preserve the rest. |
+| space, lineBreak | Append a literal space or newline. Use a join to continue the same item. |
+
+Ordinary appendText still starts a separate item. TextProd scoring still ignores case and splits on whitespace. Formatting is also available in the sandbox, where literal layout can matter. The model chooses each edit without answer access or explicit formatting rewards.
+
+With known pieces supplied in order, scripts/check_text_assembly.py reconstructed 570 of 572 missing E4440 targets in the normal 12 steps. All 572 fit a diagnostic 22-step run. The live step limit is unchanged. This checks rendering only.
+
+### Ordered recall and context suppression · 19 December 2026
+
+- **recallSuffix** replaces the current activation with up to 64 non-control successors from indexed sequences. It matches the last four original input tokens in order, backing off to three, two or one. Candidate activation is the vote count divided by the largest count. No match leaves an empty activation. This operation leaves both draft and input intact.
+- **suppressContext** removes currently active words matching the original input without regard to case. It leaves the underlying graph and draft intact. Later actions can reactivate the same words. This is separate from option-slot suppression.
+
+Both controls are independent policy choices. Neither receives the target, an answer-presence flag or an extra reward. See the [frozen replay and missing target audit](reviews/2026-12-19-missing-targets.md).
 
 ### Sequence navigation and still images · Session 91
 

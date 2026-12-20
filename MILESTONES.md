@@ -1,8 +1,17 @@
 # Summertalk — Milestones
 
-**Session 111 evidence** · [E4265 review](docs/reviews/2026-12-19-project-status.md). First answers continue to appear. Repeat success on unseen prompts, improvement from pretraining and positive sandbox transfer remain open. Count mastery only after the database retires a question for mastery.
+## Next major milestone · Sandbox-only learning
 
-Use the [roadmap](ROADMAP.md) to pick the next experiment. The following checks update the evidence for the longer-term milestones below. Historical targets retain their original evaluation formats.
+**Status · Planned, Session 113.** Demonstrate that the agent can improve after initialization using only sandbox experience, sparse self-tests and consolidation. The [experiment plan](docs/SANDBOX_ONLY.md) defines the comparison and the [session log](SESSION_LOG.md) records the current mixed-run baseline.
+
+| Gate | Evidence |
+|---|---|
+| Isolation | No regular TextProd updates or corpus replenishment after E0. Read-only probes and repeatable resume. |
+| Improvement | Exact gains on fresh questions against a frozen start, replicated across seeds and confirmed on a reserved panel. |
+| Retention | Gains survive Sleepstate and reload within a predeclared tolerance for lost skills. |
+| Attribution | Compare graph-only, normal sandbox learning and sandbox learning with sparse byte updates at equal action budgets. |
+
+The current sandbox retests do not establish independent learning. The longer-term milestones below remain research goals.
 
 ## Independent learning
 

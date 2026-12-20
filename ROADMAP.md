@@ -1,15 +1,15 @@
 # Summertalk roadmap
 
-## Current priorities · Session 111 · 19 December 2026
+## Current priorities · Session 113 · 20 December 2026
 
-Start with the [E4265 evidence](docs/reviews/2026-12-19-project-status.md). Only the owner starts or stops live training through Labyrinth. Keep changes to the training mixture and value head on hold.
+**The next major milestone is a [sandbox-only run and controlled transfer test](docs/SANDBOX_ONLY.md).** The [E550 mixed-run review](SESSION_LOG.md) shows why. Ordinary practice improved while immediate sandbox retests lost exact answers overall. Only the owner starts or stops live training through Labyrinth.
 
-1. **Check whether progress lasts.** Let the current run continue through the next comparable window ending E4565. Compare 300-epoch exact accuracy, first successes and subsequent correct responses. Keep question-type mix visible. The cumulative score can rise through a plateau.
-2. **Explain cloze failures.** Inspect a frozen sample for missing targets, empty drafts, forced submissions and incorrect choices. Compare with arithmetic successes before changing the curriculum.
-3. **Measure the starting library.** Compare blank and pretrained direct checkpoints on copies with shared seeds and an unseen panel. Track early exact accuracy and attempts to the same performance level. Keep collection independent of Sleepstate.
-4. **Recheck sandbox transfer.** Separate standard 320-action sessions from extended sessions. Report gains, losses and delayed retention alongside tripwire hits and actual actions. Compare equal action budgets before interpreting the effect of more time.
+1. **Build the isolated run path.** Schedule sandbox learning and Sleepstate by action count without a TextProd training epoch. Preserve checkpoints, metrics and restart behavior. Verify that evaluation writes no training state.
+2. **Establish a matched baseline.** Branch one seeded, pretrained E0. Keep graph limits, exposure opportunities and action budgets comparable. Test full learning against frozen, graph-only and byte-tests-off controls.
+3. **Test transfer and retention.** Measure exact gains and losses on unseen prompts, after consolidation and again after reload. Separate the effect of exploration from direct exposure. Report multiple seeds and uncertainty.
+4. **Decide from evidence.** Prioritize retention failures and reward calibration before adding controls or changing capacity. Test whether the existing Writing page supports useful retrieval before considering [bounded file creation](docs/SANDBOX_ONLY.md#does-the-agent-need-a-file-control).
 
-Monitor the 15,000-node limit and disk usage. Keep capacity fixed until pruning and retention evidence justify a change. Reconcile the local implementation with GitHub in a separate code release before attempting reproduction from a clean clone.
+The active desktop configuration uses 33,000 nodes and 1,200,000 directed edges including splits. The 15,000-node [E2270 reference](docs/reviews/2026-12-20-E2270-baseline.json) and [E4265 review](docs/reviews/2026-12-19-project-status.md) belong to earlier runs. Publish and verify the local trainer separately before attempting reproduction from a clean clone.
 
 ## Earlier plans and experiment history
 

@@ -6,6 +6,12 @@
 
 [Session 107 implementation and results](reviews/S107-training-pipeline.md) cover the first experiments. The shared progression is basic examples, access to reference material, then independent practice. The automatic schedule and live learning settings remain unchanged.
 
+## Next major milestone · Sandbox-only learning
+
+[Read the experimental protocol](SANDBOX_ONLY.md). The first test removes regular question training after initialization, matches action budgets and measures exact transfer and retention. The current sessions still occur inside TextProd training. Across the first 22 applied sessions of the [Session 113 run](../SESSION_LOG.md), exact performance fell by 2.91 percentage points on immediate retests. Longer-term benefit is unproven.
+
+During automatic sessions, page exposure can teach the graph without an absorb action. Reading navigation activates the next passage and feeds its bytes when the shutter is enabled. Explicit absorb controls operate on the draft. [Sparse self-tests](ARCHITECTURE_SPEC.md#sparse-next-byte-self-tests) occasionally use the next byte as an observable label. A session can complete with zero tests. There is no dedicated bonus for reading, saving a note or producing more nodes.
+
 ## The learning path
 
 ~~~mermaid
