@@ -1,6 +1,6 @@
 # Summertalk documentation
 
-**Current status** · [Sandbox-only milestone](SANDBOX_ONLY.md) · [Session 113 mixed-run results](../SESSION_LOG.md) · [Sparse self-tests](ARCHITECTURE_SPEC.md#sparse-next-byte-self-tests) · [Starting examples](experience-pretraining.md) · [Question rotation](ARCHITECTURE_SPEC.md#textprod-question-rotation) · [Sandbox time](SANDBOX_LEARNING.md#earned-sandbox-time)
+**Current status** · [Sandbox-only milestone](SANDBOX_ONLY.md) · [Session 114 implementation and prior results](../SESSION_LOG.md) · [Sparse self-tests](ARCHITECTURE_SPEC.md#sparse-next-byte-self-tests) · [Starting examples](experience-pretraining.md) · [Question rotation](ARCHITECTURE_SPEC.md#textprod-question-rotation) · [Sandbox time](SANDBOX_LEARNING.md#earned-sandbox-time)
 
 [Summertalk](../README.md) is the project and model. Labyrinth is its training and evaluation framework and dashboard. Within Summertalk, Summer stores knowledge, Talk selects actions and TextGen generates text.
 
@@ -14,7 +14,7 @@
 
 | Area | References |
 |---|---|
-| Agent architecture | [Architecture specification](ARCHITECTURE_SPEC.md) describes the Session 113 desktop trainer, graph maintenance, action network, tools and checkpoint modes. The [earlier spec](archive/ARCHITECTURE_SPEC-S78-S87.md) preserves the prior architecture. [World model research](architecture_rnd.md) records experiments and alternatives. |
+| Agent architecture | [Architecture specification](ARCHITECTURE_SPEC.md) describes the Session 114 desktop trainer, graph maintenance, action network, tools and checkpoint modes. The [earlier spec](archive/ARCHITECTURE_SPEC-S78-S87.md) preserves the prior architecture. [World model research](architecture_rnd.md) records experiments and alternatives. |
 | State and scoring | [Signal analysis](WM_SIGNALS.md), [state scoring design](WM_STATE_SCORING.md) and [signal audit procedure](SIGNAL_AUDIT.md) |
 | Actions and tasks | [Control registry](CONTROL_TOKENS.md), [control testing](control_token_testing.md) and [environment catalog](ENVIRONMENTS.md) |
 | GenTrain | [Design](GENTRAIN_DESIGN.md), [difficulty report](gentrain_question_report.md) and [questions by tier](gentrain_questions_by_tier.md). The reports describe the database when generated. |

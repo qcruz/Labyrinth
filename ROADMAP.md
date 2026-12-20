@@ -1,13 +1,13 @@
 # Summertalk roadmap
 
-## Current priorities · Session 113 · 20 December 2026
+## Current priorities · Session 114 · 20 December 2026
 
 **The next major milestone is a [sandbox-only run and controlled transfer test](docs/SANDBOX_ONLY.md).** The [E550 mixed-run review](SESSION_LOG.md) shows why. Ordinary practice improved while immediate sandbox retests lost exact answers overall. Only the owner starts or stops live training through Labyrinth.
 
 1. **Build the isolated run path.** Schedule sandbox learning and Sleepstate by action count without a TextProd training epoch. Preserve checkpoints, metrics and restart behavior. Verify that evaluation writes no training state.
 2. **Establish a matched baseline.** Branch one seeded, pretrained E0. Keep graph limits, exposure opportunities and action budgets comparable. Test full learning against frozen, graph-only and byte-tests-off controls.
 3. **Test transfer and retention.** Measure exact gains and losses on unseen prompts, after consolidation and again after reload. Separate the effect of exploration from direct exposure. Report multiple seeds and uncertainty.
-4. **Decide from evidence.** Prioritize retention failures and reward calibration before adding controls or changing capacity. Test whether the existing Writing page supports useful retrieval before considering [bounded file creation](docs/SANDBOX_ONLY.md#does-the-agent-need-a-file-control).
+4. **Decide from evidence.** Prioritize retention failures and reward calibration before adding controls or changing capacity. Measure retrieval from the Writing page separately from [bounded file creation](docs/SANDBOX_ONLY.md#does-the-agent-need-a-file-control).
 
 The active desktop configuration uses 33,000 nodes and 1,200,000 directed edges including splits. The 15,000-node [E2270 reference](docs/reviews/2026-12-20-E2270-baseline.json) and [E4265 review](docs/reviews/2026-12-19-project-status.md) belong to earlier runs. Publish and verify the local trainer separately before attempting reproduction from a clean clone.
 

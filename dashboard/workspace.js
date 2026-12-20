@@ -31,7 +31,7 @@ const workspace = (() => {
     'Reward windows': [['64 actions', h => h.rate_64], ['256 actions', h => h.rate_256]],
     'Value error': [['Model', h => h.rate_model_mae], ['Baseline', h => h.rate_baseline_mae]],
     'Confidence': [['Direction accuracy', h => h.conf_verification_acc], ['Baseline', h => h.conf_baseline]],
-    'Answer accuracy': [['Correct', accuracy], ['Exact', h => h.exact_matches / total(h)]],
+    'Answer accuracy': [['Accepted', accuracy], ['Exact', h => h.exact_matches / total(h)]],
     'Byte shutter · bytes per symbol': [['Bytes per symbol', (_, r) => r.byte_shutter?.epoch_bytes_per_symbol]],
     'Node turnover': [['Created', (_, r) => r.byte_shutter?.new_nodes], ['Removed', (_, r) => r.byte_shutter?.removed_nodes]],
     'New nodes per million bytes': [['All nodes', (_, r) => r.byte_shutter?.nodes_per_mb]],
@@ -95,10 +95,11 @@ const workspace = (() => {
       <div class="line"><h2>Epoch ${count(r.epoch)}</h2><p>Next sandbox milestone · E${count((Math.floor(r.epoch/25)+1)*25)}</p></div>
       ${tiles([
         ['Net reward / action',fmt(h.net_per_action,4),count(h.n_transitions)+' transitions'],
-        ['Answer accuracy',pct(accuracy(h)),count(h.n_correct)+' of '+count(n)+' correct · '+count(h.exact_matches)+' exact'],
+        ['Exact accuracy',pct(h.exact_matches/n),count(h.exact_matches)+' exact · '+count(h.n_correct-h.exact_matches)+' partial · '+count(h.n_wrong)+' missed'],
         ['World model nodes',count(r.wm_nodes),count(r.wm_edges)+' edges'],
         ['Epoch duration',valid(r.epoch_time_s)?fmt(r.epoch_time_s,1)+' s':'—',valid(r.epoch_time_s)&&r.epoch_time_s>0?fmt(h.n_transitions/r.epoch_time_s,2)+' transitions / s':'Throughput pending']
       ])}
+      ${valid(h.precision_alpha) ? `<div class="panel"><h2>Training tier ${count(h.curriculum_tier)} · ${h.exact_only ? "Exact answers only" : "precision exponent "+fmt(h.precision_alpha,3)}</h2><p>Accepted ${pct(accuracy(h))}${valid(h.examples_saved)?' · '+count(h.examples_saved)+' library additions or improvements this run':''}</p></div>` : ''}
       ${r.packing ? `<div class="panel"><h2>Direct packing · context retained</h2><p>${count(r.packing.steps)} training decisions · nodes ${pct(r.packing.kept_nodes/r.packing.nodes)} · directed links ${pct(r.packing.kept_links/r.packing.links)} · parallel links ${pct(r.packing.kept_splits/r.packing.splits)}</p></div>` : ''}
       ${r.byte_shutter ? `<div class="panel"><h2>Byte shutter</h2><p>${count(r.byte_shutter.input_bytes)} input bytes this epoch · ${fmt(r.byte_shutter.epoch_bytes_per_symbol, 2)} bytes per symbol · ${count(r.byte_shutter.chunks)} learned chunks · ${count(r.byte_shutter.new_nodes)} nodes created · ${count(r.byte_shutter.removed_nodes)} removed</p></div>` : ''}
       <div class="split">

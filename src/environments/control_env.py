@@ -37,6 +37,7 @@ The base class manages:
 
 import torch
 from .base import Environment
+from . import text_edits
 
 
 # ── Universal Control Tokens ──
@@ -44,6 +45,8 @@ from .base import Environment
 
 CTRL_RETRIEVE = "«retrieve»"       # Spread activation to WM neighbors
 CTRL_RUN_PYTHON = "«runPython»"
+CTRL_RECALL_SUFFIX = "«recallSuffix»"
+CTRL_SUPPRESS_CONTEXT = "«suppressContext»"
 CTRL_FORWARD = "«query_forward»"
 CTRL_BACKWARD = "«query_backward»"
 CTRL_IMAGE_STATE = "«imageState»"
@@ -125,6 +128,8 @@ CTRL_SORT_EDGE = "«sortByEdge»"              # rewrite activations proportiona
 CTRL_CONSENSUS = "«consensus»"               # RANSAC-style consensus: keep inlier core, deactivate outliers
 CTRL_HISTOGRAM = "«histogram»"               # histogram equalization on activations by edge weight bins
 
+CTRL_CREATE_FILE, CTRL_RUN_FILE = "«createFile»", "«runFile»"
+
 # Display names for logging (strip delimiters)
 CTRL_DISPLAY_NAMES = {t: t.strip("«»") for t in [
     CTRL_RETRIEVE, CTRL_GENERATE, CTRL_SUBMIT,
@@ -143,6 +148,7 @@ CTRL_DISPLAY_NAMES = {t: t.strip("«»") for t in [
     CTRL_EQUILIBRATE, CTRL_SPREAD,
     CTRL_BRIDGE, CTRL_CLUSTER, CTRL_SORT_EDGE, CTRL_CONSENSUS, CTRL_HISTOGRAM, CTRL_RUN_PYTHON,
     CTRL_FORWARD, CTRL_BACKWARD, CTRL_IMAGE_STATE, CTRL_IMAGE_ROW, CTRL_IMAGE_GEN, *STREAM_CONTROLS,
+    CTRL_RECALL_SUFFIX, CTRL_SUPPRESS_CONTEXT, *text_edits.EDITS, CTRL_CREATE_FILE, CTRL_RUN_FILE,
 ]}
 
 ALL_CONTROL_TOKENS = [
@@ -162,6 +168,7 @@ ALL_CONTROL_TOKENS = [
     CTRL_EQUILIBRATE, CTRL_SPREAD,
     CTRL_BRIDGE, CTRL_CLUSTER, CTRL_SORT_EDGE, CTRL_CONSENSUS, CTRL_HISTOGRAM, CTRL_RUN_PYTHON,
     CTRL_FORWARD, CTRL_BACKWARD, CTRL_IMAGE_STATE, CTRL_IMAGE_ROW, CTRL_IMAGE_GEN, *STREAM_CONTROLS,
+    CTRL_RECALL_SUFFIX, CTRL_SUPPRESS_CONTEXT, *text_edits.EDITS, CTRL_CREATE_FILE, CTRL_RUN_FILE,
 ]
 
 
@@ -351,10 +358,13 @@ class ControlEnv(Environment):
 
     # Identity sequences give each control token a unique WM neighborhood.
     _CONTROL_IDENTITY_SEQS = [
+        *([token, *words] for token, words in text_edits.EDITS.items()),
         [CTRL_RETRIEVE, "search", "find", "lookup", "query", "fetch"],
         [CTRL_RETRIEVE, "neighbors", "context", "pull", "gather"],
         [CTRL_OPTION_STATE, "choose", "pick", "select", "decide", "option"],
         [CTRL_OPTION_STATE, "answer", "content", "choice", "respond"],
+        [CTRL_RECALL_SUFFIX, "ordered", "suffix", "next", "recall"],
+        [CTRL_SUPPRESS_CONTEXT, "filter", "input", "words"],
         [CTRL_FORWARD, "next", "after", "sequence"],
         [CTRL_BACKWARD, "previous", "before", "sequence"],
         [CTRL_IMAGE_STATE, "image", "pixels", "read"],
@@ -507,8 +517,12 @@ class ControlEnv(Environment):
     def _available_controls(self) -> list[str]:
         """Return list of currently available control tokens."""
         available = []
-
+        last = next((t for t in reversed(self.string_buffer) if t not in ALL_CONTROL_TOKENS), "")
         for ct in ALL_CONTROL_TOKENS:
+            if ct in (CTRL_CREATE_FILE, CTRL_RUN_FILE) and not self._file_available(ct):
+                continue
+            if ct in text_edits.EDITS and not text_edits.available(ct, last, self.token_buffer):
+                continue
             if self._enabled_controls is not None and ct not in self._enabled_controls:
                 continue
 
@@ -531,6 +545,9 @@ class ControlEnv(Environment):
             available.append(ct)
 
         return available
+
+    def _file_available(self, token):
+        return False
 
     def _is_control_available(self, token: str) -> bool:
         """Override in subclasses for additional gating logic."""
@@ -560,7 +577,7 @@ class ControlEnv(Environment):
         self._steps_this_round = 0
         self._per_control_cost = {}
         self._decompose_count = 0
-        self._buffer_history: list[list[str]] = []  # for rewind control
+        self._buffer_history: list[tuple[list[str], str]] = []  # for rewind control
         self._clear_media()
         self._on_reset()
         # Capture context for WM activation, then clear string_buffer.
@@ -643,8 +660,8 @@ class ControlEnv(Environment):
                           CTRL_APPEND_TEXT, CTRL_CLEAR_TEXT, CTRL_READ_ACTIVATION,
                           CTRL_READ_FILTERED, CTRL_WRITE_PIVOT, CTRL_WRITE_SEQUENCE,
                           CTRL_QUERY_RANK}
-        if chosen in _BUFFER_MODIFY:
-            self._buffer_history.append(list(self.string_buffer))
+        if chosen in _BUFFER_MODIFY or chosen in text_edits.EDITS:
+            self._buffer_history.append((list(self.string_buffer), self.token_buffer))
             if len(self._buffer_history) > 10:
                 self._buffer_history = self._buffer_history[-10:]
 
@@ -652,6 +669,15 @@ class ControlEnv(Environment):
         if chosen == CTRL_RETRIEVE:
             self._has_retrieved = True
             reward = self._do_retrieve(info)
+        elif chosen in (CTRL_RECALL_SUFFIX, CTRL_SUPPRESS_CONTEXT):
+            reward = 0.0
+            if self._wm is not None:
+                tokens = self.get_initial_context()
+                if chosen == CTRL_RECALL_SUFFIX:
+                    info["suffix_length"] = self._wm.recall_suffix(tokens)
+                    info["suffix_candidates"] = len(self._wm._ctx_activation)
+                else:
+                    info["context_suppressed"] = self._wm.suppress_context(tokens)
         elif chosen in (CTRL_FORWARD, CTRL_BACKWARD):
             reward = self._navigate(1 if chosen == CTRL_FORWARD else -1, info)
         elif chosen in STREAM_CONTROLS:
@@ -708,6 +734,8 @@ class ControlEnv(Environment):
             reward = self._do_isolate(info)
         elif chosen == CTRL_WRITE_TEXT:
             reward = self._do_write_text(info)
+        elif chosen in text_edits.EDITS:
+            reward = self._edit_text(chosen, info)
         elif chosen == CTRL_APPEND_TEXT:
             reward = self._do_append_text(info)
         elif chosen == CTRL_CLEAR_TEXT:
@@ -791,6 +819,36 @@ class ControlEnv(Environment):
         self.token_buffer = best_token
         info["write_text_token"] = best_token
         info["write_text_activation"] = act[best_id]
+        return 0.0
+
+    def _edit_text(self, action, info):
+        # Control history is interleaved with visible content in most environments.
+        idx = next((i for i in reversed(range(len(self.string_buffer)))
+                    if self.string_buffer[i] not in ALL_CONTROL_TOKENS), None)
+        if idx is None:
+            return 0.0
+        last = self.string_buffer[idx]
+        piece = self.token_buffer
+        if action == text_edits.JOIN_TOP:
+            piece = self._top_content()
+        if action in (text_edits.JOIN, text_edits.PREPEND, text_edits.JOIN_TOP):
+            if not piece or piece in ALL_CONTROL_TOKENS:
+                return 0.0
+        try:
+            result = text_edits.edit(action, last, piece)
+        except ValueError:
+            info["invalid_byte_label"] = True
+            return 0.0
+        if result in ALL_CONTROL_TOKENS:
+            info["reserved_control"] = True
+            return 0.0
+        if result:
+            self.string_buffer[idx] = result
+        else:
+            del self.string_buffer[idx]
+        if action in (text_edits.JOIN, text_edits.PREPEND):
+            self.token_buffer = ""
+        info["edited_text"] = result
         return 0.0
 
     def _do_append_text(self, info: dict) -> float:
@@ -1035,38 +1093,41 @@ class ControlEnv(Environment):
         return (getattr(self, "_current_question", None) or {}).get("audio")
 
     def _load_media(self):
+        from src.world_model.byte_test import current_tests
+        # In a live stream activate_frame learns and presents each frame in order.
+        activate = current_tests() is None
         self._clear_media()
         audio = self._environment_audio()
         if audio is not None:
-            self.present_audio(audio, refresh=False)
+            self.present_audio(audio, refresh=False, activate=activate)
         source = self._environment_image()
         if source is not None:
-            self.present_image(source, refresh=False)
+            self.present_image(source, refresh=False, activate=activate)
 
-    def present_image(self, source, *, refresh=True):
+    def present_image(self, source, *, refresh=True, activate=True):
         """Present a host-provided still without copying pixels into text or answer slots."""
         from src.tools.image_gen import encode
         self.image_buffer = encode(source)
         self._image_row = 0
-        if self._wm is not None:
+        if activate and self._wm is not None:
             self._wm.activate_image(self.image_buffer)
         if refresh:
             self._refresh_options()
 
-    def present_audio(self, source, *, refresh=True):
+    def present_audio(self, source, *, refresh=True, activate=True):
         from src.tools.audio_gen import encode, stream_bytes
         self.audio_buffer = stream_bytes(encode(source))
         self._audio_slice = 0
-        if self._wm is not None:
+        if activate and self._wm is not None:
             self._wm.activate_bytes(self.audio_buffer)
         if refresh:
             self._refresh_options()
 
-    def present_web(self, source, *, refresh=True):
+    def present_web(self, source, *, refresh=True, activate=True):
         from src.tools.web_encoder import encode, WINDOW
         self.web_buffer = encode(source)
         self._web_position = 0
-        if self._wm is not None:
+        if activate and self._wm is not None:
             self._wm.activate_bytes(self.web_buffer[:WINDOW])
         if refresh:
             self._refresh_options()
@@ -1079,8 +1140,9 @@ class ControlEnv(Environment):
         for raw in (self.image_buffer,self.audio_buffer,self.web_buffer):
             if raw is None:
                 continue
-            if learn and self._wm.byte_shutter:
-                self._wm.byte_shutter.learn(self._wm,raw)
+            if learn:
+                from src.world_model.byte_test import learn_input
+                learn_input(self._wm, raw)
             self._wm.activate_bytes(raw[:WINDOW] if raw is self.web_buffer else raw)
 
     def _stream_action(self, chosen, info):
@@ -2452,6 +2514,14 @@ class ControlEnv(Environment):
         info["converge_max_fanin"] = max(fan_in.values()) if fan_in else 0
         return 0.0
 
+    def _top_content(self):
+        if not self._wm:
+            return ""
+        act = self._wm._ctx_activation
+        candidates = (i for i in act if self._wm.reverse_vocab.get(i) not in ALL_CONTROL_TOKENS)
+        best = max(candidates, key=act.get, default=None)
+        return self._wm.reverse_vocab.get(best, "")
+
     def _do_write_top(self, info: dict) -> float:
         """Write the highest-activation WM token directly to string_buffer.
 
@@ -2463,18 +2533,14 @@ class ControlEnv(Environment):
             info["write_top_empty"] = True
             return 0.0
 
-        act = self._wm._ctx_activation
-        candidates = (n for n in act if self._wm.reverse_vocab.get(n) not in ALL_CONTROL_TOKENS)
-        best_id = max(candidates, key=act.get, default=None)
-        best_token = self._wm.reverse_vocab.get(best_id, "")
-
+        best_token = self._top_content()
         if not best_token or best_token in ALL_CONTROL_TOKENS:
             info["write_top_empty"] = True
             return 0.0
 
         self.string_buffer.append(best_token)
         info["write_top_token"] = best_token
-        info["write_top_activation"] = act[best_id]
+        info["write_top_activation"] = self._wm._ctx_activation[self._wm.vocab[best_token]]
         return 0.0
 
     def _do_read_filtered(self, info: dict) -> float:
@@ -2912,7 +2978,7 @@ class ControlEnv(Environment):
             info["rewind_empty"] = True
             return 0.0
 
-        old_buffer = self._buffer_history.pop()
+        old_buffer, self.token_buffer = self._buffer_history.pop()
         info["rewind_from_len"] = len(self.string_buffer)
         info["rewind_to_len"] = len(old_buffer)
         self.string_buffer = old_buffer

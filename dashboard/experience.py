@@ -84,7 +84,19 @@ def inventory():
                                    start='Source' if metrics.get('from_source') else 'Fresh'))
         except (KeyError, IndexError, OSError, TypeError, ValueError, AttributeError):
             warnings.append(d.name)
-    return dict(libraries=libraries,models=models,warnings=warnings,job=status())
+    import sqlite3
+    from contextlib import closing
+    starts = (0,0)
+    path = ROOT/'data/start_examples.sqlite3'
+    if path.is_file():
+        try:
+            with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as db:
+                starts = db.execute("SELECT count(*),coalesce(sum(length),0) FROM examples WHERE mode='direct_v1'").fetchone()
+        except sqlite3.Error:
+            starts = None
+            warnings.append('Starting examples unavailable')
+    return dict(libraries=libraries,models=models,warnings=warnings,job=status(),
+                starting=dict(prompts=starts[0],steps=starts[1]) if starts else None)
 
 
 def start(req):

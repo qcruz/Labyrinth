@@ -112,7 +112,10 @@ class TransformerActionNetwork(nn.Module):
             nn.Linear(self.d_model, 1),
         )
 
-        # Raw WM context predicts sigmoid(10 * change in familiarity).
+        # Negative = legacy action training. Live self-tests supply the accuracy
+        # observed before this decision, including on checkpoint reload.
+        self.register_buffer("accuracy_prior", torch.tensor(-1.))
+        # In predictive mode these heads estimate hit probability and novelty.
         self.confidence_head = nn.Sequential(
             nn.Linear(ctx_input_dim, self.d_model),
             nn.ReLU(),
@@ -195,12 +198,17 @@ class TransformerActionNetwork(nn.Module):
                     moments[name] = expand(tensor)
 
     def _load_from_state_dict(self, state_dict, prefix, *args):
+        state_dict.setdefault(prefix + "accuracy_prior", torch.tensor(-1.))
         self.upgrade_controls(state_dict, prefix=prefix)
         # Preserve the old reward estimate exactly on the first resumed step.
         key = prefix + "reward_evidence.weight"
         if key not in state_dict and prefix + "reward_head.0.weight" in state_dict:
             state_dict[key] = torch.zeros_like(self.reward_evidence.weight)
         super()._load_from_state_dict(state_dict, prefix, *args)
+
+    @property
+    def predictive(self):
+        return self.accuracy_prior.item() >= 0.
 
     def transition_predictions(self, context, options=None):
         """Return context logits and predictions for selected or candidate actions."""
@@ -321,9 +329,24 @@ class TransformerActionNetwork(nn.Module):
 
         # A state value precedes action selection. Reward uses each candidate's
         # own forecasts, detached from the independent transition optimizer.
-        base, transitions = self.transition_predictions(context, options)
+        base, transitions = self.transition_predictions(context, None if self.predictive else options)
         scalar_confidence, scalar_novelty = base.sigmoid().unbind(-1)
-        if self.transition_offset is None:
+        if self.predictive:
+            # A state forecast precedes the action. A high novelty estimate
+            # lowers the prior, but success labels can override that tendency.
+            prior = self.accuracy_prior.clamp(1e-5, 1-1e-5).logit()
+            evidence_prior = prior
+            if getattr(self, "predicting_byte", False):
+                # Only a byte decision has a complete next-observation alphabet.
+                peak = option_logits.detach().softmax(-1).amax(-1)
+                # Shared policy logits can be sharp even on unseen bytes.
+                # Bound the influence of the peak relative to measured accuracy.
+                evidence_prior = prior + (peak.clamp(1e-5, 1-1e-5).logit()-prior).tanh()
+            conf_logit = evidence_prior + base[:, 0] + .5 - scalar_novelty.detach()
+            scalar_confidence = conf_logit.sigmoid()
+            transitions = torch.stack((scalar_confidence, scalar_novelty), -1)
+            transitions = transitions.unsqueeze(1).expand(-1, num_options, -1)
+        elif self.transition_offset is None:
             transitions = transitions.unsqueeze(1).expand(-1, num_options, -1)
         self.last_transitions = (transitions if is_batched_original else transitions[0]).detach()
         ctx_expanded = ctx_output.detach().unsqueeze(1).expand_as(opt_output)
@@ -366,8 +389,12 @@ class TransformerActionNetwork(nn.Module):
         ], dim=-1)  # [batch, d_model + 6]
         self.last_value_input = (val_input if is_batched_original else val_input[0]).detach()
         value = self.value_head(val_input).squeeze(-1)
+        if self.predictive:
+            value = (prior + value).sigmoid()
         reward_pred = reward_pred + weights[0, -1] * value.detach().unsqueeze(-1)
 
+        if self.predictive:
+            reward_pred = (conf_logit.detach().unsqueeze(-1) + reward_pred).sigmoid()
         if not is_batched_original:
             logits = logits.squeeze(0)
             value = value.squeeze(0)

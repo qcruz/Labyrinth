@@ -485,9 +485,9 @@ def main():
         active = len(db.active_questions())
         print(f"  Active questions remaining: {active}")
 
-        # Fetch replacements if we're low
-        if active < 1000:
-            needed = max(args.count, (2000 - active) // 5)  # ~5 Qs per passage
+        # Keep a small trickle of diverse passages while the source pool is healthy.
+        needed = max(args.count, (2000 - active) // 5) if active < 1000 else min(10, args.count)
+        if needed > 0:
             print(f"  Fetching {needed} replacement passages...")
             new_passages = fetch_batch(needed)
             added = db.add_passages(new_passages)

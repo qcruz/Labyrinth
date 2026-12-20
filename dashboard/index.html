@@ -125,6 +125,7 @@
   .weight-table .w-stats { font-variant-numeric: tabular-nums; }
 </style>
 <link rel="stylesheet" href="workspace.css?v=3">
+<link rel="stylesheet" href="world_view.css">
 </head>
 <body>
 
@@ -212,8 +213,16 @@
 </form></dialog></section>
 <!-- ═══════════════════ TRAINING TAB ═══════════════════ -->
 <section id="tab-experience" class="tab-panel desk">
+  <div class="panel line tile" style="--ink:var(--accent);margin-bottom:14px;flex-wrap:wrap">
+    <div>
+      <h2 id="startLabel">Pre-training samples</h2>
+      <b id="startTotal" aria-labelledby="startLabel" aria-live="polite" style="font-size:36px;font-variant-numeric:tabular-nums">—</b>
+      <p id="startCounts">Loading saved examples…</p>
+    </div>
+    <button class="refresh-btn" onclick="newCheckpoint(true,true)" id="pretrainedCkptBtn" disabled>New pretrained checkpoint</button>
+  </div>
   <div class="panel line">
-    <div><h2>Experience library</h2><p id="expDetails">Loading local trials…</p></div>
+    <div><h2>Offline trials</h2><p id="expDetails">Loading local trials…</p></div>
     <select id="expLibrary" aria-label="Library"></select><button id="expRefresh">Refresh</button>
   </div>
   <div id="expMetrics" class="tiles"></div>
@@ -299,6 +308,12 @@
 <div class="an-section">
   <h2>Head Performance</h2>
   <div class="kpi-row" id="headKpiRow"></div>
+  <h3>Head correlations</h3>
+  <div class="sub" id="forecastNote">Confidence predicts a change in familiarity. Answer accuracy measures whether a submission was correct. A dash means there was too little variation or data to calculate a correlation.</div>
+  <div class="kpi-row" id="headCorrelationRow"></div>
+  <div class="kpi-row" id="outcomeCorrelationRow"></div>
+  <h3>Next-byte self-tests</h3>
+  <div class="kpi-row" id="byteTestRow"></div>
 
   <div class="charts">
     <div class="chart-box">
@@ -446,8 +461,29 @@
 
 <!-- ═══════════════════ WORLD MODEL TAB ═══════════════════ -->
 <div class="tab-panel" id="tab-wm">
+  <section class="an-section" id="worldView">
+    <h2>Live activation <span id="wvStatus" role="status">Waiting for TextProd</span></h2>
+    <div class="wvTools"><input type="search" id="wvSearch" maxlength="100" placeholder="Find a graph token" aria-label="Find a graph token">
+      <button id="wvFollow">Follow strongest</button><button id="wvPause">Pause</button>
+      <span id="wvStats"></span></div>
+    <div id="wvMatches"></div>
+    <div class="wvGrid">
+      <div><h3>Active tokens</h3><div id="wvActive"></div></div>
+      <div><h3 id="wvTitle">Select a token</h3><div id="wvNode"></div>
+        <div id="wvGraph"></div><div id="wvCaption"></div>
+        <details id="wvEdges"><summary id="wvCount">Directed edges</summary>
+          <div id="wvList"></div><button id="wvMore" hidden>Show 50 more</button>
+        </details><div id="wvReturns"></div>
+      </div>
+    </div>
+    <details id="wvHistory"><summary>Historical reward and value connections</summary>
+      <p id="wvNote"></p><select aria-label="Observation node" id="wvSignal"></select>
+      <div id="wvLinks"></div>
+    </details>
+  </section>
   <div class="an-section">
-    <h2>World Model — Graph State</h2>
+    <h2>Saved checkpoint · Graph state</h2>
+    <p id="wmGraphStatus" role="status">The node ceiling limits growth. New graphs can start empty.</p>
     <div class="kpi-row" id="wmKpiRow">
       <div class="kpi"><div class="label">Nodes</div><div class="value" id="wmNodes">—</div></div>
       <div class="kpi"><div class="label">Edges</div><div class="value" id="wmEdges">—</div></div>
@@ -458,7 +494,6 @@
     </div>
     <div style="display:flex;gap:12px;align-items:center;margin:8px 0 16px 0;">
       <button onclick="loadWMData()" style="padding:6px 18px;background:var(--accent);color:#000;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Refresh WM Data</button>
-      <button onclick="buildWMCheckpoint()" id="wmBuildBtn" style="padding:6px 18px;background:#e67e22;color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Build WM Checkpoint</button>
       <button onclick="runSleepstate()" id="wmSleepBtn" style="padding:6px 18px;background:#8e44ad;color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Run Sleepstate</button>
       <span id="wmBuildStatus" style="font-size:12px;"></span>
     </div>
@@ -466,11 +501,13 @@
 
   <!-- Feed Data Sources -->
   <div class="an-section">
-    <h3>Starting Data Sources</h3>
-    <p style="color:var(--muted);font-size:12px;margin-bottom:12px;">Data fed to the WM when a new checkpoint is created. Toggle sources on/off, then click "Save Feed Config" to apply on next fresh start.</p>
+    <h3>World model sources</h3>
+    <p style="color:var(--muted);font-size:12px;margin-bottom:12px;">New checkpoints automatically load the sources saved with Save Feed Config. Uncheck all sources and save to start empty. Feed World Model adds another pass to the current graph while training is stopped.</p>
+    <p id="wmFeedProgress" role="status" style="font-size:13px"></p>
     <div id="wmFeedSources" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:8px;">
     </div>
     <div style="margin-top:12px;display:flex;gap:12px;align-items:center;">
+      <button id="wmFeedBtn" class="refresh-btn" onclick="feedWorldModel()">Feed World Model</button>
       <button onclick="saveWMFeedConfig()" style="padding:6px 18px;background:var(--accent);color:#000;border:none;border-radius:4px;cursor:pointer;font-weight:600;">Save Feed Config</button>
       <span id="wmFeedStatus" style="font-size:12px;"></span>
     </div>
@@ -521,7 +558,7 @@
   <label style="color:var(--muted); font-size: 13px; font-weight: 600;">Database:
     <select id="qDbSelect" onchange="loadQuestionsData(); dbAction('list')" style="background:var(--surface);color:var(--accent);border:1px solid var(--border);padding:5px 12px;border-radius:4px;font-family:inherit;font-size:13px;font-weight:600;">
       <option value="gentrain">GenTrain (MC selection)</option>
-      <option value="textprod">TextProd (text, images and audio)</option>
+      <option value="textprod" selected>TextProd (text, images and audio)</option>
       <option value="math">TokenMath (arithmetic + algebra)</option>
       <option value="wikicomp">WikiComp (cloze completion)</option>
     </select>
@@ -636,6 +673,8 @@
 <!-- KPIs -->
 <div class="kpi-row" id="sbKpiRow">
   <div class="kpi"><div class="label">Steps</div><div class="value" id="sbSteps">0</div></div>
+  <div class="kpi"><div class="label">Tripwire hits</div><div class="value" id="sbHits">—</div><div class="sub" id="sbSince"></div></div>
+  <div class="kpi"><div class="label">Step budget</div><div class="value" id="sbBudget">—</div><div class="sub" id="sbEarned"></div></div>
   <div class="kpi"><div class="label">Rounds</div><div class="value" id="sbRoundsVal">0</div></div>
   <div class="kpi"><div class="label">Familiarity</div><div class="value" id="sbFamiliarity">-</div><div class="sub">WM state familiarity</div></div>
   <div class="kpi"><div class="label">Confidence</div><div class="value" id="sbConfidence">-</div><div class="sub">transition confidence</div></div>
@@ -705,8 +744,9 @@
 
 </div><!-- /tab-sandbox -->
 
-<script src="workspace.js?v=4"></script>
-<script src="experience.js"></script>
+<script src="world_view.js"></script>
+<script src="workspace.js?v=10"></script>
+<script src="experience.js?v=3"></script>
 <script>
 // ═══════════════════ TAB SWITCHING ═══════════════════
 
@@ -716,6 +756,8 @@ function switchTab(tabId) {
   document.getElementById('pageName').textContent = document.querySelector('.tab-btn.active').textContent;
   window.scrollTo(0,0);
   document.getElementById('epochRangeLabel').hidden = !['home','training','an'].includes(tabId);
+  worldView.show(tabId === 'wm');
+  if (tabId === 'wm') { loadWMData(); checkWorldFeed(); }
   if (tabId === 'experience') experienceView.refresh();
   if (tabId === 'an') loadANData();
   if (tabId === 'questions') { loadQuestionsData(); dbAction('list'); }
@@ -1103,6 +1145,64 @@ function _headChartOptsDual(yLabel, y1Label, y1Color) {
   return opts;
 }
 
+function renderPredictiveHeads(rows) {
+  const series = rows.map(h => h.head_alignment.byte_self_test);
+  const t = series.at(-1);
+  const el = id => document.getElementById(id);
+  const pct = n => n == null ? '—' : (100*n).toFixed(2)+'%';
+  const fmt = n => n == null ? '—' : n.toFixed(4);
+  const cards = (id, items) => {
+    el(id).innerHTML = items.map(([label, value, note]) =>
+      `<div class="kpi"><div class="label">${label}</div><div class="value">${value}</div><div class="sub">${note}</div></div>`).join('');
+  };
+  el('forecastNote').textContent = 'Pearson correlations use pre-reveal predictions from the current head version. A dash means insufficient variation or no observations.';
+  const count = t.forecasts.toLocaleString()+' forecasts';
+  cards('headKpiRow', [
+    ['Confidence', pct(t.confidence), 'Mean predicted hit probability'],
+    ['Novelty', pct(t.novelty), 'Mean prefix novelty · 50% is typical'],
+    ['Expected reward', pct(t.expected), 'Mean predicted success after correction'],
+    ['Value forecast', pct(t.value), 'Before the last sampled observation'],
+    ['Lifetime accuracy', pct(t.accuracy), t.correct.toLocaleString()+' hits in '+t.tests.toLocaleString()+' tests']
+  ]);
+  cards('headCorrelationRow', [
+    ['Novelty × value', fmt(t.novelty_value), count],
+    ['Confidence × value', fmt(t.confidence_value), count],
+    ['Confidence × novelty', fmt(t.confidence_novelty), count],
+    ['Confidence × reward forecast', fmt(t.confidence_reward), count],
+    ['Confidence × actual hit', fmt(t.confidence_hit), count],
+    ['Reward forecast × actual hit', fmt(t.reward_hit), count]
+  ]);
+  el('outcomeCorrelationRow').innerHTML = '';
+  cards('byteTestRow', [
+    ['Sample accuracy', pct(t.forecast_accuracy), count+(t.reader === 'persistent_prefix_v1' ? ' with persistent graph' : ' since the update')],
+    ['Confidence Brier score', fmt(t.raw_brier), 'Lower is better'],
+    ['Reward Brier score', fmt(t.brier), 'Lower is better'],
+    ['Lifetime accuracy change', t.delta == null ? '—' : (100*t.delta).toFixed(5)+' pp', 'Last sampled observation'],
+    ['Sampling', '1 / '+t.interval.toLocaleString(), 'Average per eligible byte']
+  ]);
+  function plot(id, previous, title, fields) {
+    if (previous) previous.destroy();
+    const canvas = el(id+'HeadChart');
+    canvas.closest('.chart-box').querySelector('h3').textContent = title;
+    const details = el(id+'HistoryDetails');
+    details.querySelector('summary').textContent = title;
+    const names = Object.keys(fields);
+    details.querySelector('thead tr').innerHTML = ['Epoch', ...names].map(k => '<th>'+k+'</th>').join('');
+    el(id+'HistoryBody').innerHTML = rows.map((row,i) =>
+      '<tr><td>'+row.epoch+'</td>'+Object.values(fields).map(k => '<td>'+pct(series[i][k])+'</td>').join('')+'</tr>').reverse().join('');
+    return new Chart(canvas.getContext('2d'), {type:'line',data:{labels:rows.map(h=>h.epoch),
+      datasets:names.map((name,i)=>({label:name, data:series.map(r=>r[fields[name]]),
+        borderColor:['#56d4dd','#3fb950','#f0883e'][i], borderWidth:2, pointRadius:autoRadius(rows), fill:false}))},
+      options:_headChartOpts('Fraction')});
+  }
+  el('valHeadChart').closest('.chart-box').querySelector('.sub').textContent =
+    'The target is all correct self-tests divided by all attempts since checkpoint initialization. Each point uses the latest sampled observation available at the epoch cutoff.';
+  confHeadChartInst = plot('conf', confHeadChartInst, 'Confidence and observed success', {'Confidence':'confidence','Observed':'forecast_accuracy'});
+  novHeadChartInst = plot('nov', novHeadChartInst, 'Novelty relative to average familiarity', {'Novelty':'novelty','Mean absolute error':'novelty_mae'});
+  rewHeadChartInst = plot('rew', rewHeadChartInst, 'Reward and observed success', {'Expected reward':'expected','Observed':'forecast_accuracy'});
+  valHeadChartInst = plot('val', valHeadChartInst, 'Value and lifetime accuracy', {'Forecast':'value','Lifetime accuracy':'accuracy'});
+}
+
 function renderHeadPerformance(history) {
   const allHeadRows = history.filter(h => h.head_alignment != null).map(h => {
     const a = {...h.head_alignment};
@@ -1113,6 +1213,11 @@ function renderHeadPerformance(history) {
     return {...h, head_alignment:a};
   });
   const pts = chartWindows.rows(allHeadRows, 'epoch');
+  const predictive = h => h?.head_alignment?.byte_self_test?.target === 'lifetime_self_test_accuracy_v1';
+  if (predictive(pts.at(-1))) {
+    const reader = pts.at(-1).head_alignment.byte_self_test.reader;
+    return renderPredictiveHeads(pts.filter(h => predictive(h) && h.head_alignment.byte_self_test.reader === reader));
+  }
   const gap = (x, y) => x == null || y == null ? null : x - y;
   if (!pts.length) return;
   const labels = pts.map(h => h.epoch);
@@ -1122,6 +1227,35 @@ function renderHeadPerformance(history) {
   const _runAvg = (arr) => arr.length ? arr.reduce((s,v) => s+v, 0) / arr.length : null;
 
   // ── Head KPIs ──
+  const correlations = a.head_correlations;
+  const tests = a.byte_self_test;
+  const card = (label, value, note) =>
+    `<div class="kpi"><div class="label">${label}</div><div class="value">${value}</div><div class="sub">${note}</div></div>`;
+  const pct = n => n == null ? '—' : (100*n).toFixed(2)+'%';
+  const signed = n => n == null ? '—' : (n>0?'+':'')+n.toFixed(3);
+  document.getElementById('headCorrelationRow').innerHTML = correlations ? [
+    ['Novelty × value', correlations.novelty_value],
+    ['Confidence × value', correlations.confidence_value],
+    ['Confidence × predicted reward', correlations.confidence_reward],
+    ['Confidence × observed reward', correlations.confidence_observed_reward]
+  ].map(([key, r]) => card(key, signed(r), 'Pearson r · E'+latest.epoch+' · '+correlations.samples.toLocaleString()+' actions')).join('') : 'No paired head readings for this epoch.';
+  const split = a.alignment_by_outcome;
+  const outcomeCard = (label, group, key, unit) =>
+    card(label, signed(group?.[key]), 'Pearson r · '+(group?.samples ?? 0).toLocaleString()+' '+unit);
+  document.getElementById('outcomeCorrelationRow').innerHTML = split ? [
+    card('Confidence × familiarity target', signed(split.confidence_target), 'Pearson r · all actions'),
+    outcomeCard('Confidence × predicted reward', split.ordinary, 'confidence_reward', 'unscored actions'),
+    outcomeCard('Confidence × predicted reward', split.submitted, 'confidence_reward', 'submissions'),
+    outcomeCard('Confidence × correctness', split.submitted, 'confidence_correct', 'submissions'),
+    outcomeCard('Predicted reward × correctness', split.submitted, 'reward_correct', 'submissions')
+  ].join('') : '';
+  document.getElementById('byteTestRow').innerHTML = tests ? [
+    card('Tests so far', tests.tests.toLocaleString(), 'Average schedule · 1 per '+tests.interval.toLocaleString()+' eligible bytes'),
+    card('Next byte accuracy', pct(tests.accuracy), tests.correct.toLocaleString()+' correct before reveal'),
+    card('Expected hit rate', pct(tests.expected), 'Raw byte confidence '+pct(tests.confidence)),
+    card('Brier score', tests.brier?.toFixed(4) ?? '—', 'Raw '+(tests.raw_brier?.toFixed(4) ?? '—')+' · lower is better')
+  ].join('') : 'No self-test readings for this epoch.';
+
   const confSep = gap(a.conf_correct, a.conf_wrong);
   const rewGap = gap(a.rew_correct, a.rew_wrong);
   const ppl = latest.perplexity;
@@ -1550,24 +1684,26 @@ async function toggleTrain() {
   setTimeout(() => checkTrainStatus(), 500);
 }
 
-async function newCheckpoint(direct = false) {
+async function newCheckpoint(direct = false, pretrain = false) {
   if (trainRunning) { alert('Stop training first'); return; }
-  if (!confirm('Archive the current run and start at epoch zero with ' + (direct ? 'direct packing and byte shutter' : 'standard bands') + '? This resets all weights, the graph, optimizer state and run history. All question databases and their statistics stay unchanged.')) return;
-  const buttons = ['directCkptBtn','newCkptBtn'].map(id => document.getElementById(id));
-  const btn = buttons[direct ? 0 : 1];
+  const method = pretrain ? 'a fresh direct model pretrained on saved successful examples' : (direct ? 'a fresh direct model' : 'a fresh standard model');
+  if (!confirm('Archive the current run and start at epoch zero with ' + method + '? This resets optimizer state and run history and feeds the saved World Model sources into a new graph. Webpage bytes require a direct checkpoint. The example library and question databases are preserved.')) return;
+  const buttons = ['directCkptBtn','newCkptBtn','pretrainedCkptBtn'].map(id => document.getElementById(id));
+  const disabled = buttons.map(b=>b.disabled);
+  const btn = buttons[pretrain ? 2 : direct ? 0 : 1];
   const label = btn.textContent;
   buttons.forEach(b => b.disabled = true);
   btn.disabled = true; btn.textContent = 'Building...';
   try {
     const resp = direct ? await fetch('/new-direct-checkpoint', {
-      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({mode:'direct_v1'})
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({mode:pretrain?'pretrained_direct_v1':'direct_v1'})
     }) : await fetch('/new-checkpoint?t=' + Date.now());
     if (direct && !resp.ok) throw new Error('Restart the dashboard server to load direct packing.');
     const data = await resp.json();
     if (data.ok) { alert(data.msg || 'Fresh checkpoint created.'); loadData(); }
     else alert('Error: ' + (data.error || 'Unknown'));
   } catch(e) { alert('Failed: ' + e.message); }
-  buttons.forEach(b => b.disabled = false); btn.textContent = label;
+  buttons.forEach((b,i) => b.disabled = disabled[i]); btn.textContent = label;
 }
 
 // ═══════════════════ RESTORE CHECKPOINT ═══════════════════
@@ -2072,24 +2208,24 @@ const WM_FEED_SOURCES = [
   {id: 'word_relations', label: 'Word Relations', desc: 'Synonyms, antonyms, definitions from word_relations_generator', default: true},
   {id: 'causal', label: 'Causal Patterns', desc: 'If-then pairs: weather, nature, physical, human (cause→effect)', default: true},
   {id: 'sequential', label: 'Sequential Ordering', desc: 'Counting 1-25, evens, odds, alphabet, days of week, months (sliding windows)', default: true},
-  {id: 'corpus', label: 'Text Corpus Sample', desc: '500 random sequences from corpus (78K seqs, 2.5M tokens — Gutenberg books, Wikipedia, Llama, math)', default: true, detail: 'gutenberg_11, gutenberg_35, gutenberg_74, gutenberg_84, gutenberg_244, gutenberg_1232, gutenberg_1952, gutenberg_17208, wikipedia, llama, math_generated, factual_qa'},
-  {id: 'web_archive', label: 'Archived web articles', desc: 'Use eight 4 KiB excerpts from Wikipedia, wikiHow, news and blogs instead of the three local examples. Applies to the next sandbox. Enable Webpage source bytes separately for initialization.', default: false},
-  {id: 'web_pages', label: 'Webpage source bytes', desc: 'Seed a fresh byte-enabled model with the selected HTML collection. No live browsing.', default: false},
+  {id: 'corpus', label: 'Text Corpus Sample', desc: 'Up to 500 random sequences from the current local corpus.', default: true, detail: 'Local corpus'},
+  {id: 'web_archive', label: 'Use archived web articles', desc: 'Selects archived excerpts instead of local pages for webpage bytes and, when saved, the sandbox.', default: false},
+  {id: 'web_pages', label: 'Webpage source bytes', desc: 'Feed stored HTML to byte-enabled graphs. When saved, also seeds new byte-enabled checkpoints.', default: false},
   {id: 'taxonomy', label: 'Category Taxonomy', desc: 'Category→member pairs (fruit→apple, mammal→dog, Europe→France, gas→hydrogen) with 5x reinforcement', default: true},
 ];
 
-let wmFeedConfig = null;
+let wmFeedConfig = null, feedEdited = false, feedTimer, feedBusy = false;
 
 async function loadWMData() {
   try {
     const resp = await fetch('/wm-state');
     const d = await resp.json();
-    // Always update feed config from server if available
-    if (d.feed_config && Object.keys(d.feed_config).length) {
+    // Keep unsaved edits while viewing graph updates.
+    if (!feedEdited && d.feed_config && Object.keys(d.feed_config).length) {
       wmFeedConfig = d.feed_config;
       WM_FEED_SOURCES.forEach(src => {
         const el = document.getElementById('wmFeed_' + src.id);
-        if (el && d.feed_config[src.id] !== undefined) el.checked = d.feed_config[src.id];
+        if (el) el.checked = Boolean(d.feed_config[src.id]);
       });
     }
 
@@ -2106,8 +2242,20 @@ async function loadWMData() {
       }
     }
 
-    // Show source status
-    const sourceLabel = d.source === 'checkpoint' ? 'From checkpoint' : d.source === 'empty' ? 'Empty (will build on train start)' : 'No checkpoint';
+    if (d.error) throw new Error(d.error);
+    const mode = d.input_mode === 'direct_v1' ? 'Direct' : d.input_mode === 'bands' ? 'Standard' : 'Saved';
+    const ceiling = d.node_limit == null ? '' : d.node_limit === 0 ? ' · No node ceiling' :
+      ' · Configured ceiling ' + d.node_limit.toLocaleString() + ' nodes';
+    document.getElementById('wmGraphStatus').textContent = !d.loaded ? 'No checkpoint found' :
+      mode + ' checkpoint' + ceiling + (d.nodes ? '' :
+      ' · Empty graph. Nodes grow during training. Changing the ceiling does not create nodes.');
+
+    if (d.initial_feed) {
+      const f = d.initial_feed;
+      document.getElementById('wmGraphStatus').textContent +=
+        ' · Started with ' + f.nodes.toLocaleString() + ' nodes from ' +
+        Object.keys(f.counts).length + ' sources';
+    }
 
     // KPIs
     document.getElementById('wmNodes').textContent = d.nodes.toLocaleString();
@@ -2164,37 +2312,10 @@ async function loadWMData() {
     }
 
   } catch(e) {
+    document.getElementById('wmGraphStatus').textContent = 'Could not read checkpoint. ' + e.message;
     document.getElementById('wmNodes').textContent = 'Error';
     console.error('WM load error:', e);
   }
-}
-
-async function buildWMCheckpoint() {
-  const btn = document.getElementById('wmBuildBtn');
-  const status = document.getElementById('wmBuildStatus');
-  btn.disabled = true;
-  btn.textContent = 'Building...';
-  status.textContent = 'Archiving model and starting at epoch zero. Database counts stay unchanged.';
-  status.style.color = 'var(--muted)';
-  try {
-    const resp = await fetch('/new-checkpoint');
-    const data = await resp.json();
-    if (data.ok) {
-      status.textContent = 'Built! Loading WM data...';
-      status.style.color = 'var(--green)';
-      await loadWMData();
-      status.textContent = 'WM checkpoint ready.';
-    } else {
-      status.textContent = 'Error: ' + (data.error || 'Unknown');
-      status.style.color = 'var(--red)';
-    }
-  } catch(e) {
-    status.textContent = 'Failed: ' + e.message;
-    status.style.color = 'var(--red)';
-  }
-  btn.disabled = false;
-  btn.textContent = 'Build WM Checkpoint';
-  setTimeout(() => status.textContent = '', 8000);
 }
 
 async function runSleepstate() {
@@ -2202,7 +2323,7 @@ async function runSleepstate() {
   const status = document.getElementById('wmBuildStatus');
   btn.disabled = true;
   btn.textContent = 'Running...';
-  status.textContent = 'Running sleepstate (consolidate + forget + decompose)...';
+  status.textContent = 'Running Sleepstate…';
   status.style.color = 'var(--muted)';
   try {
     const resp = await fetch('/sleepstate');
@@ -2225,6 +2346,7 @@ async function runSleepstate() {
 
 function buildFeedSourceUI() {
   const container = document.getElementById('wmFeedSources');
+  container.onchange = () => { feedEdited = true; };
   // Load saved config
   try {
     const saved = JSON.parse(localStorage.getItem('wmFeedConfig') || '{}');
@@ -2242,6 +2364,50 @@ function buildFeedSourceUI() {
       </div>
     </label>`;
   }).join('');
+}
+
+async function feedWorldModel() {
+  if (trainRunning) return alert('Stop training before feeding the world model.');
+  const selected = WM_FEED_SOURCES.filter(s => document.getElementById('wmFeed_' + s.id).checked);
+  if (!selected.some(s => s.id !== 'web_archive')) return alert('Select a teaching source.');
+  if (!confirm('Feed the selected data into the current graph? This adds observations without resetting the checkpoint or training history.')) return;
+  feedBusy = true;
+  await checkWorldFeed(selected.map(s => s.id));
+}
+
+async function checkWorldFeed(sources) {
+  clearTimeout(feedTimer);
+  const btn = document.getElementById('wmFeedBtn');
+  const status = document.getElementById('wmFeedProgress');
+  btn.disabled = true;
+  if (sources) status.textContent = 'Preparing feed…';
+  try {
+    const resp = await fetch('/world-feed', sources ? {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(sources)
+    } : {cache:'no-store'});
+    if (!resp.ok) throw Error('Restart the dashboard server to enable Feed World Model.');
+    const d = await resp.json();
+    if (d.error) throw Error(d.error);
+    if (d.running) {
+      feedBusy = true;
+      const label = WM_FEED_SOURCES.find(s => s.id === d.source)?.label || d.source || 'Preparing feed';
+      status.textContent = label + (d.total ? ' · ' + d.done + ' / ' + d.total : '') +
+        (d.nodes != null ? ' · ' + d.nodes.toLocaleString() + ' nodes' : '') + '…';
+      feedTimer = setTimeout(checkWorldFeed, 1000);
+      return;
+    }
+    if (d.ok) {
+      status.textContent = 'Last feed · E' + d.epoch + ' · ' + d.mode + ' · ' +
+        Object.values(d.counts).reduce((a,b)=>a+b,0).toLocaleString() + ' sequences · Nodes ' +
+        d.before.nodes.toLocaleString() + ' → ' + d.nodes.toLocaleString() + ' · Edges ' +
+        d.before.edges.toLocaleString() + ' → ' + d.edges.toLocaleString();
+      if (feedBusy) await loadWMData();
+    }
+  } catch (e) {
+    status.textContent = e.message;
+  }
+  feedBusy = false;
+  btn.disabled = false;
 }
 
 async function saveWMFeedConfig() {
@@ -2262,7 +2428,8 @@ async function saveWMFeedConfig() {
     const data = await resp.json();
     const statusEl = document.getElementById('wmFeedStatus');
     if (data.ok) {
-      statusEl.textContent = 'Saved. Web collection applies to the next sandbox. Initialization applies to a fresh checkpoint.';
+      statusEl.textContent = 'Saved for new checkpoints. Feed World Model adds a pass to this checkpoint.';
+      feedEdited = false;
       statusEl.style.color = 'var(--green)';
     } else {
       statusEl.textContent = 'Error: ' + (data.error || 'Unknown');
@@ -2310,14 +2477,20 @@ async function saveNodeLimit() {
 }
 
 async function saveSleepstateToggle() {
-  const enabled = document.getElementById('sleepstateToggle').checked;
+  const toggle = document.getElementById('sleepstateToggle');
+  const enabled = toggle.checked;
+  toggle.disabled = true;
   try {
-    await fetch('/an-config', {
+    const response = await fetch('/an-config', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({sleepstate_enabled: enabled})
     });
-  } catch(e) { console.error('Failed to save sleepstate toggle:', e); }
+    if (!response.ok || !(await response.json()).ok) throw Error('Could not save Sleepstate');
+  } catch(e) {
+    toggle.checked = !enabled;
+    alert(e.message);
+  } finally { toggle.disabled = false; }
 }
 
 async function loadSleepstateToggle() {
@@ -2512,7 +2685,27 @@ function renderQKPIs() {
     Math.max(qData.questions.filter(q => !q.retired && q.attempts > 0).length, 1) : 0;
   const passagesText = s.passages ? `${s.passages} passages` : `${Object.keys(s.types || s.tiers || {}).length} types`;
 
-  document.getElementById('qKpiRow').innerHTML = `
+  const row = document.getElementById('qKpiRow');
+  if (document.getElementById('qDbSelect').value === 'textprod') {
+    const pct = x => x == null ? '—' : (100 * x).toFixed(2) + '%';
+    const gain = s.avg_gain == null ? '—' : (s.avg_gain > 0 ? '+' : '') + (100 * s.avg_gain).toFixed(2) + ' pp';
+    const card = (label, value, detail) =>
+      `<div class="kpi"><div class="label">${label}</div><div class="value">${value}</div><div class="sub">${detail}</div></div>`;
+    const masteredRetired = s.retire_reasons?.mastered ??
+      qData.questions.filter(q => q.retired && q.retire_reason === 'mastered').length;
+    const solved = s.solved_once ?? qData.questions.filter(q => !q.retired && q.correct > 0).length;
+    row.innerHTML = [
+      card('Active questions', s.active.toLocaleString(), totalAtt.toLocaleString() + ' total attempts'),
+      card('Retired', s.retired.toLocaleString(), 'of ' + s.total.toLocaleString() + ' questions'),
+      card('Avg accuracy', pct(s.avg_accuracy === undefined ? avgRate : s.avg_accuracy), 'Lifetime per active question tried'),
+      card('Recent accuracy', pct(s.recent_accuracy), 'Up to 10 attempts per active question'),
+      card('Recent − lifetime', gain, s.recent_count === undefined ? 'Restart dashboard for recent stats' : s.recent_count ? pct(s.recent_accuracy - s.avg_gain) + ' lifetime · ' + s.recent_count.toLocaleString() + ' matched' : 'Waiting for attempts'),
+      card('Mastered', masteredRetired.toLocaleString(), 'Retired for mastery'),
+      card('Correct at least once', pct(s.active ? solved / s.active : null), solved.toLocaleString() + ' of ' + s.active.toLocaleString() + ' active')
+    ].join('');
+    return;
+  }
+  row.innerHTML = `
     <div class="kpi"><div class="label">Active Questions</div><div class="value">${s.active}</div><div class="sub">${s.total} total, ${s.retired} retired</div></div>
     <div class="kpi"><div class="label">Total Attempts</div><div class="value">${totalAtt.toLocaleString()}</div><div class="sub">${passagesText}</div></div>
     <div class="kpi"><div class="label">Avg Success Rate</div><div class="value ${avgRate >= 0.4 ? 'green' : avgRate >= 0.25 ? 'yellow' : 'red'}">${(avgRate * 100).toFixed(1)}%</div><div class="sub">random ≈ 20%</div></div>
@@ -2754,13 +2947,29 @@ function renderExploration(steps, summary) {
   document.getElementById('sbExits').textContent = steps.length ? exits+' / '+forced : '—';
 }
 
-function renderSandboxPair(summary) {
+function renderSandboxPair(summary, steps, header) {
+    const time = summary?.comparison?.tripwire ?? summary?.tripwire ??
+      steps.find(step => step.tripwire)?.tripwire ?? header?.tripwire;
+    document.getElementById('sbHits').textContent = time?.hits ?? '—';
+    document.getElementById('sbBudget').textContent = time?.budget ?? '—';
+    document.getElementById('sbSince').textContent = !time ? '' :
+      time.hit_step ? 'Hit on step ' + time.hit_step :
+      time.since == null ? 'No hits yet' : time.since + ' sessions since last hit';
+    document.getElementById('sbEarned').textContent = !time ? '' :
+      '+' + time.earned + ' total · +' + time.added + ' this session' +
+      (summary?.timed_out ? ' · timeout, unsaved' : '');
     const pair = summary?.comparison;
     const learned = pair?.protocol === "reward_head_online_v1" ? pair : null;
     document.getElementById('sbLearning').textContent = learned?.n ? (100*learned.pre).toFixed(1)+'% → '+(100*learned.post).toFixed(1)+'%' : '—';
     document.getElementById('sbLearningDetail').textContent = learned?.n ?
       'E'+pair.epoch+' · '+learned.n+' matched prompts · '+learned.updates+' updates · '+
       (learned.applied ? 'Applied to trainer' : learned.learning_mode === 'continual' ? 'Not applied' : 'Trial only') : 'Awaiting learning session';
+    const micro = pair?.sandbox_self_tests;
+    if (micro) {
+      document.getElementById('sbLearningDetail').textContent +=
+        ' · Byte tests ' + micro.correct + '/' + micro.tests +
+        ' correct · ' + micro.eligible_bytes.toLocaleString() + ' eligible bytes';
+    }
     document.getElementById('sbDelta').textContent = learned?.n ? pair.delta_pp.toFixed(2)+' pp' : '—';
     document.getElementById('sbPanel').textContent = learned?.n ? 'E'+pair.epoch+' · '+pair.n+' prompts · '+pair.gained+' gained, '+pair.lost+' lost' : '';
     const check = learned?.precision;
@@ -2782,7 +2991,7 @@ function loadSandboxData() {
 
     const steps = d.steps || [];
     const summary = d.summary;
-    renderSandboxPair(summary);
+    renderSandboxPair(summary, steps, d.header);
     renderExploration(steps, summary);
     const info = d.info;
     const running = d.running;
@@ -3072,7 +3281,7 @@ function loadSnapshot() {
 
     const steps = d.steps || [];
     const summary = d.summary || {};
-    renderSandboxPair(summary);
+    renderSandboxPair(summary, steps, d.header);
     renderExploration(steps, summary);
     const info = d.info;
 
@@ -3148,7 +3357,11 @@ function loadSnapshot() {
 
 // ═══════════════════ INIT ═══════════════════
 
-setInterval(() => { if (document.getElementById('autoRefresh').checked) loadData(); }, 30000);
+setInterval(() => {
+  if (!document.getElementById('autoRefresh').checked) return;
+  loadData();
+  if (document.getElementById('tab-experience').classList.contains('active')) experienceView.refresh();
+}, 30000);
 setInterval(checkTrainStatus, 5000);
 loadData();
 checkTrainStatus();

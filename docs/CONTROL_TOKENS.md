@@ -1,8 +1,8 @@
 # Control Token Registry
 
-The local incremental trainer configures 59 of 71 defined controls as of 19 December 2026. The [architecture spec](ARCHITECTURE_SPEC.md#tools) describes the local tool paths. The shutter runs during input processing and sleepstate without consuming a control action. Usage figures below are historical snapshots. A configured token may be unavailable on a particular step.
+The local incremental trainer configures 59 of 73 defined controls as of 20 December 2026. The [architecture spec](ARCHITECTURE_SPEC.md#tools) describes the local tool paths. The shutter runs during input processing and sleepstate without consuming a control action. Usage figures below are historical snapshots. A configured token may be unavailable on a particular step.
 
-Sparse byte tests run automatically on eligible input. They do not add a control. The [sandbox-only plan](SANDBOX_ONLY.md#does-the-agent-need-a-file-control) evaluates the existing Writing page before introducing any file action.
+Sparse byte tests run automatically on eligible input. They do not add a control. The [sandbox-only plan](SANDBOX_ONLY.md#does-the-agent-need-a-file-control) describes the gated live sandbox controls `createFile` and `runFile`.
 
 ## Sandbox controls
 

@@ -1,0 +1,19 @@
+#worldView {overflow-wrap:anywhere}
+#worldView h2,#worldView .wvTools {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#worldView :is(button,input,select) {background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:6px;font:inherit;padding:6px 10px;max-width:100%}
+#worldView button,#worldView summary,#worldView svg g {cursor:pointer}
+#worldView button:hover,#worldView button[aria-pressed=true] {color:var(--accent);border-color:var(--accent)}
+#worldView #wvStatus,#wvStats,#wvCaption,#wvNote,#wvNode {font-size:13px;color:var(--muted);font-weight:400}
+#wvMatches button {margin:6px 4px 0 0}
+.wvGrid {display:grid;grid-template-columns:minmax(170px,1fr) minmax(0,3fr);gap:18px;margin:16px 0}
+#wvActive,#wvList,#wvLinks {max-height:390px;overflow:auto}
+#worldView #wvActive button {display:flex;justify-content:space-between;width:100%;margin:2px 0;background:linear-gradient(90deg,#204442 var(--bar),transparent var(--bar));font-family:monospace;gap:10px}
+#worldView svg {display:block;width:100%;max-height:360px}
+#worldView svg text {font:14px monospace;fill:var(--text)}
+#worldView svg g:hover text {fill:var(--accent)}
+#worldView details {padding:10px 0;border-top:1px solid var(--border);margin-top:10px}
+#worldView summary {color:var(--accent);margin-bottom:6px}
+#worldView th,#worldView td {text-align:left;padding:5px 8px;white-space:nowrap;font-size:12px}
+#worldView td button {max-width:220px;overflow:hidden;text-overflow:ellipsis}
+#worldView select {margin:10px 0}
+@media(max-width:820px){.wvGrid{grid-template-columns:minmax(0,1fr)}#wvActive{max-height:160px}}

@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 from src.utils.run_io import check_model_space, check_space, exclusive_run
 from scripts.train_incremental import CKPT_PATH, HISTORY_PATH, HEAD_TARGET, build_optimizers
 from scripts.train_focused import build_an
-from scripts.value_rate import TARGET as VALUE_TARGET
+from src.world_model.byte_test import ByteTests, VALUE_TARGET
 from scripts.checkpoint_storage import compact, dashboard_link
 from src.tools.text_gen import TextGenTool
 from src.world_model.token_graph_world_model import TokenGraphWorldModel
@@ -54,21 +54,34 @@ def archive():
     return folder
 
 
-def new_state(byte_shutter=False, direct_pack=False):
+def new_state(byte_shutter=False, direct_pack=False, *, feed_sources=None):
+    from scripts.feed_world_model import apply_sources, SOURCES
+    from src.world_model.capacity import budgets
+    from src.utils.run_io import read_json_retry
+    path = ROOT / 'dashboard/config.json'
+    config = read_json_retry(path) if path.exists() else {}
+    if feed_sources is None:
+        feed_sources = config.get('wm_feed_sources', {k: True for k in SOURCES - {'web_pages'}})
+    selected = {name for name, enabled in feed_sources.items() if enabled}
     wm = TokenGraphWorldModel()
+    wm.node_limit, wm.edge_limit = budgets(config)
     if direct_pack:
         wm.input_mode = "direct_v1"
-    seeded = 0
     if byte_shutter or direct_pack:
         wm.enable_shutter()
-        from src.tools.web_encoder import seed
-        seeded = seed(wm)
+    else:
+        selected.discard('web_pages')
+    counts, seeded = apply_sources(wm, selected, ROOT)
     an, scorer = build_an(wm), build_an(wm)
+    tests = ByteTests()
+    tests.bind(an)
     policy, scoring, heads = build_optimizers(an, scorer)
     generator = TextGenTool()
     generator.build_vocab_from_wm(wm)
     generator._init_model()
-    return dict(epoch=0, web_seed_bytes=seeded, value_target=VALUE_TARGET, value_rate_state={}, wm_state=wm.state_dict(), an_state=an.state_dict(),
+    return dict(epoch=0, continual={"exact_only": True}, web_seed_bytes=seeded, initial_feed=dict(counts=counts, nodes=len(wm.vocab),
+                edges=len(wm._edges) + wm.split_count, archived_web=bool(seeded and 'web_archive' in selected)),
+                value_target=VALUE_TARGET, byte_self_test=tests.state_dict(), wm_state=wm.state_dict(), an_state=an.state_dict(),
                 scoring_an_state=scorer.state_dict(), opt_state=policy.state_dict(),
                 scoring_opt_state=scoring.state_dict(), head_opt_state=heads.state_dict(),
                 head_target=HEAD_TARGET, textgen_state=generator.state_dict(),
@@ -76,12 +89,12 @@ def new_state(byte_shutter=False, direct_pack=False):
                 overall_accuracy=0.0)
 
 
-def install(restore=None, *, byte_shutter=False, direct_pack=False):
+def install(restore=None, *, byte_shutter=False, direct_pack=False, pretrain=False):
     with exclusive_run(MODEL.parent / ".auto_train.lock"), exclusive_run(MODEL.parent / ".trainer.lock"):
-        _install(restore, byte_shutter=byte_shutter, direct_pack=direct_pack)
+        _install(restore, byte_shutter=byte_shutter, direct_pack=direct_pack, pretrain=pretrain)
 
 
-def _install(restore=None, *, byte_shutter=False, direct_pack=False):
+def _install(restore=None, *, byte_shutter=False, direct_pack=False, pretrain=False):
     MODEL.parent.mkdir(exist_ok=True)
     if restore:
         check_space(MODEL.parent, sum((restore / p).stat().st_size for p in FILES
@@ -99,7 +112,12 @@ def _install(restore=None, *, byte_shutter=False, direct_pack=False):
                     continue
                 shutil.copy2(restore / path, dest)
             elif path == MODEL:
-                torch.save(new_state(byte_shutter=byte_shutter, direct_pack=direct_pack), dest)
+                initial = new_state(byte_shutter=byte_shutter, direct_pack=direct_pack)
+                if pretrain:
+                    from scripts.start_examples import initialize
+                    initialize(initial)
+                torch.save(initial, dest)
+                del initial
             elif path == HISTORY:
                 dest.write_text("[]")
             elif not path.exists():
@@ -113,7 +131,7 @@ def _install(restore=None, *, byte_shutter=False, direct_pack=False):
         if not restore:
             assert state["wm_state"]["input_mode"] == ("direct_v1" if direct_pack else "bands")
             assert state["epoch"] == 0
-            assert bool(state["wm_state"]["vocab"]) == bool(state["web_seed_bytes"])
+            assert bool(state["wm_state"]["vocab"]) == bool(state["initial_feed"]["counts"])
             assert not any(state[k]["state"] for k in ("opt_state", "head_opt_state", "scoring_opt_state"))
         backup = archive()
         written = []
@@ -129,7 +147,12 @@ def _install(restore=None, *, byte_shutter=False, direct_pack=False):
                 else:
                     path.unlink()
             raise
-        print(f"Checkpoint epoch {state['epoch']} ready. Previous run archived in {backup}")
+        summary = state.get("pretraining")
+        note = f" Pretrained on {summary['prompts']} examples." if pretrain and summary else ""
+        if not restore:
+            feed = state["initial_feed"]
+            note += f" Fed {sum(feed['counts'].values()):,} sequences from {len(feed['counts'])} sources. Starting graph has {feed['nodes']:,} nodes and {feed['edges']:,} edges."
+        print(f"Checkpoint epoch {state['epoch']} ready.{note} Previous run archived in {backup}")
 
 
 if __name__ == "__main__":
@@ -142,6 +165,8 @@ if __name__ == "__main__":
         if not match:
             raise ValueError("Invalid archive name")
         install(MODEL.parent / "archives" / match[1])
+    elif sys.argv[1:] == ["--direct-pack", "--pretrain"]:
+        install(direct_pack=True,pretrain=True)
     elif sys.argv[1:] == ["--direct-pack"]:
         install(direct_pack=True)
     elif sys.argv[1:] == ["--byte-shutter"]:

@@ -25,7 +25,7 @@ class SandboxScheduleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.object(snapshots, "ROOT", folder):
             model = Path(folder) / trainer.CKPT_PATH
             model.parent.mkdir()
-            state = new_state()
+            state = new_state(feed_sources={})
             state["epoch"] = 30
             torch.save(state, model.with_name("incremental_v43_ctx_only.pt"))
             torch.save(state, model.with_name("leading_model.pt"))

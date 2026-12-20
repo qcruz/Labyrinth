@@ -36,15 +36,13 @@ Start with the full and no-byte-test branches from the same E0, plus the frozen 
 
 ## Does the agent need a file control?
 
-**Recommendation for the first run.** Keep the action set fixed. The Writing page already appends text to a host-managed journal. A voluntary `edit` can reopen the last note in that session. Reset clears the handle. Through E550 the agent made five saves and no observed reopenings in 22 sessions. A new write action alone would leave the retrieval problem in place.
+Live automatic sessions have two optional controls. They are disabled in trials, manual observations and question training. The existing Writing journal and inline Python editor remain separate. Compare guided capability checks with spontaneous use. Record the control and file_status in visit I/O. File actions earn no special bonus.
 
-Test a simple sequence first. Save a short fact, leave the page, reopen it, revise it and use it later. Separate guided capability checks from spontaneous use. Compare recall with the notebook open and closed. If a later session needs a persistent artifact, test bounded listing and retrieval by opaque ID before expanding the action vocabulary.
+1. On Writing or Python, assemble the exact draft `amber orbit ledger 47 py print(6*7)` and select `createFile`. Replace `py` with `txt`, `md`, `csv` or `json` for inert text. A single space separates the extension from the nonempty body. Extensions label UTF-8 text without validating its format.
+2. On Python, assemble exactly `silver comet execute 83` and select `runFile`. Only the current session’s own Python file is eligible. The worker evaluates verified text using the existing restricted subset with a one-second timeout. No arbitrary filenames, imports, shell, file access or automatic execution. The phrases are selection challenges and can appear in draft logs. They are not credentials.
 
-**Proposed constraints for a future file experiment.** These are design choices, not active permissions or implemented limits.
+Each session can create once and run once. All checkpoints share a ten-minute creation cooldown and a one-hour execution cooldown. A reserved attempt spends its slot even on rejection or timeout. A private manifest records both timestamps outside the artifact folder. A missing or inconsistent inventory blocks use. Check the store manually after interrupted writes.
 
-- Use a dedicated local folder outside the repository, such as `~/Library/Application Support/Labyrinth/SandboxFiles/<run-id>/`. The host supplies the run ID and generates file names. The agent supplies only plain UTF-8 content. Allow no paths, overwrites, links, execution or automatic imports into training.
-- Allow at most one successful creation per session and require at least 600 elapsed seconds between creations across sessions. Persist the last successful write outside restorable model state. Serialize checks and creation, reject clock rollback and enforce limits across workers. Return a short status to the agent.
-- Limit each file to 4 KiB and the run to 32 files and 128 KiB. Clean up expired, host-registered artifacts older than seven days at startup and after sessions. Never follow links or remove unrelated files. If cleanup cannot verify ownership or capacity, decline the write.
-- Test duplicate requests, concurrent attempts, restart, rollback, quota exhaustion, expired files and interrupted sessions. Record counts and reason codes without publishing note contents. Measure later successful use rather than rewarding file creation.
+The host assigns random filenames inside `~/Library/Application Support/Labyrinth/FileStore/SandboxFiles/`. Limits are 32 files, 128 KiB total and 4 KiB per file. Python has a 1 KiB and 32-line limit. Session startup and file actions remove verified files aged seven days or more. Unrecognized entries block cleanup. There is no cross-session open or listing action.
 
 [Roadmap](../ROADMAP.md) · [Sandbox mechanics](SANDBOX_LEARNING.md) · [Architecture](ARCHITECTURE_SPEC.md)

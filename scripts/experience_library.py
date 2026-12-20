@@ -68,10 +68,22 @@ def load(path):
     return wm, an.eval(), scorer.eval(), state['epoch']
 
 
+class RecordedProbe(ProbeEnv):
+    """Only a matching recorded request may supply a tool result during replay."""
+    def _dispatch_control(self, chosen, info):
+        if chosen in {"«runPython»","«generate»","«generateConstrained»"}:
+            trace = self.recorded.get(self.step_count-1)
+            if trace is None or self._tool_input() != trace[0]:
+                self.invalid_trace = True
+                return 0.
+            return self._activate_tool_output(trace[1])
+        return super()._dispatch_control(chosen,info)
+
+
 class Replay:
     def __init__(self, wm, policy, scorer):
         self.wm, self.policy, self.scorer = wm, policy, scorer
-        self.env = ProbeEnv(max_rounds=1)
+        self.env = RecordedProbe(max_rounds=1)
         self.env.set_tools(wm, an=policy, teach_controls=False)
         self.env._enabled_controls = set(ENABLED_CONTROLS)
         self.env._scoring_an = scorer
@@ -84,6 +96,8 @@ class Replay:
         g.pack_nodes, g.pack_links = {}, {}
         g.reset_memory()
         env.question = q
+        env.invalid_trace = False
+        env.recorded = q.get('experience',{}).get('tools',{})
         env.reset()
         prompt = tuple(env.get_initial_context())
         if self.prompt != prompt:
@@ -115,7 +129,7 @@ class Replay:
                 logits, _ = self.policy((ctx,opts))
             action = controls.index(plan[i]) if plan else int(logits.argmax())
             name = controls[action]
-            if name not in SAFE:
+            if name not in getattr(self, 'allowed', SAFE):
                 return None
             if capture or not plan:
                 self.policy.select_transition(action)
@@ -124,6 +138,8 @@ class Replay:
                 fam = g.compute_familiarity()
                 fp = g.compute_activation_fingerprint()
             _, reward, done, info = env.step(action)
+            if env.invalid_trace:
+                return None
             step = dict(action=name, target=action, reward=float(reward))
             if capture:
                 delta = {j:g._ctx_activation.get(j,0.)-act.get(j,0.)

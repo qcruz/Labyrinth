@@ -34,6 +34,12 @@ const experienceView = (() => {
       if (!response.ok) throw Error('Library unavailable');
       data=await response.json();
       if (data.error) throw Error(data.error);
+      const counts=data.starting;
+      el('startTotal').textContent=num(counts?.prompts);
+      el('startCounts').textContent=counts ?
+        'Unique prompts for direct checkpoints · '+num(counts.steps)+' actions' :
+        'Sample count unavailable. Refresh the library after restarting the dashboard server.';
+      el('pretrainedCkptBtn').disabled=!counts?.prompts;
       const picker=el('expLibrary'),old=picker.value;
       picker.replaceChildren(...data.libraries.map(l=>new Option(l.name,l.name)));
       if (data.libraries.some(l=>l.name===old)) picker.value=old;
@@ -45,7 +51,12 @@ const experienceView = (() => {
       el('expModels').innerHTML=data.models.map(m=>'<tr><td>'+esc(m.name)+'</td><td>'+esc(m.kind)+'</td><td>'+m.start+'</td><td>'+num(m.rows)+'</td><td>'+num(m.n)+'</td><td>'+pct(m.before)+'</td><td style="color:var(--accent)">'+pct(m.after)+'</td><td>'+num(m.seconds)+' s</td></tr>').join('') || '<tr><td colspan="8">No training results yet.</td></tr>';
       renderSelected();
       if (job?.running) timer=setTimeout(refresh,3000);
-    } catch(e) {el('expWarning').textContent=e.message;}
+    } catch(e) {
+      el('startTotal').textContent='—';
+      el('startCounts').textContent='Sample count unavailable';
+      el('pretrainedCkptBtn').disabled=true;
+      el('expWarning').textContent=e.message;
+    }
   }
   async function start(action) {
     if (busy) return;

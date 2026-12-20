@@ -117,6 +117,30 @@ class FeedbackTests(unittest.TestCase):
             self.assertEqual(row[9], -.2)
         self.assertAlmostEqual(report["generated_per_action"], .01)
 
+    def test_time_extension_on_final_step(self):
+        from unittest.mock import patch
+        from src.environments.sandbox import SandboxEnv
+        from src.environments.control_env import CTRL_SUBMIT
+        from scripts.sandbox_time import SessionTime
+        resolve = SandboxEnv.resolve_control
+        def scripted(env, action):
+            if env.step_count in (0, 319, 321):
+                env.string_buffer = ["more", "time"]
+                if env.step_count == 0:
+                    return "«skip»", CTRL_SUBMIT, 1, {"round_cap_forced": True}
+                return CTRL_SUBMIT, CTRL_SUBMIT, 1, {}
+            return resolve(env, action)
+        trace = []
+        model = self.an.eval()
+        with tempfile.TemporaryDirectory() as folder, patch.object(SandboxEnv, "resolve_control", scripted):
+            result = trainer.run_sandbox_observation(
+                self.wm, model, max_steps=320, learner=sandbox.SandboxLearner(model),
+                trial_dir=folder, clock=SessionTime({}), trace=trace)
+        self.assertEqual(result["actions"], 324)
+        self.assertEqual(result["updates"], 6)
+        self.assertEqual(result["tripwire"]["hits"], 1)
+        self.assertEqual([x["step"] for x in trace[:-1] if "tripwire" in x], [320])
+
     def test_credit_across_online_updates(self):
         from unittest.mock import patch
         from scripts.train_focused import ppo_update

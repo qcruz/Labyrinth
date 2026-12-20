@@ -52,6 +52,9 @@ def clear_counts(db, data):
         for key in ("attempts", "correct_count", "last_used", "label_attempts", "label_hits"):
             if key in q:
                 q[key] = 0
+        if db == "textprod":
+            q.pop("recent_results", None)
+            q.pop("retry_start_attempts", None)
         # Math and WikiComp store their actual answer in 'correct'.
         if db in ("gentrain", "textprod") and type(q.get("correct")) is int:
             q["correct"] = 0
@@ -59,7 +62,7 @@ def clear_counts(db, data):
             q["retired"] = False
             q.pop("retire_reason", None)
     stats = data.setdefault("stats", {})
-    for key in ("total_attempts", "retired_hopeless", "unretired", "last_rerank"):
+    for key in ("total_attempts", "retired_hopeless", "retired_mastered", "last_rotation", "unretired", "last_rerank"):
         if key in stats:
             stats[key] = 0
 

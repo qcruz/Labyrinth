@@ -2,6 +2,16 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 114 · 20 December 2026 · Persistent next-byte self-tests and lifetime accuracy
+
+**Scope.** Publish the accumulated local source, dashboard, tests and project notes through the persistent reader update. Training and evaluation remain separate. The [sandbox-only milestone](docs/SANDBOX_ONLY.md) is still planned.
+
+- Added gated sandbox file creation and restricted Python execution with shared cooldowns, per-session limits and bounded storage. See [file controls](docs/SANDBOX_ONLY.md#does-the-agent-need-a-file-control).
+- The earlier confidence head forecast familiarity changes. In a diagnostic copy at E640 its correlation with its own target was +0.618, compared with +0.047 for submission correctness. A drop in reward alignment followed the E625 sandbox session. Causation was not established.
+- Retargeted confidence and reward to sampled prediction success, novelty to relative familiarity and value to a single cumulative hit fraction. Ordinary question rewards continue to train the policy. Sandbox action credit incorporates expected and observed accuracy changes and a small discovery bonus.
+- Replaced isolated 32-byte graph reconstruction with [persistent prefix reads](docs/ARCHITECTURE_SPEC.md#sparse-next-byte-self-tests) on training, replenishment and automatic sandbox exposures. The reader uses the existing graph and the already revealed prefix. It leaves no speculative graph writes. Lifetime hit counts carry forward. The dashboard separates calibration series by reader.
+- Validation passed all 245 Python tests and the inline dashboard JavaScript syntax check. Tests covered prompt and media ordering, suffix independence, context beyond 32 bytes, learned edges, live activation, both graph encoders and graph isolation. A disposable copy of the new E20 checkpoint completed E21, with 19 prior tests and one new miss. This verifies operation only. Compare calibration and actual hit rate after more samples before claiming a performance gain.
+
 ## Session 113 · 20 December 2026 · Sandbox-only learning is the next major milestone
 
 **Decision.** Test whether sandbox experience alone improves unseen-task accuracy after initialization, and whether learned skills survive consolidation and restart. [Experiment and decision criteria](docs/SANDBOX_ONLY.md) · [Current local specification](docs/ARCHITECTURE_SPEC.md) · [Roadmap](ROADMAP.md)

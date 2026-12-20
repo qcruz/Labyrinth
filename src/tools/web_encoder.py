@@ -26,7 +26,7 @@ def capture(slot, source, root=ROOT):
         stream.write(encode(source))
 
 
-def collection(root=ROOT):
+def collection(root=ROOT, *, archive=None):
     """Yield local page bytes and host-only provenance. Never mix collections."""
     from src.utils.run_io import read_json_retry
     config = root / "dashboard/config.json"
@@ -34,7 +34,9 @@ def collection(root=ROOT):
         feeds = read_json_retry(config).get("wm_feed_sources", {}) if config.exists() else {}
     except (OSError, ValueError):
         return
-    if feeds.get("web_archive", False):
+    if archive is None:
+        archive = feeds.get("web_archive", False)
+    if archive:
         folder = root / "data/web/archive_v1"
         try:
             records = json.loads((folder / "manifest.json").read_text(encoding="utf8"))

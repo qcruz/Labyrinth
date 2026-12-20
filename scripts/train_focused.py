@@ -14,6 +14,7 @@ import torch
 import torch.nn.functional as F
 
 from src.world_model.token_graph_world_model import TokenGraphWorldModel
+from src.world_model.byte_test import learn_input, correlations, pearson, current_tests
 from src.neural_net.transformer_action_network import TransformerActionNetwork
 from src.environments.equivalence_proof import EquivalenceProofEnv
 from src.environments.facts_qa import FactsQAEnv
@@ -87,6 +88,30 @@ def _question_returns(rewards, corrects):
     return returns
 
 
+def alignment_by_outcome(confidence, targets, steps, forced):
+    """Keep action costs separate from scored outcomes, including capped rounds."""
+    groups = {name: [] for name in ("ordinary", "submitted", "forced", "voluntary")}
+    for c, step, capped in zip(confidence, steps, forced, strict=True):
+        row = (c, step[8], step[9], step[6])
+        if step[6] < 0:
+            groups["ordinary"].append(row)
+        else:
+            groups["submitted"].append(row)
+            groups["forced" if capped else "voluntary"].append(row)
+    result = {"confidence_target": pearson(confidence, targets)}
+    for name, rows in groups.items():
+        if not rows:
+            continue
+        c, predicted, observed, correct = zip(*rows)
+        result[name] = dict(samples=len(rows),
+                            confidence_reward=pearson(c, predicted),
+                            confidence_observed_reward=pearson(c, observed),
+                            reward_observed=pearson(predicted, observed),
+                            confidence_correct=pearson(c, correct),
+                            reward_correct=pearson(predicted, correct))
+    return result
+
+
 def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
     """Collect episodes with per-step familiarity/transition tracking.
 
@@ -94,6 +119,7 @@ def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
         intrinsic_blend: 0.0 = pure environment reward, 1.0 = pure intrinsic reward.
             Training starts at 0.0 and increases as heads become accurate.
     """
+    tests = current_tests()
     all_steps = []
     submit_samples = []  # (ctx_t, opt_t, correct_idx) for channel weight training
     # Per-step head training samples: (ctx_t, opt_t, novelty_target, conf_target)
@@ -106,6 +132,7 @@ def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
     # Head tracking (every step, all environments)
     novelty_skill_shadows = []
     context_forecasts = []
+    forced_flags = []
     all_conf_preds = []       # confidence predictions (transition confidence)
     all_conf_targets = []     # scaled familiarity changes
     all_nov_preds = []        # predicted activation changes
@@ -142,13 +169,15 @@ def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
         step_nov_preds = []
         value_inputs = []
         step_ctx_opts = []  # (ctx_t, opt_t) for head training
+        recording = getattr(env, "replay_state", None) is not None
+        if recording:
+            env.replay_trace = []
         current_combo = []  # track control sequence per submit cycle
         _round_step_count = 0
         _round_controls = set()
         wm.reset_memory()
         env.reset()
-        if getattr(wm, "byte_shutter", None):
-            wm.byte_shutter.learn(wm, env.get_initial_context())
+        learn_input(wm, env.get_initial_context(), sampled=getattr(env, "activates_prompt", False))
         done = False
         if not getattr(env, "activates_prompt", False):
             wm.activate_context(env.get_initial_context())
@@ -199,7 +228,26 @@ def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
             else:
                 rew_preds.append(rp.item() if rp is not None else 0.0)
             before = (wm.compute_familiarity(), wm.compute_activation_fingerprint())
+            if hasattr(env, "view_epoch"):
+                from scripts.world_view import sample
+                sample(wm, env, env.options[action.item()], rew_preds[-1], vals[-1])
+            question = getattr(env, "_current_question", None)
+            if recording:
+                import heapq
+                active = heapq.nlargest(8, wm._ctx_activation.items(), key=lambda pair: pair[1])
+                activation = [(wm.reverse_vocab.get(i,""),float(v)) for i,v in active]
             obs, reward, done, info = env.step(action.item())
+            if recording:
+                from scripts.internal_replay import capture
+                capture(wm,env,question,info,info.get("control"),reward,rew_preds[-1],
+                        vals[-1],_conf_pred,_nov_pred,activation,ctx_t,opt_t,action.item())
+            if "outcome" in info and getattr(env, "start_examples", None) is not None:
+                from scripts.start_examples import collect
+                collect(env, wm.input_mode, question, current_combo + [info["control"]],
+                        info, ctxs, opts_list, actions)
+            if "outcome" in info and getattr(env, "on_answer", None):
+                env.on_answer(question, current_combo + [info.get("control")], info)
+            forced_flags.append(bool(info.get("forced_submit")))
             rews.append(reward)
 
             after = info.get("transition_end")
@@ -271,8 +319,8 @@ def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
 
             # Re-activate on new question (context changes per round)
             if info.get("new_question"):
-                if not done and getattr(wm, "byte_shutter", None):
-                    wm.byte_shutter.learn(wm, env.get_initial_context())
+                if not done:
+                    learn_input(wm, env.get_initial_context(), sampled=getattr(env, "activates_prompt", False))
                 if not getattr(env, "activates_prompt", False):
                     wm.clear_context_activation()
                     wm.activate_context(env.get_initial_context())
@@ -306,6 +354,8 @@ def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
             raw_magnitude = sum(abs(a - b) for a, b in zip(fp_before, fp_after)) / 8.0
             nov_target = 1.0 / (1.0 + _math.exp(-(raw_magnitude * NOV_SCALE - NOV_SHIFT)))
 
+            if tests is not None:
+                nov_target = tests.novelty(fam_before, "live")
             all_nov_preds.append(step_nov_preds[t])
             all_nov_targets.append(nov_target)
             all_conf_preds.append(step_conf_preds[t])
@@ -498,6 +548,11 @@ def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
         "novelty_skill_shadow": _mean(novelty_skill_shadows),
         "intrinsic_blend": intrinsic_blend,
     }
+    head_alignment["alignment_by_outcome"] = alignment_by_outcome(
+        all_conf_preds, all_conf_targets, all_steps, forced_flags)
+    head_alignment["head_correlations"] = correlations(
+        all_conf_preds, all_nov_preds, all_value_preds,
+        [s[8] for s in all_steps], [s[9] for s in all_steps])
     return all_steps, acc, control_counts, combo_counts, submit_samples, ppl, rew_pred_mae, rew_pred_corr, head_alignment, qtype_agg, head_train_samples, behavior
 
 
@@ -506,7 +561,8 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
                head_optimizer=None, head_train_samples=None, value_batch=None):
     if not all_steps:
         return
-    if value_batch is None:
+    predictive = getattr(an, "predictive", False)
+    if not predictive and value_batch is None:
         # Standalone focused training keeps the same stream on its model.
         if not hasattr(an, "_rate_state"):
             an._rate_state = {}
@@ -551,7 +607,7 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
 
             # All executed actions have a measured immediate outcome. A forced
             # submission is one transition with the action cost and outcome.
-            if reward_pred is not None and reward_pred.dim() == 2:
+            if not predictive and reward_pred is not None and reward_pred.dim() == 2:
                 observed = reward_pred.new_tensor([s[9] for s in steps])
                 chosen = reward_pred.gather(1, act_b.unsqueeze(1)).squeeze(1)
                 batch_loss = batch_loss + 0.3 * F.mse_loss(chosen, observed)
@@ -561,7 +617,7 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
 
         if total_steps > 0:
             avg_loss = total_loss / total_steps
-            if value_batch:
+            if value_batch and not predictive:
                 features, targets = value_batch
                 pred = an.value_head(features.to(v)).squeeze(-1)
                 # Squared loss estimates mean reward, including rare successes.
@@ -618,7 +674,18 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
     # Confidence + Novelty head training (universal, every step, all environments)
     # Confidence: MSE on familiarity direction (predict whether familiarity increases/decreases)
     # Novelty: MSE on state change magnitude (predict how much activation landscape changes)
-    if head_train_samples:
+    if head_train_samples and predictive:
+        # Only novelty has an observable target on every action. Confidence,
+        # reward and value receive labels exclusively on sampled observations.
+        ctx = torch.stack([s[0] for s in head_train_samples]).detach()
+        target = ctx.new_tensor([s[2] for s in head_train_samples])
+        opt = head_optimizer or optimizer
+        opt.zero_grad(set_to_none=True)
+        loss = F.mse_loss(an.novelty_head(ctx).flatten(), target)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(an.novelty_head.parameters(), .5)
+        opt.step()
+    elif head_train_samples:
         train_transition_heads(an, head_train_samples, head_optimizer or optimizer)
 
 

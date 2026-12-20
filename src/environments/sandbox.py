@@ -33,7 +33,7 @@ import random
 import torch
 from .control_env import (
     ControlEnv, ALL_CONTROL_TOKENS,
-    CTRL_RUN_PYTHON, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP, CTRL_OPTION_STATE,
+    CTRL_CREATE_FILE, CTRL_RUN_FILE, CTRL_RUN_PYTHON, CTRL_SUBMIT, CTRL_ABSORB, CTRL_SKIP, CTRL_OPTION_STATE,
     CTRL_ABSORB_SELECTIVE, CTRL_ABSORB_WEAK,
 )
 
@@ -357,6 +357,8 @@ class SandboxEnv(ControlEnv):
         from .study import ReadingRoom
         self._room = ReadingRoom(self._catalog,self.online_search)
         self._last_note = None
+        if self.files is not None:
+            self.files.reset()
         self._conversation = []
         self._board = None
         self._chat_remaining = 20.0
@@ -378,7 +380,9 @@ class SandboxEnv(ControlEnv):
     def _load_media(self):
         super()._load_media()
         if "html" in self._page_content:
-            self.present_web(self._page_content["html"],refresh=False)
+            from src.world_model.byte_test import current_tests
+            self.present_web(self._page_content["html"], refresh=False,
+                             activate=current_tests() is None)
 
     def _environment_image(self):
         return self.page_images.get(self._current_page, self._page_content.get("image"))
@@ -510,8 +514,9 @@ class SandboxEnv(ControlEnv):
         self._reading_offset = max(0, min(end, self._reading_offset + 15 * direction))
         tokens = self._reading_tokens[self._reading_offset:self._reading_offset+15]
         self._visit_io.update(document=self._document, passage_start=self._reading_offset, response=" ".join(tokens))
-        if self._wm is not None and getattr(self._wm, "byte_shutter", None):
-            self._wm.byte_shutter.learn(self._wm, tokens)
+        if self._wm is not None:
+            from src.world_model.byte_test import learn_input
+            learn_input(self._wm, tokens)
         return self._activate_tool_output(tokens)
 
     def resolve_control(self, action):
@@ -553,6 +558,17 @@ class SandboxEnv(ControlEnv):
             info["new_question"] = True
             self._visit_io["destination"] = self._current_page
         return 0.0
+
+    files = None
+
+    def _file_available(self, token):
+        if self.files is None:
+            return False
+        if token == CTRL_CREATE_FILE:
+            return (self._current_page in (WRITING, PYTHON)
+                    and self.files.eligible("create", self._python_source()))
+        return (self._current_page == PYTHON
+                and self.files.eligible("run", self._python_source()))
 
     def _python_source(self):
         if self._current_page == PYTHON:
@@ -707,6 +723,23 @@ class SandboxEnv(ControlEnv):
             self._visits[self._current_page] += 1
         name = chosen.strip("«»")
         self._executed[name] = self._executed.get(name, 0) + 1
+        if chosen in (CTRL_CREATE_FILE, CTRL_RUN_FILE):
+            if not self._file_available(chosen):
+                return 0.0
+            action = "create" if chosen == CTRL_CREATE_FILE else "run"
+            status, output = self.files.action(action, self._python_source())
+            info["tool_status"] = "file_" + status
+            self._visit_io.update(file_action=action, file_status=status, response=output)
+            if status == "created" or self.files.used:
+                self.string_buffer = []
+                self.token_buffer = ""
+                self._pending_answers = None
+                self._buffer_history.clear()
+            receipt = [info["tool_status"]]
+            if action == "run":
+                receipt.extend(output.split())
+            self._activate_tool_output(receipt)
+            return 0.0
         if chosen == CTRL_SKIP:
             return self._on_skip(info)
         # Search replaces the current slots. Ordinary submit clears them.

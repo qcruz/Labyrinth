@@ -2,11 +2,11 @@
 
 [![License MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
-**20 December 2026** · [Session 113 and results](SESSION_LOG.md) · [Roadmap](ROADMAP.md)
+**20 December 2026** · [Session 114 and results](SESSION_LOG.md) · [Roadmap](ROADMAP.md)
 
 **Next major milestone — [sandbox-only learning](docs/SANDBOX_ONLY.md).** Can a model improve on unseen tasks and retain old skills after learning exclusively through sandbox experience? The next experiment starts from a single seeded, pretrained checkpoint, removes regular question training and measures transfer with frozen evaluations.
 
-The desktop trainer currently combines TextProd practice, sandbox exploration, sparse next-byte prediction and Sleepstate. This repository documents the local implementation. Several code changes still await publication. The sandbox-only runner is planned.
+The desktop trainer currently combines TextProd practice, sandbox exploration, sparse next-byte prediction and Sleepstate. Self-tests read the [persistent graph](docs/ARCHITECTURE_SPEC.md#sparse-next-byte-self-tests) before revealing the next byte. Value tracks one lifetime accuracy average across eligible inputs. The sandbox-only runner is planned.
 
 **Summertalk** is a continual learning research project and AI model built with Python and PyTorch. The model combines a persistent graph of observations with a transformer that learns how to explore, update and use that graph.
 

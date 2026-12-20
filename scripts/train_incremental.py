@@ -16,9 +16,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from src.utils.run_io import (LowCheckpointSpace, warn_training_space, retry_write,
                               atomic_output, exclusive_run, read_json_retry, training_storage)
 from src.tools.corpus_sources import sequences as corpus_sequences
-from scripts.value_rate import TARGET as VALUE_TARGET, rate_batch, summarize
+from src.world_model.byte_test import VALUE_TARGET, current_tests
 from scripts import transfer_kpi
 from scripts.policy_health import entropy_coefficient, observe
+from src.world_model.byte_test import ByteTests, correlations, learn_input, watching
 from scripts.train_focused import (
     build_wm, build_an, collect_episodes, ppo_update, evaluate, print_eval,
 )
@@ -44,6 +45,7 @@ from src.environments.comedy_relation import ComedyRelationEnv
 from src.environments.general_train import GeneralTrainEnv
 from src.environments.analogy import AnalogyEnv
 from src.environments.text_production import TextProductionEnv
+from src.environments.text_edits import EDITS
 from src.environments.tic_tac_toe import TicTacToeEnv
 from src.environments.rock_paper_scissors import RockPaperScissorsEnv
 # from src.environments.self_train import SelfTrainEnv        # INACTIVE
@@ -60,9 +62,10 @@ MIGRATE_FROM = ""  # Fresh start
 EPOCHS_PER_RUN = 10
 SAVE_EVERY = 5           # Save checkpoint every N epochs during long runs
 SLEEPSTATE_ENABLED = True
-HEAD_TARGET = "direction_fingerprint_v1"
+HEAD_TARGET = "self_test_hit_relative_novelty_v1"
 SANDBOX_INTERVAL = transfer_kpi.INTERVAL
-SANDBOX_MAX_STEPS = 320         # Sampled exposure gives 65 mature 256-action targets
+SANDBOX_TIMEOUT_SECONDS = 60 * 60
+from scripts.sandbox_time import BASE as SANDBOX_MAX_STEPS, SessionTime
 USE_SPARSE_WM = False           # Persistent WM — saves/loads from checkpoint
 CORPUS_REPLENISH_INTERVAL = 15  # Feed corpus to WM every N epochs
 CORPUS_SEQS_PER_REPLENISH = 200  # Random sequences to feed
@@ -73,6 +76,7 @@ ENABLED_CONTROLS = {
     "«absorb»",
     "«audioState»", "«audioSlice»", "«audioGen»", "«webState»", "«webNext»",
     "«query_forward»", "«query_backward»", "«imageState»", "«imageRow»", "«imageGen»",
+    "«recallSuffix»", "«suppressContext»",
     # Context enrichment
     "«decompose»", "«rephrase»",
     # Queries
@@ -84,6 +88,7 @@ ENABLED_CONTROLS = {
     # Combination controls
     "«contrast»", "«refine»", "«probe»",
     # Text buffer manipulation
+    *EDITS,
     "«writeText»", "«appendText»", "«clearText»",
     # Activation-to-buffer bridge
     "«readActivation»",
@@ -216,9 +221,9 @@ def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_co
         "head_target": HEAD_TARGET,
         "input_mode": input_mode,
         "head_inputs": "context_control_fingerprint_v1" if input_mode == "bands" else input_mode,
-        "reward_target": "immediate_environment_step_v1",
+        "reward_target": "self_test_hit_v1",
         "extra_char_cost": TextProductionEnv.EXTRA_CHAR_COST,
-        "reward_inputs": "wm_policy_transition_value_v2",
+        "reward_inputs": "confidence_conditioned_hit_v1",
         "control_counts_scope": "block",
         "running_avgs": {g: round(v, 4) for g, v in running_avgs.items()},
         "domain_levels": dict(domain_levels),
@@ -317,16 +322,14 @@ def replenish_wm(wm, n_seqs=200):
     sample += random.sample(seqs, min(n_seqs - len(sample), len(seqs)))
     before = len(wm._edges)
     for seq in sample:
-        wm.observe_sequence(seq)
-        if wm.byte_shutter:
-            wm.byte_shutter.learn(wm, seq)
+        learn_input(wm, seq, observe_sequence=True)
     after = len(wm._edges)
     print(f"  Replenished WM: fed {len(sample)} seqs, edges {before}→{after} (+{after-before})")
     return after - before
 
 
 def run_sandbox_observation(wm, an, scoring_an=None, textgen=None, epoch=0,
-                            max_steps=100, greedy=False, learner=None, trace=None, *, trial_dir=None):
+                            max_steps=100, greedy=False, learner=None, trace=None, *, trial_dir=None, clock=None):
     """Run sandbox observation inline and log to sandbox_live.jsonl.
 
     Called automatically at completed epoch milestones.
@@ -334,7 +337,7 @@ def run_sandbox_observation(wm, an, scoring_an=None, textgen=None, epoch=0,
     Logs step-by-step data for the dashboard sandbox tab.
     """
     from src.environments.sandbox import SandboxEnv, PAGE_TYPES
-    from src.environments.control_env import CTRL_DISPLAY_NAMES
+    from src.environments.control_env import CTRL_DISPLAY_NAMES, CTRL_SUBMIT
     from scripts.sandbox_eval import feedback, start_growth_window
 
     log_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -354,12 +357,15 @@ def run_sandbox_observation(wm, an, scoring_an=None, textgen=None, epoch=0,
         f.write(json.dumps({"type": "header", "status": "running",
                             "rounds": max_steps, "greedy": greedy,
                             "started": time.time(), "epoch": epoch,
-                            "auto": True}) + "\n")
+                            "auto": True, "tripwire": clock.state() if clock else None}) + "\n")
 
     write_line({"type": "info", "epoch": epoch,
                 "wm_nodes": len(wm.vocab), "wm_edges": len(wm._edges)})
 
     sandbox = SandboxEnv(max_rounds=max_steps, textgen=textgen)
+    if clock is not None and trial_dir is None:
+        from src.tools.sandbox_files import SandboxFiles
+        sandbox.files = SandboxFiles()
     if trial_dir is not None:
         from pathlib import Path
         sandbox.notes_path = Path(trial_dir)/"notes.jsonl"
@@ -392,22 +398,22 @@ def run_sandbox_observation(wm, an, scoring_an=None, textgen=None, epoch=0,
 
     ctx_tokens = sandbox.get_initial_context()
     if ctx_tokens:
-        if getattr(wm, "byte_shutter", None):
-            wm.byte_shutter.learn(wm, ctx_tokens)
+        learn_input(wm, ctx_tokens)
         wm.activate_context(ctx_tokens)
     sandbox.activate_frame(learn=True)
 
     done = False
-    t0 = time.time()
+    t0 = time.monotonic()
     skip_decay = True
     step_num = 0
     outcomes = []
+    head_rows = []
     start_growth_window(wm)
     histogram = Counter()
 
     timed_out = False
     while not done and step_num < max_steps:
-        if time.time() - t0 > 120:  # 2 min hard limit for auto-run
+        if time.monotonic() - t0 >= SANDBOX_TIMEOUT_SECONDS:
             timed_out = True
             write_line({"type": "timeout"})
             break
@@ -453,15 +459,35 @@ def run_sandbox_observation(wm, an, scoring_an=None, textgen=None, epoch=0,
             rew_pred_val = rew_pred.item() if rew_pred is not None else 0.0
 
         familiarity = wm.compute_familiarity()
+        stream = current_tests()
+        if stream is not None:
+            pre_accuracy = stream.accuracy
+            relative_novelty = stream.novelty(familiarity, "live")
         chosen_option = sandbox.options[action] if action < len(sandbox.options) else "?"
         display_name = CTRL_DISPLAY_NAMES.get(chosen_option, chosen_option)
 
         fingerprint = wm.compute_activation_fingerprint()
         value_input = an.last_value_input.detach()
+        # Inspect the actual draft before dispatch can replace it with a tool reply.
+        event = None
+        if (clock and requested_token == executed == CTRL_SUBMIT
+                and clock.submit(sandbox.string_buffer, step_num + 1)):
+            max_steps = clock.budget
+            sandbox.max_rounds = max_steps
+            sandbox.max_steps = max_steps * sandbox.max_steps_per_round
+            event = clock.state()
         obs, reward, done, info = sandbox.step(requested)
-        measured = feedback(wm, familiarity, fingerprint, conf_val, nov_val, rew_pred_val, reward, context_nov)
+        if stream is None:
+            measured = feedback(wm, familiarity, fingerprint, conf_val, nov_val, rew_pred_val, reward, context_nov)
+        else:
+            measured = dict(reward_error=None, net_reward_error=None,
+                            accuracy_before=pre_accuracy, nov_target=relative_novelty,
+                            nov_error=abs(nov_val-relative_novelty),
+                            conf_target=None, conf_error=None, intrinsic_reward=relative_novelty,
+                            net_reward=reward, growth_bonus=0., novelty_skill_shadow=0.)
         measured["substituted"] = requested != action
         outcomes.append(measured)
+        head_rows.append((conf_val, nov_val, value.item(), rew_pred_val, reward))
         if learner is not None:
             learner.record(ctx_t.detach(), opt_t.detach(), action,
                             logits.log_softmax(-1)[action].item(), value_input,
@@ -475,6 +501,7 @@ def run_sandbox_observation(wm, an, scoring_an=None, textgen=None, epoch=0,
 
         write_line({
             "type": "step", "step": step_num,
+            **({"tripwire": event} if event else {}),
             **info["visit"],
             "requested": requested_token.strip("«»"),
             "control": display_name,
@@ -492,8 +519,7 @@ def run_sandbox_observation(wm, an, scoring_an=None, textgen=None, epoch=0,
         if info.get("new_question"):
             new_ctx = sandbox.get_initial_context()
             wm.clear_context_activation()
-            if getattr(wm, "byte_shutter", None):
-                wm.byte_shutter.learn(wm, new_ctx)
+            learn_input(wm, new_ctx)
             wm.activate_context(new_ctx)
             sandbox.activate_frame(learn=True)
             skip_decay = True
@@ -501,10 +527,13 @@ def run_sandbox_observation(wm, an, scoring_an=None, textgen=None, epoch=0,
     # Write summary
     summary = sandbox._compute_summary()
     def avg(items):
+        items = [x for x in items if x is not None]
         return sum(items) / len(items) if items else None
     summary_metrics = {
         **(learner.summary() if learner is not None else {}),
+        "head_correlations": correlations(*zip(*head_rows)) if head_rows else {},
         "timed_out": timed_out,
+        **({"tripwire": clock.state(completed=not timed_out)} if clock else {}),
         "absorption_count": summary.get("absorptions", 0),
         "absorb_outcomes": summary.get("absorb_outcomes", {}),
         "forced_submissions": summary.get("forced_submissions", 0),
@@ -519,7 +548,7 @@ def run_sandbox_observation(wm, an, scoring_an=None, textgen=None, epoch=0,
         "net_reward_mae": avg([v["net_reward_error"] for v in outcomes]),
         "control_counts": dict(histogram),
     }
-    elapsed = time.time() - t0
+    elapsed = time.monotonic() - t0
     write_line({
         "type": "summary", "status": "done",
         **summary_metrics,
@@ -548,12 +577,12 @@ def sandbox_due(epoch):
     return SANDBOX_INTERVAL > 0 and epoch > 0 and epoch % SANDBOX_INTERVAL == 0
 
 
-def paired_sandbox(wm, an, scoring_an, textgen, epoch, *, persist=False):
+def paired_sandbox(wm, an, scoring_an, textgen, epoch, *, persist=False, time_state=None, byte_tests=None):
     """One random benchmark, one learning session, one matched retest."""
     import copy
     from scripts.sandbox_eval import evaluation, probe_questions, probe, compare, panel_id, SandboxLearner, precision_check
     questions = probe_questions()
-    print(f"  Sandbox E{epoch} policy credit: reward_rate_delta_v1", flush=True)
+    print(f"  Sandbox E{epoch} policy credit: {VALUE_TARGET if persist and byte_tests else 'legacy'}", flush=True)
     path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs")
     with evaluation(an, scoring_an, textgen):
         graph = copy.deepcopy(wm)
@@ -568,8 +597,17 @@ def paired_sandbox(wm, an, scoring_an, textgen, epoch, *, persist=False):
             raise ValueError("Incomplete initial TextProd benchmark")
         print(f"  Sandbox baseline E{epoch} · {sum(v[0] for v in before.values())}/{len(before)} correct", flush=True)
         trace = []
-        stats = run_sandbox_observation(graph, model, scoring_an, textgen, epoch,
-                                        SANDBOX_MAX_STEPS, False, SandboxLearner(model), trace)
+        clock = SessionTime(time_state or {}) if persist else None
+        staged = copy.deepcopy(byte_tests) if persist else None
+        with watching(staged, model, 'sandbox'):
+            stats = run_sandbox_observation(graph, model, scoring_an, textgen, epoch,
+                                            clock.budget if clock else SANDBOX_MAX_STEPS,
+                                            False, SandboxLearner(model), trace, clock=clock)
+        if staged is not None:
+            stats["sandbox_self_tests"] = {
+                k: staged.totals[k] - byte_tests.totals[k]
+                for k in ("tests", "correct", "eligible_bytes")}
+        planned = clock.budget if clock else SANDBOX_MAX_STEPS
         summary = trace.pop()
         random.setstate(rng)
         torch.set_rng_state(torch_rng)
@@ -579,13 +617,13 @@ def paired_sandbox(wm, an, scoring_an, textgen, epoch, *, persist=False):
             raise ValueError("Mismatched TextProd retest")
         result = dict(epoch=epoch, greedy=False, timestamp=time.time(),
                       protocol=transfer_kpi.PROTOCOL, panel_id=panel_id(questions),
-                      planned_actions=SANDBOX_MAX_STEPS,
+                      planned_actions=planned,
                       precision=precision_check(questions, prior_outputs, later_outputs),
                       **compare(before, after), **stats)
         # The benchmark remains read-only. Its score never selects which updates survive.
         complete = (len(before) == 100 and not stats["timed_out"]
-                    and stats["actions"] == SANDBOX_MAX_STEPS
-                    and stats["updates"] == (SANDBOX_MAX_STEPS + 63) // 64)
+                    and stats["actions"] == planned
+                    and stats["updates"] == (planned + 63) // 64)
         result["learning_mode"] = "continual" if persist else "trial"
         result["applied"] = False
         if persist and complete:
@@ -608,6 +646,11 @@ def paired_sandbox(wm, an, scoring_an, textgen, epoch, *, persist=False):
             wm.load_state_dict(graph_state)
             wm.reset_memory()
             an.load_state_dict(learned)
+            if time_state is not None:
+                time_state.update(clock.state(completed=True))
+            if staged is not None:
+                byte_tests.accept(staged)
+                result["byte_self_test"] = byte_tests.summary()
             result["applied"] = True
             print(f"  Sandbox E{epoch} applied to training graph and policy", flush=True)
         with open(os.path.join(path, "sandbox_comparisons.jsonl"), "a") as out:
@@ -626,6 +669,38 @@ def paired_sandbox(wm, an, scoring_an, textgen, epoch, *, persist=False):
 def build_wm_enriched():
     """Build WM with extra data for stuck domains."""
     wm = build_wm()
+    # Read dashboard feed config to check taxonomy toggle
+    _feed_cfg_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dashboard", "config.json")
+    _feed_cfg = {}
+    if os.path.exists(_feed_cfg_path):
+        try:
+            with open(_feed_cfg_path) as _fcf:
+                _feed_cfg = json.load(_fcf).get("wm_feed_sources", {})
+        except Exception:
+            pass
+    taxonomy_enabled = _feed_cfg.get("taxonomy", True)
+
+    groups = teaching_groups(taxonomy_enabled)
+    wm.pre_teach([seq for rows in groups.values() for seq in rows], verbose=False)
+
+    # Feed corpus sample so corpus-based domains (WikiComp, GenTrain,
+    # ReadComp) have WM signal from the start
+    corpus_path = "data/text_corpus/corpus.json"
+    if os.path.exists(corpus_path):
+        corpus = read_json_retry(corpus_path)
+        seqs = corpus_sequences(corpus)
+        sample = random.sample(seqs, min(500, len(seqs)))
+        for seq in sample:
+            wm.observe_sequence(seq)
+        print(f"  Corpus seed: fed {len(sample)} sequences")
+
+    diag = wm.get_diagnostics()
+    print(f"  Enriched WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
+    return wm
+
+
+def teaching_groups(taxonomy_enabled):
+    """Shared enrichment sets for sparse initialization and manual graph feeds."""
     # Add kinship teaching sequences (names + relations)
     kinship_env = KinshipReasoningEnv(difficulty=1)
     kinship_seqs = kinship_env.get_teaching_sequences()
@@ -734,17 +809,6 @@ def build_wm_enriched():
         for start in range(len(months)):
             seq_order_seqs.append([months[(start + i) % len(months)] for i in range(win)])
 
-    # Read dashboard feed config to check taxonomy toggle
-    _feed_cfg_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dashboard", "config.json")
-    _feed_cfg = {}
-    if os.path.exists(_feed_cfg_path):
-        try:
-            with open(_feed_cfg_path) as _fcf:
-                _feed_cfg = json.load(_fcf).get("wm_feed_sources", {})
-        except Exception:
-            pass
-    taxonomy_enabled = _feed_cfg.get("taxonomy", True)
-
     # Category membership — reinforce taxonomy edges so they survive corpus dilution
     taxonomy_seqs = []
     cat_direct_seqs = []
@@ -779,22 +843,9 @@ def build_wm_enriched():
     else:
         print("  Taxonomy feed: DISABLED (dashboard toggle)")
 
-    wm.pre_teach(kinship_seqs + equiv_seqs + word_seqs + causal_seqs + seq_order_seqs + taxonomy_seqs + cat_direct_seqs, verbose=False)
-
-    # Feed corpus sample so corpus-based domains (WikiComp, GenTrain,
-    # ReadComp) have WM signal from the start
-    corpus_path = "data/text_corpus/corpus.json"
-    if os.path.exists(corpus_path):
-        corpus = read_json_retry(corpus_path)
-        seqs = corpus_sequences(corpus)
-        sample = random.sample(seqs, min(500, len(seqs)))
-        for seq in sample:
-            wm.observe_sequence(seq)
-        print(f"  Corpus seed: fed {len(sample)} sequences")
-
-    diag = wm.get_diagnostics()
-    print(f"  Enriched WM: {diag['total_nodes']} nodes, {diag['total_edges']} edges")
-    return wm
+    return dict(kinship=kinship_seqs, equivalence=equiv_seqs,
+                word_relations=word_seqs, causal=causal_seqs,
+                sequential=seq_order_seqs, taxonomy=taxonomy_seqs + cat_direct_seqs)
 
 
 def build_optimizers(an, scoring_an):
@@ -961,7 +1012,7 @@ def main():
         if not needs_migrate and ckpt.get("head_target") == HEAD_TARGET and "head_opt_state" in ckpt:
             restore_head_optimizer(head_optimizer, ckpt["head_opt_state"])
         else:
-            print("  Starting fresh head optimizer for familiarity direction and activation change")
+            print("  Starting fresh optimizer for predictive confidence and relative novelty")
         start_epoch = ckpt["epoch"]
         print(f"Resumed from epoch {start_epoch}")
     elif os.path.exists(MIGRATE_FROM):
@@ -1042,6 +1093,7 @@ def main():
               f"trained={textgen._trained}")
 
     # ── Restore saved domain levels, then auto-escalate ──
+    sandbox_time = dict((ckpt or {}).get("sandbox_time", {}))
     running_avgs = ckpt.get("running_avgs", {}) if ckpt else {}
     saved_levels = ckpt.get("domain_levels", {}) if ckpt else {}
     episode_counts = ckpt.get("episode_counts", {}) if ckpt else {}
@@ -1126,8 +1178,11 @@ def main():
     print(f"Controls: {ENABLED_CONTROLS}")
     print(f"Domains per epoch: {DOMAINS_PER_EPOCH} (always: {ALWAYS_INCLUDE_GROUPS})")
 
+    from scripts import start_examples
+    byte_tests = ByteTests((ckpt or {}).get("byte_self_test"))
+    learning = ckpt.get("continual", {}) if ckpt else {}
     health = ckpt.get("policy_health", {}) if ckpt else {}
-    rate_state = ckpt.get("value_rate_state", {}) if ckpt and ckpt.get("value_target") == VALUE_TARGET else {}
+    byte_tests.bind(an)
 
     def run_training_block(wm, an, optimizer, all_domains,
                            start_ep, n_epochs, initial_rotate_idx=0,
@@ -1165,18 +1220,27 @@ def main():
             ep_rew_corrs = []
             ep_head_aligns = []
             ep_behavs = []
-            measurements = {}
+
             milestones = []
             save_on_warning = False
             ep_controls = Counter()
             ep_qtype_agg = {}  # aggregate question-type stats across domains
+            progress = {}
             for di, (name, env) in enumerate(domains):
+                if isinstance(env, TextProductionEnv):
+                    env.view_epoch = ep + 1
+                    start_examples.begin(learning, env)
                 dt0 = time.time()
-                steps, acc, counts, combos, sub_samples, ppl, rew_mae, rew_corr, head_align, qtype_stats, head_samples, behav = collect_episodes(wm, an, env, batch_size=8, )
+                with watching(byte_tests, an, 'training'):
+                    steps, acc, counts, combos, sub_samples, ppl, rew_mae, rew_corr, head_align, qtype_stats, head_samples, behav = collect_episodes(wm, an, env, batch_size=8, )
                 # Entropy decay: high early (explore), low later (exploit)
                 ent_coeff = max(0.02, 0.15 - 0.005 * ep)
-                value_batch = rate_batch(steps, rate_state, measurements)
+
                 if isinstance(env, TextProductionEnv):
+                    progress = start_examples.finish(learning, env)
+                    progress["head_correlations"] = head_align["head_correlations"]
+                    progress["alignment_by_outcome"] = head_align["alignment_by_outcome"]
+                    progress["byte_self_test"] = byte_tests.summary()
                     ent_coeff = entropy_coefficient(behav["policy_entropy"], ent_coeff)
                     milestones = observe(health, ep + 1, behav, head_align["n_correct"],
                                          head_align["exact_matches"],
@@ -1192,8 +1256,9 @@ def main():
                            submit_samples=sub_samples,
                            scoring_an=scoring_an, scoring_optimizer=scoring_optimizer,
                            head_optimizer=head_optimizer,
-                           head_train_samples=head_samples, value_batch=value_batch)
+                           head_train_samples=head_samples)
                 ep_raw[name] = acc
+                ppl = byte_tests.summary()["confidence_mae"]
                 if ppl is not None:
                     ep_ppls.append(ppl)
                 ep_rew_maes.append(rew_mae)
@@ -1201,8 +1266,8 @@ def main():
                     ep_rew_corrs.append(rew_corr)
                 ep_head_aligns.append(head_align)
                 ep_behavs.append(behav)
-                ppl_tag = f" ppl={ppl:.3f}" if ppl is not None else ""
-                rew_tag = f" rew_mae={rew_mae:.3f} corr={rew_corr:+.2f}" if rew_mae > 0 else ""
+                ppl_tag = f" self_test_conf_mae={ppl:.3f}" if ppl is not None else ""
+                rew_tag = f" submit_mae={rew_mae:.3f} corr={rew_corr:+.2f}" if rew_mae > 0 else ""
                 print(f"    {name}: {acc:.2%}{ppl_tag}{rew_tag} spr={behav['steps_per_round']:.2f} buf={behav['buffer_hit_rate']:.2%} div={behav['control_diversity']:.2f} ({time.time()-dt0:.0f}s)", flush=True)
 
                 ep_controls.update(counts)
@@ -1237,7 +1302,7 @@ def main():
             session_controls.update(ep_controls)
             ep_ppl = sum(ep_ppls) / len(ep_ppls) if ep_ppls else None
             ctrl_str = " ".join(f"{k}={v}" for k, v in sorted(ep_controls.items()))
-            ppl_str = f" ppl={ep_ppl:.3f}" if ep_ppl is not None else ""
+            ppl_str = f" self_test_conf_mae={ep_ppl:.3f}" if ep_ppl is not None else ""
             print(f"  ep {ep+1:3d}: {' '.join(ep_combined)}{ppl_str} | {ctrl_str} [{time.time()-ep_t0:.0f}s]", flush=True)
 
             # Append history every epoch so dashboard has per-epoch accuracy
@@ -1303,7 +1368,17 @@ def main():
                 # forward forecast errors. Do not report zero for immature labels.
                 ep_head_align.pop("value_mae", None)
                 ep_head_align.pop("value_explained_var", None)
-                ep_head_align.update(summarize(rate_state, measurements))
+                ep_head_align.update(progress, partial_matches=n_c - ep_head_align["exact_matches"], misses=n_w)
+                # Keep QA comparisons separate from sampled predictive outcomes.
+                sample = byte_tests.summary()
+                ep_head_align.update(value_target=VALUE_TARGET, value_mae=sample["value_mae"],
+                                     byte_self_test=sample)
+                for obsolete in ("conf_baseline", "conf_up_rate", "conf_actual_up_rate",
+                                 "conf_verification_acc", "conf_context_mse", "conf_mse",
+                                 "mean_act_conf", "mean_intrinsic_reward"):
+                    ep_head_align.pop(obsolete, None)
+                ep_head_align.get("alignment_by_outcome", {}).pop("confidence_target", None)
+                ep_ppl = sample["confidence_mae"]
             # Aggregate behavioral metrics across domains
             ep_behavior = None
             if ep_behavs:
@@ -1312,10 +1387,13 @@ def main():
                     vals_k = [b[k] for b in ep_behavs if k in b]
                     ep_behavior[k] = round(sum(vals_k) / len(vals_k), 3)
             # Persist completed attempts before publishing the epoch, including
-            # the final epoch of short blocks. Do not run extra maintenance.
+            # the final epoch of short blocks. Rebalance without extra rotation.
             for _, env in domains:
                 if isinstance(env, TextProductionEnv) and env._db is not None:
+                    env._db.rerank_questions()
                     env._db.flush()
+                    from src.data_generators.textprod_db import pool_scores
+                    ep_head_align.update(pool_scores(env._db.questions))
                     ep_head_align["textprod_db_attempts"] = env._db.stats["total_attempts"]
             byte_metrics = None
             if wm.byte_shutter:
@@ -1391,7 +1469,7 @@ def main():
             sandbox_epoch = sandbox_due(epoch_num)
             if sandbox_epoch:
                 try:
-                    paired_sandbox(wm, an, scoring_an, textgen, epoch_num, persist=True)
+                    paired_sandbox(wm, an, scoring_an, textgen, epoch_num, persist=True, time_state=sandbox_time, byte_tests=byte_tests)
                 except Exception as exc:
                     print(f"  Sandbox observation failed at epoch {epoch_num}: {exc}", flush=True)
             if sandbox_epoch or milestones or save_on_warning or (SAVE_EVERY > 0 and n_epochs > SAVE_EVERY and epoch_num % SAVE_EVERY == 0):
@@ -1419,7 +1497,13 @@ def main():
                     _save.update(head_opt_state=head_optimizer.state_dict(), head_target=HEAD_TARGET)
                 if textgen is not None:
                     _save["textgen_state"] = textgen.state_dict()
-                _save.update(value_target=VALUE_TARGET, value_rate_state=rate_state)
+                _save.update(value_target=VALUE_TARGET)
+                _save["byte_self_test"] = byte_tests.state_dict()
+                _save["continual"] = learning
+                _save["sandbox_time"] = sandbox_time
+                for key in ("pretraining", "initial_feed", "web_seed_bytes"):
+                    if ckpt and key in ckpt:
+                        _save[key] = ckpt[key]
                 _save["policy_health"] = health
                 save_weights(_save)
                 del _save
@@ -1525,7 +1609,8 @@ def main():
         except Exception:
             pass
     if _corpus_replenish_on and start_epoch > 0 and start_epoch % CORPUS_REPLENISH_INTERVAL == 0:
-        replenish_wm(wm, n_seqs=_corpus_replenish_size)
+        with watching(byte_tests, an, 'corpus'):
+            replenish_wm(wm, n_seqs=_corpus_replenish_size)
     elif not _corpus_replenish_on:
         print("  Corpus replenishment: DISABLED (dashboard toggle)")
 
@@ -1675,7 +1760,13 @@ def main():
         _final_save["textgen_state"] = textgen.state_dict()
     if head_optimizer is not None:
         _final_save.update(head_opt_state=head_optimizer.state_dict(), head_target=HEAD_TARGET)
-    _final_save.update(value_target=VALUE_TARGET, value_rate_state=rate_state)
+    _final_save.update(value_target=VALUE_TARGET)
+    _final_save["byte_self_test"] = byte_tests.state_dict()
+    _final_save["continual"] = learning
+    _final_save["sandbox_time"] = sandbox_time
+    for key in ("pretraining", "initial_feed", "web_seed_bytes"):
+        if ckpt and key in ckpt:
+            _final_save[key] = ckpt[key]
     _final_save["policy_health"] = health
     save_weights(_final_save)
     del _final_save

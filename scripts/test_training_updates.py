@@ -63,7 +63,7 @@ class TrainingUpdates(unittest.TestCase):
         self.assertGreater(other.compute_growth_rate(), .5)
 
     def test_zero(self):
-        state = new_state()
+        state = new_state(feed_sources={})
         self.assertFalse(state["wm_state"]["vocab"])
         self.assertFalse(state["textgen_state"]["trained"])
         for k in ["opt_state","head_opt_state","scoring_opt_state"]:

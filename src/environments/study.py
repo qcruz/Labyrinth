@@ -62,10 +62,11 @@ class ReadingRoom:
             env.string_buffer = []
             env._buffer_history = []
             io["response"] = " ".join(tokens[:15])
+            if env._wm is not None:
+                from src.world_model.byte_test import learn_input
+                learn_input(env._wm, tokens[:15])
             if url or env._current_page=="web":
                 env.present_web(" ".join(tokens).encode("utf8"),refresh=False)
-            if getattr(env._wm,"byte_shutter",None):
-                env._wm.byte_shutter.learn(env._wm,tokens[:15])
             return env._activate_tool_output(tokens[:15])
 
         page = env._current_page

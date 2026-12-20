@@ -17,7 +17,10 @@ def probe_questions(path=None, *, rng=None):
     """Sample once per session and retain only the prompt, ID and scoring key."""
     from src.data_generators.textprod_db import DB_PATH
     with open(path or DB_PATH) as stream:
-        pool = {q["id"]: q for q in json.load(stream)["questions"]
+        rows = json.load(stream)["questions"]
+        from src.data_generators.replay_labels import answer
+        rows = [dict(q,answer=answer(q)) for q in rows]
+        pool = {q["id"]: q for q in rows
                 if q.get("id") and q.get("context_tokens") and q.get("answer")
                 and not q.get("retired")}
     if len(pool) < 100:
@@ -56,6 +59,10 @@ def feedback(wm, familiarity, fingerprint, conf, nov, prediction, reward, contex
 class SandboxLearner:
     """Use predicted reward and the next change in value for sandbox policy credit."""
     def __init__(self, model):
+        from src.world_model.byte_test import current_tests
+        self.stream = current_tests()
+        self.snapshots = []
+        self.start_count = self.stream.totals["tests"] if self.stream else 0
         self.model = model
         transitions = list(model.confidence_head.parameters()) + list(model.novelty_head.parameters())
         if model.transition_offset is not None:
@@ -73,13 +80,40 @@ class SandboxLearner:
         self.steps.append((ctx, opts, action, logp, pred-value, pred, -1,
                            (value_input, value), pred, measured["net_reward"], pred,
                            not measured.get("substituted", False)))
+        if self.stream:
+            self.snapshots.append(measured["accuracy_before"])
         self.targets.append((ctx, opts[action], measured["nov_target"], measured["conf_target"]))
         if len(self.steps) >= 64 and not defer_update:
             self.flush()
 
+    def _predictive_flush(self, next_value):
+        """Credit observed lifetime gains and changes in expected accuracy."""
+        from scripts.train_focused import ppo_update
+        credited = []
+        for i, step in enumerate(self.steps):
+            following = i + 1 < len(self.steps)
+            old = self.snapshots[i]
+            new = self.snapshots[i+1] if following else self.stream.accuracy
+            gain = new-old if old is not None and new is not None else 0.
+            successor = self.steps[i+1][7][1] if following else next_value
+            forecast_gain = 0. if successor is None else successor-step[7][1]
+            # Reward discovering a less familiar state, not staying in one.
+            discovery = max(0., self.targets[i+1][2]-self.targets[i][2]) if following else 0.
+            advantage = gain + forecast_gain + .01 * discovery
+            credited.append(step[:4] + (advantage,) + step[5:])
+        with torch.enable_grad():
+            ppo_update(self.model, credited, self.optimizer, entropy_coeff=.02,
+                       head_optimizer=self.heads, head_train_samples=self.targets)
+        self.updates += 1
+        self.steps.clear()
+        self.targets.clear()
+        self.snapshots.clear()
+
     def flush(self, next_value=None):
         if not self.steps:
             return
+        if self.stream:
+            return self._predictive_flush(next_value)
         from scripts.train_focused import ppo_update
         from scripts.value_rate import rate_batch
         # Credit the preceding action for the change in forecast reward rate.
@@ -104,6 +138,11 @@ class SandboxLearner:
     def summary(self):
         from scripts.value_rate import summarize
         self.flush()
+        if self.stream:
+            sample = self.stream.summary()
+            return dict(policy_credit=sample["target"], updates=self.updates,
+                        generated_per_action=None, value_mae=sample["value_mae"],
+                        value_rate_samples=sample["tests"]-self.start_count)
         result = summarize(self.state, self.metrics)
         return dict(policy_credit="reward_rate_delta_v1", updates=self.updates, generated_per_action=result.get("net_per_action"),
                     value_mae=result.get("value_mae"), value_rate_samples=result["value_rate_samples"])

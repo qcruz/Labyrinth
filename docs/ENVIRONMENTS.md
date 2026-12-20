@@ -2,9 +2,9 @@
 
 For the December 2026 local run see [TextProd rotation](ARCHITECTURE_SPEC.md#textprod-question-rotation) and [automated sandbox time](SANDBOX_LEARNING.md#earned-sandbox-time). Earlier environment descriptions below retain their original experiment settings.
 
-## Current focus · Session 113
+## Current focus · Session 114
 
-The mixed trainer uses uniform active-question sampling and periodic automatic sandbox learning. The [sandbox-only milestone](SANDBOX_ONLY.md) will isolate learning from the sandbox after initialization. Both ordinary reading and deliberate absorption can update the graph. The Writing page stores notes with a session-local edit handle. There is no general file-creation control.
+The mixed trainer uses uniform active-question sampling and periodic automatic sandbox learning. The [sandbox-only milestone](SANDBOX_ONLY.md) will isolate learning from the sandbox after initialization. Both ordinary reading and deliberate absorption can update the graph. The Writing page stores notes with a session-local edit handle. Live sessions also support [bounded file creation and restricted Python execution](SANDBOX_ONLY.md#does-the-agent-need-a-file-control).
 
 ## Incremental training inventory · Session 107
 

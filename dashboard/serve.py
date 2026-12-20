@@ -45,6 +45,44 @@ def _find_checkpoint():
     return None
 
 
+_feed_proc = None
+
+
+def _feeding():
+    return _feed_proc is not None and _feed_proc.poll() is None
+
+
+def _feed_status():
+    running = _feeding()
+    if _feed_proc is None:
+        return {"running": False}
+    try:
+        data = json.loads((Path(ROOT) / "logs/world_feed.json").read_text())
+    except (OSError, ValueError):
+        data = {}
+    if not running and "ok" not in data:
+        data["error"] = "Feed interrupted. Check logs/world_feed.log"
+    return dict(data, running=running)
+
+
+def _start_feed(sources):
+    global _feed_proc
+    if _feeding() or _is_running():
+        raise ValueError("Wait for the current feed or stop training first")
+    if (not isinstance(sources, list) or not sources or len(sources) > 11
+            or any(not isinstance(x, str) or not x.replace("_", "").isalpha() for x in sources)
+            or set(sources) == {"web_archive"}):
+        raise ValueError("Select a teaching source")
+    folder = Path(ROOT) / "logs"
+    folder.mkdir(exist_ok=True)
+    (folder / "world_feed.json").unlink(missing_ok=True)
+    with (folder / "world_feed.log").open("w") as stream:
+        _feed_proc = subprocess.Popen(
+            [sys.executable, "-u", "-m", "scripts.feed_world_model", *sources],
+            cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
+    return {"running": True}
+
+
 def _is_running():
     global _autotrain_proc
     if _autotrain_proc is not None:
@@ -69,6 +107,8 @@ def _stop_request():
 
 def _start_autotrain(max_epoch=0, only=""):
     global _autotrain_proc
+    if _feeding():
+        return {"ok": False, "error": "Wait for Feed World Model to finish"}
     if _is_running():
         return {"ok": False, "error": "Already running", "pid": _autotrain_proc.pid if _autotrain_proc else None}
     os.makedirs(os.path.dirname(AUTOTRAIN_LOG), exist_ok=True)
@@ -128,19 +168,19 @@ def _stop_autotrain():
     return {"ok": True, "pid": pid, "msg": "Stopped"}
 
 
-def _new_checkpoint(direct_pack=False):
-    """Clear dashboard history and create a fresh checkpoint with preloaded WM."""
+def _new_checkpoint(direct_pack=False, pretrain=False):
+    """Clear dashboard history and create a fresh checkpoint from saved feed sources."""
     if _is_running():
         return {"ok": False, "error": "Stop training first"}
 
     # Build fresh checkpoint via subprocess
     script = os.path.join(ROOT, "scripts", "new_checkpoint.py")
     result = subprocess.run(
-        [sys.executable, "-u", script] + (["--direct-pack"] if direct_pack else []),
+        [sys.executable, "-u", script] + (["--direct-pack"] if direct_pack else []) + (["--pretrain"] if pretrain else []),
         cwd=ROOT,
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=None if pretrain else 120,
     )
     if result.returncode != 0:
         return {"ok": False, "error": result.stderr[-500:] if result.stderr else "Unknown error"}
@@ -464,6 +504,8 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             if self.client_address[0] not in ('127.0.0.1','::1'):
                 return self._json_response({"error":"Open this dashboard on localhost"})
             return self._json_response(experience.inventory())
+        if self.path == "/world-feed":
+            return self._json_response(_feed_status())
         if self.path.startswith("/data"):
             self._json_response(self._read_history())
         elif self.path.startswith("/status"):
@@ -471,7 +513,7 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
                 sys.path.insert(0, ROOT)
             from src.utils.run_io import training_storage
             storage = training_storage(os.path.join(ROOT, "checkpoints", "incremental_v44_rewhead.pt"))
-            running = _is_running()
+            running = _is_running() and not _feeding()
             try:
                 with open(os.path.join(ROOT, "checkpoints", ".dashboard-session")) as f:
                     session = f.read().strip() if running else None
@@ -494,6 +536,20 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             self._json_response(_run_sleepstate())
         elif self.path.startswith("/log"):
             self._json_response(self._read_log())
+        elif self.path.split("?", 1)[0] == "/world-view":
+            if self.client_address[0] not in ("127.0.0.1", "::1"):
+                return self._json_response({"error": "Open this dashboard on localhost"})
+            from urllib.parse import parse_qs, urlsplit
+            if ROOT not in sys.path:
+                sys.path.insert(0, ROOT)
+            from scripts.world_view import request_view
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+            token = query.get("token", [None])[0]
+            search = query.get("search", [""])[0]
+            try:
+                self._json_response(request_view(token, search[:100]))
+            except (OSError, ValueError) as exc:
+                self._json_response({"error": str(exc)})
         elif self.path.startswith("/wm-state"):
             self._json_response(self._read_wm_state())
         elif self.path.startswith("/config"):
@@ -547,7 +603,7 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             super().do_GET()
 
     def do_POST(self):
-        if self.path == "/experience":
+        if self.path in ("/experience", "/world-feed"):
             try:
                 host=self.headers.get('Host','')
                 if (self.client_address[0] not in ('127.0.0.1','::1')
@@ -557,7 +613,10 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
                 n=int(self.headers.get('Content-Length',0))
                 if self.headers.get_content_type()!='application/json' or not 0<n<=2048:
                     raise ValueError("Expected JSON job settings")
-                experience.start(json.loads(self.rfile.read(n)))
+                params = json.loads(self.rfile.read(n))
+                if self.path == "/world-feed":
+                    return self._json_response(_start_feed(params))
+                experience.start(params)
                 return self._json_response({"ok":True})
             except (ValueError,TypeError,OSError) as exc:
                 return self._json_response({"ok":False,"error":str(exc)})
@@ -566,11 +625,12 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
                 size = int(self.headers.get("Content-Length", 0))
                 if self.headers.get_content_type() != "application/json" or not 0 < size <= 128:
                     raise ValueError("Expected a JSON request")
-                if json.loads(self.rfile.read(size)) != {"mode": "direct_v1"}:
+                params = json.loads(self.rfile.read(size))
+                if params not in ({"mode": "direct_v1"}, {"mode":"pretrained_direct_v1"}):
                     raise ValueError("Expected direct_v1")
             except ValueError as exc:
                 return self._json_response({"ok": False, "error": str(exc)})
-            return self._json_response(_new_checkpoint(direct_pack=True))
+            return self._json_response(_new_checkpoint(direct_pack=True, pretrain=params["mode"]=="pretrained_direct_v1"))
         if self.path == "/db-checkpoint":
             try:
                 if self.headers.get_content_type() != "application/json":
@@ -643,10 +703,12 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
         # Read feed config
         config_path = os.path.join(ROOT, "dashboard", "config.json")
         feed_config = {}
+        config = {}
         if os.path.exists(config_path):
             try:
                 with open(config_path) as f:
-                    feed_config = json.load(f).get("wm_feed_sources", {})
+                    config = json.load(f)
+                    feed_config = config.get("wm_feed_sources", {})
             except Exception:
                 pass
 
@@ -664,10 +726,11 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
 
         base_result = {
             "feed_config": feed_config,
+            "node_limit": config.get("wm_node_limit", 15000),
             "corpus_sources": corpus_sources,
         }
 
-        if not os.path.exists(ckpt_path):
+        if not ckpt_path or not os.path.exists(ckpt_path):
             return {**base_result, "loaded": False, "source": "none",
                     "nodes": 0, "edges": 0, "sequences": 0, "tokens_observed": 0,
                     "vocab_size": 0, "epoch": None,
@@ -684,7 +747,7 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
         vocab = wm_state.get("vocab", {})
         edges_dict = wm_state.get("edges", {})
         nodes = len(vocab)  # Live nodes, excluding forgotten slots
-        edges = len(edges_dict)
+        edges = len(edges_dict) + sum(len(v) for v in wm_state.get("split_edges", {}).values())
         source = "checkpoint" if nodes > 0 else "empty"
 
         tokens_observed = wm_state.get("total_tokens_observed", 0)
@@ -742,6 +805,8 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             **base_result,
             "loaded": True,
             "source": source,
+            "input_mode": wm_state.get("input_mode", "bands"),
+            "initial_feed": ckpt.get("initial_feed"),
             "nodes": nodes,
             "edges": edges,
             "sequences": len(sequences),
@@ -947,7 +1012,22 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
                 "source": q.get("source", ""),
             })
 
+        attempted = [q for q in active if q.get("attempts")]
+        recent = [q for q in attempted if q.get("recent_results")]
+        def lifetime(q):
+            return _get_correct(q) / q["attempts"]
+
+        def recent_rate(q):
+            window = q["recent_results"][-10:]
+            return window.count("1") / len(window)
+
         summary = {
+            "solved_once": sum(_get_correct(q) > 0 for q in active),
+            "avg_accuracy": sum(map(lifetime, attempted)) / len(attempted) if attempted else None,
+            "recent_count": len(recent),
+            "recent_accuracy": sum(map(recent_rate, recent)) / len(recent) if recent else None,
+            "avg_gain": (sum(recent_rate(q) - lifetime(q) for q in recent)
+                         / len(recent) if recent else None),
             "types": types,
             "total": len(qs),
             "active": len(active),

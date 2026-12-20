@@ -18,10 +18,13 @@ def reset(data, pilot):
     if stats["total_attempts"] < attempts:
         raise ValueError("Inconsistent database attempt total")
     for q in rows:
+        q.pop("recent_results", None)
+        q.pop("retry_start_attempts", None)
         for key in ("attempts", "correct_count", "last_used"):
             if key in q:
                 q[key] = 0
     stats["total_attempts"] -= attempts
+    stats.pop("last_rotation", None)
     stats["image_scoring"] = "exact_prefix_v1"
     return attempts, hits
 

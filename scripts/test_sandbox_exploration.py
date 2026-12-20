@@ -71,15 +71,19 @@ class Exploration(unittest.TestCase):
 
     def test_continual_commit_and_timeout(self):
         model = trainer.build_an(self.wm)
+        from src.world_model.byte_test import ByteTests, learn_input
+        tests = ByteTests(interval=1)
         initial = model.policy_head.weight.clone()
         panel = [dict(id=str(i), context_tokens=["blue"], answer="sky") for i in range(100)]
         first = {q["id"]:(True, True, True, False) for q in panel}
         second = {q["id"]:(False, True, True, False) for q in panel}
-        def run(graph, policy, *args):
+        def run(graph, policy, *args, clock):
             graph.observe_sequence(["learned", "here"])
-            policy.policy_head.weight.add_(.01)
+            learn_input(graph, b'ab')
+            self.updated = policy.policy_head.weight.clone()
             args[-1].append({})
-            return dict(actions=320, updates=5, timed_out=self.timeout)
+            clock.submit(["more", "time"], 320)
+            return dict(actions=324, updates=6, timed_out=self.timeout)
         with patch.object(trainer, "__file__", str(self.root/"scripts/demo.py")), \
                 patch.object(sandbox_eval, "probe_questions", return_value=panel), \
                 patch.object(sandbox_eval, "probe", side_effect=[first, second]*2), \
@@ -87,7 +91,13 @@ class Exploration(unittest.TestCase):
                 patch.dict("os.environ", {"LABYRINTH_SKIP_SNAPSHOT":"1"}):
             (self.root/"logs").mkdir()
             for self.timeout in [True, False]:
-                row = trainer.paired_sandbox(self.wm, model, None, None, 25, persist=True)
+                saved = {}
+                row = trainer.paired_sandbox(self.wm, model, None, None, 25, persist=True, time_state=saved, byte_tests=tests)
+                self.assertEqual(row["planned_actions"], 324)
+                self.assertEqual(saved.get("budget", 320), 320 if self.timeout else 324)
                 self.assertEqual(row["applied"], not self.timeout)
                 self.assertEqual("learned" in self.wm.vocab, not self.timeout)
-                torch.testing.assert_close(model.policy_head.weight, initial if self.timeout else initial+.01)
+                torch.testing.assert_close(model.policy_head.weight, initial if self.timeout else self.updated)
+                self.assertFalse(torch.equal(initial, self.updated))
+                self.assertEqual(tests.totals['tests'],0 if self.timeout else 1)
+                self.assertEqual(row['sandbox_self_tests']['tests'],1)

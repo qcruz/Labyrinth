@@ -7,7 +7,7 @@ distractors (4 wrong options). Sources:
   - GenTrain: cloze passages → answer is the masked token(s)
   - Fact completions: "France capital" → "Paris"
 
-Same tier system: 10 tiers, percentile-ranked, freshness-weighted sampling.
+Uniform active-question sampling. Ten percentile tiers are for review only.
 """
 
 from src.utils.run_io import atomic_output, read_json_retry
@@ -31,9 +31,38 @@ GENTRAIN_DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
 WIKICOMP_DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
                                  "data", "wikicomp_db.json")
 
-RERANK_MIN_ATTEMPTS = 1
 NUM_TIERS = 10
 MAX_PER_ANSWER = 5
+MAX_QUESTIONS = 50_000
+REFRESH_LIMIT = 20
+ROTATION_INTERVAL = 1600
+
+
+def hits(q):
+    return q.get("correct_count", q.get("correct", 0))
+
+
+def pool_scores(questions):
+    """Compare the same questions at the same weight, even after automatic retirement."""
+    weight = lifetime = short = long = 0.0
+    count = 0
+    for q in questions:
+        history = q.get("recent_results", "")
+        if not history or not q.get("attempts") or str(q.get("retire_reason")).startswith("curated_"):
+            continue
+        rate = hits(q) / q["attempts"]
+        w = 2 - rate
+        weight += w
+        lifetime += w * rate
+        short += w * history[-10:].count("1") / min(10, len(history))
+        long += w * history.count("1") / len(history)
+        count += 1
+    scores = {"pool_questions": count}
+    if weight:
+        for key, value in (("lifetime", lifetime), ("last10", short), ("last100", long),
+                           ("gain10", short - lifetime), ("gain100", long - lifetime)):
+            scores["pool_" + key] = round(100 * value / weight, 6)
+    return scores
 
 
 def _make_id(content: str) -> str:
@@ -62,16 +91,18 @@ class TextProdDB:
                 raise RuntimeError(f"Unable to read TextProd database {self.db_path}") from exc
         self._loaded = True
 
-        if not self.questions:
-            self._import_all_sources()
-        else:
-            # Check for new sources on every load
-            self.refresh()
+        self.stats.setdefault("last_rotation", self.stats.get("total_attempts", 0))
+        if not self.refresh():
+            self.rerank_questions()
 
     def save(self):
-        """Save DB to disk (retires hopeless, reranks tiers before saving)."""
-        self.retire_hopeless()
-        self.unretire_sample()
+        """Tie turnover to training volume, independent of timer and restart frequency."""
+        self.retire_conflicts()
+        total = self.stats.get("total_attempts", 0)
+        if total - self.stats.get("last_rotation", 0) >= ROTATION_INTERVAL:
+            self.unretire_sample()
+            self.retire_hopeless()
+            self.stats["last_rotation"] = total
         self.rerank_questions()
         self.flush()
 
@@ -84,6 +115,9 @@ class TextProdDB:
         }
         with atomic_output(self.db_path) as f:
             json.dump(data, f)
+
+    def _known_ids(self):
+        return {q.get("id") for q in self.questions} | set(self.stats.get("removed_ids", ()))
 
     def _import_all_sources(self):
         """Import from all sources."""
@@ -98,8 +132,6 @@ class TextProdDB:
         self._import_vision()
         self._import_audio()
         self._import_media_curriculum()
-        if self.questions:
-            self.save()
 
     def _import_from_math_db(self):
         """Import MathDB questions as next-token prediction.
@@ -124,7 +156,7 @@ class TextProdDB:
             except (json.JSONDecodeError, IOError):
                 return
 
-        existing_ids = {q.get("id") for q in self.questions}
+        existing_ids = self._known_ids()
         answer_counts: dict[str, int] = {}
         imported = 0
 
@@ -143,15 +175,11 @@ class TextProdDB:
             except ValueError:
                 continue
 
-            # Truncate at first "?" to make it a pure prefix (last-token format)
-            full_ctx = list(mq.get("context_tokens", []))
-            ctx = []
-            for t in full_ctx:
-                if t == "?":
-                    break
-                ctx.append(t)
-
-            if not ctx:
+            # A next-token prompt cannot omit a suffix needed to solve the question.
+            ctx = list(mq.get("context_tokens", []))
+            if ctx[-1:] == ["?"]:
+                ctx.pop()
+            if not ctx or "?" in ctx:
                 continue
 
             # Cap duplicate answers
@@ -212,7 +240,7 @@ class TextProdDB:
             return 0
 
         gt_questions = gt_data.get("questions", [])
-        existing_ids = {q.get("id") for q in self.questions}
+        existing_ids = self._known_ids()
         answer_counts: dict[str, int] = {}
         for q in self.questions:
             _ans = q.get("answer") or (q.get("masked_tokens", [None])[0] if q.get("masked_tokens") else "")
@@ -298,7 +326,7 @@ class TextProdDB:
             return 0
 
         wc_questions = wc_data.get("questions", [])
-        existing_ids = {q.get("id") for q in self.questions}
+        existing_ids = self._known_ids()
         answer_counts: dict[str, int] = {}
         for q in self.questions:
             _ans = q.get("answer") or (q.get("masked_tokens", [None])[0] if q.get("masked_tokens") else "")
@@ -366,7 +394,7 @@ class TextProdDB:
         except ImportError:
             return 0
 
-        existing_ids = {q.get("id") for q in self.questions}
+        existing_ids = self._known_ids()
         answer_counts: dict[str, int] = {}
         for q in self.questions:
             _ans = q.get("answer") or (q.get("masked_tokens", [None])[0] if q.get("masked_tokens") else "")
@@ -490,7 +518,7 @@ class TextProdDB:
         except ImportError:
             return 0
 
-        existing_ids = {q.get("id") for q in self.questions}
+        existing_ids = self._known_ids()
         answer_counts: dict[str, int] = {}
         for q in self.questions:
             _ans = q.get("answer") or (q.get("masked_tokens", [None])[0] if q.get("masked_tokens") else "")
@@ -566,7 +594,7 @@ class TextProdDB:
             MONTHS = ["January", "February", "March", "April", "May", "June",
                       "July", "August", "September", "October", "November", "December"]
 
-        existing_ids = {q.get("id") for q in self.questions}
+        existing_ids = self._known_ids()
         answer_counts: dict[str, int] = {}
         for q in self.questions:
             _ans = q.get("answer") or (q.get("masked_tokens", [None])[0] if q.get("masked_tokens") else "")
@@ -662,7 +690,7 @@ class TextProdDB:
         except ImportError:
             return 0
 
-        existing_ids = {q.get("id") for q in self.questions}
+        existing_ids = self._known_ids()
         answer_counts: dict[str, int] = {}
         for q in self.questions:
             _ans = q.get("answer") or (q.get("masked_tokens", [None])[0] if q.get("masked_tokens") else "")
@@ -851,22 +879,29 @@ class TextProdDB:
         return len(new)
 
     def refresh(self):
-        """Re-import any new questions from all sources."""
-        added = 0
-        added += self._import_from_math_db() or 0
-        added += self._import_from_gentrain() or 0
-        added += self._import_from_wikicomp() or 0
-        added += self._import_from_facts() or 0
-        added += self._import_from_analogies() or 0
-        added += self._import_from_sequences() or 0
-        added += self._import_from_word_relations() or 0
-        added += self._import_python()
-        vision = self._import_vision() + self._import_audio() + self._import_media_curriculum()
+        """Bootstrap once, then admit a small source-balanced sample per load."""
+        start = len(self.questions)
+        room = MAX_QUESTIONS - start
+        if room <= 0:
+            return 0
+        self._import_all_sources()
+        limit = min(room, REFRESH_LIMIT) if start else room
+        if len(self.questions) - start > limit:
+            groups = {}
+            for q in self.questions[start:]:
+                groups.setdefault(q.get("source"), []).append(q)
+            del self.questions[start:]
+            for group in groups.values():
+                random.shuffle(group)
+            for _ in range(limit):
+                source = random.choice(list(groups))
+                self.questions.append(groups[source].pop())
+                if not groups[source]:
+                    del groups[source]
+        added = len(self.questions) - start
         if added:
             self.save()
-        elif vision:
-            self.flush()
-        return added + vision
+        return added
 
     def active_questions(self) -> list[dict]:
         result = []
@@ -881,39 +916,9 @@ class TextProdDB:
         return result
 
     def sample_question(self, difficulty: int = 1) -> dict | None:
-        """Sample a question randomly from the full active pool.
-
-        Flat random selection with freshness weighting (less-seen questions
-        are more likely to be sampled). Difficulty level is tracked for
-        progress indication only — it does not filter questions.
-        """
+        """Draw uniformly with replacement. Legacy difficulty arguments are ignored."""
         pool = self.active_questions()
-        if not pool:
-            return None
-
-        # 10% chance: untested question
-        untested = [q for q in pool if q.get("attempts", 0) == 0]
-        if untested and random.random() < 0.10:
-            return random.choice(untested)
-
-        # Freshness weighting across full pool
-        weights = []
-        for q in pool:
-            attempts = q.get("attempts", 0)
-            w = 1.0 / (1.0 + attempts ** 0.5)
-            weights.append(w)
-
-        total = sum(weights)
-        if total == 0:
-            return random.choice(pool)
-
-        r = random.random() * total
-        cumulative = 0
-        for q, w in zip(pool, weights):
-            cumulative += w
-            if cumulative >= r:
-                return q
-        return pool[-1]
+        return random.choice(pool) if pool else None
 
     def record_attempt(self, question_id: str, correct: bool) -> bool:
         """Record an attempt. Returns True if this was the first correct answer."""
@@ -925,87 +930,88 @@ class TextProdDB:
                     q["label_attempts"] = q.get("label_attempts",0) + 1
                     q["label_hits"] = q.get("label_hits",0) + int(correct)
                 q["attempts"] = q.get("attempts", 0) + 1
+                q["recent_results"] = (q.get("recent_results", "") + ("1" if correct else "0"))[-100:]
                 if correct:
-                    old_cc = q.get("correct_count", 0)
+                    old_cc = hits(q)
                     q["correct_count"] = old_cc + 1
                     if old_cc == 0:
                         first_correct = True
                 q["last_used"] = int(time.time())
                 self.stats["total_attempts"] = self.stats.get("total_attempts", 0) + 1
+                # One draw per eligible result. Saving or reading never rerolls it.
+                attempts = q["attempts"]
+                if (not q.get("retired")
+                        and attempts - q.get("retry_start_attempts", 0) >= 2
+                        and 10 * hits(q) > 9 * attempts
+                        and random.random() < min(attempts, 100) / 100):
+                    q.update(retired=True, retire_reason="mastered")
+                    self.stats["retired_mastered"] = self.stats.get("retired_mastered", 0) + 1
                 break
         return first_correct
 
+    def retire_conflicts(self):
+        """Reject inconsistent answer keys at DB maintenance, without solving prompts."""
+        from .replay_labels import answer, label_key, media, normalize, prompt_id
+        labels = {}
+        conflicts = set()
+        removed = set(self.stats.get("retired_labels", ()))
+        candidates = []
+        for q in self.questions:
+            if media(q) or not q.get("context_tokens") or not isinstance(answer(q),str):
+                continue
+            target = normalize(answer(q))
+            if not target or str(q.get("retire_reason","")).startswith("curated_"):
+                continue
+            key = prompt_id(q)
+            pair = label_key(q)
+            candidates.append((q,key,pair))
+            if pair not in removed and labels.setdefault(key,target) != target:
+                conflicts.add(key)
+        count = 0
+        for q,key,pair in candidates:
+            if key in conflicts or pair in removed:
+                q.update(retired=True,retire_reason="curated_conflict")
+                removed.add(pair)
+                count += 1
+        if count:
+            self.stats["retired_labels"] = sorted(removed)
+        return count
+
     def retire_hopeless(self):
-        """Retire a sample of questions that have never been answered correctly.
-
-        Checks ~2% of active questions per call. For each with 0 correct and
-        attempts > 0: retirement probability = attempts / 100 (capped at 1.0).
-        Called inside save() so it runs periodically during training.
-        """
-        active = self.active_questions()
-        if not active:
-            return 0
-
-        sample_size = max(1, len(active) // 50)  # ~2%
-        sample = random.sample(active, min(sample_size, len(active)))
-
-        retired = 0
+        """Rotate up to five unsolved questions per maintenance interval."""
+        pool = [q for q in self.active_questions()
+                if q.get("attempts", 0) - q.get("retry_start_attempts", 0) >= 30
+                and hits(q) == 0]
+        sample = random.sample(pool, min(5, len(pool)))
         for q in sample:
-            attempts = q.get("attempts", 0)
-            correct = q.get("correct_count", 0)
-            if attempts > 0 and correct == 0:
-                prob = min(attempts / 100.0, 1.0)
-                if random.random() < prob:
-                    q["retired"] = True
-                    q["retire_reason"] = "hopeless"
-                    retired += 1
-
-        if retired:
-            self.stats["retired_hopeless"] = self.stats.get("retired_hopeless", 0) + retired
-        return retired
+            q.update(retired=True, retire_reason="hopeless")
+        self.stats["retired_hopeless"] = self.stats.get("retired_hopeless", 0) + len(sample)
+        return len(sample)
 
     def unretire_sample(self):
-        """Give a small number of retired questions a second chance.
-
-        Each save, ~1% of retired questions are checked. Each checked
-        question has a 10% chance of being unretired (attempts/correct reset).
-        """
-        # A deliberate curation decision must survive random second chances.
-        retired = [q for q in self.questions if q.get("retired", False)
-                   and not str(q.get("retire_reason", "")).startswith("curated_")]
+        """Occasionally retry one automatically retired question with its history intact."""
+        if random.random() >= 0.1:
+            return 0
+        retired = [q for q in self.questions if q.get("retired")
+                   and q.get("retire_reason") in ("hopeless", "mastered")]
         if not retired:
             return 0
-
-        sample_size = max(1, len(retired) // 100)  # ~1%
-        sample = random.sample(retired, min(sample_size, len(retired)))
-
-        unretired = 0
-        for q in sample:
-            if random.random() < 0.10:
-                q["retired"] = False
-                q["attempts"] = 0
-                q["correct_count"] = 0
-                unretired += 1
-
-        if unretired:
-            self.stats["unretired"] = self.stats.get("unretired", 0) + unretired
-        return unretired
+        q = random.choice(retired)
+        q.update(retired=False, retry_start_attempts=q.get("attempts", 0))
+        q.pop("retire_reason")
+        self.stats["unretired"] = self.stats.get("unretired", 0) + 1
+        return 1
 
     def rerank_questions(self):
-        """Re-rank by percentile into 10 tiers."""
-        active = self.active_questions()
-        rankable = [q for q in active
-                    if q.get("attempts", 0) >= RERANK_MIN_ATTEMPTS]
+        """Balance all active questions, easiest first. Fresh items have zero hits."""
+        def difficulty(q):
+            attempts = q.get("attempts", 0)
+            return (-hits(q) / max(1, attempts), attempts, str(q.get("id", "")))
 
-        if not rankable:
-            return
-
-        to_rank = [(q.get("correct_count", q.get("correct", 0)) / q["attempts"], q) for q in rankable]
-        to_rank.sort(key=lambda x: x[0], reverse=True)
-        n = len(to_rank)
-        for i, (rate, q) in enumerate(to_rank):
-            tier = min(NUM_TIERS, int(i / n * NUM_TIERS) + 1) if n > 0 else 1
-            q["difficulty_tier"] = tier
+        active = sorted(self.active_questions(), key=difficulty)
+        n = len(active)
+        for i, q in enumerate(active):
+            q["difficulty_tier"] = 1 + i * min(n, NUM_TIERS) // n
 
         self.stats["last_rerank"] = int(time.time())
 

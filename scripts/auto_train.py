@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Autonomous training loop — runs train_incremental.py repeatedly.
 
-Cycle: train 5 epochs → sleepstate (built into train script) →
+Cycle: sleepstate → train 10 epochs →
        occasionally refresh GenTrain DB → repeat.
 
 Usage:
@@ -57,7 +57,7 @@ def log(msg, also_print=True):
 
 
 def run_training_cycle():
-    """Run one training cycle (5 epochs + sleepstate).
+    """Run one training cycle (sleepstate + 10 epochs by default).
     Returns: 'ok', 'failed', or 'max_epoch_reached'.
     """
     log("Starting training cycle...")

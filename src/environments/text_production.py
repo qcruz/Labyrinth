@@ -20,6 +20,7 @@ import random
 import time
 import torch
 from .control_env import (
+    CTRL_RECALL_SUFFIX, CTRL_SUPPRESS_CONTEXT,
     ControlEnv, CTRL_SUBMIT, CTRL_SUPPRESS, CTRL_SWEEP, ALL_CONTROL_TOKENS,
 )
 
@@ -45,7 +46,7 @@ class TextProductionEnv(ControlEnv):
     Each round: token sequence prefix in context → agent uses controls
     to build answer in string_buffer → submit checks for the target anywhere in the output.
 
-    +3.0 plus precision bonus when correct, -1.0 otherwise. Requires WM via set_tools().
+    +3.5 exact, up to +3.0 for partial hits, -1.0 otherwise. Requires WM via set_tools().
     """
 
     activates_prompt = True
@@ -101,7 +102,7 @@ class TextProductionEnv(ControlEnv):
         self._steps_this_round = 0
 
         self._ensure_db()
-        q = self._db.sample_question(difficulty=self.difficulty)
+        q = self._db.sample_question()
 
         if q is not None:
             self._current_question = q
@@ -119,8 +120,10 @@ class TextProductionEnv(ControlEnv):
             self._current_question = None
         self._buffer_history = []
         if self._wm:
-            self._wm.register_prompt_tokens(self._prompt)
+            from src.world_model.byte_test import sample_input
             self._wm.clear_context_activation()
+            sample_input(self._wm, self._prompt)
+            self._wm.register_prompt_tokens(self._prompt)
             self._wm.activate_context(self._prompt)
 
     def _get_correct_idx(self) -> int:
@@ -160,6 +163,11 @@ class TextProductionEnv(ControlEnv):
             wm._cached_activation_summary = None
             wm._cached_familiarity = None
 
+    def _activate_tool_output(self, tokens):
+        if getattr(self, "record_tool", False):
+            self.recorded_tokens = list(tokens)
+        return super()._activate_tool_output(tokens)
+
     def step(self, action: int) -> tuple[torch.Tensor, float, bool, dict]:
         """Override step to thread WM activation around control dispatch."""
         self.step_count += 1
@@ -184,11 +192,21 @@ class TextProductionEnv(ControlEnv):
 
         self._steps_this_round += 1
         step_in_round = self._steps_this_round
+        self.record_tool = bool(getattr(self, "replay_state", None) is not None and
+                                chosen in ("«runPython»","«generate»","«generateConstrained»"))
+        if self.record_tool:
+            self.recorded_tokens = []
+            request = self._tool_input()
         reward = self._dispatch_control(chosen, info)
+        if self.record_tool:
+            if sum(map(len,request+self.recorded_tokens)) <= 4096:
+                info["_tool_trace"] = (request,self.recorded_tokens)
+            self.record_tool = False
 
         # Preserve the normal draft trace except when it would immediately
         # restore the slot words this action just suppressed.
-        if chosen not in (CTRL_SUPPRESS, CTRL_SWEEP) or not self.option_slots:
+        if chosen not in (CTRL_RECALL_SUFFIX, CTRL_SUPPRESS_CONTEXT) and (
+                chosen not in (CTRL_SUPPRESS, CTRL_SWEEP) or not self.option_slots):
             self._activate_buffer_state()
 
         # Charge work once, including the final action on a forced submit.
@@ -255,7 +273,7 @@ class TextProductionEnv(ControlEnv):
         n = len(target)
 
         def matches(words):
-            if classification:
+            if classification or getattr(self, "exact_only", False):
                 return bool(self._expected_answer.strip()) and words == target
             return bool(target) and any(
                 words[i:i + n] == target for i in range(len(words) - n + 1)
@@ -279,11 +297,8 @@ class TextProductionEnv(ControlEnv):
         info["output_chars"] = sum(map(len, words))
         info["extra_chars"] = max(0, info["output_chars"] - sum(map(len, target)))
         info["length_cost"] = self.EXTRA_CHAR_COST * info["extra_chars"]
-        # Count the target once. Repetitions and unrelated words both dilute
-        # the bonus. The first extra word costs more than 12 action fees.
-        info["precision_bonus"] = (
-            self.MAX_PRECISION_BONUS / (1 + len(words) - n) if correct else 0.0
-        )
+        info["precision_bonus"] = self.MAX_PRECISION_BONUS if info["exact_match"] else 0.0
+        info["precision"] = sum(map(len, target)) / max(1, info["output_chars"]) if correct else 0.
         info["contains_target"] = correct
         info["correct"] = correct
         info["content_selected"] = output or "submit"
@@ -306,6 +321,9 @@ class TextProductionEnv(ControlEnv):
         else:
             correct = self._score_text(info)
 
+        info["precision_alpha"] = getattr(self, "precision_alpha", .5)
+        info["outcome"] = "exact" if info["exact_match"] else ("partial" if correct else "miss")
+
         # Track question type
         qt = "fallback"
         if self._current_question is not None:
@@ -324,7 +342,7 @@ class TextProductionEnv(ControlEnv):
 
         if correct:
             self.correct_count += 1
-            reward = 3.0 + info["precision_bonus"]
+            reward = 3.0 * info.get("precision", 1.) ** info["precision_alpha"] + info["precision_bonus"]
         else:
             reward = -1.0 if info["selected"] else -1.0 - self.EMPTY_PENALTY
 

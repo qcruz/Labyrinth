@@ -141,6 +141,7 @@ class TokenGraphWorldModel(nn.Module):
         self._token_sequences: dict[int, set[int]] = defaultdict(set)
         # (token_id, position) → set of sequence IDs where token was at that position
         self._token_pos_sequences: dict[tuple[int, int], set[int]] = defaultdict(set)
+        self._by_position = None
         self._sequence_counter: int = 0
 
         # ── Session (ephemeral sequences) ──
@@ -151,6 +152,7 @@ class TokenGraphWorldModel(nn.Module):
         self.byte_shutter = None
 
         # ── Control tokens ──
+        self.internal_observations = {}
         self._control_tokens: set[str] = set()
         # Fixed IDs in the penultimate channel. Preserve existing assignments across runs.
         self._control_token_ids: dict[str, float] = {
@@ -217,6 +219,19 @@ class TokenGraphWorldModel(nn.Module):
             "«audioGen»": 0.018,
             "«webState»": 0.068,
             "«webNext»": 0.118,
+            "«recallSuffix»": 0.168,
+            "«suppressContext»": 0.218,
+            "«joinText»": 0.268,
+            "«joinTop»": 0.318,
+            "«prependText»": 0.368,
+            "«backspace»": 0.418,
+            "«upperText»": 0.468,
+            "«lowerText»": 0.518,
+            "«capitalizeText»": 0.568,
+            "«space»": 0.618,
+            "«lineBreak»": 0.668,
+            "«createFile»": 0.718,
+            "«runFile»": 0.768,
         }
 
         # ── Channel overrides (Phase 2: AN-directed retrieval) ──
@@ -293,8 +308,12 @@ class TokenGraphWorldModel(nn.Module):
         required = set(tokens)
         if self.byte_shutter:
             required.update(self.byte_shutter.alphabet)
-        if self.node_limit and len(self.vocab) + len(required.difference(self.vocab)) > self.node_limit:
-            raise ValueError("Not enough room for protected controls and byte alphabet")
+        missing = len(required.difference(self.vocab))
+        if missing and self.node_limit and len(self.vocab) + missing > self.node_limit:
+            from .capacity import trim
+            trim(self, self.node_limit, required, reserve=missing)
+            if self.byte_shutter:
+                self.byte_shutter.refresh(self)
         if self.byte_shutter and not self.byte_shutter.alphabet.issubset(self.vocab):
             self.register_prompt_tokens(sorted(self.byte_shutter.alphabet))
         # Allocate missing nodes even during inference. Registration itself
@@ -364,7 +383,10 @@ class TokenGraphWorldModel(nn.Module):
             self._total_tokens_observed += 1
             if index_sequence:
                 self._token_sequences[node_id].add(seq_id)
-                self._token_pos_sequences[(node_id, i)].add(seq_id)
+                posting = self._token_pos_sequences[(node_id, i)]
+                posting.add(seq_id)
+                if self._by_position is not None:
+                    self._by_position[i][node_id] = posting
                 if i > getattr(self, '_max_seq_pos', 0):
                     self._max_seq_pos = i
             token_ids.append(node_id)
@@ -2877,11 +2899,12 @@ class TokenGraphWorldModel(nn.Module):
     def activate_image(self, rows):
         self.activate_bytes(rows)
 
-    def activate_bytes(self, rows):
+    def activate_bytes(self, rows, *, register=True):
         """Use existing byte nodes, preserving raw bytes even across learned merges."""
         from .shutter import label
         names = [label(bytes([b])) for b in rows]
-        self.register_prompt_tokens(names)
+        if register:
+            self.register_prompt_tokens(names)
         for distance, name in enumerate(reversed(names)):
             nid = self.vocab.get(name)
             if nid is None:
@@ -2899,6 +2922,62 @@ class TokenGraphWorldModel(nn.Module):
                         self._ctx_activation[nid] = max(self._ctx_activation.get(nid, 0), .9)
         self._ctx_emb_dirty = True
         self._cached_activation_summary = self._cached_familiarity = None
+
+    def recall_suffix(self, tokens):
+        """Vote for direct successors of the longest matching input suffix."""
+        from collections import Counter
+        ids = [self.vocab.get(t) for t in tokens[-4:]]
+        if self._by_position is None:
+            # Share the existing posting sets. No sequence copies or checkpoint growth.
+            self._by_position = defaultdict(dict)
+            for (i, pos), posting in self._token_pos_sequences.items():
+                self._by_position[pos][i] = posting
+        index = self._token_pos_sequences
+        matches = {}
+        if ids and ids[-1] is not None:
+            for pos in range(self._max_seq_pos):
+                posting = index.get((ids[-1], pos))
+                if posting:
+                    matches[pos] = posting
+        levels = [matches]
+        for offset, i in enumerate(reversed(ids[:-1]), 1):
+            if i is None:
+                break
+            matches = {p: shared for p, seqs in matches.items()
+                       if (other := index.get((i, p-offset))) and (shared := seqs & other)}
+            if not matches:
+                break
+            levels.append(matches)
+
+        self.clear_context_activation()
+        for depth in range(len(levels), 0, -1):
+            votes = Counter()
+            for pos, seqs in levels[depth-1].items():
+                for i, posting in self._by_position.get(pos+1, {}).items():
+                    if self.reverse_vocab.get(i) in self._control_tokens:
+                        continue
+                    n = len(seqs & posting)
+                    if n:
+                        votes[i] += n
+            if votes:
+                peak = max(votes.values())
+                for i, count in votes.most_common(64):
+                    self._ctx_activation[i] = count / peak
+                    self._ctx_activation_count[i] = count
+                return depth
+        return 0
+
+    def suppress_context(self, tokens):
+        """Remove literal input words from activation without editing memory or draft."""
+        blocked = set(" ".join(tokens).casefold().split())
+        remove = [i for i in self._ctx_activation
+                  if self.reverse_vocab.get(i, "").strip().casefold() in blocked]
+        for i in remove:
+            self._ctx_activation.pop(i)
+            self._ctx_activation_count.pop(i, None)
+        self._ctx_emb_dirty = True
+        self._cached_activation_summary = self._cached_familiarity = None
+        return len(remove)
 
     def navigate_sequence(self, anchor, direction):
         """One hop using indexed adjacency. Ordinary co-occurrence is often symmetric."""
@@ -4095,6 +4174,7 @@ class TokenGraphWorldModel(nn.Module):
         return {
             "pack_nodes": dict(self.pack_nodes), "pack_links": dict(self.pack_links),
             "node_limit": self.node_limit, "edge_limit": self.edge_limit,
+            "internal_observations": self.internal_observations,
             "growth_snapshots": list(self._growth_snapshots),
             "vocab": dict(self.vocab),
             "reverse_vocab": dict(self.reverse_vocab),
@@ -4118,6 +4198,7 @@ class TokenGraphWorldModel(nn.Module):
 
     def load_state_dict(self, state: dict, strict: bool = True) -> None:
         """Deserialize graph state."""
+        self.internal_observations = state.get("internal_observations", {})
         self.node_limit = state.get("node_limit", 0)
         self.edge_limit = state.get("edge_limit", 0)
         self.pack_nodes = dict(state.get("pack_nodes", {}))
@@ -4157,6 +4238,7 @@ class TokenGraphWorldModel(nn.Module):
         self._token_sequences = defaultdict(set)
         for k, v in state.get("token_sequences", {}).items():
             self._token_sequences[int(k)] = set(v)
+        self._by_position = None
         self._token_pos_sequences = defaultdict(set)
         for k, v in state.get("token_pos_sequences", {}).items():
             parts = k.split(",")

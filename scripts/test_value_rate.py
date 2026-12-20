@@ -56,4 +56,7 @@ class ValueRateTest(unittest.TestCase):
             self.assertAlmostEqual(target.item(), expected)
 
     def test_fresh_has_no_history(self):
-        self.assertEqual(new_state()["value_rate_state"], {})
+        state = new_state(feed_sources={})
+        self.assertNotIn("value_rate_state", state)
+        self.assertEqual(state["value_target"], "lifetime_self_test_accuracy_v1")
+        self.assertEqual(state["byte_self_test"]["totals"]["tests"], 0)

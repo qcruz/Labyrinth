@@ -14,7 +14,7 @@ from src.world_model.shutter import raw_bytes
 class LiveShutter(unittest.TestCase):
     def test_checkpoint_activation(self):
         wm = TokenGraphWorldModel()
-        wm.load_state_dict(new_state(byte_shutter=True)["wm_state"])
+        wm.load_state_dict(new_state(byte_shutter=True, feed_sources={})["wm_state"])
         self.assertFalse(wm.vocab)
         for _ in range(10):
             wm.byte_shutter.learn(wm, ["blue", "sky"])

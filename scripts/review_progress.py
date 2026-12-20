@@ -65,7 +65,9 @@ def summary(rows):
         d["work"] = d["n_transitions"] - d["attempts"]
         # One TextProd collection per epoch. Apply clipping before averaging.
         d["growth_bonus_estimate"] = .1 * max(0, d["wm_growth_rate"]-.5)
-        d["direction_reward_estimate"] = d["mean_intrinsic_reward"] - d["growth_bonus_estimate"]
+        d.setdefault("value_baseline_samples", 0)
+        d["direction_reward_estimate"] = (d["mean_intrinsic_reward"] - d["growth_bonus_estimate"]
+                                          if d.get("mean_intrinsic_reward") is not None else None)
     def total(k):
         return sum(d[k] for d in data)
     def avg(k, weight=None):
@@ -87,7 +89,7 @@ def summary(rows):
     for k in "n_transitions attempts n_correct n_wrong n_first_correct exact_matches forced_submits empty_submits output_chars extra_chars value_baseline_samples".split():
         values[k] = total(k)
     values["accuracy"] = total("n_correct") / total("attempts") if total("attempts") else None
-    values["positive_epochs"] = sum(d["mean_intrinsic_reward"] > 0 for d in data)
+    values["positive_epochs"] = sum(d.get("mean_intrinsic_reward", 0) > 0 for d in data)
     values["correlation_epochs"] = sum(d.get("reward_corr") is not None for d in data)
     values["value_wins"] = sum(d["rate_model_mae"] < d["rate_baseline_mae"] for d in data if d.get("rate_baseline_mae") is not None)
     for k in ("wm_nodes", "wm_edges", "collapse_streak", "rate_64", "rate_256", "rate_trend", "predicted_trend"):
@@ -131,7 +133,26 @@ def report(history, end=None):
         transfer_report(ROOT)
         print("\nWaiting for two complete blocks to compare training metrics.")
         return
-    rows = blocks(history,end)
+    selected = [r for r in history if end is None or r["epoch"] <= end]
+    if selected and selected[-1].get("head_alignment", {}).get("value_target") == "lifetime_self_test_accuracy_v1":
+        # Cumulative snapshots already include earlier samples. Never average them.
+        latest = selected[-1]
+        sample = latest["head_alignment"]["byte_self_test"]
+        print(f"# Predictive learning · E{latest['epoch']}")
+        for key in ("tests", "correct", "accuracy", "value", "delta", "value_mae",
+                    "forecasts", "forecast_accuracy", "confidence", "expected", "novelty",
+                    "raw_brier", "brier", "confidence_hit", "confidence_reward", "reward_hit"):
+            print(f"- {key} {show(sample.get(key))}")
+        print("Samples by source", sample["by_source"])
+        transfer_report(ROOT)
+        # Preserve the full control, behavior and graph report below once both
+        # comparison blocks use the new target.
+        current = [r for r in selected if r.get("head_target") == latest["head_target"]]
+        if len(current) < 20:
+            return
+        rows = current[-50:]
+    else:
+        rows = blocks(history,end)
     last = rows[-1]
     e = last["epoch"]
     a, b = summary(rows[-20:-10]), summary(rows[-10:])
@@ -157,24 +178,27 @@ def report(history, end=None):
             x,y = a[key],b[key]
             change = y-x if None not in (x,y) else None
             print(f"| {key} | {show(x)} | {show(y)} | {show(change)} |")
-    table("1. Prediction heads and policy", """
-        n_transitions conf_verification_acc conf_baseline conf_up_rate conf_actual_up_rate
-        perplexity conf_mse conf_context_mse conf_correct conf_wrong
-        nov_mae nov_target_mean nov_mse nov_context_mse nov_correct nov_wrong
-        step_reward_mae nonterminal_reward_mae reward_mae reward_corr correlation_epochs
-        rew_correct rew_wrong value_mae rate_model_mae rate_baseline_mae value_baseline_samples
-        value_wins value_explained_var policy_entropy top_action_probability""")
-    print("\nPerplexity here is confidence MAE. Reward MAE and correlation without a step prefix describe submits. Value wins count epochs beating the trailing rate baseline.")
-    table("2. Intrinsic feedback", "net_per_action rate_64 rate_256 rate_trend predicted_trend mean_intrinsic_reward novelty_skill_shadow growth_bonus_estimate direction_reward_estimate positive_epochs intrinsic_blend wm_growth_rate")
-    print("\nGrowth and direction components are estimates from rounded per-epoch growth and intrinsic means, using the current TextProd formula. Novelty skill is an unblended diagnostic against the context baseline.")
-    print("\n| Epochs | Growth | Actions | Estimated direction reward / action |\n|---|---|---:|---:|")
-    for window in (rows[-20:-10],rows[-10:]):
-        for growing in (False,True):
-            group = [r for r in window if (r["head_alignment"]["wm_growth_rate"]>.5)==growing]
-            stats = summary(group) if group else {}
-            tag = "> 0.5" if growing else "≤ 0.5"
-            print(f"| E{window[0]['epoch']}–{window[-1]['epoch']} | {tag} | {stats.get('n_transitions',0)} | {show(stats.get('direction_reward_estimate'))} |")
-    print("\nReview confidence above both 70% and baseline, reward correlation above 0.30, sustained matched value improvement, positive intrinsic reward and growth above 0.5. No automatic blend change.")
+    if last["head_alignment"]["value_target"] == "lifetime_self_test_accuracy_v1":
+        table("1. Action diagnostics", "n_transitions nov_mae nov_target_mean policy_entropy top_action_probability")
+    else:
+        table("1. Prediction heads and policy", """
+            n_transitions conf_verification_acc conf_baseline conf_up_rate conf_actual_up_rate
+            perplexity conf_mse conf_context_mse conf_correct conf_wrong
+            nov_mae nov_target_mean nov_mse nov_context_mse nov_correct nov_wrong
+            step_reward_mae nonterminal_reward_mae reward_mae reward_corr correlation_epochs
+            rew_correct rew_wrong value_mae rate_model_mae rate_baseline_mae value_baseline_samples
+            value_wins value_explained_var policy_entropy top_action_probability""")
+        print("\nPerplexity here is confidence MAE. Reward MAE and correlation without a step prefix describe submits. Value wins count epochs beating the trailing rate baseline.")
+        table("2. Intrinsic feedback", "net_per_action rate_64 rate_256 rate_trend predicted_trend mean_intrinsic_reward novelty_skill_shadow growth_bonus_estimate direction_reward_estimate positive_epochs intrinsic_blend wm_growth_rate")
+        print("\nGrowth and direction components are estimates from rounded per-epoch growth and intrinsic means, using the current TextProd formula. Novelty skill is an unblended diagnostic against the context baseline.")
+        print("\n| Epochs | Growth | Actions | Estimated direction reward / action |\n|---|---|---:|---:|")
+        for window in (rows[-20:-10],rows[-10:]):
+            for growing in (False,True):
+                group = [r for r in window if (r["head_alignment"]["wm_growth_rate"]>.5)==growing]
+                stats = summary(group) if group else {}
+                tag = "> 0.5" if growing else "≤ 0.5"
+                print(f"| E{window[0]['epoch']}–{window[-1]['epoch']} | {tag} | {stats.get('n_transitions',0)} | {show(stats.get('direction_reward_estimate'))} |")
+        print("\nReview confidence above both 70% and baseline, reward correlation above 0.30, sustained matched value improvement, positive intrinsic reward and growth above 0.5. No automatic blend change.")
     table("3. Composite scores", "accuracy")
     print("\nTextProd is the only domain. Chance, PI and multiple-choice escalation are inapplicable. MSI and CLS require separate runs.")
     previous = next((r for r in history if r["epoch"] == rows[0]["epoch"] - 1), None)

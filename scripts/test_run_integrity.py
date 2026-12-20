@@ -111,7 +111,7 @@ class RunIntegrityTests(unittest.TestCase):
         _, reward, done, info = env.step(env.options.index("«submit»"))
         self.assertTrue(done and info["correct"] and info["contains_target"])
         self.assertFalse(info["exact_match"])
-        self.assertAlmostEqual(cost + reward, 3.19)
+        self.assertAlmostEqual(cost + reward, 3*(3/7)**.5 - .06)
 
     def test_output_boundaries(self):
         env = ProbeEnv(max_rounds=1)
@@ -126,7 +126,7 @@ class RunIntegrityTests(unittest.TestCase):
             env.string_buffer.extend(output)
             _, reward, _, info = env.step(env.options.index("«submit»"))
             self.assertEqual(info["correct"], hit)
-            base = 3.0 + info["precision_bonus"] if hit else (-1.0 if output else -1.5)
+            base = 3*(len(target.replace(" ", ""))/len("".join(output)))**.5 + info["precision_bonus"] if hit else (-1.0 if output else -1.5)
             self.assertAlmostEqual(reward, base - .01 * max(0, len("".join(output)) - len(target.replace(" ", ""))))
             if not hit:
                 self.assertEqual(info["precision_bonus"], 0.0)
@@ -134,19 +134,19 @@ class RunIntegrityTests(unittest.TestCase):
     def test_precision_bonus(self):
         env = ProbeEnv(max_rounds=1)
         env.question = {"context_tokens": ["city"], "answer": "New York"}
-        for extras, bonus in [([], 0.5), (["city"], 0.25),
-                              (["New", "York"], 0.5 / 3), (["a", "b", "c"], 0.125)]:
+        for extras, bonus in [([], 0.5), (["city"], 0.),
+                              (["New", "York"], 0.), (["a", "b", "c"], 0.)]:
             env.reset()
             env.string_buffer.extend(["new", "YORK"] + extras)
             _, reward, _, info = env.step(env.options.index("«submit»"))
             self.assertEqual(info["exact_match"], not extras)
             self.assertAlmostEqual(info["precision_bonus"], bonus)
-            self.assertAlmostEqual(reward, 3.0 + bonus - .01 * len("".join(extras)))
+            self.assertAlmostEqual(reward, 3*(7/(7+len("".join(extras))))**.5 + bonus - .01 * len("".join(extras)))
 
     def test_output_cost_on_forced_submits(self):
         env = ProbeEnv(max_rounds=1, max_steps_per_round=1)
         env.question = {"context_tokens": ["blue"], "answer": "sky"}
-        for word, base in [("sky", 3.005), ("cloud", -1.0)]:
+        for word, base in [("sky", .3), ("cloud", -1.0)]:
             env.reset()
             env.string_buffer.append(" ".join([word] * 100))
             _, reward, done, info = env.step(env.options.index("«dampen»"))

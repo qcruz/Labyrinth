@@ -27,6 +27,7 @@ def compact(wm, keep, drop_edges):
                                            if k in mapping})
     wm._token_pos_sequences = defaultdict(set, {
         (mapping[i], pos): v for (i, pos), v in wm._token_pos_sequences.items() if i in mapping})
+    wm._by_position = None
     wm._max_seq_pos = max((p for _, p in wm._token_pos_sequences), default=0)
     wm._edges = {(mapping[a], mapping[b]): e for (a, b), e in wm._edges.items()
                  if a in mapping and b in mapping and (a, b) not in drop_edges}
@@ -73,12 +74,15 @@ def edge_score(e):
     return log1p(max(0, e[0])) + log1p(e[2]) + e[3] + log1p(max(0, support)) + activity
 
 
-def trim(wm, limit, protected=(), edge_limit=0):
+def trim(wm, limit, protected=(), edge_limit=0, *, reserve=0):
     """Rank nodes and directed links independently. Keep both directions and splits together."""
     nodes = len(wm.vocab)
     wm.split_count = sum(map(len, wm._split_edges.values()))
     edges = len(wm._edges) + wm.split_count
     goal, link_goal = target(nodes, limit), target(edges, edge_limit)
+    if reserve:
+        # Control registration needs only the missing slots, without a sleep sweep.
+        goal = min(nodes, limit - reserve)
     result = dict(node_limit=limit, edge_limit=edge_limit, capacity_nodes_removed=0,
                   capacity_edges_removed=0, node_pressure=pressure(nodes, limit),
                   edge_pressure=pressure(edges, edge_limit))
@@ -86,7 +90,7 @@ def trim(wm, limit, protected=(), edge_limit=0):
         return result
     locked = wm._control_tokens | set(wm._control_token_ids) | set(protected)
     fixed = {wm.vocab[t] for t in locked if t in wm.vocab}
-    if limit and len(fixed) > limit:
+    if limit and len(fixed) > limit - reserve:
         raise ValueError("Protected nodes exceed capacity")
     keep = set(wm.vocab.values())
     drop = set()
