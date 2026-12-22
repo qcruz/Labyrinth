@@ -14,25 +14,31 @@ The [current trainer](ARCHITECTURE_SPEC.md#sandbox-transfer) interleaves sandbox
 4. **Persist only complete learning sessions.** Save graph, policy, self-test state, earned time and cumulative actions together. Verify restart and timeout behavior. Isolate notes, tool outputs and other writable state by branch. A discarded model copy does not automatically roll back files.
 5. **Evaluate separately.** Prepare a fixed, versioned panel before the run. Exclude known overlaps with starting examples and source material. Reserve a second unseen panel for confirmation. Run probes on disposable copies with tools closed, self-tests off and learning disabled. Never expose labels, scores or probe history to the learner or use them to accept updates. Report any later overlap with sandbox material separately.
 
+## First isolate the learning signal
+
+The first three automatic sessions of the Session 115 run exposed 15,763 eligible bytes in 960 actions. Six self-tests ran and none earned points. Exact counts on the matched panels were unchanged at 6, 6 and 3 out of 100 respectively. At that exposure rate, 32,000 actions would yield about 64 self-tests in expectation at the configured 1/8,192 rate. At the mixed run’s E75 success rate of 2/91, that is roughly 1.4 hits. This is a planning estimate. Both exposure and success rates may differ in a standalone run.
+
+First replay a fixed set of observations on disposable copies. Use matched random seeds and identical sample positions across branches. Keep a separate evaluation panel of byte prefixes and TextProd questions. Verify that a lone space can be activated, written and submitted, then distinguish failures to generate the target, preserve it in the buffer or select it at submission. The earlier E820 diagnostic found zero correct predictions on 234 space targets. Compare against a fixed byte-frequency predictor fitted outside the evaluation panel.
+
 ## Minimum comparison
 
 | Branch | What changes after E0 | Question answered |
 |---|---|---|
 | Frozen reference | Nothing | What could the starting model already do? |
 | Graph only | Observations and graph consolidation, networks frozen | How much can memory alone explain? |
-| Sandbox without byte tests | Graph plus ordinary sandbox policy and head updates | Does sandbox learning help beyond graph exposure? |
-| Full sandbox | Same as above plus sparse next-byte feedback | What do micro-updates add? |
+| Self-test learning | Graph plus prediction-round updates, with credit to the enclosing sandbox action disabled | Do prediction updates improve performance on new inputs? |
+| Full sandbox | All of the above plus credit to the sandbox action that produced the observation | Does learning what to explore improve transfer? |
 
-Start with the full and no-byte-test branches from the same E0, plus the frozen reference. Add the graph-only branch to isolate memory effects. Use identical source snapshots, tool availability and matched seeds. Log the actual pages and bytes encountered because policies can diverge. A separate replay of identical observations can isolate the weight update from the choice of material.
+Start with frozen, graph-only and full copies of a single E0. Add the self-test learning branch to separate the two policy updates. Disabling tests also removes the source of sandbox action credit under the sparse rule. A no-test run therefore cannot isolate those two updates. For autonomous runs use identical source snapshots, tool availability and matched seeds. Log actual pages and bytes encountered because policies can diverge.
 
-**Proposed pilot.** Evaluate at 0, 3,200, 16,000 and 32,000 actions. Repeat across at least three seeds before interpreting direction. Extend the budget if too few self-tests occur. The mixed run through E550 recorded just 16 sandbox tests in 7,040 actions. Keep the sparse rate unchanged during the comparison.
+**Proposed pilot.** Evaluate at 0, 3,200, 16,000 and 32,000 actions. Repeat across at least three seeds. Track confirmed hits and eligible exposures as well as action counts. Keep the live sampling rate unchanged. Extend the exposure budget when outcomes are too sparse to interpret.
 
 ## How to decide
 
 - **Primary outcome.** Compare exact accuracy on the same unseen questions against E0 and the matched branch. Report per-seed change in percentage points, newly correct, lost and retained answers, paired uncertainty and performance on the reserved panel.
 - **Durability.** Recheck after consolidation, a reload and further sandbox experience. Use a separate panel of previously solved items to measure forgetting. Set an acceptable retention loss before launching.
-- **Mechanism.** Report eligible bytes, predictions, correct bytes, expected hit rate and Brier score by source where available. Compare with a fixed byte-frequency predictor. Add next-byte log loss to measure changes even on misses. Track head correlations, forced submissions, successful lookups, graph growth, pruning, elapsed time and peak memory.
-- **Evidence threshold.** Call the milestone met only if gains recur on the reserved panel across seeds and survive the delayed check within the retention tolerance. Attribute gains specifically to byte tests only if the full branch outperforms the matched no-test branch. Report mixed or uncertain results as such. More nodes, writes or correct byte guesses alone do not establish transfer.
+- **Mechanism.** Report eligible bytes, predictions, correct bytes, expected hit rate and Brier score by source where available. Compare with a fixed byte-frequency predictor. Track whether the target ever appeared in the draft on misses. The control policy has no direct distribution over all 256 bytes. Track head correlations, forced submissions, successful lookups, graph growth, pruning, elapsed time and peak memory.
+- **Evidence threshold.** Call the milestone met only if gains recur on the reserved panel across seeds and survive the delayed check within the retention tolerance. Attribute gains specifically to byte tests only if the full branch outperforms the matched graph-only branch. Report mixed or uncertain results as such. More nodes, writes or correct byte guesses alone do not establish transfer.
 
 ## Does the agent need a file control?
 
