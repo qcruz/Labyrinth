@@ -115,7 +115,7 @@ def compare(seed,n):
     blank=new_state(direct_pack=True)
     trained=copy.deepcopy(blank)
     summary=examples.initialize(trained,seed=seed)
-    used={k for k,_,_ in examples.demonstrations('direct_v1')}
+    used={k for k,_,_ in examples.compatible_examples(blank['wm_state']['input_mode'])}
     questions=panel(seed,n,used)
     results=dict(seed=seed,pretraining=summary)
     for name,sample in [('greedy',False),('sampled',True)]:

@@ -51,7 +51,7 @@ def batches(rows, ids, size, seed):
         blocks.extend(group[i:i+size] for i in range(0,len(group),size))
     rng.shuffle(blocks)
     for group in blocks:
-        ctx=torch.stack([r['ctx'] for r in group]).float()
+        ctx=torch.nn.utils.rnn.pad_sequence([r['ctx'] for r in group], batch_first=True).float()
         opts=torch.stack([r['opts'] for r in group]).float()
         target=torch.tensor([r['target'] for r in group])
         aux=None

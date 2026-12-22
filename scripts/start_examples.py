@@ -4,6 +4,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import sqlite3
+from scripts import example_retention as retention
 
 import torch
 from torch.nn import functional as F
@@ -23,24 +24,36 @@ def eligible(q, plan, info):
 
 
 def save(mode, q, plan, steps, scorer=None, *, origin='online'):
-    """One example per prompt and representation. Replace only with a shorter success."""
+    """Refresh equal-quality successes and retire the oldest compatible examples."""
     if not steps or len(plan)!=len(steps):
         raise ValueError('Missing demonstration steps')
     stream = BytesIO()
     torch.save((steps,scorer),stream)
+    if stream.tell() > retention.MAX_BYTES:
+        return 0
+    key, label = prompt_id(q), label_key(q)
+    quality = (len(plan), -int(scorer is not None))
     with closing(sqlite3.connect(PATH,timeout=2)) as db, db:
-        db.execute('''CREATE TABLE IF NOT EXISTS examples (
+        db.execute('BEGIN IMMEDIATE')
+        db.execute("""CREATE TABLE IF NOT EXISTS examples (
         mode TEXT, key TEXT, label TEXT, prompt TEXT, answer TEXT, plan TEXT, length INTEGER,
-        ranked INTEGER, origin TEXT, example BLOB, PRIMARY KEY(mode,key))''')
-        db.execute('''INSERT INTO examples VALUES (?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(mode,key) DO UPDATE SET plan=excluded.plan, length=excluded.length,
-        ranked=excluded.ranked, origin=excluded.origin, example=excluded.example
-        WHERE excluded.label=examples.label AND
-        (excluded.length<examples.length OR
-        (excluded.length=examples.length AND excluded.ranked>examples.ranked))''',
-        (mode,prompt_id(q),label_key(q),json.dumps(q['context_tokens']),answer(q),
-         json.dumps(plan),len(plan),int(scorer is not None),origin,stream.getvalue()))
-        return db.total_changes
+        ranked INTEGER, origin TEXT, example BLOB, PRIMARY KEY(mode,key))""")
+        old = db.execute("SELECT label,length,ranked FROM examples WHERE mode=? AND key=?",
+                         (mode,key)).fetchone()
+        if old and (old[0] != label or quality > (old[1],-old[2])):
+            return 0
+        cur = db.execute("INSERT OR REPLACE INTO examples VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (mode,key,label,json.dumps(q['context_tokens']),answer(q),json.dumps(plan),
+             len(plan),int(scorer is not None),origin,stream.getvalue()))
+        if mode in retention.VERSIONS:
+            _, discard = retention.select(db)
+            # Clean up pre-existing duplicates gradually to bound write latency.
+            # Readers always see the capped selection, even during migration.
+            if (cur.lastrowid,) in discard:
+                db.rollback()
+                return 0
+            db.executemany("DELETE FROM examples WHERE rowid=?", discard[:32])
+        return int(not old or quality < (old[1],-old[2]))
 
 
 def summarize(mode):
@@ -62,6 +75,28 @@ def demonstrations(mode):
             if label not in retired:
                 rows,rank=torch.load(BytesIO(blob),map_location='cpu',weights_only=True)
                 yield key,rows,rank
+
+
+def compatible_examples(mode):
+    if mode != 'encoded_v1':
+        yield from demonstrations(mode)
+        return
+    if not PATH.exists():
+        return
+    from src.world_model.graph_records import upgrade
+    def convert(step):
+        ctx, options, target = step
+        return upgrade(ctx), options, target
+    with closing(sqlite3.connect(PATH)) as db:
+        db.execute('BEGIN')
+        selected, _ = retention.select(db, retention.retired_labels(PATH.parent))
+        for rid, version, key, _, _ in selected:
+            blob, = db.execute("SELECT example FROM examples WHERE rowid=?", (rid,)).fetchone()
+            steps, rank = torch.load(BytesIO(blob), map_location='cpu', weights_only=True)
+            if version == 'direct_v1':
+                steps = list(map(convert, steps))
+                rank = convert(rank) if rank else None
+            yield key, steps, rank
 
 
 def begin(state,env):
@@ -87,6 +122,8 @@ def collect(env,mode,q,plan,info,contexts,options,actions):
         d=info['submit_data']
         rank=(d['ctx_t'].cpu().clone(),d['opt_t'].cpu().clone(),info['selected_slot']-1)
     try:
+        if mode == 'encoded_v1' and getattr(getattr(env,'_wm',None),'round_tests',False):
+            mode = retention.CURRENT if getattr(env._wm, "sparse_reward", False) else retention.PRIOR_ROUND
         if save(mode,q,plan,steps,rank):
             state['examples_saved']=state.get('examples_saved',0)+1
     except (sqlite3.Error,OSError) as exc:
@@ -113,7 +150,7 @@ def initialize(state, passes=6, seed=42):
         ctx,opts,target=step
         return dict(ctx=ctx,opts=opts,target=target)
     n=0
-    for _,steps,rank in demonstrations(wm.input_mode):
+    for _,steps,rank in compatible_examples(wm.input_mode):
         n+=1
         policy.extend(map(row,steps))
         if rank is not None:

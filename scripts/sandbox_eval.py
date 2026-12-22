@@ -73,6 +73,7 @@ class SandboxLearner:
         self.steps, self.targets = [], []
         self.state, self.metrics = {}, {}
         self.updates = 0
+        self.batches = 0
 
     def record(self, ctx, opts, action, logp, value_input, value, pred, measured, *, defer_update=False):
         # PPO receives the learned reward relative to the pre-action rate.
@@ -81,7 +82,10 @@ class SandboxLearner:
                            (value_input, value), pred, measured["net_reward"], pred,
                            not measured.get("substituted", False)))
         if self.stream:
-            self.snapshots.append(measured["accuracy_before"])
+            if self.stream.sparse:
+                self.snapshots.append(measured["credit_before"])
+            else:
+                self.snapshots.append(measured["accuracy_before"])
         self.targets.append((ctx, opts[action], measured["nov_target"], measured["conf_target"]))
         if len(self.steps) >= 64 and not defer_update:
             self.flush()
@@ -92,6 +96,16 @@ class SandboxLearner:
         credited = []
         for i, step in enumerate(self.steps):
             following = i + 1 < len(self.steps)
+            if self.stream.sparse:
+                after = self.snapshots[i+1] if following else (
+                    self.stream.metrics["credit_total"], self.stream.metrics["credit_bound"])
+                margin, bound = (end-start for start,end in zip(self.snapshots[i],after))
+                successor = self.steps[i+1][7][1] if following else next_value
+                change = 0. if successor is None else successor-step[7][1]
+                limit = min(bound, .25*abs(margin))
+                credit = margin + max(-limit, min(limit, change))
+                credited.append(step[:4] + (credit,) + step[5:])
+                continue
             old = self.snapshots[i]
             new = self.snapshots[i+1] if following else self.stream.accuracy
             gain = new-old if old is not None and new is not None else 0.
@@ -102,9 +116,21 @@ class SandboxLearner:
             advantage = gain + forecast_gain + .01 * discovery
             credited.append(step[:4] + (advantage,) + step[5:])
         with torch.enable_grad():
-            ppo_update(self.model, credited, self.optimizer, entropy_coeff=.02,
-                       head_optimizer=self.heads, head_train_samples=self.targets)
-        self.updates += 1
+            if self.stream.sparse:
+                # No synthetic reward on unobserved steps or policy momentum
+                # on batches without feedback. Keep novelty calibration separate.
+                from scripts.self_test_round import MICRO_LR
+                observed = [s for s in credited if s[4] and s[11]]
+                if observed:
+                    opt = torch.optim.SGD(self.model.parameters(), lr=MICRO_LR)
+                    ppo_update(self.model, observed, opt, entropy_coeff=0., normalize_advantages=False)
+                    opt.zero_grad(set_to_none=True)
+            else:
+                ppo_update(self.model, credited, self.optimizer, entropy_coeff=.02,
+                           head_optimizer=self.heads, head_train_samples=self.targets)
+        self.batches += 1
+        if not self.stream.sparse or observed:
+            self.updates += 1
         self.steps.clear()
         self.targets.clear()
         self.snapshots.clear()
@@ -140,7 +166,7 @@ class SandboxLearner:
         self.flush()
         if self.stream:
             sample = self.stream.summary()
-            return dict(policy_credit=sample["target"], updates=self.updates,
+            return dict(policy_credit=sample["target"], updates=self.updates, batches=self.batches,
                         generated_per_action=None, value_mae=sample["value_mae"],
                         value_rate_samples=sample["tests"]-self.start_count)
         result = summarize(self.state, self.metrics)

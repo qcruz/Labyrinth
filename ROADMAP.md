@@ -1,6 +1,8 @@
 # Summertalk roadmap
 
-## Current priorities · Session 114 · 20 December 2026
+## Current priorities · Session 115 · 21 December 2026
+
+Track next-byte accuracy and average composite score together. Keep sampled byte counts visible because sparse outcomes can move the first metric substantially.
 
 **The next major milestone is a [sandbox-only run and controlled transfer test](docs/SANDBOX_ONLY.md).** The [E550 mixed-run review](SESSION_LOG.md) shows why. Ordinary practice improved while immediate sandbox retests lost exact answers overall. Only the owner starts or stops live training through Labyrinth.
 

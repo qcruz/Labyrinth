@@ -58,7 +58,7 @@ class TransformerActionNetwork(nn.Module):
                  component_splits: list[int] | None = None,
                  context_size: int | None = None,
                  num_signals: int | None = None,
-                 control_ids=None):
+                 control_ids=None, graph_encoder=False, sparse_reward=False):
         super().__init__()
         self.num_actions = num_actions
         self.d_model = hidden_size
@@ -78,6 +78,10 @@ class TransformerActionNetwork(nn.Module):
         # Context projection — handles both structured and flat
         ctx_input_dim = (context_size if context_size
                          else sum(self.ctx_dims) + self.coverage_dim)
+        self.graph_encoder = None
+        if graph_encoder:
+            from .graph_encoder import GraphEncoder
+            self.graph_encoder = GraphEncoder()
         self.context_proj = nn.Linear(ctx_input_dim, self.d_model)
 
         # Option projection — handles both structured and flat
@@ -168,6 +172,12 @@ class TransformerActionNetwork(nn.Module):
         # Append last to preserve parameter order in existing Adam checkpoints.
         self.reward_evidence = nn.Linear(ctx_input_dim + opt_input_dim + 2, 1, bias=False)
         nn.init.zeros_(self.reward_evidence.weight)
+        self.sparse_reward = sparse_reward
+        if sparse_reward:
+            # Independent expected payout. Relative state value starts neutral.
+            nn.init.constant_(self.reward_head[-1].bias, -4.)
+            nn.init.zeros_(self.value_head[-1].weight)
+            nn.init.zeros_(self.value_head[-1].bias)
 
     def upgrade_controls(self, state, optimizer=None, prefix=""):
         """Insert zero rows for new controls, preserving IDs and trailing signal rows."""
@@ -209,6 +219,9 @@ class TransformerActionNetwork(nn.Module):
     @property
     def predictive(self):
         return self.accuracy_prior.item() >= 0.
+
+    def encode_context(self, raw):
+        return self.graph_encoder(raw) if self.graph_encoder is not None else raw
 
     def transition_predictions(self, context, options=None):
         """Return context logits and predictions for selected or candidate actions."""
@@ -283,6 +296,7 @@ class TransformerActionNetwork(nn.Module):
 
         Returns (logits, value). Confidence cached in self.last_confidence.
         """
+        context = self.encode_context(context)
         batch_size = context.shape[0]
         num_options = options.shape[1]
         device = context.device
@@ -349,7 +363,11 @@ class TransformerActionNetwork(nn.Module):
         elif self.transition_offset is None:
             transitions = transitions.unsqueeze(1).expand(-1, num_options, -1)
         self.last_transitions = (transitions if is_batched_original else transitions[0]).detach()
-        ctx_expanded = ctx_output.detach().unsqueeze(1).expand_as(opt_output)
+        # Keep policy attention isolated while training the common readout.
+        forecast_ctx = ctx_output.detach()
+        if self.graph_encoder is not None:
+            forecast_ctx = forecast_ctx + self.context_proj(context)
+        ctx_expanded = forecast_ctx.unsqueeze(1).expand_as(opt_output)
         conf_expanded, nov_expanded = transitions.detach().split(1, dim=-1)
         rew_input = torch.cat([
             ctx_expanded,
@@ -381,7 +399,7 @@ class TransformerActionNetwork(nn.Module):
         reserved = ctx_output.new_zeros((batch_size, 1))
 
         val_input = torch.cat([
-            ctx_output.detach(),                         # [batch, d_model]
+            forecast_ctx,                         # [batch, d_model]
             scalar_confidence.detach().unsqueeze(-1),  # [batch, 1]
             scalar_novelty.detach().unsqueeze(-1),      # [batch, 1]
             _head_stats(reward_pred),                   # [batch, 3]
@@ -389,12 +407,15 @@ class TransformerActionNetwork(nn.Module):
         ], dim=-1)  # [batch, d_model + 6]
         self.last_value_input = (val_input if is_batched_original else val_input[0]).detach()
         value = self.value_head(val_input).squeeze(-1)
-        if self.predictive:
-            value = (prior + value).sigmoid()
-        reward_pred = reward_pred + weights[0, -1] * value.detach().unsqueeze(-1)
-
-        if self.predictive:
-            reward_pred = (conf_logit.detach().unsqueeze(-1) + reward_pred).sigmoid()
+        if self.sparse_reward:
+            from src.world_model.sparse_reward import MAX_REWARD
+            reward_pred = MAX_REWARD * reward_pred.sigmoid()
+        else:
+            if self.predictive:
+                value = (prior + value).sigmoid()
+            reward_pred = reward_pred + weights[0, -1] * value.detach().unsqueeze(-1)
+            if self.predictive:
+                reward_pred = (conf_logit.detach().unsqueeze(-1) + reward_pred).sigmoid()
         if not is_batched_original:
             logits = logits.squeeze(0)
             value = value.squeeze(0)

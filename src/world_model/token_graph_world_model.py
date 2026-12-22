@@ -149,6 +149,8 @@ class TokenGraphWorldModel(nn.Module):
         # ── Compound tokens (created by sleepstate_recompose) ──
         self._compound_tokens: set[str] = set()
         self.input_mode = "bands"
+        self.round_tests = False
+        self.sparse_reward = False
         self.byte_shutter = None
 
         # ── Control tokens ──
@@ -4001,7 +4003,7 @@ class TokenGraphWorldModel(nn.Module):
         Context is the P*K baseline fingerprint. Each option carries P*K
         differences followed by its fixed control ID and activation rank.
         """
-        if self.input_mode == "direct_v1":
+        if self.input_mode in ("direct_v1", "encoded_v1"):
             from .direct_pack import pack
             context, options, self.last_pack_stats = pack(self, option_tokens)
             self._last_novelty_targets = None
@@ -4053,7 +4055,9 @@ class TokenGraphWorldModel(nn.Module):
         return self._FINGERPRINT_P * self._FINGERPRINT_K + 2  # 410
 
     def compact_context_size(self) -> int:
-        """Size of the context tensor: baseline band fingerprint (P*K)."""
+        """Width delivered to heads after optional graph encoding."""
+        if self.input_mode == "encoded_v1":
+            return 128
         return self._FINGERPRINT_P * self._FINGERPRINT_K  # 408
 
     def observe_tokens(self, tokens: list[str], read_only: bool = False) -> None:
@@ -4193,6 +4197,8 @@ class TokenGraphWorldModel(nn.Module):
             "total_tokens_observed": self._total_tokens_observed,
             "compound_tokens": list(self._compound_tokens),
             "input_mode": self.input_mode,
+            "round_tests": self.round_tests,
+            "sparse_reward": self.sparse_reward,
             "byte_shutter": dict(self.byte_shutter.counts) if self.byte_shutter else None,
         }
 
@@ -4204,8 +4210,10 @@ class TokenGraphWorldModel(nn.Module):
         self.pack_nodes = dict(state.get("pack_nodes", {}))
         self.pack_links = dict(state.get("pack_links", {}))
         self.split_count = sum(map(len, state.get("split_edges", {}).values()))
+        self.sparse_reward = state.get("sparse_reward", False)
+        self.round_tests = state.get("round_tests", False)
         self.input_mode = state.get("input_mode", "bands")
-        if self.input_mode not in ("bands", "direct_v1"):
+        if self.input_mode not in ("bands", "direct_v1", "encoded_v1"):
             raise ValueError(f"Unsupported graph representation {self.input_mode}")
         self._growth_snapshots = list(state.get("growth_snapshots", []))[-self._GROWTH_WINDOW:]
         self.vocab = state["vocab"]

@@ -2,7 +2,7 @@
 
 ## Next major milestone · Sandbox-only learning
 
-**Status · Planned, Session 113.** Demonstrate that the agent can improve after initialization using only sandbox experience, sparse self-tests and consolidation. The [experiment plan](docs/SANDBOX_ONLY.md) defines the comparison and the [session log](SESSION_LOG.md) records the current mixed-run baseline.
+**Status · Planned, Session 115.** Demonstrate that the agent can improve after initialization using only sandbox experience, sparse self-tests and consolidation. The [experiment plan](docs/SANDBOX_ONLY.md) defines the comparison and the [session log](SESSION_LOG.md) records the current mixed-run baseline.
 
 | Gate | Evidence |
 |---|---|

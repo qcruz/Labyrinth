@@ -521,7 +521,8 @@ class ControlEnv(Environment):
         for ct in ALL_CONTROL_TOKENS:
             if ct in (CTRL_CREATE_FILE, CTRL_RUN_FILE) and not self._file_available(ct):
                 continue
-            if ct in text_edits.EDITS and not text_edits.available(ct, last, self.token_buffer):
+            standalone_space = ct == text_edits.SPACE and getattr(self._wm, "round_tests", False)
+            if ct in text_edits.EDITS and not standalone_space and not text_edits.available(ct, last, self.token_buffer):
                 continue
             if self._enabled_controls is not None and ct not in self._enabled_controls:
                 continue
@@ -826,6 +827,9 @@ class ControlEnv(Environment):
         idx = next((i for i in reversed(range(len(self.string_buffer)))
                     if self.string_buffer[i] not in ALL_CONTROL_TOKENS), None)
         if idx is None:
+            if action == text_edits.SPACE and getattr(self._wm, "round_tests", False):
+                self.string_buffer.append(" ")
+                info["edited_text"] = " "
             return 0.0
         last = self.string_buffer[idx]
         piece = self.token_buffer

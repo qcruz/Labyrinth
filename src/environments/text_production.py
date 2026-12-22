@@ -119,12 +119,19 @@ class TextProductionEnv(ControlEnv):
             self._prompt = [str(a), "+", str(b), "="]
             self._current_question = None
         self._buffer_history = []
+        self._activate_prompt()
+
+    def _activate_prompt(self, raw=None):
         if self._wm:
             from src.world_model.byte_test import sample_input
             self._wm.clear_context_activation()
-            sample_input(self._wm, self._prompt)
+            if raw is None:
+                sample_input(self._wm, self._prompt)
+                raw = " ".join(self._prompt).encode("utf8")
             self._wm.register_prompt_tokens(self._prompt)
             self._wm.activate_context(self._prompt)
+            if getattr(self._wm, "round_tests", False):
+                self._wm.activate_bytes(raw)
 
     def _get_correct_idx(self) -> int:
         """No MC options — submit is always the target."""
@@ -258,33 +265,40 @@ class TextProductionEnv(ControlEnv):
         return correct
 
     def _score_text(self, info):
+        literal = getattr(self, "literal_target", False)
         if self._pending_answers:
             _, output = self._select_option(info)
             output_tokens = output.split()
         else:
             output_tokens = [t for t in self.string_buffer if t not in ALL_CONTROL_TOKENS]
-            output = " ".join(output_tokens).strip()
+            output = " ".join(output_tokens)
+            if not literal:
+                output = output.strip()
         self.token_buffer = ""
-        expected = self._expected_answer.strip()
+        expected = self._expected_answer if literal else self._expected_answer.strip()
         # Submit can clear the image buffer before scoring. Inspect the source
         # question, shared by normal, forced and frozen evaluation paths.
         classification = self._environment_image() is not None or self._environment_audio() is not None
-        target = expected.casefold().split()
+        def units(text):
+            if literal:
+                return [text] if text else []
+            return text.casefold().split()
+        target = units(expected)
         n = len(target)
 
         def matches(words):
             if classification or getattr(self, "exact_only", False):
-                return bool(self._expected_answer.strip()) and words == target
+                return bool(expected) and words == target
             return bool(target) and any(
                 words[i:i + n] == target for i in range(len(words) - n + 1)
             )
 
-        words = output.casefold().split()
+        words = units(output)
         correct = matches(words)
         # Only after selection, train the existing scorer on the most precise
         # valid draft. No fabricated label when none of the options matched.
         if "submit_data" in info:
-            drafts = [t.casefold().split() for t in info["content_options"]]
+            drafts = [units(t) for t in info["content_options"]]
             valid = [i for i, draft in enumerate(drafts) if matches(draft)]
             if valid:
                 info["submit_data"]["correct_idx"] = min(

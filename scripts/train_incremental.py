@@ -197,6 +197,7 @@ def _random_for_diff(d):
 
 def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_controls_snapshot=None, epoch_time_s=None, epoch_accs=None, max_epoch=0, wm_nodes=0, wm_edges=0, perplexity=None, reward_mae=None, reward_corr=None, head_alignment=None, qtype_stats=None, behavior=None, shutter=None, input_mode="bands", packing=None):
     """Append a snapshot to the training history JSON file."""
+    sparse = (head_alignment or {}).get("value_target") == "average_earned_reward_v1"
     # Compute PI
     pi_scores = []
     for group, d in domain_levels.items():
@@ -221,9 +222,9 @@ def append_history(epoch, running_avgs, episode_counts, domain_levels, domain_co
         "head_target": HEAD_TARGET,
         "input_mode": input_mode,
         "head_inputs": "context_control_fingerprint_v1" if input_mode == "bands" else input_mode,
-        "reward_target": "self_test_hit_v1",
+        "reward_target": "confirmed_payout_v1" if sparse else "self_test_hit_v1",
         "extra_char_cost": TextProductionEnv.EXTRA_CHAR_COST,
-        "reward_inputs": "confidence_conditioned_hit_v1",
+        "reward_inputs": "state_action_confidence_novelty" if sparse else "confidence_conditioned_hit_v1",
         "control_counts_scope": "block",
         "running_avgs": {g: round(v, 4) for g, v in running_avgs.items()},
         "domain_levels": dict(domain_levels),
@@ -462,6 +463,8 @@ def run_sandbox_observation(wm, an, scoring_an=None, textgen=None, epoch=0,
         stream = current_tests()
         if stream is not None:
             pre_accuracy = stream.accuracy
+            if stream.sparse:
+                pre_credit = stream.metrics["credit_total"], stream.metrics["credit_bound"]
             relative_novelty = stream.novelty(familiarity, "live")
         chosen_option = sandbox.options[action] if action < len(sandbox.options) else "?"
         display_name = CTRL_DISPLAY_NAMES.get(chosen_option, chosen_option)
@@ -485,6 +488,8 @@ def run_sandbox_observation(wm, an, scoring_an=None, textgen=None, epoch=0,
                             nov_error=abs(nov_val-relative_novelty),
                             conf_target=None, conf_error=None, intrinsic_reward=relative_novelty,
                             net_reward=reward, growth_bonus=0., novelty_skill_shadow=0.)
+        if stream is not None and stream.sparse:
+            measured["credit_before"] = pre_credit
         measured["substituted"] = requested != action
         outcomes.append(measured)
         head_rows.append((conf_val, nov_val, value.item(), rew_pred_val, reward))
@@ -582,7 +587,7 @@ def paired_sandbox(wm, an, scoring_an, textgen, epoch, *, persist=False, time_st
     import copy
     from scripts.sandbox_eval import evaluation, probe_questions, probe, compare, panel_id, SandboxLearner, precision_check
     questions = probe_questions()
-    print(f"  Sandbox E{epoch} policy credit: {VALUE_TARGET if persist and byte_tests else 'legacy'}", flush=True)
+    print(f"  Sandbox E{epoch} policy credit: {byte_tests.target if persist and byte_tests else 'legacy'}", flush=True)
     path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs")
     with evaluation(an, scoring_an, textgen):
         graph = copy.deepcopy(wm)
@@ -599,7 +604,7 @@ def paired_sandbox(wm, an, scoring_an, textgen, epoch, *, persist=False, time_st
         trace = []
         clock = SessionTime(time_state or {}) if persist else None
         staged = copy.deepcopy(byte_tests) if persist else None
-        with watching(staged, model, 'sandbox'):
+        with watching(staged, model, 'sandbox', training=(scoring_an, textgen)):
             stats = run_sandbox_observation(graph, model, scoring_an, textgen, epoch,
                                             clock.budget if clock else SANDBOX_MAX_STEPS,
                                             False, SandboxLearner(model), trace, clock=clock)
@@ -623,7 +628,7 @@ def paired_sandbox(wm, an, scoring_an, textgen, epoch, *, persist=False, time_st
         # The benchmark remains read-only. Its score never selects which updates survive.
         complete = (len(before) == 100 and not stats["timed_out"]
                     and stats["actions"] == planned
-                    and stats["updates"] == (planned + 63) // 64)
+                    and stats.get("batches", stats["updates"]) == (planned + 63) // 64)
         result["learning_mode"] = "continual" if persist else "trial"
         result["applied"] = False
         if persist and complete:
@@ -1231,7 +1236,7 @@ def main():
                     env.view_epoch = ep + 1
                     start_examples.begin(learning, env)
                 dt0 = time.time()
-                with watching(byte_tests, an, 'training'):
+                with watching(byte_tests, an, 'training', training=(scoring_an, textgen)):
                     steps, acc, counts, combos, sub_samples, ppl, rew_mae, rew_corr, head_align, qtype_stats, head_samples, behav = collect_episodes(wm, an, env, batch_size=8, )
                 # Entropy decay: high early (explore), low later (exploit)
                 ent_coeff = max(0.02, 0.15 - 0.005 * ep)
@@ -1371,7 +1376,7 @@ def main():
                 ep_head_align.update(progress, partial_matches=n_c - ep_head_align["exact_matches"], misses=n_w)
                 # Keep QA comparisons separate from sampled predictive outcomes.
                 sample = byte_tests.summary()
-                ep_head_align.update(value_target=VALUE_TARGET, value_mae=sample["value_mae"],
+                ep_head_align.update(value_target=byte_tests.target, value_mae=sample["value_mae"],
                                      byte_self_test=sample)
                 for obsolete in ("conf_baseline", "conf_up_rate", "conf_actual_up_rate",
                                  "conf_verification_acc", "conf_context_mse", "conf_mse",
@@ -1497,7 +1502,7 @@ def main():
                     _save.update(head_opt_state=head_optimizer.state_dict(), head_target=HEAD_TARGET)
                 if textgen is not None:
                     _save["textgen_state"] = textgen.state_dict()
-                _save.update(value_target=VALUE_TARGET)
+                _save.update(value_target=byte_tests.target)
                 _save["byte_self_test"] = byte_tests.state_dict()
                 _save["continual"] = learning
                 _save["sandbox_time"] = sandbox_time
@@ -1609,7 +1614,7 @@ def main():
         except Exception:
             pass
     if _corpus_replenish_on and start_epoch > 0 and start_epoch % CORPUS_REPLENISH_INTERVAL == 0:
-        with watching(byte_tests, an, 'corpus'):
+        with watching(byte_tests, an, 'corpus', training=(scoring_an, textgen)):
             replenish_wm(wm, n_seqs=_corpus_replenish_size)
     elif not _corpus_replenish_on:
         print("  Corpus replenishment: DISABLED (dashboard toggle)")
@@ -1760,7 +1765,7 @@ def main():
         _final_save["textgen_state"] = textgen.state_dict()
     if head_optimizer is not None:
         _final_save.update(head_opt_state=head_optimizer.state_dict(), head_target=HEAD_TARGET)
-    _final_save.update(value_target=VALUE_TARGET)
+    _final_save.update(value_target=byte_tests.target)
     _final_save["byte_self_test"] = byte_tests.state_dict()
     _final_save["continual"] = learning
     _final_save["sandbox_time"] = sandbox_time

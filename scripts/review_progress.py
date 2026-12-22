@@ -134,7 +134,7 @@ def report(history, end=None):
         print("\nWaiting for two complete blocks to compare training metrics.")
         return
     selected = [r for r in history if end is None or r["epoch"] <= end]
-    if selected and selected[-1].get("head_alignment", {}).get("value_target") == "lifetime_self_test_accuracy_v1":
+    if selected and selected[-1].get("head_alignment", {}).get("value_target") in ("lifetime_self_test_accuracy_v1", "average_earned_reward_v1"):
         # Cumulative snapshots already include earlier samples. Never average them.
         latest = selected[-1]
         sample = latest["head_alignment"]["byte_self_test"]
@@ -143,11 +143,14 @@ def report(history, end=None):
                     "forecasts", "forecast_accuracy", "confidence", "expected", "novelty",
                     "raw_brier", "brier", "confidence_hit", "confidence_reward", "reward_hit"):
             print(f"- {key} {show(sample.get(key))}")
+        if "average_reward" in sample:
+            for key in ("average_reward", "earned", "boosted", "payout_mse", "value_samples"):
+                print(f"- {key} {show(sample[key])}")
         print("Samples by source", sample["by_source"])
         transfer_report(ROOT)
         # Preserve the full control, behavior and graph report below once both
         # comparison blocks use the new target.
-        current = [r for r in selected if r.get("head_target") == latest["head_target"]]
+        current = [r for r in selected if r.get("head_target") == latest["head_target"] and r.get("reward_target") == latest["reward_target"]]
         if len(current) < 20:
             return
         rows = current[-50:]
@@ -178,7 +181,7 @@ def report(history, end=None):
             x,y = a[key],b[key]
             change = y-x if None not in (x,y) else None
             print(f"| {key} | {show(x)} | {show(y)} | {show(change)} |")
-    if last["head_alignment"]["value_target"] == "lifetime_self_test_accuracy_v1":
+    if last["head_alignment"]["value_target"] in ("lifetime_self_test_accuracy_v1", "average_earned_reward_v1"):
         table("1. Action diagnostics", "n_transitions nov_mae nov_target_mean policy_entropy top_action_probability")
     else:
         table("1. Prediction heads and policy", """

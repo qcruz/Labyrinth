@@ -124,7 +124,7 @@
   .weight-table .w-shape { color: var(--muted); font-size: 10px; }
   .weight-table .w-stats { font-variant-numeric: tabular-nums; }
 </style>
-<link rel="stylesheet" href="workspace.css?v=3">
+<link rel="stylesheet" href="workspace.css?v=4">
 <link rel="stylesheet" href="world_view.css">
 </head>
 <body>
@@ -161,8 +161,8 @@
     </div>
     Max epoch <input type="number" id="maxEpochInput" placeholder="∞" min="1" style="width:52px;background:var(--surface);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:5px 6px;font-family:inherit;font-size:12px;text-align:center;" title="Max epoch limit (blank = no limit)">
     <button class="train-btn start" id="trainBtn" disabled onclick="toggleTrain()">Start Train</button>
-    <button class="refresh-btn" onclick="newCheckpoint(true)" id="directCkptBtn" title="Archive this run and start with direct graph inputs and byte shutter">New Direct Checkpoint</button>
-    <button class="refresh-btn" id="newCkptBtn" onclick="newCheckpoint()" title="Archive this run and reset all learned state">New Checkpoint</button>
+    <button class="refresh-btn" onclick="newCheckpoint(true)" id="directCkptBtn" title="Archive this run and start with shared 2048 → 512 → 128 graph encoding and byte shutter">New Encoded Checkpoint</button>
+    <button class="refresh-btn" id="newCkptBtn" onclick="newCheckpoint()" title="Archive this run and reset all learned state">New Legacy Checkpoint</button>
     <button class="refresh-btn" onclick="showRestoreCheckpoint()" title="Restore a previous checkpoint">Restore</button>
     <span style="color:var(--border)">|</span>
     <label style="color:var(--muted);font-size:12px"><input type="checkbox" id="sleepstateToggle" checked onchange="saveSleepstateToggle()"> Sleepstate</label>
@@ -189,6 +189,7 @@
 </div></section>
 <div class="fresh"><label id="epochRangeLabel">Chart window <select id="epochRange"></select></label><div class="status" id="statusText">Loading…</div><label><input type="checkbox" id="autoRefresh" checked> Auto refresh · 30s</label></div>
 <main class="tab-panel active desk" id="tab-home">
+<section class="primary-kpis" aria-label="Project performance" id="overviewKPIs"></section>
 <details id="transfer" class="panel">
 <summary id="transferSummary">Sandbox transfer · Loading session history…</summary>
 <div class="line" style="margin-top:16px"><label>Transfer window <select id="sessionRange"></select></label><span id="transferWindowStats"></span></div>
@@ -255,6 +256,7 @@
 </section>
 <div class="tab-panel" id="tab-training">
 
+<section class="primary-kpis" aria-label="Project performance" id="trainingKPIs"></section>
 <div class="drop-zone" id="dropZone">
   Drop training_history.json here, or click Reload after placing it in checkpoints/
 </div>
@@ -267,7 +269,7 @@
     <div class="chart-wrap"><canvas id="piChart"></canvas></div>
   </div>
   <div class="chart-box full">
-    <h3>Domain Composite Scores Over Time (D level x 100 + accuracy%)</h3>
+    <h3>Domain Composite Scores Over Time</h3>
     <div class="chart-wrap tall"><canvas id="domainChart"></canvas></div>
   </div>
   <div class="chart-box">
@@ -745,7 +747,7 @@
 </div><!-- /tab-sandbox -->
 
 <script src="world_view.js"></script>
-<script src="workspace.js?v=10"></script>
+<script src="workspace.js?v=12"></script>
 <script src="experience.js?v=3"></script>
 <script>
 // ═══════════════════ TAB SWITCHING ═══════════════════
@@ -809,6 +811,7 @@ function render(history) {
   cachedHistory = history.length ? history : null;
   workspace.update(history);
   if (!history.length) {
+    document.getElementById('kpiRow').replaceChildren();
     document.getElementById('statusText').textContent = 'No data yet';
     document.getElementById('dropZone').style.display = 'block';
     return;
@@ -871,25 +874,9 @@ function renderKPIs(history) {
   const nAboveRandom = choiceDomains.filter(g => (avgs[g] || 0) > randomForDiff(levels[g] || 1)).length;
   const nEscalated = Object.values(levels).filter(d => d > 1).length;
   const maxLevel = Math.max(...Object.values(levels), 1);
-  const latestDomains = Object.keys(avgs);
-  const avgComposite = latestDomains.length ? latestDomains.reduce((s, d) => s + compositeScore(avgs[d] || 0, levels[d] || 1), 0) / latestDomains.length : 0;
-  let highestComposite = 0;
-  let highestFirstEpoch = latest.epoch;
-  for (const h of history) {
-    const ha = h.running_avgs || {};
-    const hl = h.domain_levels || {};
-    const hd = Object.keys(ha);
-    if (hd.length) {
-      const hc = hd.reduce((s, d) => s + compositeScore(ha[d] || 0, hl[d] || 1), 0) / hd.length;
-      if (hc > highestComposite) { highestComposite = hc; highestFirstEpoch = h.epoch; }
-    }
-  }
-  const highScoreDuration = latest.epoch - highestFirstEpoch;
-  const piClass = avgComposite > 100 ? 'green' : avgComposite > 30 ? 'yellow' : 'red';
   const _runAvg = (arr) => arr.length ? arr.reduce((a,b) => a+b, 0) / arr.length : null;
   document.getElementById('kpiRow').innerHTML = `
     <div class="kpi"><div class="label">Epoch</div><div class="value">${latest.epoch}</div>${latest.max_epoch ? `<div class="sub">/ ${latest.max_epoch}</div>` : ''}</div>
-    <div class="kpi"><div class="label">Avg Composite Score</div><div class="value ${piClass}">${avgComposite.toFixed(3)}</div><div class="sub">high: ${highestComposite.toFixed(3)} · ${highScoreDuration} ep</div></div>
     <div class="kpi"><div class="label">Above Random</div><div class="value">${choiceDomains.length ? nAboveRandom + '/' + choiceDomains.length : '—'}</div></div>
     <div class="kpi"><div class="label">Escalated (>D1)</div><div class="value">${nEscalated}/${nDomains}</div></div>
     <div class="kpi"><div class="label">Max Difficulty</div><div class="value">D${maxLevel}</div></div>
@@ -1148,19 +1135,22 @@ function _headChartOptsDual(yLabel, y1Label, y1Color) {
 function renderPredictiveHeads(rows) {
   const series = rows.map(h => h.head_alignment.byte_self_test);
   const t = series.at(-1);
+  const sparse = t.target === 'average_earned_reward_v1';
   const el = id => document.getElementById(id);
-  const pct = n => n == null ? '—' : (100*n).toFixed(2)+'%';
-  const fmt = n => n == null ? '—' : n.toFixed(4);
+  const pct = n => Number.isFinite(n) ? (100*n).toFixed(2)+'%' : '—';
+  const fmt = n => Number.isFinite(n) ? n.toFixed(4) : '—';
   const cards = (id, items) => {
     el(id).innerHTML = items.map(([label, value, note]) =>
       `<div class="kpi"><div class="label">${label}</div><div class="value">${value}</div><div class="sub">${note}</div></div>`).join('');
   };
   el('forecastNote').textContent = 'Pearson correlations use pre-reveal predictions from the current head version. A dash means insufficient variation or no observations.';
-  const count = t.forecasts.toLocaleString()+' forecasts';
+  const count = (t.forecasts ?? 0).toLocaleString()+' forecasts';
   cards('headKpiRow', [
-    ['Confidence', pct(t.confidence), 'Mean predicted hit probability'],
+    ['Confidence', pct(t.confidence), t.forecasts ? 'Observed hits '+pct(t.forecast_accuracy)+' · '+count : 'Awaiting first self-test'],
     ['Novelty', pct(t.novelty), 'Mean prefix novelty · 50% is typical'],
+    sparse ? ['Mean earned reward', fmt(t.average_reward), 'Forecast '+fmt(t.expected)+' · '+t.boosted+' boosted hits'] :
     ['Expected reward', pct(t.expected), 'Mean predicted success after correction'],
+    sparse ? ['Relative value', fmt(t.value), 'Mean absolute TD error '+fmt(t.value_mae)] :
     ['Value forecast', pct(t.value), 'Before the last sampled observation'],
     ['Lifetime accuracy', pct(t.accuracy), t.correct.toLocaleString()+' hits in '+t.tests.toLocaleString()+' tests']
   ]);
@@ -1174,13 +1164,15 @@ function renderPredictiveHeads(rows) {
   ]);
   el('outcomeCorrelationRow').innerHTML = '';
   cards('byteTestRow', [
-    ['Sample accuracy', pct(t.forecast_accuracy), count+(t.reader === 'persistent_prefix_v1' ? ' with persistent graph' : ' since the update')],
+    ['Sample accuracy', pct(t.forecast_accuracy), count+(sparse || t.reader === 'textprod_round_v1' ? ' via TextProd controls' : t.reader === 'persistent_prefix_v1' ? ' with persistent graph' : ' since the update')],
     ['Confidence Brier score', fmt(t.raw_brier), 'Lower is better'],
+    sparse ? ['Reward forecast MSE', fmt(t.payout_mse), 'Squared reward points'] :
     ['Reward Brier score', fmt(t.brier), 'Lower is better'],
     ['Lifetime accuracy change', t.delta == null ? '—' : (100*t.delta).toFixed(5)+' pp', 'Last sampled observation'],
     ['Sampling', '1 / '+t.interval.toLocaleString(), 'Average per eligible byte']
   ]);
   function plot(id, previous, title, fields) {
+    const points = sparse && (id === 'rew' || id === 'val');
     if (previous) previous.destroy();
     const canvas = el(id+'HeadChart');
     canvas.closest('.chart-box').querySelector('h3').textContent = title;
@@ -1189,16 +1181,22 @@ function renderPredictiveHeads(rows) {
     const names = Object.keys(fields);
     details.querySelector('thead tr').innerHTML = ['Epoch', ...names].map(k => '<th>'+k+'</th>').join('');
     el(id+'HistoryBody').innerHTML = rows.map((row,i) =>
-      '<tr><td>'+row.epoch+'</td>'+Object.values(fields).map(k => '<td>'+pct(series[i][k])+'</td>').join('')+'</tr>').reverse().join('');
+      '<tr><td>'+row.epoch+'</td>'+Object.values(fields).map(k => '<td>'+(points ? fmt : pct)(series[i][k])+'</td>').join('')+'</tr>').reverse().join('');
     return new Chart(canvas.getContext('2d'), {type:'line',data:{labels:rows.map(h=>h.epoch),
       datasets:names.map((name,i)=>({label:name, data:series.map(r=>r[fields[name]]),
         borderColor:['#56d4dd','#3fb950','#f0883e'][i], borderWidth:2, pointRadius:autoRadius(rows), fill:false}))},
-      options:_headChartOpts('Fraction')});
+      options:_headChartOpts(points ? 'Reward points' : 'Fraction')});
   }
   el('valHeadChart').closest('.chart-box').querySelector('.sub').textContent =
+    sparse ? 'Relative value learns the reward above the lifetime average plus the next sampled state’s value. Each completed prediction supplies one future target.' :
     'The target is all correct self-tests divided by all attempts since checkpoint initialization. Each point uses the latest sampled observation available at the epoch cutoff.';
   confHeadChartInst = plot('conf', confHeadChartInst, 'Confidence and observed success', {'Confidence':'confidence','Observed':'forecast_accuracy'});
   novHeadChartInst = plot('nov', novHeadChartInst, 'Novelty relative to average familiarity', {'Novelty':'novelty','Mean absolute error':'novelty_mae'});
+  if (sparse) {
+    rewHeadChartInst = plot('rew', rewHeadChartInst, 'Mean reward per self-test', {'Forecast':'expected','Earned':'average_reward'});
+    valHeadChartInst = plot('val', valHeadChartInst, 'Relative value', {'Value':'value','Mean absolute TD error':'value_mae'});
+    return;
+  }
   rewHeadChartInst = plot('rew', rewHeadChartInst, 'Reward and observed success', {'Expected reward':'expected','Observed':'forecast_accuracy'});
   valHeadChartInst = plot('val', valHeadChartInst, 'Value and lifetime accuracy', {'Forecast':'value','Lifetime accuracy':'accuracy'});
 }
@@ -1213,7 +1211,10 @@ function renderHeadPerformance(history) {
     return {...h, head_alignment:a};
   });
   const pts = chartWindows.rows(allHeadRows, 'epoch');
-  const predictive = h => h?.head_alignment?.byte_self_test?.target === 'lifetime_self_test_accuracy_v1';
+  const predictive = h => {
+    const a = h?.head_alignment;
+    return a?.byte_self_test && ['lifetime_self_test_accuracy_v1','average_earned_reward_v1'].includes(a.byte_self_test.target ?? a.value_target);
+  };
   if (predictive(pts.at(-1))) {
     const reader = pts.at(-1).head_alignment.byte_self_test.reader;
     return renderPredictiveHeads(pts.filter(h => predictive(h) && h.head_alignment.byte_self_test.reader === reader));
@@ -1231,7 +1232,7 @@ function renderHeadPerformance(history) {
   const tests = a.byte_self_test;
   const card = (label, value, note) =>
     `<div class="kpi"><div class="label">${label}</div><div class="value">${value}</div><div class="sub">${note}</div></div>`;
-  const pct = n => n == null ? '—' : (100*n).toFixed(2)+'%';
+  const pct = n => Number.isFinite(n) ? (100*n).toFixed(2)+'%' : '—';
   const signed = n => n == null ? '—' : (n>0?'+':'')+n.toFixed(3);
   document.getElementById('headCorrelationRow').innerHTML = correlations ? [
     ['Novelty × value', correlations.novelty_value],
@@ -1261,7 +1262,7 @@ function renderHeadPerformance(history) {
   const ppl = latest.perplexity;
   document.getElementById('headKpiRow').innerHTML = `
     <div class="kpi"><div class="label">Conf Separation</div><div class="value ${confSep > 0.01 ? 'green' : confSep < -0.01 ? 'red' : ''}">${confSep == null ? '—' : (confSep >= 0 ? '+' : '') + confSep.toFixed(4)}</div><div class="sub">${a.n_correct}C / ${a.n_wrong}W</div></div>
-    <div class="kpi"><div class="label">Conf Verify %</div><div class="value ${a.conf_verification_acc > Math.max(.70,a.conf_baseline ?? 1) ? 'green' : a.conf_verification_acc > 0.5 ? 'yellow' : 'red'}">${(a.conf_verification_acc * 100).toFixed(1)}%</div><div class="sub">baseline ${a.conf_baseline == null ? "—" : (100*a.conf_baseline).toFixed(1)+"%"}</div></div>
+    <div class="kpi"><div class="label">Conf Verify %</div><div class="value ${!Number.isFinite(a.conf_verification_acc) ? '' : a.conf_verification_acc > Math.max(.70,a.conf_baseline ?? 1) ? 'green' : a.conf_verification_acc > 0.5 ? 'yellow' : 'red'}">${pct(a.conf_verification_acc)}</div><div class="sub">baseline ${a.conf_baseline == null ? "—" : (100*a.conf_baseline).toFixed(1)+"%"}</div></div>
     <div class="kpi"><div class="label">Predicted / actual increases</div><div class="value">${a.conf_up_rate == null ? '—' : (100*a.conf_up_rate).toFixed(1) + '% / ' + (100*a.conf_actual_up_rate).toFixed(1)+'%'}</div></div>
     <div class="kpi"><div class="label">Empty / forced submissions</div><div class="value">${a.empty_submits ?? '—'} / ${a.forced_submits ?? '—'}</div></div>
     <div class="kpi"><div class="label">Conf MAE</div><div class="value ${ppl != null ? (ppl < 0.2 ? 'green' : ppl < 0.4 ? 'yellow' : 'red') : ''}">${ppl != null ? ppl.toFixed(4) : '—'}</div></div>
@@ -1360,7 +1361,7 @@ function renderHeadPerformance(history) {
       <td ${colorCell(ha.conf_correct, 0.6, null)}>${fmt(ha.conf_correct)}</td>
       <td ${colorCell(ha.conf_wrong, null, null)}>${fmt(ha.conf_wrong)}</td>
       <td ${colorCell(sep, 0.01, -0.01)}>${fmtSigned(sep)}</td>
-      <td ${colorCell(ha.conf_verification_acc, 0.6, 0.5)}>${ha.conf_verification_acc != null ? (ha.conf_verification_acc * 100).toFixed(1) + '%' : '—'}</td>
+      <td ${colorCell(ha.conf_verification_acc, 0.6, 0.5)}>${pct(ha.conf_verification_acc)}</td>
       <td>${fmt(h.perplexity)}</td>
     </tr>`;
   }).join('');
@@ -1686,8 +1687,8 @@ async function toggleTrain() {
 
 async function newCheckpoint(direct = false, pretrain = false) {
   if (trainRunning) { alert('Stop training first'); return; }
-  const method = pretrain ? 'a fresh direct model pretrained on saved successful examples' : (direct ? 'a fresh direct model' : 'a fresh standard model');
-  if (!confirm('Archive the current run and start at epoch zero with ' + method + '? This resets optimizer state and run history and feeds the saved World Model sources into a new graph. Webpage bytes require a direct checkpoint. The example library and question databases are preserved.')) return;
+  const method = pretrain ? 'a fresh encoded model pretrained on saved successful examples' : (direct ? 'a fresh encoded model' : 'a fresh standard model');
+  if (!confirm('Archive the current run and start at epoch zero with ' + method + '? This resets optimizer state and run history and feeds the saved World Model sources into a new graph. Webpage bytes require an encoded checkpoint. The example library and question databases are preserved.')) return;
   const buttons = ['directCkptBtn','newCkptBtn','pretrainedCkptBtn'].map(id => document.getElementById(id));
   const disabled = buttons.map(b=>b.disabled);
   const btn = buttons[pretrain ? 2 : direct ? 0 : 1];
@@ -1696,13 +1697,18 @@ async function newCheckpoint(direct = false, pretrain = false) {
   btn.disabled = true; btn.textContent = 'Building...';
   try {
     const resp = direct ? await fetch('/new-direct-checkpoint', {
-      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({mode:pretrain?'pretrained_direct_v1':'direct_v1'})
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({background:true,mode:pretrain?'pretrained_direct_v1':'direct_v1'})
     }) : await fetch('/new-checkpoint?t=' + Date.now());
     if (direct && !resp.ok) throw new Error('Restart the dashboard server to load direct packing.');
-    const data = await resp.json();
+    let data = await resp.json();
+    while (data.running && data.id) {
+      btn.textContent = pretrain ? 'Building and pretraining…' : 'Building…';
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      data = await (await fetch('/checkpoint-job/' + data.id, {cache:'no-store'})).json();
+    }
     if (data.ok) { alert(data.msg || 'Fresh checkpoint created.'); loadData(); }
     else alert('Error: ' + (data.error || 'Unknown'));
-  } catch(e) { alert('Failed: ' + e.message); }
+  } catch(e) { alert('Dashboard lost contact. The checkpoint may still finish. Check the active checkpoint before retrying. ' + e.message); }
   buttons.forEach((b,i) => b.disabled = disabled[i]); btn.textContent = label;
 }
 
@@ -2243,7 +2249,7 @@ async function loadWMData() {
     }
 
     if (d.error) throw new Error(d.error);
-    const mode = d.input_mode === 'direct_v1' ? 'Direct' : d.input_mode === 'bands' ? 'Standard' : 'Saved';
+    const mode = d.input_mode === 'encoded_v1' ? 'Encoded 2048 → 512 → 128' : d.input_mode === 'direct_v1' ? 'Direct' : d.input_mode === 'bands' ? 'Standard' : 'Saved';
     const ceiling = d.node_limit == null ? '' : d.node_limit === 0 ? ' · No node ceiling' :
       ' · Configured ceiling ' + d.node_limit.toLocaleString() + ' nodes';
     document.getElementById('wmGraphStatus').textContent = !d.loaded ? 'No checkpoint found' :

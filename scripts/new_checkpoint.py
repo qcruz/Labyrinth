@@ -66,14 +66,16 @@ def new_state(byte_shutter=False, direct_pack=False, *, feed_sources=None):
     wm = TokenGraphWorldModel()
     wm.node_limit, wm.edge_limit = budgets(config)
     if direct_pack:
-        wm.input_mode = "direct_v1"
+        wm.input_mode = "encoded_v1"
+        wm.round_tests = True
+        wm.sparse_reward = True
     if byte_shutter or direct_pack:
         wm.enable_shutter()
     else:
         selected.discard('web_pages')
     counts, seeded = apply_sources(wm, selected, ROOT)
     an, scorer = build_an(wm), build_an(wm)
-    tests = ByteTests()
+    tests = ByteTests(rounds=wm.round_tests, sparse=wm.sparse_reward)
     tests.bind(an)
     policy, scoring, heads = build_optimizers(an, scorer)
     generator = TextGenTool()
@@ -81,7 +83,7 @@ def new_state(byte_shutter=False, direct_pack=False, *, feed_sources=None):
     generator._init_model()
     return dict(epoch=0, continual={"exact_only": True}, web_seed_bytes=seeded, initial_feed=dict(counts=counts, nodes=len(wm.vocab),
                 edges=len(wm._edges) + wm.split_count, archived_web=bool(seeded and 'web_archive' in selected)),
-                value_target=VALUE_TARGET, byte_self_test=tests.state_dict(), wm_state=wm.state_dict(), an_state=an.state_dict(),
+                value_target=tests.target, byte_self_test=tests.state_dict(), wm_state=wm.state_dict(), an_state=an.state_dict(),
                 scoring_an_state=scorer.state_dict(), opt_state=policy.state_dict(),
                 scoring_opt_state=scoring.state_dict(), head_opt_state=heads.state_dict(),
                 head_target=HEAD_TARGET, textgen_state=generator.state_dict(),
@@ -129,7 +131,7 @@ def _install(restore=None, *, byte_shutter=False, direct_pack=False, pretrain=Fa
             targets.append(path)
         state = torch.load(stage / MODEL, weights_only=False, map_location="cpu")
         if not restore:
-            assert state["wm_state"]["input_mode"] == ("direct_v1" if direct_pack else "bands")
+            assert state["wm_state"]["input_mode"] == ("encoded_v1" if direct_pack else "bands")
             assert state["epoch"] == 0
             assert bool(state["wm_state"]["vocab"]) == bool(state["initial_feed"]["counts"])
             assert not any(state[k]["state"] for k in ("opt_state", "head_opt_state", "scoring_opt_state"))

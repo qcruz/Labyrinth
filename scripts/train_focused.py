@@ -43,10 +43,16 @@ def build_wm():
     return wm
 
 
+def batch_contexts(rows):
+    return torch.nn.utils.rnn.pad_sequence(rows, batch_first=True)
+
+
 def build_an(wm, *, width=96, layers=2):
     return TransformerActionNetwork(
         input_size=0, num_actions=5,
         hidden_size=width, num_layers=layers, num_heads=4,
+        sparse_reward=getattr(wm, "sparse_reward", False),
+        graph_encoder=getattr(wm, "input_mode", None) == "encoded_v1",
         context_size=wm.compact_context_size(),
         num_signals=wm.activated_num_signals(),
         control_ids=getattr(wm, "_control_token_ids", {}).values() or None)
@@ -177,7 +183,10 @@ def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
         _round_controls = set()
         wm.reset_memory()
         env.reset()
-        learn_input(wm, env.get_initial_context(), sampled=getattr(env, "activates_prompt", False))
+        if hasattr(env, "raw_prefix"):
+            learn_input(wm, env.raw_prefix, sampled=True)
+        else:
+            learn_input(wm, env.get_initial_context(), sampled=getattr(env, "activates_prompt", False))
         done = False
         if not getattr(env, "activates_prompt", False):
             wm.activate_context(env.get_initial_context())
@@ -197,7 +206,7 @@ def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
 
             ctx_t, opt_t = wm.get_compact_state_activated(
                 env.get_option_tokens())
-            if getattr(wm, "input_mode", None) == "direct_v1" and hasattr(wm, "pack_counts"):
+            if getattr(wm, "input_mode", None) in ("direct_v1", "encoded_v1") and hasattr(wm, "pack_counts"):
                 wm.pack_counts.update(wm.last_pack_stats)
                 wm.pack_counts.update(steps=1)
             with torch.no_grad():
@@ -558,7 +567,7 @@ def collect_episodes(wm, an, env, batch_size=5, intrinsic_blend=0.0):
 
 def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
                submit_samples=None, scoring_an=None, scoring_optimizer=None,
-               head_optimizer=None, head_train_samples=None, value_batch=None):
+               head_optimizer=None, head_train_samples=None, value_batch=None, normalize_advantages=True):
     if not all_steps:
         return
     predictive = getattr(an, "predictive", False)
@@ -578,11 +587,13 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
         return len(step) < 12 or step[11]
     all_advs = torch.tensor([s[4] for s in all_steps if voluntary(s)] or [0.])
     adv_mean, adv_std = all_advs.mean(), all_advs.std(correction=int(len(all_advs) > 1)) + 1e-8
+    if not normalize_advantages:
+        adv_mean, adv_std = 0., 1.
 
     for _ in range(4):
         total_loss = torch.tensor(0.0); total_steps = 0
         for width, steps in by_width.items():
-            ctx_b = torch.stack([s[0] for s in steps])
+            ctx_b = batch_contexts([s[0] for s in steps])
             opt_b = torch.stack([s[1] for s in steps])
             act_b = torch.tensor([s[2] for s in steps], dtype=torch.long)
             olp_b = torch.tensor([s[3] for s in steps])
@@ -651,7 +662,7 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
         width_batches = {}
         for width, samples in by_width_s.items():
             width_batches[width] = (
-                torch.stack([s[0] for s in samples]),
+                batch_contexts([s[0] for s in samples]),
                 torch.stack([s[1] for s in samples]),
                 torch.tensor([s[2] for s in samples], dtype=torch.long),
             )
@@ -677,13 +688,19 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
     if head_train_samples and predictive:
         # Only novelty has an observable target on every action. Confidence,
         # reward and value receive labels exclusively on sampled observations.
-        ctx = torch.stack([s[0] for s in head_train_samples]).detach()
+        ctx = batch_contexts([s[0] for s in head_train_samples]).detach()
         target = ctx.new_tensor([s[2] for s in head_train_samples])
         opt = head_optimizer or optimizer
         opt.zero_grad(set_to_none=True)
-        loss = F.mse_loss(an.novelty_head(ctx).flatten(), target)
+        if an.graph_encoder is not None:
+            optimizer.zero_grad(set_to_none=True)
+        loss = F.mse_loss(an.novelty_head(an.encode_context(ctx)).flatten(), target)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(an.novelty_head.parameters(), .5)
+        if an.graph_encoder is not None:
+            torch.nn.utils.clip_grad_norm_(an.graph_encoder.parameters(), .5)
+            if opt is not optimizer:
+                optimizer.step()
         opt.step()
     elif head_train_samples:
         train_transition_heads(an, head_train_samples, head_optimizer or optimizer)
@@ -691,7 +708,7 @@ def ppo_update(an, all_steps, optimizer, entropy_coeff=0.08,
 
 def train_transition_heads(an, samples, optimizer):
     """Train on observed actions only, without policy gradients."""
-    context = torch.stack([row[0] for row in samples]).detach()
+    context = batch_contexts([row[0] for row in samples]).detach()
     novelty = context.new_tensor([row[2] for row in samples])
     confidence = context.new_tensor([row[3] for row in samples])
     params = list(an.confidence_head.parameters()) + list(an.novelty_head.parameters())
@@ -701,7 +718,7 @@ def train_transition_heads(an, samples, optimizer):
         params.append(an.transition_offset)
     for _ in range(3):
         optimizer.zero_grad(set_to_none=True)
-        _, prediction = an.transition_predictions(context, selected)
+        _, prediction = an.transition_predictions(an.encode_context(context), selected)
         conf_loss = F.mse_loss(prediction[:, 0], confidence)
         nov_loss = F.mse_loss(prediction[:, 1], novelty)
         (0.5 * conf_loss + 0.3 * nov_loss).backward()

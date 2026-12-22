@@ -37,7 +37,8 @@ const experienceView = (() => {
       const counts=data.starting;
       el('startTotal').textContent=num(counts?.prompts);
       el('startCounts').textContent=counts ?
-        'Unique prompts for direct checkpoints · '+num(counts.steps)+' actions' :
+        (counts.limit ? 'Of '+num(counts.limit)+' prompts · '+num(counts.current)+' current version · ' : '')+
+        num(counts.steps)+' actions'+(counts.byte_limit ? ' · '+(counts.payload/2**30).toFixed(2)+' / '+(counts.byte_limit/2**30)+' GiB' : '') :
         'Sample count unavailable. Refresh the library after restarting the dashboard server.';
       el('pretrainedCkptBtn').disabled=!counts?.prompts;
       const picker=el('expLibrary'),old=picker.value;

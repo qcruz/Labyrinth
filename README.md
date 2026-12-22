@@ -2,11 +2,11 @@
 
 [![License MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
-**20 December 2026** · [Session 114 and results](SESSION_LOG.md) · [Roadmap](ROADMAP.md)
+**21 December 2026** · [Session 115 and results](SESSION_LOG.md) · [Roadmap](ROADMAP.md)
 
 **Next major milestone — [sandbox-only learning](docs/SANDBOX_ONLY.md).** Can a model improve on unseen tasks and retain old skills after learning exclusively through sandbox experience? The next experiment starts from a single seeded, pretrained checkpoint, removes regular question training and measures transfer with frozen evaluations.
 
-The desktop trainer currently combines TextProd practice, sandbox exploration, sparse next-byte prediction and Sleepstate. Self-tests read the [persistent graph](docs/ARCHITECTURE_SPEC.md#sparse-next-byte-self-tests) before revealing the next byte. Value tracks one lifetime accuracy average across eligible inputs. The sandbox-only runner is planned.
+The desktop trainer currently combines TextProd practice, sandbox exploration, sparse next-byte prediction and Sleepstate. Self-tests read the [persistent graph](docs/ARCHITECTURE_SPEC.md#sparse-next-byte-self-tests) before revealing the next byte. New encoded checkpoints learn relative future value from confirmed payouts. The dashboard tracks **next-byte accuracy** across sampled predictions and **average composite score** across running domain accuracies on a 0–100 scale. The sandbox-only runner is planned.
 
 **Summertalk** is a continual learning research project and AI model built with Python and PyTorch. The model combines a persistent graph of observations with a transformer that learns how to explore, update and use that graph.
 
@@ -79,13 +79,13 @@ Training tasks include sequence completion, arithmetic, word relationships and p
 - **Supervised learning** trains a separate network to rank candidate answers when a correct choice is known. The same comparison mechanism handles choices supplied by an environment and alternatives the agent writes itself.
 - **Self-supervised learning** occasionally predicts the next incoming byte from the visible prefix. The revealed byte provides feedback to the same action network and its reward head. [How self-tests work](docs/ARCHITECTURE_SPEC.md#sparse-next-byte-self-tests)
 
-Four prediction heads help the agent anticipate the consequences of an action. **Confidence** estimates whether the next state will be more familiar. **Novelty** predicts how much activity will change. **Reward** estimates immediate feedback. **Value** predicts the rate of reward over longer sequences of actions.
+Four prediction heads help the agent anticipate the consequences of an action. **Confidence** estimates the chance of a correct prediction. **Novelty** estimates unfamiliarity relative to prior experience. **Reward** forecasts the confirmed payout. **Value** estimates future reward above the historical average.
 
 ## Testing learning through exploration
 
 The current paired test measures immediate transfer during mixed training. A copy of the trained agent answers a set of questions, explores a sandbox where it can read, write, play games and run restricted Python, then answers the same questions again. After a complete automatic session, the trainer retains the learned graph and network weights. The benchmark measures the change without supplying training labels.
 
-Through E550, exact hits fell from 247 to 183 over 2,200 matched attempts. The planned [sandbox-only comparison](docs/SANDBOX_ONLY.md) will test whether changes persist and whether byte feedback contributes. The comparison tracks newly correct answers, lost answers and retained knowledge. Measuring all three reveals whether gains on some questions come at the expense of others. The [evaluation report](docs/reviews/byte-model-evaluation.md) presents the observed results, scoring rules and limitations of the experiment.
+In the earlier E550 study, exact hits fell from 247 to 183 over 2,200 matched attempts. The planned [sandbox-only comparison](docs/SANDBOX_ONLY.md) will test whether changes persist and whether byte feedback contributes. The comparison tracks newly correct answers, lost answers and retained knowledge. Measuring all three reveals whether gains on some questions come at the expense of others. The [evaluation report](docs/reviews/byte-model-evaluation.md) presents the observed results, scoring rules and limitations of the experiment.
 
 See the [documentation index](docs/README.md) for the technical specifications, research background and earlier experiments.
 

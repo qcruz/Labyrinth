@@ -1,4 +1,4 @@
-"""Sparse prequential byte prediction. Never inject a test action into PPO."""
+"""Sparse prediction with checkpoint-specific observation and training paths."""
 from collections import ChainMap
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -10,9 +10,11 @@ from statistics import correlation, StatisticsError
 import torch
 
 from .shutter import label
+from . import sparse_reward
 
 VALUE_TARGET = "lifetime_self_test_accuracy_v1"
 READER = "persistent_prefix_v1"
+ROUND_READER = "textprod_round_v1"
 INTERVAL = 8192
 ALPHABET = tuple((label(bytes([b])),) for b in range(256))
 _live = ContextVar('byte_test', default=None)
@@ -38,10 +40,10 @@ def correlations(conf, novelty, value, predicted, actual):
 
 
 @contextmanager
-def watching(tests, network, source):
+def watching(tests, network, source, *, training=None):
     if tests is not None:
         tests.bind(network)
-    token = _live.set((tests, network, source) if tests is not None else None)
+    token = _live.set((tests, network, source, training) if tests is not None else None)
     try:
         yield
     finally:
@@ -56,10 +58,10 @@ def current_tests():
 def sample_input(wm, tokens):
     """Forecast before registering, learning or activating this exposure."""
     live = _live.get()
-    if live:
-        tests, network, source = live
+    if live and live[1] is not None:
+        tests, network, source, training = live
         raw = tokens if isinstance(tokens, bytes) else ' '.join(tokens).encode('utf8')
-        tests.consume(raw, network, wm, source, text=not isinstance(tokens, bytes))
+        tests.consume(raw, network, wm, source, text=not isinstance(tokens, bytes), training=training)
 
 
 def learn_input(wm, tokens, *, observe_sequence=False, sampled=False):
@@ -73,7 +75,15 @@ def learn_input(wm, tokens, *, observe_sequence=False, sampled=False):
 
 
 class ByteTests:
-    def __init__(self, state=None, *, interval=INTERVAL, seed=80317):
+    def __init__(self, state=None, *, interval=INTERVAL, seed=80317, rounds=False, sparse=False):
+        self.reader = (ROUND_READER if rounds else READER)
+        if state and state.get("reader") == ROUND_READER:
+            self.reader = ROUND_READER
+        self.sparse = state.get("reader") == sparse_reward.READER if state else sparse
+        if self.sparse:
+            self.reader = sparse_reward.READER
+        self.target = sparse_reward.TARGET if self.sparse else VALUE_TARGET
+        self.pending = state.get("pending_value") if state and self.sparse else None
         self.rng = random.Random(seed)
         self.interval = interval
         self.remaining = self._gap()
@@ -85,6 +95,9 @@ class ByteTests:
                             reward_hits=0., confidence_reward=0., confidence_brier=0.,
                             reward_brier=0., value_error=0., value=0., delta=0.,
                             novelty_error=0., confidence_error=0., reward_error=0.)
+        if self.sparse:
+            self.metrics.update(earned=0., boosted=0, td_count=0, td_error=0.,
+                                credit_total=0., credit_bound=0.)
         self.familiarity = {}
         if state is not None:
             self.rng.setstate(state['rng'])
@@ -92,7 +105,7 @@ class ByteTests:
             self.remaining = state['remaining']
             self.totals = {k: state["totals"][k] for k in self.totals}
             self.familiarity = dict(state.get("familiarity", {}))
-            if state.get("reader") == READER:
+            if state.get("reader") == self.reader:
                 self.metrics.update(state.get("predictive_metrics", {}))
             else:
                 # The old prefix-only graph had a different activation scale.
@@ -131,8 +144,12 @@ class ByteTests:
         """Only commit sandbox self-tests when the session itself is applied."""
         self.__init__(staged.state_dict())
 
+    @property
+    def average_reward(self):
+        return self.metrics.get("earned", 0.) / max(1, self.totals["tests"])
+
     def state_dict(self):
-        return dict(reader=READER, rng=self.rng.getstate(), interval=self.interval, remaining=self.remaining,
+        return dict(reader=self.reader, pending_value=self.pending, rng=self.rng.getstate(), interval=self.interval, remaining=self.remaining,
                     predictive_metrics=self.metrics, familiarity=self.familiarity, totals=self.totals)
 
     def summary(self):
@@ -147,9 +164,9 @@ class ByteTests:
             if min(vx, vy) <= 1e-12:
                 return None
             return max(-1., min(1., (n*m[xy]-m[x]*m[y])/math.sqrt(vx*vy)))
-        return dict(reader=READER, tests=t["tests"], correct=t["correct"], interval=self.interval,
+        result = dict(reader=self.reader, tests=t["tests"], correct=t["correct"], interval=self.interval,
                     eligible_bytes=t["eligible_bytes"], by_source=dict(t["by_source"]),
-                    accuracy=self.accuracy, target=VALUE_TARGET, forecasts=n,
+                    accuracy=self.accuracy, target=self.target, forecasts=n,
                     forecast_accuracy=avg("hits"), confidence=avg("confidence"),
                     expected=avg("reward"), novelty=avg("novelty"),
                     brier=avg("reward_brier"), raw_brier=avg("confidence_brier"),
@@ -163,7 +180,14 @@ class ByteTests:
                     confidence_hit=corr("confidence","hits","confidence_hits"),
                     reward_hit=corr("reward","hits","reward_hits"))
 
-    def consume(self, raw, network, wm, source, *, text=False):
+        if self.sparse:
+            result.update(average_reward=self.average_reward, boosted=m["boosted"],
+                          earned=m["earned"], brier=None, payout_mse=avg("reward_brier"),
+                          value_mae=m["td_error"]/m["td_count"] if m["td_count"] else None,
+                          value_samples=m["td_count"])
+        return result
+
+    def consume(self, raw, network, wm, source, *, text=False, training=None):
         # Never join unrelated documents. Each eligible byte has probability 1/interval.
         left = max(0, len(raw)-1)
         self.totals['eligible_bytes'] += left
@@ -171,9 +195,18 @@ class ByteTests:
         while left >= self.remaining:
             pos += self.remaining
             left -= self.remaining
-            inputs = byte_options(raw[:pos], wm, text=text)
-            prediction = self.predict(network, inputs)
-            self.confirm(prediction, raw[pos], source)
+            if self.reader in (ROUND_READER, sparse_reward.READER):
+                from scripts.self_test_round import run_round
+                # Keep the live novelty target but suppress nested sampling.
+                token = _live.set((self, None, source, None))
+                try:
+                    run_round(self, network, wm, raw[:pos], raw[pos], source, text, training)
+                finally:
+                    _live.reset(token)
+            else:
+                inputs = byte_options(raw[:pos], wm, text=text)
+                prediction = self.predict(network, inputs)
+                self.confirm(prediction, raw[pos], source)
             self.remaining = self._gap()
         self.remaining -= left
 
@@ -220,18 +253,28 @@ class ByteTests:
             for param, grad in updates:
                 param.add_(grad, alpha=scale)
         self.novelty(fam, "prefix")
+        self.record(network, source, hit, c, r, v, nov, nov_target)
+
+    def record(self, network, source, hit, c, r, v, nov, nov_target, *, earned=None):
+        t = self.totals
+        previous = self.accuracy
+        target = (t["correct"] + hit) / (t["tests"] + 1)
         t["tests"] += 1
         t["correct"] += hit
         t["by_source"][source] = t["by_source"].get(source, 0)+1
         m = self.metrics
+        observed = hit if earned is None else earned
+        if self.sparse:
+            m["earned"] += earned
+            m["boosted"] += int(earned > sparse_reward.BASE)
         for key, amount in dict(n=1, hits=hit, confidence=c, reward=r, novelty=nov,
                 confidence_sq=c*c, reward_sq=r*r, confidence_hits=c*hit,
                 novelty_sq=nov*nov, value_sum=v, value_sum_sq=v*v,
                 confidence_novelty=c*nov, novelty_value=nov*v, confidence_value=c*v,
                 reward_hits=r*hit, confidence_reward=c*r, confidence_brier=(hit-c)**2,
-                reward_brier=(hit-r)**2, value_error=abs(target-v),
+                reward_brier=(observed-r)**2, value_error=0. if self.sparse else abs(target-v),
                 novelty_error=abs(nov_target-nov), confidence_error=abs(c-hit),
-                reward_error=abs(r-hit)).items():
+                reward_error=abs(r-observed)).items():
             m[key] += amount
         m["value"] = v
         m["delta"] = target-previous if previous is not None else None

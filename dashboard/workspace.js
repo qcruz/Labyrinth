@@ -17,6 +17,42 @@ const chartWindows = (() => {
   return {bind, rows: (items, unit) => sizes[unit] ? items.slice(-sizes[unit]) : items};
 })();
 
+function projectKPIs(rows) {
+  const latest = rows.at(-1);
+  const tests = row => row?.head_alignment?.byte_self_test;
+  const t = tests(latest);
+  const composite = row => {
+    const rates = Object.values(row?.running_avgs || {}).filter(Number.isFinite);
+    return rates.length ? rates.reduce((s,v)=>s+100*v,0)/rates.length : null;
+  };
+  const score = composite(latest);
+  const best = rows.reduce((peak,row) => {
+    const v = composite(row);
+    return v != null && (!peak || v > peak.score) ? {score:v,epoch:row.epoch} : peak;
+  },null);
+  const visible = chartWindows.rows(rows,'epoch');
+  function card(name, value, note, color, get) {
+    const values = visible.map(get);
+    const finite = values.filter(Number.isFinite);
+    let trend = '';
+    if (finite.length > 1) {
+      const lo = Math.min(...finite), span = Math.max(...finite)-lo;
+      const path = values.map((v,i) => !Number.isFinite(v) ? '' :
+        (Number.isFinite(values[i-1])?'L':'M')+(4+152*i/(values.length-1)).toFixed(1)+' '+(span ? 44-38*(v-lo)/span : 25).toFixed(1)).join(' ');
+      trend = `<svg viewBox="0 0 160 50" aria-hidden="true"><path d="${path}" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+    }
+    return `<article class="panel tile" style="--ink:${color}"><small>${name}</small><div><b>${value}</b>${trend}</div><p>${note}</p></article>`;
+  }
+  const byteRate = row => tests(row)?.reader === t?.reader && tests(row)?.tests ? tests(row).accuracy : null;
+  const rate = byteRate(latest);
+  return card('Next-byte accuracy',Number.isFinite(rate)?(rate*100).toFixed(2)+'%':'—',
+    t?.tests ? t.correct.toLocaleString()+' correct / '+t.tests.toLocaleString()+' self-tests' : 'Awaiting self-tests',
+    'var(--accent)',byteRate) +
+    card('Avg composite score',score == null?'—':score.toFixed(3),
+      best ? 'Peak '+best.score.toFixed(3)+' · Epoch '+Number(best.epoch).toLocaleString() : 'Awaiting training',
+      'var(--purple)',composite);
+}
+
 const workspace = (() => {
   const el = id => document.getElementById(id);
   const valid = Number.isFinite;
@@ -26,21 +62,33 @@ const workspace = (() => {
   const colors = ['#67e2c0','#b8a0ff','#7abaff','#ffbc78'];
   const total = h => h.n_correct + h.n_wrong;
   const accuracy = h => h.n_correct / total(h);
-  const series = {
+  const legacy = {
     'Reward per action': [['Net', h => h.net_per_action], ['Value prediction', h => h.predicted_rate]],
     'Reward windows': [['64 actions', h => h.rate_64], ['256 actions', h => h.rate_256]],
     'Value error': [['Model', h => h.rate_model_mae], ['Baseline', h => h.rate_baseline_mae]],
     'Confidence': [['Direction accuracy', h => h.conf_verification_acc], ['Baseline', h => h.conf_baseline]],
+  };
+  const predictive = {
+    'Lifetime accuracy': [['Observed', h => h.byte_self_test?.accuracy], ['Value forecast', h => h.byte_self_test?.value]],
+    'Confidence and hits': [['Confidence', h => h.byte_self_test?.confidence], ['Hit rate', h => h.byte_self_test?.forecast_accuracy]],
+    'Prediction error': [['Confidence Brier', h => h.byte_self_test?.raw_brier], ['Reward Brier', h => h.byte_self_test?.brier]],
+    'Novelty': [['Relative novelty', h => h.byte_self_test?.novelty]],
+  };
+  const shared = {
     'Answer accuracy': [['Accepted', accuracy], ['Exact', h => h.exact_matches / total(h)]],
     'Byte shutter · bytes per symbol': [['Bytes per symbol', (_, r) => r.byte_shutter?.epoch_bytes_per_symbol]],
     'Node turnover': [['Created', (_, r) => r.byte_shutter?.new_nodes], ['Removed', (_, r) => r.byte_shutter?.removed_nodes]],
     'New nodes per million bytes': [['All nodes', (_, r) => r.byte_shutter?.nodes_per_mb]],
     'World model': [['Nodes', (_, r) => r.wm_nodes], ['Edges', (_, r) => r.wm_edges]]
   };
-  let history = [], metric = Object.keys(series)[0];
+  let history = [], metric, series;
 
   function plot() {
-    const rows = chartWindows.rows(history, 'epoch');
+    const windowRows = chartWindows.rows(history, 'epoch');
+    const reader = history.at(-1)?.head_alignment?.byte_self_test?.reader;
+    const rows = Object.hasOwn(predictive,metric) && metric !== 'Lifetime accuracy'
+      ? windowRows.filter(r => r.head_alignment?.byte_self_test?.reader === reader)
+      : windowRows;
     const lines = series[metric].map(([name, get]) => ({
       name, values: rows.map(r => get(r.head_alignment || {}, r))
     }));
@@ -80,12 +128,26 @@ const workspace = (() => {
 
   function update(rows) {
     history = rows;
+    const main = projectKPIs(rows);
+    el('overviewKPIs').innerHTML = main;
+    el('trainingKPIs').innerHTML = main;
     const r = rows.at(-1);
     if (!r) {
       el('overview').innerHTML = '<div class="panel">Waiting for the first completed epoch. You can also drop a training_history.json file here.</div>';
       return;
     }
     const h = r.head_alignment || {}, b = r.behavior || {}, n = total(h);
+    const t = h.byte_self_test;
+    const sparse = t?.target === 'average_earned_reward_v1';
+    const active = sparse || t && (t.target ?? h.value_target) === 'lifetime_self_test_accuracy_v1';
+    series = {...(active ? predictive : legacy), ...shared};
+    if (sparse) {
+      series['Lifetime accuracy'] = [['Observed', h => h.byte_self_test?.accuracy]];
+      series['Prediction error'] = [['Confidence Brier', h => h.byte_self_test?.raw_brier]];
+      series['Reward per self-test'] = [['Earned', h => h.byte_self_test?.average_reward], ['Forecast', h => h.byte_self_test?.expected]];
+      series['Relative value'] = [['Value', h => h.byte_self_test?.value], ['TD error', h => h.byte_self_test?.value_mae]];
+    }
+    if (!Object.hasOwn(series, metric)) metric = Object.keys(series)[0];
     const tiles = items => '<div class="tiles">' + items.map(([name,value,detail],i) =>
       `<article class="panel tile" style="--ink:${colors[i]}"><small>${name}</small><b>${value}</b><p>${detail}</p></article>`).join('') + '</div>';
     const options = (values,selected) => values.map(v => `<option ${v===selected?'selected':''}>${v}</option>`).join('');
@@ -94,7 +156,7 @@ const workspace = (() => {
     el('overview').innerHTML = `
       <div class="line"><h2>Epoch ${count(r.epoch)}</h2><p>Next sandbox milestone · E${count((Math.floor(r.epoch/25)+1)*25)}</p></div>
       ${tiles([
-        ['Net reward / action',fmt(h.net_per_action,4),count(h.n_transitions)+' transitions'],
+        ['Actions per answer', fmt(b.steps_per_round,2), count(h.n_transitions)+' transitions'],
         ['Exact accuracy',pct(h.exact_matches/n),count(h.exact_matches)+' exact · '+count(h.n_correct-h.exact_matches)+' partial · '+count(h.n_wrong)+' missed'],
         ['World model nodes',count(r.wm_nodes),count(r.wm_edges)+' edges'],
         ['Epoch duration',valid(r.epoch_time_s)?fmt(r.epoch_time_s,1)+' s':'—',valid(r.epoch_time_s)&&r.epoch_time_s>0?fmt(h.n_transitions/r.epoch_time_s,2)+' transitions / s':'Throughput pending']
@@ -112,8 +174,15 @@ const workspace = (() => {
           <p>Empty and forced submits can overlap.</p>
         </article>
       </div>
-      <div class="line"><h2>Prediction heads</h2><p>Lower mean absolute error (MAE) is better</p></div>
-      ${tiles([
+      <div class="line"><h2>Prediction heads</h2><p>${active ? count(t.forecasts)+' self-test forecasts using this reader' : 'Lower mean absolute error (MAE) is better'}</p></div>
+      ${tiles(active ? [
+        ['Confidence', pct(t.confidence), t.forecasts ? 'Observed hits '+pct(t.forecast_accuracy) : 'Awaiting first self-test'],
+        ['Novelty', pct(t.novelty), 'Relative to average familiarity'],
+        sparse ? ['Mean earned reward', fmt(t.average_reward,4), 'Forecast '+fmt(t.expected,4)+' · '+count(t.boosted)+' boosted hits'] :
+        ['Expected reward', pct(t.expected), 'Brier score '+fmt(t.brier,5)],
+        sparse ? ['Relative value', fmt(t.value,4), 'Mean absolute TD error '+fmt(t.value_mae,5)] :
+        ['Value forecast', pct(t.value), 'Lifetime accuracy MAE '+fmt(t.value_mae,5)]
+      ] : [
         ['Confidence',pct(h.conf_verification_acc),'Direction accuracy · baseline '+pct(h.conf_baseline)],
         ['Novelty',fmt(h.nov_mae),'Activation change MAE'],
         ['Reward',fmt(h.step_reward_mae),'All-action MAE · nonterminal '+fmt(h.nonterminal_reward_mae)],
@@ -168,7 +237,13 @@ const workspace = (() => {
   function openTask(index,stage=stages[0]) {
     editing = index;
     const t = tasks[index], r = history.at(-1), h = r?.head_alignment || {};
-    snapshot = t ? t.snapshot : r ? `E${count(r.epoch)} · ${valid(r.timestamp)?new Date(r.timestamp*1000).toLocaleString():''} · net/action ${fmt(h.net_per_action,4)} · accuracy ${pct(accuracy(h))} · value MAE ${fmt(h.rate_model_mae)}` : '';
+    const test = h.byte_self_test;
+    const score = test?.target === 'average_earned_reward_v1'
+      ? 'mean reward '+fmt(test.average_reward,4)+' · relative value '+fmt(test.value,4)
+      : (test?.target ?? h.value_target) === 'lifetime_self_test_accuracy_v1'
+      ? 'lifetime accuracy '+pct(test?.accuracy)+' · value MAE '+fmt(test?.value_mae)
+      : 'net/action '+fmt(h.net_per_action,4)+' · value MAE '+fmt(h.rate_model_mae);
+    snapshot = t ? t.snapshot : r ? `E${count(r.epoch)} · ${valid(r.timestamp)?new Date(r.timestamp*1000).toLocaleString():''} · ${score} · answer accuracy ${pct(accuracy(h))}` : '';
     el('stamp').textContent = snapshot;
     el('taskTitle').value = t?.title || '';
     el('notes').value = t?.notes || '';

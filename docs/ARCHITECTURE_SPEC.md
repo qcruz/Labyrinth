@@ -1,8 +1,28 @@
 # Summertalk architecture specification
 
-**Session 114 update · 20 December 2026** · [Project overview](../README.md) · [Review protocol](review_template.md) · [Earlier specification](archive/ARCHITECTURE_SPEC-S78-S87.md)
+**Session 115 update · 21 December 2026** · [Project overview](../README.md) · [Review protocol](review_template.md) · [Earlier specification](archive/ARCHITECTURE_SPEC-S78-S87.md)
 
 This specification describes the desktop incremental trainer and its experimental byte-enabled checkpoint. Check the checkpoint mode before interpreting a result.
+
+## Fresh encoded checkpoints
+
+**New Encoded Checkpoint** and the Library pretraining button create `encoded_v1` with the saved corpus feed. The dashboard retains the direct checkpoint request name for compatibility. Existing checkpoints restore their saved reader.
+
+Each decision reads the active nodes and every directed link between them, including splits. Each source aggregates learned 32-channel messages from its outgoing links. A shared projection connects each active node to 2,048 units. The pooled state passes through 512 units to 128 learned values. Policy, confidence, novelty, reward and value share this encoding and can train it. The separate answer scorer has its own encoder. Candidate rows retain their 29-neighbor limit. Inactive graph regions are outside the shared snapshot. Packing coverage measures records entering the network, not information preserved through compression.
+
+Pretraining prefers encoded examples. For older direct examples it recovers only the stored nodes and links, leaving unavailable features zero. No historical graph or training counters are restored.
+
+## Self-tests on new encoded runs
+
+The `textprod_sparse_v1` reader samples an eligible byte on average once per 8,192 positions. During training, corpus feeds and automatic sandbox sessions it runs one isolated TextProd round using only the revealed prefix. Both question and self-test prompts activate the raw bytes alongside lexical context. A literal space is a protected byte node, and the space control can start an empty draft. A sampled target is a single byte in shutter notation. Case and whitespace matter. The regular question benchmark still scores whole answers, so the two accuracy rates can differ.
+
+Self-tests use the same control policy, answer scorer and submission loop. A miss earns zero. An exact hit earns 3.5 points plus up to 1.75 points for unexpected success. Excess novelty is the positive difference between predicted novelty and the mean of preceding self-test novelty forecasts, divided by the remaining distance from that mean to 1. The initial mean is 0.5. The bonus is 1.75 times excess novelty times one minus predicted confidence. Confidence and novelty are measured at the opening decision. The reward head forecasts this payout independently from the confidence logit. Only confirmation earns points.
+
+The value target `average_earned_reward_v1` estimates relative future value. Each subsequent self-test supplies a bootstrap for the prior round. Its target is the prior payout less the lifetime mean before that payout plus the next opening value. Detached pending features and running totals survive checkpoint reload. The last test always has one outstanding target.
+
+For immediate policy credit, subtract the prior lifetime mean from earned reward and add the change from each action’s state value to the final decision's value. Preserve at least 1% of a hit when the average is unusually high. Cap the value adjustment at 25% of the smaller of the lifetime mean and absolute payout margin. Before the first hit, misses carry zero credit. Automatic sandbox actions use the confirmed margins arising during their observations and a similarly bounded successor-value adjustment. No sampled feedback means no sandbox policy update. A completed sandbox can still commit graph observations.
+
+Self-test and sandbox credit use clipped SGD at 0.000025 without PPO advantage normalization, entropy bonuses or regular optimizer momentum. Private graph edits, DB attempts and library examples are discarded. Ordinary question training keeps its existing rewards. The preceding `textprod_round_v1` reader retains its forecast-minus-value policy rule and lifetime accuracy target.
 
 ## TextProd question rotation
 
@@ -22,7 +42,7 @@ Each question retains up to 100 recent binary outcomes. Older aggregate counts r
 
 ## Current initialization and input paths
 
-The reviewed run uses `direct_v1`, a 33,000-node ceiling and 1,200,000 directed links including splits. These are run settings. The action transformer has width 96, two layers and four attention heads. Each TextProd epoch collects eight episodes of twenty rounds. Automatic training typically runs ten epochs per process.
+The current benchmark uses `encoded_v1`, a 33,000-node ceiling and 1,200,000 directed links including splits. These are run settings. The action transformer has width 96, two layers and four attention heads. Each TextProd epoch collects eight episodes of twenty rounds. Automatic training typically runs ten epochs per process.
 
 **Save Feed Config** persists the sources used for new checkpoints. The initial feed runs once before optional experience fitting. The current nine sources are math and facts starters, kinship, equivalence, word relations, causal and sequential patterns, taxonomy and up to 500 randomly sampled local corpus sequences. When enabled, webpage bytes go only to byte-enabled models. The web archive checkbox selects a collection. It is not itself an input source. Saving all sources off permits an empty graph.
 
@@ -79,35 +99,35 @@ The incremental trainer normally runs sleepstate at the start of each ten-epoch 
 
 ## Action network
 
-Talk uses a two-layer transformer with width 96 and four attention heads. The default reader partitions nodes by ID into eight bands with 59 statistics each. The context has **472 values**. Each candidate has **474 values** consisting of the simulated change in those statistics, control identity and activation rank. The separate eight-value activation summary supplies the novelty target.
+Talk uses a two-layer transformer with width 96 and four attention heads. The legacy bands reader partitions nodes by ID into eight bands with 59 statistics each. The context has **472 values**. Each candidate has **474 values** consisting of the simulated change in those statistics, control identity and activation rank. The separate eight-value activation summary supplies the novelty target.
 
-The experimental `direct_v1` reader uses the same widths for both networks. Eight context values describe counts, occupancy and overflow. Up to 48 nodes ordered by activation carry scaled ID, activation, frequency, recency and stability. Up to 32 directed links carry source and destination slots, weight, distance, connection strength, threshold and activation. A negative source slot marks a parallel link. Endpoint activations, weight and link activation determine priority. Up to eight places are reserved for parallel links among retained nodes. Empty places are zero-filled.
+The earlier `direct_v1` reader uses the same widths for both networks. Eight context values describe counts, occupancy and overflow. Up to 48 nodes ordered by activation carry scaled ID, activation, frequency, recency and stability. Up to 32 directed links carry source and destination slots, weight, distance, connection strength, threshold and activation. A negative source slot marks a parallel link. Endpoint activations, weight and link activation determine priority. Up to eight places are reserved for parallel links among retained nodes. Empty places are zero-filled.
 
 Each candidate has an eight-value header describing the node, context slot and neighborhood, followed by up to 29 neighbors with primary link features in both directions. Control identity and activation rank remain the final two values. Candidate records replace simulated band changes. The graph retains omitted records. Training history records context coverage under `packing`. The reader is fixed at checkpoint creation because the channels have different meanings. The novelty target remains unchanged.
 
 | Output | Prediction or decision | Training signal |
 |---|---|---|
-| Policy | Select a control or predict a byte during a self-test | PPO for controls and sparse cross-entropy for revealed bytes |
+| Policy | Select a control during a question or self-test | PPO with task rewards or bounded confirmed credit |
 | Confidence | Probability that the next sampled byte guess succeeds | Binary cross-entropy on the observed hit |
 | Novelty | Current unfamiliarity relative to prior average familiarity | Squared error against normalized activation familiarity |
-| Reward | Probability of success after correcting the confidence forecast for the candidate | Binary cross-entropy on the selected byte’s hit |
-| Value | Lifetime self-test accuracy after the next observation | Cross-entropy with the updated cumulative fraction as a soft target |
+| Reward | Expected payout in reward points | Binary cross-entropy on payout scaled by 5.25 |
+| Value | Relative future value | Squared differential temporal-difference error |
 
 The lifetime statistic is correct guesses divided by tests across training, automatic sandbox exposure and periodic corpus feeds. Checkpoint restoration preserves counts and sampling position. Before the first sample the statistic is unavailable. A finite prior keeps the network trainable at zero or perfect accuracy. Each new result changes the average by (hit − old average) / new count. A longer history adapts more slowly to changes in the input distribution.
 
-For familiarity F and its previous running mean M, the novelty target is 0.5 + 0.5 × (M − F) / max(M + F, 1e−8). Live and temporary prefix graphs maintain separate familiarity baselines because their activation scales differ. Both contribute to one prediction accuracy history. TextProd answers continue to train the policy and content scorer. They cannot replace sampled byte outcomes as labels for confidence, reward or value.
+For familiarity F and its previous running mean M, the novelty target is 0.5 + 0.5 × (M − F) / max(M + F, 1e−8). New rounds share the live familiarity baseline. Prediction accuracy covers sampled outcomes only. TextProd answers continue to train the policy and content scorer. They cannot replace sampled byte outcomes as labels for confidence, reward or value.
 
 ## Sparse next-byte self-tests
 
 A self-test is a training event triggered by input exposure. It consumes no sandbox action. Ordinary online collection, periodic corpus replenishment and applied sandbox sessions are eligible. Evaluation, manual observation, the initial feed and manual graph feeds run outside the test scope.
 
 1. Sample a geometric gap with probability 1/8,192 per eligible byte. Skip the first byte of each input and carry the random countdown across inputs. Keep document boundaries intact.
-2. Read the persistent graph through a private activation view. For a test at offset k, the encoder receives bytes [0, k) of the current exposure, the active state at the input boundary and all 256 candidate bytes. Known text tokens also activate their learned neighbors. Byte activation includes known shutter chunks. No 32-byte cutoff applies. The normal encoder still limits how many active records reach the transformer. The prediction view shares persistent graph records, isolates edge refreshes and pack counters, and never registers speculative nodes. TextProd tests precede prompt registration. The trainer defers media activation until each frame has been tested. Standard input learning commits the exposure once after its predictions.
-3. Choose the highest-scoring byte before reveal. The confidence logit starts from prior accuracy, adds bounded evidence from the byte softmax and a learned context correction, and subtracts predicted novelty relative to 0.5. The reward head adjusts detached confidence log-odds. The value head adjusts the previous accuracy log-odds.
-4. Reveal the byte. Weight option cross-entropy by one plus the absolute difference between confidence and the hit. Add the four head losses above. Apply one SGD step at 0.0001 with gradient norm capped at 0.5. PPO momentum stays separate.
-5. Complete input processing. The checkpoint stores random state, countdown, counts, familiarity statistics and forecast diagnostics under `byte_self_test`. Complete automatic sessions commit these with model and graph updates. Timeouts discard staged changes.
+2. Activate the revealed prefix on a private graph and run one TextProd control sequence. Compare the submitted output to the next byte, preserving literal whitespace.
+3. Apply the [bounded reward rule](#self-tests-on-new-encoded-runs). Checkpoint the pending value target, sampling state, familiarity statistics and cumulative counters. Complete sandbox sessions commit their staged updates. The original input is processed once by the live graph.
 
-**Measurement.** Head Performance displays lifetime accuracy and separate calibration statistics starting with the persistent reader. The reader marker is `persistent_prefix_v1`. Migration preserves lifetime counts, the random countdown and the live novelty baseline. It restarts prefix novelty and forecast diagnostics because the earlier isolated graph had different activation statistics. Compare both Brier scores and correlations with observed hits. Confidence and predicted reward share inputs, so agreement alone cannot demonstrate predictive ability. Undefined correlations display a dash.
+**Project KPIs.** Next-byte accuracy is lifetime correct predictions divided by sampled predictions. Avg composite score is 100 times the unweighted mean of running domain accuracies. For TextProd alone it equals cumulative answer accuracy in percentage points. Overview and Training show the same two values. The chart window affects only the trend lines. Compare runs with matching question pools and self-test readers.
+
+Earlier `persistent_prefix_v1` runs used a 256-candidate byte decision. Their results measure a different prediction process.
 
 The [sandbox-only experiment](SANDBOX_ONLY.md) is the next validation step. Its independent action schedule is proposed. The current automatic path still runs inside regular training.
 
@@ -240,7 +260,7 @@ Labyrinth remembers separate windows for epoch charts, sandbox head and value tr
 
 Every 25 completed epochs, sample 100 active TextProd questions without replacement. Score greedily, run a sampled sandbox session on a working copy, then score the same panel in the same order. Evaluation runs on disposable copies. Benchmark labels never train the sandbox learner.
 
-The automated session starts at 320 actions and can earn [extra time](SANDBOX_LEARNING.md#earned-sandbox-time) with updates every 64 actions and a final partial update if needed. With `lifetime_self_test_accuracy_v1`, sandbox policy credit combines observed changes in lifetime accuracy, the change in the value forecast at the next decision, and 0.01 times any positive increase in relative novelty within the batch. At an update boundary the next state supplies the successor value. A missing successor contributes no forecast change. The 64-action batch size schedules optimization only. The world model can absorb experience. TextGen and the content scorer stay fixed. Each automatic session works on a copy. After a matched retest, the trainer adopts the graph and network weights from a complete session with finite learned parameters, then saves the epoch checkpoint. Gains and losses are both retained. Neither score decides whether the session is applied. The trainer keeps its existing optimizer state. Sandbox optimizer moments are session-local. Timeouts and incomplete sessions do not transfer model updates. Manual observation remains isolated.
+The automated session starts at 320 actions and can earn [extra time](SANDBOX_LEARNING.md#earned-sandbox-time) with batches of 64 actions and a final partial batch if needed. With `average_earned_reward_v1`, only observed credit triggers policy updates. A batch without feedback can still contribute graph changes. With `lifetime_self_test_accuracy_v1`, sandbox policy credit combines observed changes in lifetime accuracy, the change in the value forecast at the next decision, and 0.01 times any positive increase in relative novelty within the batch. At an update boundary the next state supplies the successor value. A missing successor contributes no forecast change. The 64-action batch size schedules optimization only. The world model can absorb experience. TextGen and the content scorer stay fixed. Each automatic session works on a copy. After a matched retest, the trainer adopts the graph and network weights from a complete session with finite learned parameters, then saves the epoch checkpoint. Gains and losses are both retained. Neither score decides whether the session is applied. The trainer keeps its existing optimizer state. Sandbox optimizer moments are session-local. Timeouts and incomplete sessions do not transfer model updates. Manual observation remains isolated.
 
 In the dashboard, Applied means the trainer accepted the changes in memory. Check the subsequent epoch save in the training log to confirm durability. Historical sessions without an applied flag are trials.
 
@@ -255,9 +275,9 @@ The active desktop file is `checkpoints/incremental_v44_rewhead.pt`. It contains
 | Operation | Effect |
 |---|---|
 | Start Train | Resume the active checkpoint and its stored shutter mode |
-| New Checkpoint | Archive the run and initialize a standard graph from saved token sources |
-| New Direct Checkpoint | Initialize direct graph inputs with the shutter and saved sources, skipping library fitting |
-| New pretrained checkpoint | Initialize the direct graph, then fit compatible starting examples for six passes |
+| New Legacy Checkpoint | Archive the run and initialize a standard graph from saved token sources |
+| New Encoded Checkpoint | Initialize encoded graph inputs with the shutter and saved sources, skipping library fitting |
+| New pretrained checkpoint | Initialize the encoded graph, then fit compatible starting examples for six passes |
 | Feed World Model | Add the selected material to the current graph without resetting the run |
 | `python3 scripts/new_checkpoint.py --byte-shutter` | With training stopped, archive and reset into byte mode on the configured desktop |
 | Restore | Load an archived run with its original graph mode |

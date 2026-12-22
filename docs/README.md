@@ -1,6 +1,6 @@
 # Summertalk documentation
 
-**Current status** · [Sandbox-only milestone](SANDBOX_ONLY.md) · [Session 114 implementation and prior results](../SESSION_LOG.md) · [Sparse self-tests](ARCHITECTURE_SPEC.md#sparse-next-byte-self-tests) · [Starting examples](experience-pretraining.md) · [Question rotation](ARCHITECTURE_SPEC.md#textprod-question-rotation) · [Sandbox time](SANDBOX_LEARNING.md#earned-sandbox-time)
+**Current status** · [Sandbox-only milestone](SANDBOX_ONLY.md) · [Session 115 implementation and prior results](../SESSION_LOG.md) · [Sparse self-tests](ARCHITECTURE_SPEC.md#sparse-next-byte-self-tests) · [Starting examples](experience-pretraining.md) · [Question rotation](ARCHITECTURE_SPEC.md#textprod-question-rotation) · [Sandbox time](SANDBOX_LEARNING.md#earned-sandbox-time)
 
 [Summertalk](../README.md) is the project and model. Labyrinth is its training and evaluation framework and dashboard. Within Summertalk, Summer stores knowledge, Talk selects actions and TextGen generates text.
 

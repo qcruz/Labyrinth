@@ -11,6 +11,8 @@ Serves dashboard/index.html and provides endpoints:
 """
 
 import http.server
+import threading
+import uuid
 import json
 import os
 import sys
@@ -66,6 +68,8 @@ def _feed_status():
 
 
 def _start_feed(sources):
+    if _checkpoint_job.get("running"):
+        raise ValueError("Wait for checkpoint creation to finish")
     global _feed_proc
     if _feeding() or _is_running():
         raise ValueError("Wait for the current feed or stop training first")
@@ -106,6 +110,8 @@ def _stop_request():
 
 
 def _start_autotrain(max_epoch=0, only=""):
+    if _checkpoint_job.get("running"):
+        return {"ok": False, "error": "Wait for checkpoint creation to finish"}
     global _autotrain_proc
     if _feeding():
         return {"ok": False, "error": "Wait for Feed World Model to finish"}
@@ -168,6 +174,27 @@ def _stop_autotrain():
     return {"ok": True, "pid": pid, "msg": "Stopped"}
 
 
+_checkpoint_job = {}
+
+
+def _queue_checkpoint(pretrain):
+    global _checkpoint_job
+    if _checkpoint_job.get("running"):
+        return {"ok": False, "error": "A checkpoint is already building"}
+    job = {"ok": True, "running": True, "id": uuid.uuid4().hex}
+    _checkpoint_job = job
+
+    def build():
+        try:
+            result = _new_checkpoint(direct_pack=True, pretrain=pretrain)
+        except Exception as exc:
+            result = {"ok": False, "error": str(exc)}
+        job.update(result, running=False)
+
+    threading.Thread(target=build, name="checkpoint-builder").start()
+    return job.copy()
+
+
 def _new_checkpoint(direct_pack=False, pretrain=False):
     """Clear dashboard history and create a fresh checkpoint from saved feed sources."""
     if _is_running():
@@ -223,6 +250,8 @@ def _list_checkpoints():
 
 
 def _restore_checkpoint(name):
+    if _checkpoint_job.get("running"):
+        return {"ok": False, "error": "Wait for checkpoint creation to finish"}
     """Restore a checkpoint by making it the active one.
 
     Copies the selected file to the active checkpoint path.
@@ -286,6 +315,8 @@ def _is_sandbox_running():
 
 
 def _start_sandbox(rounds=20, greedy=False):
+    if _checkpoint_job.get("running"):
+        return {"ok": False, "error": "Wait for checkpoint creation to finish"}
     global _sandbox_proc
     if _is_sandbox_running():
         return {"ok": False, "error": "Sandbox already running"}
@@ -500,6 +531,11 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
         super().__init__(*args, directory=DASHBOARD_DIR, **kwargs)
 
     def do_GET(self):
+        if self.path.startswith("/checkpoint-job/"):
+            key = self.path.split("?",1)[0].rsplit("/",1)[-1]
+            if key and _checkpoint_job.get("id") == key:
+                return self._json_response(_checkpoint_job.copy())
+            return self._json_response({"ok": False, "error": "Checkpoint status unavailable. Check the active checkpoint before retrying."})
         if self.path.split('?',1)[0] == '/experience':
             if self.client_address[0] not in ('127.0.0.1','::1'):
                 return self._json_response({"error":"Open this dashboard on localhost"})
@@ -626,10 +662,13 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
                 if self.headers.get_content_type() != "application/json" or not 0 < size <= 128:
                     raise ValueError("Expected a JSON request")
                 params = json.loads(self.rfile.read(size))
+                background = isinstance(params, dict) and params.pop("background", False) is True
                 if params not in ({"mode": "direct_v1"}, {"mode":"pretrained_direct_v1"}):
                     raise ValueError("Expected direct_v1")
             except ValueError as exc:
                 return self._json_response({"ok": False, "error": str(exc)})
+            if background:
+                return self._json_response(_queue_checkpoint(params["mode"] == "pretrained_direct_v1"))
             return self._json_response(_new_checkpoint(direct_pack=True, pretrain=params["mode"]=="pretrained_direct_v1"))
         if self.path == "/db-checkpoint":
             try:

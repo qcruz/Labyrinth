@@ -86,17 +86,20 @@ def inventory():
             warnings.append(d.name)
     import sqlite3
     from contextlib import closing
-    starts = (0,0)
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from scripts import example_retention
+    starts = dict(prompts=0, steps=0, current=0, limit=example_retention.MAX_PROMPTS)
     path = ROOT/'data/start_examples.sqlite3'
     if path.is_file():
         try:
             with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as db:
-                starts = db.execute("SELECT count(*),coalesce(sum(length),0) FROM examples WHERE mode='direct_v1'").fetchone()
-        except sqlite3.Error:
+                starts = example_retention.inventory(db, path.parent)
+        except (sqlite3.Error, OSError, ValueError):
             starts = None
             warnings.append('Starting examples unavailable')
     return dict(libraries=libraries,models=models,warnings=warnings,job=status(),
-                starting=dict(prompts=starts[0],steps=starts[1]) if starts else None)
+                starting=starts)
 
 
 def start(req):

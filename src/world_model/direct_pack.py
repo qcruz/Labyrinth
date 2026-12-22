@@ -105,7 +105,11 @@ def candidate(wm, i, slots):
 
 
 def pack(wm, options):
-    row, slots, stats = context(wm)
+    if wm.input_mode == "encoded_v1":
+        from .graph_records import snapshot
+        row, slots, stats = snapshot(wm)
+    else:
+        row, slots, stats = context(wm)
     ctx = torch.tensor(row, dtype=torch.float32)
     if options is None:
         return ctx, None, stats

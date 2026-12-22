@@ -2,6 +2,16 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 115 · 21 December 2026 · Encoded context, sparse rewards and dashboard priorities
+
+- The shared encoder reads all active nodes and directed links, including splits, then compresses through 2,048, 512 and 128 units. Both fresh checkpoint paths use it. The answer scorer retains its own encoder. Earlier checkpoints keep their original reader.
+- Sampled observations use TextProd controls and exact submission. A literal space can start a draft. The [byte readout audit](docs/reviews/2026-12-20-byte-readout.md) and [sparse reward diagnostic](scripts/audit_sparse_reward.py) cover separate stages of this work.
+- On a disposable E820 copy, 15 of 1,200 sampled predictions succeeded. Only five successful sequences received positive summed forecast-based credit. Of 234 space targets, none succeeded. The bounded rule got the reinforcement direction right on five held-out hits. That checks credit assignment only. Long-term improvement remains unproven.
+- Fresh checkpoints use [confirmed payouts and relative value](docs/ARCHITECTURE_SPEC.md#self-tests-on-new-encoded-runs). A hit earns 3.5 to 5.25 points and a miss earns zero. Bounded value feedback and separate small updates protect the direction of credit. The prior run through E764 averaged 12.11% TextProd accuracy over its final 100 epochs and 23/953 self-test hits overall.
+- The [starting library](docs/experience-pretraining.md) prioritizes recent compatible examples within 6,000 prompts and 2 GiB of tensor payload. Dashboard checkpoint creation now polls a background job.
+- Overview and Training prioritize next-byte accuracy and avg composite score. At E70 the new sparse run recorded 2/85 hits (2.35%), a 6.670 composite score, seven earned points and zero novelty bonuses. The two completed sandbox panels each retained 6/100 exact hits before and after. This is an early reference for the new run.
+- Verification included 257 Python tests, an isolated two-epoch checkpoint reload, JavaScript syntax checks and dashboard metric checks. Checkpoints, databases, library tensors and live logs stay local.
+
 ## Session 114 · 20 December 2026 · Persistent next-byte self-tests and lifetime accuracy
 
 **Scope.** Publish the accumulated local source, dashboard, tests and project notes through the persistent reader update. Training and evaluation remain separate. The [sandbox-only milestone](docs/SANDBOX_ONLY.md) is still planned.

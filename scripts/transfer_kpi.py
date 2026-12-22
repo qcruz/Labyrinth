@@ -37,7 +37,7 @@ def compact(row):
     return dict(result, learning_mode=row.get("learning_mode", "trial"),
                 applied=row.get("applied", False), before=pre, after=post, delta=post-pre, gained=gains,
                 lost=losses, retained=pre-losses, absorptions=row.get("absorption_count"),
-                complete=bool(row["updates"] and not row.get("timed_out")
+                complete=bool(row.get("batches", row["updates"]) and not row.get("timed_out")
                               and row["actions"] == row.get("planned_actions",320)))
 
 

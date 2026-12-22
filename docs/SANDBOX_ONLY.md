@@ -1,6 +1,6 @@
 # Sandbox-only learning experiment
 
-**Next major milestone · Session 113 · Proposed protocol, 20 December 2026**
+**Next major milestone · Session 115 · Protocol updated 21 December 2026**
 
 Can Summertalk improve on unseen questions and retain earlier skills when its only new learning experience comes from the sandbox?
 
@@ -8,7 +8,7 @@ The [current trainer](ARCHITECTURE_SPEC.md#sandbox-transfer) interleaves sandbox
 
 ## What counts as sandbox-only
 
-1. **Initialize once.** Use a fresh direct checkpoint with the saved feed configuration and library pre-training. Freeze that exact E0 artifact before branching. Record its hash, actual source counts, graph limits, example count, model version and random seeds. Rebuilding twice would draw different corpus samples.
+1. **Initialize once.** Use a fresh encoded checkpoint with the saved feed configuration and library pre-training. Freeze that exact E0 artifact before branching. Record its hash, actual source counts, graph limits, example count, model version and random seeds. Rebuilding twice would draw different corpus samples.
 2. **Close the training inputs.** After E0, disable TextProd training, example collection and replay, question rotation, external corpus replenishment and manual feeds. Allow the agent to encounter material through sandbox actions. Retain normal environmental consequences, including game feedback. This tests learning without intervening TextProd labels. The initial model has already seen examples.
 3. **Run by action count.** Extract the automatic learning session from the epoch trigger. Preserve exploration, graph exposure, sparse byte tests, sandbox policy updates and Sleepstate. Start with 320 actions per session, updates every 64 actions, and a one-hour timeout. Record voluntary and forced actions separately. Match total executed actions across branches if earned time changes session length. Schedule Sleepstate at equal cumulative action counts and log pre/post state.
 4. **Persist only complete learning sessions.** Save graph, policy, self-test state, earned time and cumulative actions together. Verify restart and timeout behavior. Isolate notes, tool outputs and other writable state by branch. A discarded model copy does not automatically roll back files.

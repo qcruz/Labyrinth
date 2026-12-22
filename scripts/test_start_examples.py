@@ -69,3 +69,40 @@ class StartExamples(unittest.TestCase):
             for mode in ['direct_v1','pretrained_direct_v1']:
                 self.assertTrue(request('POST','/new-direct-checkpoint',dict(mode=mode))['ok'])
                 start.assert_called_with(direct_pack=True,pretrain=mode.startswith('pretrained'))
+
+    def test_rotation(self):
+        from scripts import example_retention as retention
+        rows = [(self.ctx, self.opts, 0)]*2
+        def add(word,mode=retention.CURRENT):
+            q=dict(self.q,context_tokens=[word])
+            ex.save(mode,q,self.plan,rows)
+            return ex.prompt_id(q)
+        def keys():
+            return [k for k,_,_ in ex.compatible_examples('encoded_v1')]
+        with patch.object(retention,'MAX_PROMPTS',2):
+            a,b=add('a'),add('b')
+            add('a')
+            c=add('c')
+            self.assertEqual(keys(),[c,a])
+            add('d','direct_v1')
+            self.assertEqual(keys(),[c,a])
+            with ex.closing(ex.sqlite3.connect(ex.PATH)) as db:
+                stats=retention.inventory(db,ex.PATH.parent)
+                self.assertEqual(stats['current'],2)
+                self.assertEqual(db.execute('SELECT count(*) FROM examples').fetchone()[0],2)
+            with patch.object(retention,'MAX_BYTES',stats['payload']//2):
+                self.assertEqual(keys(),[c])
+                d=add('d')
+                self.assertEqual(keys(),[d])
+
+    def test_version_priority_and_retirement(self):
+        from scripts import example_retention as retention
+        rows = [(self.ctx,self.opts,0)]*2
+        for mode in ('direct_v1','encoded_v1',retention.CURRENT):
+            ex.save(mode,self.q,self.plan,rows)
+        with ex.closing(ex.sqlite3.connect(ex.PATH)) as db:
+            self.assertEqual(db.execute('SELECT mode FROM examples').fetchall(),[(retention.CURRENT,)])
+            (ex.PATH.parent/'textprod_db.json').write_text(ex.json.dumps(
+                {'stats':{'retired_labels':[ex.label_key(self.q)]}}))
+            self.assertEqual(retention.inventory(db,ex.PATH.parent)['prompts'],0)
+            self.assertFalse(list(ex.compatible_examples('encoded_v1')))
