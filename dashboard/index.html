@@ -139,6 +139,7 @@
 <button class="tab-btn" data-tab="wm" onclick="switchTab('wm')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10"/></svg>World model</button>
 <button class="tab-btn" data-tab="questions" onclick="switchTab('questions')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H9l-6 4z M8 9h8 M8 13h5"/></svg>Questions</button>
 <button class="tab-btn" data-tab="sandbox" onclick="switchTab('sandbox')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8 M10 3v7L3 21h18l-7-11V3 M7 15h10"/></svg>Sandbox</button>
+<button class="tab-btn" data-tab="graph" onclick="switchTab('graph')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z M8 8h2v8H8z M14 8h2v8h-2z"/></svg>Graph only</button>
 
 </nav>
 <header class="topline"><h1 id="pageName">Overview</h1>
@@ -746,9 +747,69 @@
 
 </div><!-- /tab-sandbox -->
 
+<div class="tab-panel desk" id="tab-graph">
+<h2>Graph-Only Learner</h2>
+<p id="graphStatus" role="status"></p>
+<p id="graphMessage" style="color:var(--red);"></p>
+<p id="graphSaved" style="color:var(--muted);font-size:12px;"></p>
+
+<div style="display:flex;gap:8px;margin:12px 0;">
+  <select id="graphMode"><option value="training">Training</option><option value="sandbox">Sandbox</option></select>
+  <select id="graphStage"></select>
+  <label><input type="checkbox" id="graphChangeStage"> Change stage</label>
+  <label><input type="checkbox" id="graphContinuous"> Continuous</label>
+  <input type="number" id="graphBudget" value="10000" min="1" max="10000000" style="width:80px;" title="Action budget">
+  <input type="number" id="graphLimit" value="46000" min="512" max="100000" style="width:70px;" title="Node limit">
+  <label title="Exploration weight">Age <input type="number" id="graphAge" value="0.5" min="0" max="10" step="0.1" style="width:50px;"></label>
+  <label title="Control spike %">Spike <input type="number" id="graphRandom" value="15" min="0" max="100" style="width:45px;">%</label>
+  <label title="Activation half-life">HL <input type="number" id="graphHalfLife" value="16" min="0" max="4096" style="width:55px;"></label>
+</div>
+<div style="display:flex;gap:8px;margin:8px 0;">
+  <button id="graphNew" class="action-btn">New</button>
+  <button id="graphResume" class="action-btn">Resume</button>
+  <button id="graphStop" class="action-btn" style="background:var(--red);">Stop</button>
+</div>
+
+<details style="margin:8px 0;" open>
+  <summary style="font-size:12px;font-weight:600;cursor:pointer;">Sandbox scheduling</summary>
+  <p id="graphSchedule" style="font-size:12px;color:var(--muted);"></p>
+  <div style="display:flex;gap:8px;align-items:center;font-size:12px;">
+    <label><input type="checkbox" id="graphAuto"> Auto-sandbox</label>
+    <label>Every <input type="number" id="graphEvery" value="10" min="1" max="3600" style="width:55px;"> k actions</label>
+    <label>Duration <input type="number" id="graphDuration" value="5000" min="100" max="1000000" style="width:70px;"></label>
+  </div>
+</details>
+
+<div id="graphKpis" style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0;"></div>
+
+<details open><summary style="font-size:12px;font-weight:600;cursor:pointer;">Observation</summary>
+<pre id="graphObservation" style="font-size:11px;white-space:pre-wrap;max-height:120px;overflow:auto;background:var(--surface);padding:8px;border-radius:4px;"></pre>
+<p id="graphOutput" style="font-size:11px;color:var(--muted);"></p>
+</details>
+
+<details open><summary style="font-size:12px;font-weight:600;cursor:pointer;">Controls</summary>
+<p id="graphControlSummary" style="font-size:12px;color:var(--muted);"></p>
+<div class="table-box"><table>
+<thead><tr><th>Group</th><th>Control</th><th>Activation</th><th>Uses</th><th>Organic</th><th>Assisted</th><th>Organic%</th><th>Total organic</th><th>Lifetime</th></tr></thead>
+<tbody id="graphControlList"></tbody>
+</table></div>
+</details>
+
+<details open><summary style="font-size:12px;font-weight:600;cursor:pointer;">Activity windows</summary>
+<div class="table-box"><table>
+<thead><tr><th>End</th><th>Stage</th><th>HL</th><th>Actions</th><th>Selected</th><th>Sel%</th><th>Spike</th><th>Spikes</th><th>Contains</th><th>Correct</th><th>Passes</th><th>Pairs</th><th>Sleep formed</th><th>Tested</th><th>Removed</th><th>Trimmed</th></tr></thead>
+<tbody id="graphWindows"></tbody>
+</table></div>
+</details>
+
+<p id="graphCounts" style="font-size:11px;color:var(--muted);"></p>
+<p id="graphGrowth" style="font-size:11px;color:var(--muted);"></p>
+</div><!-- /tab-graph -->
+
 <script src="world_view.js"></script>
 <script src="workspace.js?v=12"></script>
 <script src="experience.js?v=3"></script>
+<script src="graph_run.js?v=2"></script>
 <script>
 // ═══════════════════ TAB SWITCHING ═══════════════════
 

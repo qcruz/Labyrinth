@@ -624,6 +624,11 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             self._json_response(_start_sandbox(rounds=rounds, greedy=greedy))
         elif self.path.startswith("/sandbox/stop"):
             self._json_response(_stop_sandbox())
+        elif self.path == "/graph-run":
+            if ROOT not in sys.path:
+                sys.path.insert(0, ROOT)
+            from dashboard.graph_job import status as graph_status
+            self._json_response(graph_status())
         elif self.path == "/sandbox/progress":
             from pathlib import Path
             if ROOT not in sys.path:
@@ -656,6 +661,23 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
                 return self._json_response({"ok":True})
             except (ValueError,TypeError,OSError) as exc:
                 return self._json_response({"ok":False,"error":str(exc)})
+        if self.path == "/graph-run":
+            try:
+                host = self.headers.get('Host', '')
+                if (self.client_address[0] not in ('127.0.0.1', '::1')
+                        or host.split(':')[0] not in ('localhost', '127.0.0.1')
+                        or self.headers.get('Origin') != 'http://' + host):
+                    raise ValueError("Start jobs from the local dashboard")
+                n = int(self.headers.get('Content-Length', 0))
+                if self.headers.get_content_type() != 'application/json' or not 0 < n <= 2048:
+                    raise ValueError("Expected JSON settings")
+                params = json.loads(self.rfile.read(n))
+                if ROOT not in sys.path:
+                    sys.path.insert(0, ROOT)
+                from dashboard.graph_job import handle as graph_handle
+                return self._json_response(graph_handle(params))
+            except (ValueError, TypeError, OSError) as exc:
+                return self._json_response({"ok": False, "error": str(exc)})
         if self.path == "/new-direct-checkpoint":
             try:
                 size = int(self.headers.get("Content-Length", 0))
