@@ -21,9 +21,9 @@ import subprocess
 import argparse
 from pathlib import Path
 if __package__:
-    from . import experience
+    from . import experience, graph_job
 else:
-    import experience
+    import experience, graph_job
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DASHBOARD_DIR = os.path.join(ROOT, "dashboard")
@@ -531,6 +531,10 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
         super().__init__(*args, directory=DASHBOARD_DIR, **kwargs)
 
     def do_GET(self):
+        if self.path == "/graph-run":
+            if self.client_address[0] not in ('127.0.0.1','::1'):
+                return self._json_response({"error":"Use localhost"})
+            return self._json_response(graph_job.status())
         if self.path.startswith("/checkpoint-job/"):
             key = self.path.split("?",1)[0].rsplit("/",1)[-1]
             if key and _checkpoint_job.get("id") == key:
@@ -624,11 +628,6 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             self._json_response(_start_sandbox(rounds=rounds, greedy=greedy))
         elif self.path.startswith("/sandbox/stop"):
             self._json_response(_stop_sandbox())
-        elif self.path == "/graph-run":
-            if ROOT not in sys.path:
-                sys.path.insert(0, ROOT)
-            from dashboard.graph_job import status as graph_status
-            self._json_response(graph_status())
         elif self.path == "/sandbox/progress":
             from pathlib import Path
             if ROOT not in sys.path:
@@ -644,7 +643,7 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             super().do_GET()
 
     def do_POST(self):
-        if self.path in ("/experience", "/world-feed"):
+        if self.path in ("/experience", "/world-feed", "/graph-run"):
             try:
                 host=self.headers.get('Host','')
                 if (self.client_address[0] not in ('127.0.0.1','::1')
@@ -655,29 +654,14 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
                 if self.headers.get_content_type()!='application/json' or not 0<n<=2048:
                     raise ValueError("Expected JSON job settings")
                 params = json.loads(self.rfile.read(n))
+                if self.path == "/graph-run":
+                    return self._json_response(graph_job.handle(params))
                 if self.path == "/world-feed":
                     return self._json_response(_start_feed(params))
                 experience.start(params)
                 return self._json_response({"ok":True})
             except (ValueError,TypeError,OSError) as exc:
                 return self._json_response({"ok":False,"error":str(exc)})
-        if self.path == "/graph-run":
-            try:
-                host = self.headers.get('Host', '')
-                if (self.client_address[0] not in ('127.0.0.1', '::1')
-                        or host.split(':')[0] not in ('localhost', '127.0.0.1')
-                        or self.headers.get('Origin') != 'http://' + host):
-                    raise ValueError("Start jobs from the local dashboard")
-                n = int(self.headers.get('Content-Length', 0))
-                if self.headers.get_content_type() != 'application/json' or not 0 < n <= 2048:
-                    raise ValueError("Expected JSON settings")
-                params = json.loads(self.rfile.read(n))
-                if ROOT not in sys.path:
-                    sys.path.insert(0, ROOT)
-                from dashboard.graph_job import handle as graph_handle
-                return self._json_response(graph_handle(params))
-            except (ValueError, TypeError, OSError) as exc:
-                return self._json_response({"ok": False, "error": str(exc)})
         if self.path == "/new-direct-checkpoint":
             try:
                 size = int(self.headers.get("Content-Length", 0))
@@ -1003,6 +987,9 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
 
     def _read_textprod_db(self):
         """Read TextProd question DB stats for dashboard."""
+        if ROOT not in sys.path:
+            sys.path.insert(0, ROOT)
+        from src.data_generators.textprod_db import question_rate
         db_path = os.path.join(ROOT, "data", "textprod_db.json")
         if not os.path.exists(db_path):
             return {"error": "textprod_db.json not found", "questions": [], "summary": {}}
@@ -1041,7 +1028,7 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
         q_list = []
         for q in sorted(qs, key=lambda q: (
                 1 if q.get("retired") else 0,
-                -(_get_correct(q) / q["attempts"]) if q.get("attempts", 0) > 0 else 1,
+                -(question_rate(q) or 0.) if q.get("attempts") else 1,
                 -q.get("attempts", 0))):
             att = q.get("attempts", 0)
             cor = _get_correct(q)
@@ -1055,7 +1042,10 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
                 "tier": q.get("difficulty_tier", 0),
                 "attempts": att,
                 "correct": cor,
-                "rate": round(cor / att, 3) if att > 0 else None,
+                "rate": question_rate(q),
+                "byte_attempts": q.get("byte_attempts", 0),
+                "byte_correct": q.get("byte_correct", 0),
+                "byte_total": q.get("byte_total", 0),
                 "retired": q.get("retired", False),
                 "retire_reason": q.get("retire_reason"),
                 "context": " ".join(q.get("context_tokens", []))[:80],
@@ -1073,16 +1063,16 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
                 "source": q.get("source", ""),
             })
 
-        attempted = [q for q in active if q.get("attempts")]
-        recent = [q for q in attempted if q.get("recent_results")]
-        def lifetime(q):
-            return _get_correct(q) / q["attempts"]
-
+        reading = bool(data.get("stats", {}).get("byte_attempts"))
+        attempted = [q for q in active if (not reading or q.get("byte_attempts"))
+                     and question_rate(q) is not None]
+        recent = [q for q in attempted if question_rate(q, 10) is not None]
+        lifetime = question_rate
         def recent_rate(q):
-            window = q["recent_results"][-10:]
-            return window.count("1") / len(window)
+            return question_rate(q, 10)
 
         summary = {
+            "reading": reading, "measured_questions": len(attempted),
             "solved_once": sum(_get_correct(q) > 0 for q in active),
             "avg_accuracy": sum(map(lifetime, attempted)) / len(attempted) if attempted else None,
             "recent_count": len(recent),

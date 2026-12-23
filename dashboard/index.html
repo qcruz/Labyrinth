@@ -133,13 +133,13 @@
 <strong><svg viewBox="0 0 32 32"><path d="M3 23V3h26v26H3 M9 23V9h14v14h-8v-8h3"/></svg>Labyrinth</strong>
 <small>Workspace</small><button class="tab-btn active" data-tab="home" onclick="switchTab('home')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg>Overview</button>
 <button class="tab-btn" data-tab="board" onclick="switchTab('board')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3z M9 4v16 M15 4v16"/></svg>Project board</button>
+<button class="tab-btn" data-tab="graph" onclick="switchTab('graph')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6L18 12 5 18Z"/><circle cx="5" cy="6" r="2"/><circle cx="18" cy="12" r="2"/><circle cx="5" cy="18" r="2"/></svg>Graph only</button>
 <small>Diagnostics</small><button class="tab-btn" data-tab="training" onclick="switchTab('training')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 13h5l3-9 4 16 3-7h5"/></svg>Training</button>
 <button class="tab-btn" data-tab="an" onclick="switchTab('an')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 7-14 7z M3 3h4v4H3z M17 10h4v4h-4z M3 17h4v4H3z"/></svg>Action network</button>
 <button class="tab-btn" data-tab="experience" onclick="switchTab('experience')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h5v18H3z M10 3h4v18h-4z M16 4l4-1 3 17-4 1z"/></svg>Experience library</button>
 <button class="tab-btn" data-tab="wm" onclick="switchTab('wm')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10"/></svg>World model</button>
 <button class="tab-btn" data-tab="questions" onclick="switchTab('questions')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H9l-6 4z M8 9h8 M8 13h5"/></svg>Questions</button>
 <button class="tab-btn" data-tab="sandbox" onclick="switchTab('sandbox')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8 M10 3v7L3 21h18l-7-11V3 M7 15h10"/></svg>Sandbox</button>
-<button class="tab-btn" data-tab="graph" onclick="switchTab('graph')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z M8 8h2v8H8z M14 8h2v8h-2z"/></svg>Graph only</button>
 
 </nav>
 <header class="topline"><h1 id="pageName">Overview</h1>
@@ -189,8 +189,51 @@
     </div>
 </div></section>
 <div class="fresh"><label id="epochRangeLabel">Chart window <select id="epochRange"></select></label><div class="status" id="statusText">Loading…</div><label><input type="checkbox" id="autoRefresh" checked> Auto refresh · 30s</label></div>
+<section class="tab-panel desk" id="tab-graph">
+<h3>Graph only · Byte exploration</h3>
+<div class="panel">
+<p>Separate checkpoint. Resume the same graph in either environment. The controls here apply only to this experiment.</p>
+<div class="line">
+<label>Environment <select id="graphMode"><option value="training">Factoid training</option><option value="sandbox">Sandbox</option></select></label>
+<label><input type="checkbox" id="graphContinuous"> Continuous training</label>
+<label>Actions <input type="number" min="1" max="10000000" id="graphBudget" value="10000" style="width:110px"></label>
+<label title="Applies to new and resumed runs. Older controls get stronger random boosts.">Control spike % <input id="graphRandom" type="number" min="0" max="100" step=".1" value="15" style="width:65px"></label>
+<label title="Ticks include input bytes, internal activations and controls. Zero restores the original lag-only scoring.">Activation half-life <input id="graphHalfLife" type="number" min="0" max="4096" step="1" value="16" style="width:70px"> ticks</label>
+<button id="graphResume" disabled>Resume graph</button><button id="graphStop" disabled>Stop &amp; save</button>
+</div>
+<div class="line" style="margin-top:14px">
+<label><input type="checkbox" id="graphAuto" disabled> Auto sandbox</label>
+<label>Every <input id="graphEvery" type="number" min="1" max="10000" value="10" style="width:74px"> thousand training actions</label>
+<label>Sandbox actions <input id="graphDuration" type="number" min="1" max="1000000" value="320" style="width:90px"></label>
+</div><p id="graphSchedule" role="status">Auto sandbox is off by default.</p>
+<details open style="margin-top:16px"><summary>Training stage and new graph settings</summary>
+<div class="line" style="margin-top:12px">
+<label>Start at <select id="graphStage"><option value="control">Any control</option></select></label>
+<label><input type="checkbox" id="graphChangeStage"> Use selected stage on resume (resets stage wins if changed)</label>
+</div><div class="line" style="margin-top:12px">
+<label>Nodes <input id="graphLimit" type="number" value="46000" style="width:90px"></label>
+<label>Age bonus <input id="graphAge" type="number" step=".1" value="0.5" style="width:65px"></label>
+<button id="graphNew" disabled>Start new graph</button>
+</div><p>Starting fresh archives the previous graph. Ten passes advance each training stage. Continuous training saves every two minutes until Stop &amp; save. Timed runs and sandbox stop within one hour.</p>
+</details>
+<p id="graphMessage" role="status"></p></div>
+<h3 id="graphStatus">Waiting for graph status</h3>
+<section class="primary-kpis" id="graphKpis"></section>
+<div class="panel"><h3>Current observation</h3><pre id="graphObservation" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+<p id="graphOutput" style="overflow-wrap:anywhere"></p>
+<p id="graphControlSummary"></p>
+<details><summary>Control use · this run and lifetime</summary>
+<div style="overflow:auto"><table><thead><tr><th>Group</th><th>Control</th><th>Activation now</th><th>Uses this run</th><th>Unassisted</th><th>Spike-assisted</th><th>Unassisted %</th><th>Total organic</th><th>Lifetime uses</th></tr></thead><tbody id="graphControlList"></tbody></table></div>
+<p>A spike-assisted control replaced the original winner. Unassisted selections can still involve tie-breaking or random choices inside the control.</p></details></div>
+<div class="panel"><h3>Recent activity</h3><p id="graphSaved"></p>
+<div style="overflow:auto"><table><thead><tr><th>End action</th><th>Stage at end</th><th>Half-life</th><th>Actions</th><th>Unassisted controls</th><th>Unassisted %</th><th>Spike %</th><th>Changed / trials</th><th>Contains target</th><th>Exact / submits</th><th>Passes</th><th>Input pairs</th><th>Sleep formed</th><th>Activated by next sleep</th><th>Nodes removed</th><th>Edges trimmed</th></tr></thead><tbody id="graphWindows"></tbody></table></div>
+<p>Up to 10,000 actions per row, newest first. Changed counts spikes that changed the winning target. Earlier rows show forced controls instead. Target counts use the stage at row end. At length-limited stages, the target must fit within the byte limit. Exact counts only the target itself. Sleep trims the least active 0.5% of learned nodes and 1% of remaining edges. Edge trims exclude links lost with nodes. Activation counts refer to the previous sleep’s compounds. A dash means unavailable.</p></div>
+<div class="panel"><h3>Lifetime activity</h3><p id="graphCounts"></p><p id="graphGrowth"></p>
+<p>External bytes include revisited pages and exclude scans. Read-linked counts include new input pairs and sleep promotions supported by external reading. Total formed also includes internal patterns. Retained nodes survived their first subsequent sleep.</p></div>
+</section>
 <main class="tab-panel active desk" id="tab-home">
-<section class="primary-kpis" aria-label="Project performance" id="overviewKPIs"></section>
+<h3>Predicted byte accuracy</h3>
+<section class="primary-kpis" aria-label="Predicted byte accuracy" id="overviewKPIs"></section>
 <details id="transfer" class="panel">
 <summary id="transferSummary">Sandbox transfer · Loading session history…</summary>
 <div class="line" style="margin-top:16px"><label>Transfer window <select id="sessionRange"></select></label><span id="transferWindowStats"></span></div>
@@ -257,7 +300,8 @@
 </section>
 <div class="tab-panel" id="tab-training">
 
-<section class="primary-kpis" aria-label="Project performance" id="trainingKPIs"></section>
+<h3>Predicted byte accuracy</h3>
+<section class="primary-kpis" aria-label="Predicted byte accuracy" id="trainingKPIs"></section>
 <div class="drop-zone" id="dropZone">
   Drop training_history.json here, or click Reload after placing it in checkpoints/
 </div>
@@ -266,11 +310,11 @@
 
 <div class="charts">
   <div class="chart-box full">
-    <h3>Epoch Composite Score Over Time</h3>
+    <h3>Predicted byte accuracy</h3>
     <div class="chart-wrap"><canvas id="piChart"></canvas></div>
   </div>
   <div class="chart-box full">
-    <h3>Domain Composite Scores Over Time</h3>
+    <h3>Whole-answer scores by domain</h3>
     <div class="chart-wrap tall"><canvas id="domainChart"></canvas></div>
   </div>
   <div class="chart-box">
@@ -689,6 +733,7 @@
   </div>
   <div class="kpi"><div class="label">Output characters</div><div class="value" id="sbLength">—</div><div class="sub" id="sbFirst"></div></div>
   <div class="kpi"><div class="label">Absorptions</div><div class="value" id="sbAbsorptions">0</div><div class="sub" id="sbAbsorbDetail"></div></div>
+  <div class="kpi" id="sbCommandCard" hidden><div class="label">Navigation commands</div><div class="value" id="sbCommands">—</div><div class="sub" id="sbCommandDetail"></div></div>
   <div class="kpi"><div class="label">Page exits</div><div class="value" id="sbExits">—</div><div class="sub">Skip / forced submit</div></div>
   <div class="kpi"><div class="label">Games</div><div class="value" id="sbGames">-</div><div class="sub">correct / attempts</div></div>
 </div>
@@ -747,69 +792,10 @@
 
 </div><!-- /tab-sandbox -->
 
-<div class="tab-panel desk" id="tab-graph">
-<h2>Graph-Only Learner</h2>
-<p id="graphStatus" role="status"></p>
-<p id="graphMessage" style="color:var(--red);"></p>
-<p id="graphSaved" style="color:var(--muted);font-size:12px;"></p>
-
-<div style="display:flex;gap:8px;margin:12px 0;">
-  <select id="graphMode"><option value="training">Training</option><option value="sandbox">Sandbox</option></select>
-  <select id="graphStage"></select>
-  <label><input type="checkbox" id="graphChangeStage"> Change stage</label>
-  <label><input type="checkbox" id="graphContinuous"> Continuous</label>
-  <input type="number" id="graphBudget" value="10000" min="1" max="10000000" style="width:80px;" title="Action budget">
-  <input type="number" id="graphLimit" value="46000" min="512" max="100000" style="width:70px;" title="Node limit">
-  <label title="Exploration weight">Age <input type="number" id="graphAge" value="0.5" min="0" max="10" step="0.1" style="width:50px;"></label>
-  <label title="Control spike %">Spike <input type="number" id="graphRandom" value="15" min="0" max="100" style="width:45px;">%</label>
-  <label title="Activation half-life">HL <input type="number" id="graphHalfLife" value="16" min="0" max="4096" style="width:55px;"></label>
-</div>
-<div style="display:flex;gap:8px;margin:8px 0;">
-  <button id="graphNew" class="action-btn">New</button>
-  <button id="graphResume" class="action-btn">Resume</button>
-  <button id="graphStop" class="action-btn" style="background:var(--red);">Stop</button>
-</div>
-
-<details style="margin:8px 0;" open>
-  <summary style="font-size:12px;font-weight:600;cursor:pointer;">Sandbox scheduling</summary>
-  <p id="graphSchedule" style="font-size:12px;color:var(--muted);"></p>
-  <div style="display:flex;gap:8px;align-items:center;font-size:12px;">
-    <label><input type="checkbox" id="graphAuto"> Auto-sandbox</label>
-    <label>Every <input type="number" id="graphEvery" value="10" min="1" max="3600" style="width:55px;"> k actions</label>
-    <label>Duration <input type="number" id="graphDuration" value="5000" min="100" max="1000000" style="width:70px;"></label>
-  </div>
-</details>
-
-<div id="graphKpis" style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0;"></div>
-
-<details open><summary style="font-size:12px;font-weight:600;cursor:pointer;">Observation</summary>
-<pre id="graphObservation" style="font-size:11px;white-space:pre-wrap;max-height:120px;overflow:auto;background:var(--surface);padding:8px;border-radius:4px;"></pre>
-<p id="graphOutput" style="font-size:11px;color:var(--muted);"></p>
-</details>
-
-<details open><summary style="font-size:12px;font-weight:600;cursor:pointer;">Controls</summary>
-<p id="graphControlSummary" style="font-size:12px;color:var(--muted);"></p>
-<div class="table-box"><table>
-<thead><tr><th>Group</th><th>Control</th><th>Activation</th><th>Uses</th><th>Organic</th><th>Assisted</th><th>Organic%</th><th>Total organic</th><th>Lifetime</th></tr></thead>
-<tbody id="graphControlList"></tbody>
-</table></div>
-</details>
-
-<details open><summary style="font-size:12px;font-weight:600;cursor:pointer;">Activity windows</summary>
-<div class="table-box"><table>
-<thead><tr><th>End</th><th>Stage</th><th>HL</th><th>Actions</th><th>Selected</th><th>Sel%</th><th>Spike</th><th>Spikes</th><th>Contains</th><th>Correct</th><th>Passes</th><th>Pairs</th><th>Sleep formed</th><th>Tested</th><th>Removed</th><th>Trimmed</th></tr></thead>
-<tbody id="graphWindows"></tbody>
-</table></div>
-</details>
-
-<p id="graphCounts" style="font-size:11px;color:var(--muted);"></p>
-<p id="graphGrowth" style="font-size:11px;color:var(--muted);"></p>
-</div><!-- /tab-graph -->
-
 <script src="world_view.js"></script>
-<script src="workspace.js?v=12"></script>
+<script src="workspace.js?v=17"></script>
+<script src="graph_run.js?v=12"></script>
 <script src="experience.js?v=3"></script>
-<script src="graph_run.js?v=2"></script>
 <script>
 // ═══════════════════ TAB SWITCHING ═══════════════════
 
@@ -819,6 +805,7 @@ function switchTab(tabId) {
   document.getElementById('pageName').textContent = document.querySelector('.tab-btn.active').textContent;
   window.scrollTo(0,0);
   document.getElementById('epochRangeLabel').hidden = !['home','training','an'].includes(tabId);
+  if (tabId === 'graph') graphRun.refresh();
   worldView.show(tabId === 'wm');
   if (tabId === 'wm') { loadWMData(); checkWorldFeed(); }
   if (tabId === 'experience') experienceView.refresh();
@@ -931,6 +918,7 @@ function renderKPIs(history) {
   const levels = latest.domain_levels || {};
   const avgs = latest.running_avgs || {};
   const nDomains = Object.keys(levels).length;
+  const totals = questionTotals(history);
   const choiceDomains = Object.keys(levels).filter(g => g !== "TextProd");
   const nAboveRandom = choiceDomains.filter(g => (avgs[g] || 0) > randomForDiff(levels[g] || 1)).length;
   const nEscalated = Object.values(levels).filter(d => d > 1).length;
@@ -938,22 +926,13 @@ function renderKPIs(history) {
   const _runAvg = (arr) => arr.length ? arr.reduce((a,b) => a+b, 0) / arr.length : null;
   document.getElementById('kpiRow').innerHTML = `
     <div class="kpi"><div class="label">Epoch</div><div class="value">${latest.epoch}</div>${latest.max_epoch ? `<div class="sub">/ ${latest.max_epoch}</div>` : ''}</div>
+    <div class="kpi"><div class="label">Questions answered</div><div class="value">${totals.answered.toLocaleString()}</div><div class="sub">${totals.scope}</div></div>
+    <div class="kpi"><div class="label">Correct</div><div class="value green">${totals.correct.toLocaleString()}</div><div class="sub">${totals.wrong.toLocaleString()} incorrect</div></div>
+    <div class="kpi"><div class="label">New Correct</div><div class="value green">${totals.first.toLocaleString()}</div><div class="sub">first solves · ${totals.scope}</div></div>
     <div class="kpi"><div class="label">Above Random</div><div class="value">${choiceDomains.length ? nAboveRandom + '/' + choiceDomains.length : '—'}</div></div>
     <div class="kpi"><div class="label">Escalated (>D1)</div><div class="value">${nEscalated}/${nDomains}</div></div>
     <div class="kpi"><div class="label">Max Difficulty</div><div class="value">D${maxLevel}</div></div>
     <div class="kpi"><div class="label">History Points</div><div class="value">${history.length}</div></div>
-    ${(() => {
-      let cumCorrect = 0, cumWrong = 0, cumFirstCorrect = 0;
-      history.forEach(h => {
-        if (!activeSession || h.training_session !== activeSession) return;
-        const a = h.head_alignment || {};
-        cumCorrect += a.n_correct || 0;
-        cumWrong += a.n_wrong || 0;
-        cumFirstCorrect += a.n_first_correct || 0;
-      });
-      return `<div class="kpi"><div class="label">Correct</div><div class="value ${cumCorrect > 0 ? 'green' : ''}">${cumCorrect}</div><div class="sub">of ${cumCorrect + cumWrong} this session</div></div>
-    <div class="kpi"><div class="label">New Correct</div><div class="value ${cumFirstCorrect > 0 ? 'green' : ''}">${cumFirstCorrect}</div><div class="sub">first solves this session</div></div>`;
-    })()}
     <div class="kpi"><div class="label">WM Nodes</div><div class="value">${latest.wm_nodes || '—'}</div></div>
     <div class="kpi"><div class="label">Epoch Time</div><div class="value">${latest.epoch_time_s != null ? latest.epoch_time_s.toFixed(1) + 's' : '—'}</div></div>
     ${(() => {
@@ -973,40 +952,20 @@ function renderKPIs(history) {
 }
 
 function renderPIChart(history) {
-  const labels = history.map(h => h.epoch);
-  const data = history.map(h => {
-    // Use epoch_accs (actual per-epoch performance) if available, else fall back to running_avgs
-    const accs = h.epoch_accs || h.running_avgs || {};
-    const levels = h.domain_levels || {};
-    const domains = Object.keys(accs);
-    if (!domains.length) return h.pi || 0;
-    let sum = 0;
-    domains.forEach(d => { sum += compositeScore(accs[d] || 0, levels[d] || 1); });
-    return sum / domains.length;
-  });
-  const pplData = autoSmooth(history.map(h => h.perplexity != null ? h.perplexity : null));
-  const pr = autoRadius(data);
-  let maxVal = 100;
-  data.forEach(v => { if (v > maxVal) maxVal = v; });
-  const yMax = Math.ceil(maxVal / 50) * 50;
-  const ctx = document.getElementById('piChart').getContext('2d');
   if (piChartInst) piChartInst.destroy();
-  piChartInst = new Chart(ctx, {
-    type: 'line',
-    data: { labels, datasets: [
-      { label: 'Epoch Composite', data: autoSmooth(data), borderColor: '#58a6ff', backgroundColor: 'rgba(88,166,255,0.1)', fill: true, tension: 0.3, pointRadius: pr, yAxisID: 'y' },
-      { label: 'Confidence MAE', data: pplData, borderColor: '#f0883e', borderDash: [5, 3], borderWidth: 2, tension: 0.3, pointRadius: pr, fill: false, yAxisID: 'y1', spanGaps: true }
-    ] },
-    options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
-      plugins: { legend: { labels: { color: '#8b949e', font: { size: 11 }, boxWidth: 12 } },
-        tooltip: { backgroundColor: '#1c2128', titleColor: '#e6edf3', bodyColor: '#e6edf3', borderColor: '#30363d', borderWidth: 1,
-          callbacks: { label: ctx => ctx.dataset.label === 'Confidence MAE' ? `Conf MAE: ${ctx.parsed.y.toFixed(3)}` : `Epoch: ${ctx.parsed.y.toFixed(1)}` } } },
-      scales: {
-        x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
-        y: { position: 'left', min: 0, max: yMax, grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
-        y1: { position: 'right', min: 0, max: 1.0, grid: { drawOnChartArea: false }, ticks: { color: '#f0883e', callback: v => v.toFixed(1) },
-          title: { display: true, text: 'Confidence MAE', color: '#f0883e', font: { size: 11 } } }
-      } }
+  const datasets = ['training','sandbox'].map((key,i) => ({
+    label: i ? 'Sandbox' : 'Training · Composite score',
+    data: history.map(row => {
+      return predictionScore(row,key)?.score ?? null;
+    }),
+    borderColor:i?'#bb95ff':'#56d4dd', borderWidth:2, pointRadius:autoRadius(history),
+    stepped:i ? 'after' : false, fill:false
+  }));
+  piChartInst = new Chart(document.getElementById('piChart').getContext('2d'), {
+    type:'line', data:{labels:history.map(row=>row.epoch),datasets},
+    options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
+      plugins:{tooltip:{callbacks:{label:c=>c.dataset.label+' '+c.parsed.y.toFixed(2)+'%'}}},
+      scales:{y:{beginAtZero:true},x:{title:{display:true,text:'Epoch'}}}}
   });
 }
 
@@ -1213,7 +1172,7 @@ function renderPredictiveHeads(rows) {
     ['Expected reward', pct(t.expected), 'Mean predicted success after correction'],
     sparse ? ['Relative value', fmt(t.value), 'Mean absolute TD error '+fmt(t.value_mae)] :
     ['Value forecast', pct(t.value), 'Before the last sampled observation'],
-    ['Lifetime accuracy', pct(t.accuracy), t.correct.toLocaleString()+' hits in '+t.tests.toLocaleString()+' tests']
+    ['First-byte hit rate', pct(t.accuracy), t.correct.toLocaleString()+' hits in '+t.tests.toLocaleString()+' tests']
   ]);
   cards('headCorrelationRow', [
     ['Novelty × value', fmt(t.novelty_value), count],
@@ -1224,13 +1183,19 @@ function renderPredictiveHeads(rows) {
     ['Reward forecast × actual hit', fmt(t.reward_hit), count]
   ]);
   el('outcomeCorrelationRow').innerHTML = '';
+  if (t.stops) el('forecastNote').textContent += ' Head diagnostics cover first-byte outcomes across all self-tests.';
+  if (t.byte_cost != null) el('forecastNote').textContent += ' Confidence uses first-byte hits. Each submitted byte counts once. An empty prediction counts as one missed byte.';
   cards('byteTestRow', [
-    ['Sample accuracy', pct(t.forecast_accuracy), count+(sparse || t.reader === 'textprod_round_v1' ? ' via TextProd controls' : t.reader === 'persistent_prefix_v1' ? ' with persistent graph' : ' since the update')],
+    ['First-byte calibration', pct(t.forecast_accuracy), count+(sparse || t.reader === 'textprod_round_v1' ? ' via TextProd controls' : t.reader === 'persistent_prefix_v1' ? ' with persistent graph' : ' since the update')],
     ['Confidence Brier score', fmt(t.raw_brier), 'Lower is better'],
     sparse ? ['Reward forecast MSE', fmt(t.payout_mse), 'Squared reward points'] :
     ['Reward Brier score', fmt(t.brier), 'Lower is better'],
     ['Lifetime accuracy change', t.delta == null ? '—' : (100*t.delta).toFixed(5)+' pp', 'Last sampled observation'],
-    ['Sampling', '1 / '+t.interval.toLocaleString(), 'Average per eligible byte']
+    [t.stops ? 'Sparse sampling' : 'Sampling', '1 / '+t.interval.toLocaleString(), 'Average per eligible byte'],
+    ...Object.entries(t.stops || {}).map(([key, stat]) => [
+      ({random:'Random prompt',final:'Final byte',answer:'Answer start',training:'Other training',sandbox:'Sandbox',menu:'Navigation prompts',corpus:'Corpus'})[key] || key,
+      pct(stat.correct / stat.tests), stat.correct.toLocaleString()+' of '+stat.tests.toLocaleString()+' correct'
+    ])
   ]);
   function plot(id, previous, title, fields) {
     const points = sparse && (id === 'rew' || id === 'val');
@@ -1509,6 +1474,8 @@ function renderQtypeChart(history) {
     const data = pts.map(h => {
       const s = (h.qtype_stats || {})[t];
       if (!s || s.attempts === 0) return null;
+      const counts = h.head_alignment?.question_type_bytes?.[t];
+      if (counts) return counts[1] ? +(100*counts[0]/counts[1]).toFixed(2) : null;
       return Math.round(s.accuracy * 100);
     });
     return {
@@ -2764,7 +2731,7 @@ function renderQKPIs() {
     row.innerHTML = [
       card('Active questions', s.active.toLocaleString(), totalAtt.toLocaleString() + ' total attempts'),
       card('Retired', s.retired.toLocaleString(), 'of ' + s.total.toLocaleString() + ' questions'),
-      card('Avg accuracy', pct(s.avg_accuracy === undefined ? avgRate : s.avg_accuracy), 'Lifetime per active question tried'),
+      card(s.reading ? 'Avg byte accuracy' : 'Avg accuracy', pct(s.avg_accuracy === undefined ? avgRate : s.avg_accuracy), s.reading ? s.measured_questions.toLocaleString()+' active questions with byte data' : 'Lifetime per active question tried'),
       card('Recent accuracy', pct(s.recent_accuracy), 'Up to 10 attempts per active question'),
       card('Recent − lifetime', gain, s.recent_count === undefined ? 'Restart dashboard for recent stats' : s.recent_count ? pct(s.recent_accuracy - s.avg_gain) + ' lifetime · ' + s.recent_count.toLocaleString() + ' matched' : 'Waiting for attempts'),
       card('Mastered', masteredRetired.toLocaleString(), 'Retired for mastery'),
@@ -2890,7 +2857,7 @@ function renderQTable() {
 
   const tbody = document.getElementById('qTableBody');
   tbody.innerHTML = show.map((q, i) => {
-    const rate = q.rate !== null ? (q.rate * 100).toFixed(1) + '%' : 'N/A';
+    const rate = q.rate !== null ? (q.rate * 100).toFixed(1) + '%' + (q.byte_attempts ? ' · '+q.byte_correct+'/'+q.byte_total+' bytes' : '') : 'N/A';
     const rateClass = q.rate === null ? '' : q.rate >= 0.5 ? 'pp-pos' : q.rate >= 0.2 ? '' : 'pp-neg';
     const statusTag = q.retired
       ? `<span class="tag stuck">${esc(q.retire_reason || 'retired')}</span>`
@@ -3009,6 +2976,14 @@ function renderExploration(steps, summary) {
   const n = summary?.game_attempts ?? games.length;
   const won = summary?.game_correct ?? games.filter(s => s.io.game_result==='correct').length;
   document.getElementById('sbGames').textContent = n ? won+'/'+n : '—';
+  const commands = summary?.command_opportunities != null ? summary : steps.at(-1);
+  document.getElementById('sbCommandCard').hidden = commands?.command_opportunities == null;
+  if (commands?.command_opportunities != null) {
+    document.getElementById('sbCommands').textContent = commands.command_matches+' / '+commands.command_opportunities;
+    document.getElementById('sbCommandDetail').textContent = 'Matches / self-tests'+
+      (commands.last_command ? ' · Last '+commands.last_command : '')+
+      (commands.after_command_tests ? ' · Next prediction '+commands.after_command_hits+'/'+commands.after_command_tests : '');
+  }
   const exits = steps.filter(s => s.io?.destination).length;
   const forced = steps.filter(s => s.io?.forced).length;
   document.getElementById('sbExits').textContent = steps.length ? exits+' / '+forced : '—';
