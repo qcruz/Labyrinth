@@ -226,8 +226,12 @@ def probe(wm, an, textgen, controls, questions, scoring_an=None, *, outputs=None
             env.question = question
             env.reset()
             known = all(word in wm.vocab for word in question["answer"].split())
-            graph.register_prompt_tokens(env.get_initial_context())
-            graph.activate_context(env.get_initial_context())
+            if getattr(graph, "stream_rounds", False):
+                from src.world_model.observation_stream import activate_text, encode
+                activate_text(graph, encode(env.get_initial_context()))
+            else:
+                graph.register_prompt_tokens(env.get_initial_context())
+                graph.activate_context(env.get_initial_context())
             for step in range(env.max_steps):
                 tokens = env.get_problem_tokens()
                 if tokens:

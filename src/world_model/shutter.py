@@ -54,13 +54,20 @@ class Shutter:
         for i in range(0, len(data), 512):
             yield [self.names[b] for b in cover(data[i:i+512], self.matches)]
 
-    def learn(self, wm, tokens):
+    def learn(self, wm, tokens, *, preceding=None):
         if not self.alphabet.issubset(wm.vocab):
             wm.register_prompt_tokens(sorted(self.alphabet))
         for chunks in self.segment(tokens):
             wm.observe_sequence(chunks, index_sequence=False)
             self.counts['bytes'] += sum(len(raw_bytes(t)) for t in chunks)
             self.counts['symbols'] += len(chunks)
+            if preceding and len(preceding) % 512 and chunks:
+                # Link a split question across submission without replaying its prompt.
+                tail = preceding[-(len(preceding) % 512):]
+                previous = next(self.segment(tail))[-1]
+                wm.observe_sequence([previous, chunks[0]], index_sequence=False)
+                chunks = [previous, *chunks]
+                preceding = None
             for a, b in zip(chunks, chunks[1:]):
                 edge = wm._edges.get((wm.vocab.get(a), wm.vocab.get(b)))
                 if edge is None:
