@@ -90,9 +90,19 @@ const graphRun = (() => {
     }));
     if(d.half_life!=null) field('Saved').textContent+=' · '+(d.half_life ? d.half_life+' tick half-life' : 'Lag only');
     if(d.spike_rate!=null) field('Saved').textContent+=' · '+fmt(100*d.spike_rate)+'% control spike probability';
-    const cards = [['Read-linked nodes / 1k actions',s.actions ? (1000*(s.read_formed||0)/s.actions).toFixed(2) : '—'],
-                   ['External bytes this run',fmt(r.external_bytes)],['Nodes',fmt(d.nodes)+' / '+fmt(d.limit)],
-                   ['Directed edges',fmt(d.edges)],['Question passes',fmt(s.passes)],['Sandbox commands',fmt(s.commands)]];
+    const organic=d.organic||{};
+    const totalOrganic=Object.values(organic).reduce((n,v)=>n+v,0);
+    const totalCtrl=Object.values(d.control_groups||{}).flat().reduce((n,k)=>n+(r[k]||0),0);
+    const eh=d.edge_health||d._edge_health||{};
+    const cards = [['Question passes',fmt(s.passes)],['Unique passed',fmt(d.unique)],
+                   ['Organic controls',fmt(totalOrganic)+' / '+fmt(totalCtrl)+' ('+share(totalOrganic,totalCtrl)+')'],
+                   ['Nodes',fmt(d.nodes)+' / '+fmt(d.limit)],['Directed edges',fmt(d.edges)],
+                   ['Edge fire rate',eh.fire_rate!=null?eh.fire_rate+'%':'…'],
+                   ['Edges fired (cs>0)',fmt(eh.cs_nonzero)],['Max conn_strength',fmt(eh.cs_max)],
+                   ['Live edges (ea>thr)',fmt(eh.ea_live)],['Control edges',fmt(eh.ctrl_edges)],
+                   ['Control cs total',fmt(eh.ctrl_cs_total)],['Edges fired stat',fmt(s.edges_fired)],
+                   ['External bytes',fmt(r.external_bytes)],['Read-linked / 1k',s.actions ? (1000*(s.read_formed||0)/s.actions).toFixed(2) : '—'],
+                   ['Sandbox commands',fmt(s.commands)]];
     field('Kpis').replaceChildren(...cards.map(([label,value])=>{
       const card=document.createElement('article');
       card.className='panel tile';
@@ -111,8 +121,9 @@ const graphRun = (() => {
     field('ControlList').replaceChildren(...Object.entries(groups).flatMap(([title,names])=>
       names.map(k=>{
         const tr=document.createElement('tr'), uses=r[k]||0, spikes=r['assisted_'+k]||0;
+        const org=organic[k]||0;
         const split=d.control_split ? [fmt(uses-spikes),fmt(spikes),share(uses-spikes,uses)] : ['—','—','—'];
-        for(const value of [title,k,d.half_life?(d.control_activity?.[k]||0).toFixed(3):'—',fmt(uses),...split,fmt(s[k])]){
+        for(const value of [title,k,d.half_life?(d.control_activity?.[k]||0).toFixed(3):'—',fmt(uses),...split,fmt(org),fmt(s[k])]){
           const td=document.createElement('td');
           td.textContent=value;
           tr.append(td);

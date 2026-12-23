@@ -56,6 +56,12 @@ def ew(edge):
     return edge[_EW] if isinstance(edge, list) else float(edge)
 
 
+def _pressure_fn(size, limit):
+    """Re-export capacity.pressure for activation_tail without circular import."""
+    from .capacity import pressure
+    return pressure(size, limit)
+
+
 def _row_total(row):
     """Sum of weights in a row."""
     return sum(ew(e) for e in row.values())
@@ -111,11 +117,12 @@ class PotentialGraph:
             if self.links >= self.edge_limit or len(row) >= self.fanout:
                 return
             self.links += 1
-            row[dest] = [1.0, 1.0, 0.0, 0.0]  # weight, recency, conn_str, edge_act
+            row[dest] = [1.0, 1.0, 0.0, 1.0]  # weight, recency, conn_str, edge_act=1.0 on creation
         else:
             edge = row[dest]
             edge[_EW] += 1.0
             edge[_ER] = 1.0  # reset recency on co-occurrence
+            edge[_EA] = 1.0  # reset edge_activation on co-occurrence
 
     def decay_edges(self, n_steps=100):
         """Batch decay of edge recency and activation fields."""

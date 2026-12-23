@@ -13,7 +13,7 @@ from scripts.graph_schedule import Schedule
 from scripts.run_retention import rotate_graph
 from src.environments.graph_reading import Reader, Factoids, SandboxReader
 from src.world_model.activation_tail import ActivationTail
-from src.world_model.potential import PotentialGraph, CONTROLS, CONTROL_GROUPS, ACTIVE_CONTROLS
+from src.world_model.potential import PotentialGraph, CONTROLS, CONTROL_GROUPS, ACTIVE_CONTROLS, ew, _EC, _EA
 
 ROOT = Path(__file__).resolve().parents[1]/'checkpoints'/'graph_only'
 SAVE = ROOT/'graph.json.gz'
@@ -130,6 +130,32 @@ def run(cfg):
         return dict(growth_version=2, mode=mode(), end=g.stats['actions'], stage=state['stage'] if mode()=='training' else env.page,
                     spike_rate=g.spontaneous, half_life=g.memory.half_life, selected=controls-delta['spontaneous'], counts=delta)
 
+    def edge_health():
+        cs_nonzero = 0
+        cs_max = 0.
+        ea_nonzero = 0
+        ea_max = 0.
+        ctrl_ids = set(CONTROLS)
+        ctrl_cs_total = 0
+        ctrl_edges = 0
+        for row in g.rows.values():
+            for dst, edge in row.items():
+                if not isinstance(edge, list):
+                    continue
+                if edge[_EC] > 0:
+                    cs_nonzero += 1
+                    cs_max = max(cs_max, edge[_EC])
+                if edge[_EA] > 0.01:
+                    ea_nonzero += 1
+                    ea_max = max(ea_max, edge[_EA])
+                if dst in ctrl_ids:
+                    ctrl_edges += 1
+                    ctrl_cs_total += edge[_EC]
+        return dict(cs_nonzero=cs_nonzero, cs_max=round(cs_max, 1),
+                    ea_live=ea_nonzero, ea_max=round(ea_max, 4),
+                    ctrl_edges=ctrl_edges, ctrl_cs_total=round(ctrl_cs_total, 1),
+                    fire_rate=round(100 * cs_nonzero / max(1, g.links), 1))
+
     def checkpoint():
         save(g, state)
         return time.monotonic(), int(time.time())
@@ -152,7 +178,10 @@ def run(cfg):
                      stage=state['stage'], wins=state.get('wins',0), reviewing='retry' in state and mode()=='training',
                      unique=len(state.get('passed',[])), budget=None if continuous else cfg['actions'],
                      continuous=continuous, spike_rate=g.spontaneous, saved_at=saved_at, windows=windows[-6:],
-                     partial=snapshot_window()))
+                     partial=snapshot_window(),
+                     edge_health=edge_health() if g.stats['actions'] % 100 < 2 else None,
+                     organic={CONTROLS[i]: g.stats[CONTROLS[i]] - g.stats.get('assisted_'+CONTROLS[i], 0)
+                              for i in ACTIVE_CONTROLS}))
     last_save, saved_at = checkpoint()
     rotate_graph(ROOT)
     report('Running')
