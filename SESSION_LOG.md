@@ -2,6 +2,129 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 116 · 23 December 2026 · Rich edge activation, control scoring and organic selection
+
+**Scope.** Port edge-level activation mechanics from the prior token-graph world model into the graph-only PotentialGraph learner. Diagnose and fix the near-zero organic control selection rate that kept unique question passes stuck at 56-58.
+
+### Architecture: Rich Edge Format
+
+Edges in `PotentialGraph.rows` changed from bare integer counts to four-field lists:
+
+```
+[weight, recency, connection_strength, edge_activation]
+ _EW=0   _ER=1   _EC=2               _EA=3
+```
+
+- **weight** (`_EW`): Accumulated co-occurrence count. Incremented by 1.0 each time source and destination co-occur within the lag window.
+- **recency** (`_ER`): 0-1 value, decays at 0.99 per step during `decay_edges()`. Reset to 1.0 on co-occurrence.
+- **connection_strength** (`_EC`): Count of times this edge successfully propagated activation (fired). Self-reinforcing — edges that fire become stronger candidates for future firing.
+- **edge_activation** (`_EA`): Current firing level. Set to 1.0 on co-occurrence, decays at the node activation decay rate (tied to half-life). Edges fire when `ea > adaptive_threshold`.
+
+New edges are created as `[1.0, 1.0, 0.0, 1.0]` — born with full recency and activation, zero connection strength. The `ew()` helper extracts weight from either format for backward compatibility with saved checkpoints.
+
+### Edge Firing and Spreading Activation
+
+`ActivationTail.step()` implements edge-driven signal propagation with three phases:
+
+1. **Direct activation**: Current-tick nodes get activation += 1.0.
+2. **Edge-driven propagation**: For each lagged source, edges whose `ea > fire_threshold` contribute boosted signal. The boost is `ea * cs_factor` where `cs_factor = min(1.0, 0.5 + cs * 0.1)` — new edges start at 0.5x, ramping to 1.0x at cs=5+. Fired edges increment their `_EC` and the destination's `cs_incoming` accumulator. Edges below threshold still contribute base signal without boost.
+3. **Hop-2 spreading**: Top-8 activated destinations spread through their lag-1 edges at 0.5 decay, extending the graph's reach beyond direct neighbors.
+
+**Adaptive firing threshold**: `fire_threshold = 0.01 + 0.09 * pressure` where pressure ramps from 0 at 80% edge capacity to 1 at 100%. This solved the original bootstrapping barrier — at 1.9% fire rate before the fix, 86.9% after.
+
+**IDF normalization**: Each edge signal is weighted by `log(1+w) / sqrt(freq_src * freq_dst)`, dampening high-frequency node pairs and amplifying rare associations.
+
+### Multi-Factor Sleep Trimming
+
+`PotentialGraph.sleep()` trims edges only when ALL four conditions hold:
+
+```python
+stale = (w < threshold and edge[_ER] < threshold
+         and edge[_EC] < 3 and edge[_EA] < threshold)
+```
+
+Where `threshold = 0.08 + 0.12 * pressure`. This protects edges that have proven useful (high cs) or are recently active (high ea/recency), even if their raw weight is low. Node removal uses the existing 0.5% lowest-use policy with referential integrity.
+
+### Target Selection: Four-Factor Scoring
+
+`ActivationTail.candidates()` scores each node with four additive terms:
+
+1. **Potential**: Signal above running EMA average (contextual relevance).
+2. **Inverse recency**: `1 - exp((last_use - clock) / 128)` — unused nodes score higher.
+3. **Path score**: For nodes with positive signal, sum edge-weighted activation from lag-1 neighbors. Boosts nodes on the path between context and target.
+4. **Control cs boost** (new): Control nodes receive `log(1 + cs_incoming) * 0.3` where `cs_incoming` is a decaying accumulator of edge firings into that node. Decays at the same rate as signal (half-life driven), stabilizing at a steady state proportional to recent firing frequency.
+
+The control cs boost addresses the structural scoring gap: controls had ~2K incoming edges (w_total ~3K) while common bytes had 3-10K edges (w_total 40-214K). Even with IDF normalization, byte signal volume overwhelmed controls. The cs boost gives controls credit for their high connection strength without inflating byte scores.
+
+### Control Selection Mechanism
+
+18 active controls in 4 groups (Broad, Sequence, Byte, Buffer). Selection uses a spike mechanism: with probability `spontaneous` (15%), all active controls receive a random boost of `2 * peak * age * random()`. Controls selected via spike are "assisted"; those winning without a spike are "organic". The organic rate is the primary metric for whether the graph's learned associations can drive control selection independently.
+
+### Diagnostic State at 125K Actions / 58 Passes
+
+| Metric | Value |
+|--------|------:|
+| Nodes | 19,217 / 46,000 |
+| Edges | 1,200,000 / 1,200,000 (at capacity) |
+| Clock | 455,304 |
+| Fire rate | 78.9% |
+| cs_nonzero | 947,379 |
+| cs_max | 50,973 |
+| ea_live (>0.01) | 18,549 |
+| ctrl_edges | 75,058 |
+| ctrl_cs_total | 2,770,493 |
+| Organic rate | 4.6% (903 / 19,774) |
+| Unique passes | 58 |
+
+| Control | Total | Assisted | Organic |
+|---------|------:|---------:|--------:|
+| writeSequence | 1,426 | 982 | 444 |
+| writeByte | 1,230 | 1,052 | 178 |
+| appendText | 973 | 935 | 38 |
+| decompose | 1,107 | 1,078 | 29 |
+| isolate | 1,145 | 1,116 | 29 |
+| focusSpan | 1,136 | 1,109 | 27 |
+| writeTop | 1,142 | 1,117 | 25 |
+| lastByte | 1,126 | 1,103 | 23 |
+| frontHalf | 794 | 772 | 22 |
+| backHalf | 830 | 816 | 14 |
+| scan | 1,321 | 1,308 | 13 |
+| submit | 1,349 | 1,338 | 11 |
+| writeText | 1,142 | 1,133 | 9 |
+| clear | 900 | 891 | 9 |
+| backspace | 846 | 836 | 10 |
+| spread | 1,105 | 1,097 | 8 |
+| gate | 1,079 | 1,071 | 8 |
+| firstByte | 1,123 | 1,117 | 6 |
+
+**Interpretation.** writeSequence and writeByte have the highest organic counts, consistent with their higher edge weights (13.6K and 9.8K respectively). The remaining controls have negligible organic selection. The cs boost mechanism targets this gap — projected steady-state boost of +1.0 to +1.6 for active controls should close the ~1-point gap vs byte scores (2.4-2.9).
+
+### Dashboard Additions
+
+- Organic control counts per control in the control table
+- Edge health KPI cards: fire rate, cs_nonzero, cs_max, ea_live, ctrl_edges, ctrl_cs_total
+- Organic summary line with total organic/assisted counts and percentage
+
+### Files Changed
+
+- `src/world_model/potential.py` — Rich edge format, `connect()`, `decay_edges()`, `sleep()` multi-factor trimming, `ew()` helper, `_pressure_fn()` re-export
+- `src/world_model/activation_tail.py` — IDF normalization, edge firing with adaptive threshold, 2-hop spreading, `cs_incoming` decaying accumulator, control cs boost in `candidates()`
+- `src/environments/graph_controls.py` — Updated `fanout()`, `route()`, `query()` for `ew()` edge weight extraction
+- `scripts/graph_run.py` — Backward-compatible edge loading, `edge_health()` diagnostics, organic tracking
+- `scripts/test_graph_controls.py` — Updated sleep trim test for rich edges, added stale-edge trimming verification
+- `dashboard/graph_run.js` — Edge health KPIs, organic columns, control table updates
+- `dashboard/index.html` — Graph tab with controls form, KPI cards, activity windows, control table
+- `dashboard/serve.py` — `/graph-run` GET/POST routes
+
+### Key Decisions
+
+1. **ea=1.0 on co-occurrence** — Edge activation is set to maximum on every co-occurrence, not incrementally built. This solved the bootstrapping barrier where new edges could never reach the firing threshold.
+2. **Adaptive threshold** — Firing threshold scales with edge pressure (0.01 sparse to 0.10 at capacity). Sparse graphs let edges fire freely to build cs; crowded graphs require stronger evidence.
+3. **cs_incoming decays with signal** — Prevents unbounded accumulation. Steady state is proportional to recent firing frequency, giving controls a contextually appropriate boost.
+4. **Control boost is log-scaled** — `log(1 + cs_incoming) * 0.3` prevents runaway scores while providing enough lift (+1.0 to +1.6) to compete with byte signal volume.
+
+**Next session.** Check organic rate and unique passes after the cs boost has ramped up (~5K+ actions). If organic rate reaches 10-15%, the mechanism is working. If passes increase, consider reducing spike rate. If not, investigate whether the boost coefficient (0.3) needs tuning or whether edge splitting (context-aware parallel edges) is needed.
+
 ## Session 115 · 21 December 2026 · Encoded context, sparse rewards and dashboard priorities
 
 - The shared encoder reads all active nodes and directed links, including splits, then compresses through 2,048, 512 and 128 units. Both fresh checkpoint paths use it. The answer scorer retains its own encoder. Earlier checkpoints keep their original reader.

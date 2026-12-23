@@ -2,6 +2,8 @@
 from math import isfinite, log
 import numpy as np
 
+_CONTROL_CHECK = lambda n: n < 0 or 256 <= n <= 259
+
 
 class ActivationTail:
     def __init__(self, half_life):
@@ -19,12 +21,13 @@ class ActivationTail:
         self.activation = np.zeros(512)
         self.last = np.zeros(512)
         self.avg_signal = np.zeros(512)
+        self.cs_incoming = np.zeros(512)
         self._avg_map = prev_avg  # persist across clears
 
     def register(self, node, last):
         idx = len(self.ids)
         if idx == len(self.signal):
-            for arr in (self.signal, self.activation, self.last, self.avg_signal):
+            for arr in (self.signal, self.activation, self.last, self.avg_signal, self.cs_incoming):
                 arr.resize(2*idx, refcheck=False)
         self.ids.append(node)
         self.slot[node] = idx
@@ -34,8 +37,9 @@ class ActivationTail:
         return idx
 
     def compact(self, graph):
-        ids, slot, signal, activation, avg = (
-            self.ids, self.slot, self.signal, self.activation, self.avg_signal)
+        ids, slot, signal, activation, avg, cs_in = (
+            self.ids, self.slot, self.signal, self.activation,
+            self.avg_signal, self.cs_incoming)
         self.clear()
         for node in ids:
             if node in graph.last:
@@ -43,6 +47,7 @@ class ActivationTail:
                 self.signal[idx] = signal[slot[node]]
                 self.activation[idx] = activation[slot[node]]
                 self.avg_signal[idx] = avg[slot[node]]
+                self.cs_incoming[idx] = cs_in[slot[node]]
 
     def _idf_weight(self, graph, src, dst, raw_weight):
         """IDF normalization: log(1+w) / sqrt(freq_src * freq_dst)."""
@@ -67,6 +72,7 @@ class ActivationTail:
 
         self.signal *= self.decay
         self.activation *= self.decay
+        self.cs_incoming *= self.decay
 
         # 1. Direct activation from current tick
         for node in graph.history[-1]:
@@ -126,6 +132,7 @@ class ActivationTail:
                             self.signal[dst_idx] += base_signal * (1 + boost)
                             # Reinforce: edge successfully propagated activation
                             edge[_EC] += 1.0
+                            self.cs_incoming[dst_idx] += 1.0
                             graph.stats['edges_fired'] += 1
                             # Track for hop-2 spreading
                             newly_activated[dst] = max(
@@ -218,6 +225,13 @@ class ActivationTail:
 
         # Combine: all three terms are additive.
         scores = potential + recency + path
+
+        # 4. Control cs boost: controls with high accumulated connection
+        #    strength get a bonus to compete with byte signal volume.
+        cs_in = self.cs_incoming[:size]
+        for i in np.flatnonzero(cs_in > 0):
+            if _CONTROL_CHECK(self.ids[i]):
+                scores[i] += log(1.0 + cs_in[i]) * 0.3
 
         for n, strength in graph.focus.items():
             if n in self.slot:
