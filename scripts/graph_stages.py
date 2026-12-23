@@ -8,7 +8,7 @@ WORDS = ('N', 'NE', 'NEX', 'NEXT')
 COPY = {'copy1': 1, 'copy2': 2, 'copyAnswer': None}
 HIDDEN = {'predict1': 1, 'predict2': 2, 'answer': None}
 STAGES = ('control', 'submit', 'write', 'nonempty', 'byte',
-          'multibyte', 'upper', 'containsUpper',
+          'multibyte', 'digit', 'letter', 'upper', 'containsUpper',
           'containsN', 'N8', 'N4', 'N2', 'N', 'NE4', 'NE',
           'NEX5', 'NEX', 'NEXT6', 'NEXT', *COPY, *HIDDEN)
 INSTRUCTIONS = {
@@ -16,6 +16,8 @@ INSTRUCTIONS = {
     'write': 'Write something into the buffer.', 'nonempty': 'Submit any nonempty text.',
     'byte': 'Submit one byte.',
     'multibyte': 'Submit two or more bytes.',
+    'digit': 'Submit one digit.',
+    'letter': 'Submit one letter.',
     'upper': 'Submit one uppercase letter.',
     'containsUpper': 'Submit text containing an uppercase letter.',
     **{word: f'Submit {word}.' for word in WORDS},
@@ -40,6 +42,10 @@ def accepts(stage, output, target, wrote=False):
         return output == target[:length]
     if stage == 'multibyte':
         return len(output) >= 2
+    if stage == 'digit':
+        return len(output) == 1 and 48 <= output[0] <= 57
+    if stage == 'letter':
+        return len(output) == 1 and output[0:1].isalpha()
     if stage == 'upper':
         return len(output) == 1 and output[0:1].isalpha() and output[0:1].isupper()
     if stage == 'containsUpper':

@@ -11,8 +11,30 @@ from scripts.graph_stages import STAGES, INSTRUCTIONS, COPY, HIDDEN, CONTAINS, W
 
 ROOT = Path(__file__).resolve().parents[2]
 
+# Stages where the answer doesn't affect acceptance — any text works as prompt.
+_EARLY_STAGES = frozenset(('control', 'submit', 'write', 'nonempty', 'byte',
+                           'multibyte', 'digit', 'letter', 'upper', 'containsUpper'))
+
+
+def _load_passages():
+    """Load diverse text passages from all available data sources."""
+    passages = []
+    for name in ('gentrain_db', 'wikicomp_db', 'math_db'):
+        path = ROOT / 'data' / f'{name}.json'
+        if not path.exists():
+            continue
+        with path.open() as f:
+            rows = json.load(f).get('questions', [])
+        for q in rows:
+            ctx = q.get('context_tokens')
+            if ctx and len(ctx) >= 4:
+                passages.append(' '.join(ctx))
+    return passages
+
 
 class Factoids:
+    _passages = None  # class-level cache
+
     def __init__(self, state, path=ROOT/'data/textprod_db.json'):
         self.state = state
         self.rng = Random()
@@ -24,6 +46,8 @@ class Factoids:
         if not self.questions:
             raise ValueError('No active text questions')
         self.ids = list(self.questions)
+        if Factoids._passages is None:
+            Factoids._passages = _load_passages()
         state['passed'] = [k for k in state.get('passed', []) if k in self.questions]
         state.pop('history', None)  # Legacy manual back stack.
         if state.get('current') not in self.questions:
@@ -47,6 +71,11 @@ class Factoids:
 
     def read(self):
         prompt, target = self.questions[self.state['current']]
+        # Early stages: use a random diverse passage instead of repeating
+        # the same factoid format.  The answer doesn't affect acceptance.
+        if self.page in _EARLY_STAGES and self._passages:
+            prompt = self.rng.choice(self._passages)
+            target = ''
         if self.page == 'answer':
             return (prompt + ' ').encode()
         instruction = INSTRUCTIONS[self.page]
@@ -54,7 +83,9 @@ class Factoids:
             return f"{instruction}\n{prompt} ".encode()
         if self.page in COPY:
             return f"{instruction}\n{prompt} {target}".encode()
-        return f"{prompt} {target}\n{instruction}".encode()
+        if target:
+            return f"{prompt} {target}\n{instruction}".encode()
+        return f"{prompt}\n{instruction}".encode()
 
     def move(self, control, output):
         s = self.state

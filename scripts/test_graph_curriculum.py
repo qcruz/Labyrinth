@@ -19,6 +19,7 @@ class Walkthrough(unittest.TestCase):
             for i in range(12)]}))
 
     def make(self,stage):
+        Factoids._passages = []  # Disable diverse passages in tests.
         e = Factoids(dict(stage=stage,current='0'), self.path)
         e.rng.seed(5)
         return Reader(PotentialGraph(seed=7),e)
@@ -74,6 +75,18 @@ class Walkthrough(unittest.TestCase):
                         self.copy_visible(r,b'126'[:COPY[stage]])
                     elif stage=='multibyte':
                         self.steps(r,'writeByte','writeByte')
+                    elif stage=='digit':
+                        # Find a digit in the visible prompt.
+                        pos = next(i for i,b in enumerate(r.raw) if 48<=b<=57)
+                        with patch.object(r.graph.random,'randrange',return_value=pos+1):
+                            self.steps(r,'focusSpan')
+                        self.steps(r,'lastByte','appendText')
+                    elif stage=='letter':
+                        # Find a letter in the visible prompt.
+                        pos = next(i for i,b in enumerate(r.raw) if bytes([b]).isalpha())
+                        with patch.object(r.graph.random,'randrange',return_value=pos+1):
+                            self.steps(r,'focusSpan')
+                        self.steps(r,'lastByte','appendText')
                     elif stage in ('upper','containsUpper'):
                         # Copy a visible uppercase letter from the instruction.
                         self.copy_visible(r,b'S')
@@ -105,7 +118,7 @@ class Walkthrough(unittest.TestCase):
         s['wins']=9
         self.steps(r,'writeByte','submit')
         challenge=s['current']
-        self.assertEqual(s['stage'],'multibyte')
+        self.assertEqual(s['stage'],STAGES[STAGES.index('byte')+1])
         self.steps(r,'submit')
         self.assertEqual(r.env.page,'byte')
         self.assertIn(b'Submit one byte.',r.raw)
@@ -114,7 +127,7 @@ class Walkthrough(unittest.TestCase):
         self.assertEqual(r.env.page,'byte')
         self.steps(r,'writeByte','submit')
         self.assertEqual(r.env.state['current'],challenge)
-        self.assertEqual(r.env.page,'multibyte')
+        self.assertEqual(r.env.page,STAGES[STAGES.index('byte')+1])
         self.assertEqual(r.env.state['wins'],0)
         self.assertEqual(r.graph.stats['review_passes'],1)
 
