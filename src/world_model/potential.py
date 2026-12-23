@@ -1,0 +1,407 @@
+"""Graph-only learner. One clock tick per byte, control or internal event."""
+from collections import Counter, defaultdict, deque
+from math import exp, log
+from random import Random
+from .activation_tail import ActivationTail
+
+SCAN, SUBMIT, CLEAR, ERASE = range(256, 260)
+# Negative IDs keep all existing checkpoint IDs stable, including chunk 260.
+WRITE_TOP, WRITE_SEQUENCE, WRITE_TEXT, APPEND_TEXT = -1, -2, -3, -4
+CONTROLS = {WRITE_TOP: 'writeTop', WRITE_SEQUENCE: 'writeSequence',
+            WRITE_TEXT: 'writeText', APPEND_TEXT: 'appendText', SCAN: 'scan', SUBMIT: 'submit', CLEAR: 'clear', ERASE: 'backspace'}
+# Append only. Negative IDs never overlap saved literal or association IDs.
+DECOMPOSE, WRITE_BYTE, FIRST_BYTE, LAST_BYTE, ISOLATE = range(-5, -10, -1)
+EXTRA = (
+    'decompose', 'writeByte', 'firstByte', 'lastByte', 'isolate',
+    'joinText', 'joinTop', 'prependText', 'upperText', 'lowerText',
+    'capitalizeText', 'space', 'lineBreak', 'rewind', 'readActivation',
+    'readFiltered', 'writePivot', 'query_rank', 'recallSuffix', 'suppressContext',
+    'query_forward', 'query_backward', 'query_direct', 'query_compare',
+    'query_sequence', 'query_edge', 'rephrase', 'absorb', 'absorbWeak',
+    'optionState', 'suppress', 'dampen', 'gate', 'contrast', 'refine',
+    'probe', 'converge', 'bridge', 'cluster', 'sortByEdge', 'consensus',
+    'histogram', 'equilibrate', 'spread', 'focusSpan',
+    'frontHalf', 'backHalf',
+)
+CONTROLS.update({-i: name for i, name in enumerate(EXTRA, 5)})
+CONTROL_ID = {v:k for k,v in CONTROLS.items()}
+CONTROL_ID['clearText'] = CLEAR
+
+# Keep old control IDs valid in saved edges and associative compounds.
+CONTROL_GROUPS = {
+    'Broad': ('scan', 'spread', 'gate'),
+    'Sequence': ('focusSpan', 'decompose', 'writeText', 'writeSequence', 'writeTop'),
+    'Byte': ('isolate', 'firstByte', 'lastByte', 'writeByte'),
+    'Buffer': ('appendText', 'backspace', 'frontHalf', 'backHalf', 'clear', 'submit'),
+}
+ACTIVE_CONTROLS = tuple(CONTROL_ID[name] for group in CONTROL_GROUPS.values() for name in group)
+INACTIVE_CONTROLS = frozenset(CONTROLS).difference(ACTIVE_CONTROLS)
+WRITERS = frozenset(CONTROL_ID[name] for name in (
+    'writeTop', 'writeSequence', 'appendText', 'writeByte', 'readActivation',
+    'readFiltered', 'writePivot', 'query_rank', 'joinText', 'joinTop',
+    'prependText', 'space', 'lineBreak'))
+BASE = 260
+WINDOW = 6
+WIDTH = 32
+
+# Rich edge fields: [weight, recency, connection_strength, edge_activation]
+_EW = 0  # weight (accumulated co-occurrence count)
+_ER = 1  # recency (0-1, decays at edge_recency_decay rate)
+_EC = 2  # connection_strength (times edge successfully propagated activation)
+_EA = 3  # edge_activation (current firing level, decays at node activation rate)
+
+
+def ew(edge):
+    """Extract weight from an edge value (list or legacy int)."""
+    return edge[_EW] if isinstance(edge, list) else float(edge)
+
+
+def _row_total(row):
+    """Sum of weights in a row."""
+    return sum(ew(e) for e in row.values())
+
+
+class PotentialGraph:
+    def __init__(self, limit=46000, edge_limit=1200000, fanout=2048,
+                 exploration=.5, spontaneous=.15, seed=None, half_life=16):
+        self.limit, self.edge_limit, self.fanout = limit, edge_limit, fanout
+        self.exploration, self.spontaneous = exploration, spontaneous
+        self.random = Random(seed)
+        self.memory = ActivationTail(half_life)
+        self.clock = self.links = 0
+        self.next_id = BASE
+        self.last = dict.fromkeys(range(BASE), 0)
+        self.last.update(dict.fromkeys(CONTROLS, 0))
+        self.use = Counter()
+        self.rows = defaultdict(dict)  # (source, lag) -> {dest: [w, r, cs, ea]}
+        self.focus = {}
+        self.history = deque(maxlen=WINDOW + WIDTH)
+        self.chunks = {}  # id -> literal bytes
+        self.events = {}  # id -> (source, distance, destination)
+        self.stats = Counter()
+        self.born = {}
+        self.tail = b''
+        self.previous_input = None
+        self.avg_potential = {}  # EMA of raw potential per node
+        # Diagnostics only. Never use provenance in selection or edge weights.
+        self.read_pairs = set()
+        self.index()
+
+    def index(self):
+        self.literal = {raw: i for i, raw in self.chunks.items()}
+        self.pairs = {key: i for i, key in self.events.items()}
+
+    def boundary(self):
+        self.memory.clear()
+        self.focus = {}
+        self.history.clear()
+        self.tail = b''
+        self.previous_input = None
+
+    def label(self, i):
+        if i in CONTROLS:
+            return '<' + CONTROLS[i] + '>'
+        if i in self.events:
+            return 'event ' + str(self.events[i])
+        return repr(bytes([i]) if 0 <= i < 256 else self.chunks[i])
+
+    def connect(self, source, distance, dest):
+        row = self.rows[source, distance]
+        if dest not in row:
+            if self.links >= self.edge_limit or len(row) >= self.fanout:
+                return
+            self.links += 1
+            row[dest] = [1.0, 1.0, 0.0, 0.0]  # weight, recency, conn_str, edge_act
+        else:
+            edge = row[dest]
+            edge[_EW] += 1.0
+            edge[_ER] = 1.0  # reset recency on co-occurrence
+
+    def decay_edges(self, n_steps=100):
+        """Batch decay of edge recency and activation fields."""
+        recency_factor = 0.99 ** n_steps
+        ea_factor = self.memory.decay ** n_steps if self.memory.half_life else 0.
+        for row in self.rows.values():
+            for edge in row.values():
+                if isinstance(edge, list):
+                    edge[_ER] *= recency_factor
+                    edge[_EA] *= ea_factor
+
+    def promote(self, key, source):
+        if len(self.last) >= self.limit:
+            return
+        i = self.next_id
+        self.next_id += 1
+        if isinstance(key, bytes):
+            self.chunks[i] = key
+            self.literal[key] = i
+        else:
+            self.events[i] = key
+            self.pairs[key] = i
+        self.last[i] = self.clock
+        self.born[i] = source
+        self.stats['formed'] += 1
+        self.stats[source] += 1
+
+    def activate(self, i, external=False):
+        self.clock += 1
+        if self.focus:
+            self.focus = {n:w*.88 for n,w in self.focus.items() if abs(w)>.02}
+        active = [i]
+        # The alphabet already exists. Allocate a new adjacent pair once,
+        # only within a continuous external observation.
+        if external and self.previous_input is not None:
+            pair = bytes((self.previous_input, i))
+            if pair not in self.literal and len(self.last) < self.limit:
+                self.promote(pair, 'input_pairs')
+                self.stats['read_formed'] += 1
+        self.previous_input = i if external else None
+        if 0 <= i < 256:
+            self.tail = (self.tail + bytes([i]))[-WIDTH:]
+            for size in range(len(self.tail), 1, -1):
+                chunk = self.literal.get(self.tail[-size:])
+                if chunk is not None:
+                    active.append(chunk)
+                    break
+        else:
+            self.tail = b''
+        # A lagged pair is an event, never a literal string or executable command.
+        for lag, prior in enumerate(reversed(self.history), 1):
+            if lag > WINDOW:
+                break
+            for src in prior:
+                event = self.pairs.get((src, lag, i))
+                if event is not None:
+                    active.append(event)
+                    break
+            if active[-1] in self.events:
+                break
+        for dest in active:
+            self.last[dest] = self.clock
+            self.use[dest] += 1
+            # Predict a literal compound at its START. It becomes a source
+            # only when its final byte has actually been observed.
+            offset = len(self.chunks[dest])-1 if dest in self.chunks else 0
+            for lag in range(1, min(WINDOW, len(self.history)-offset)+1):
+                for src in self.history[-lag-offset]:
+                    self.connect(src, lag, dest)
+                    if (external and dest < BASE and dest in self.rows[src, lag]):
+                        self.read_pairs.add((src, lag, dest))
+        self.history.append(tuple(active))
+        if self.memory.half_life:
+            self.memory.step(self, WINDOW)
+        if external:
+            self.stats['external_bytes'] += 1
+            if len(active) > 1 and active[1] in self.chunks:
+                self.stats['chunk_hits'] += 1
+
+    def potentials(self):
+        """Phase-aligned votes normalized by per-node running averages."""
+        scores = defaultdict(float)
+        for lag, prior in enumerate(reversed(self.history), 1):
+            if lag > WINDOW:
+                break
+            for src in prior:
+                row = self.rows.get((src, lag))
+                if row:
+                    total = _row_total(row)
+                    if total > 0:
+                        weight = 1 / (total * lag**.5)
+                        for dest, edge in row.items():
+                            scores[dest] += ew(edge) * weight
+        # Update per-node EMA on raw scores before normalizing.
+        alpha = 0.01
+        avg = self.avg_potential
+        for node, raw in scores.items():
+            prev = avg.get(node)
+            if prev is None:
+                avg[node] = raw
+            else:
+                avg[node] = prev + alpha * (raw - prev)
+        # Normalize: ratio of current score to its running average.
+        for node in scores:
+            baseline = avg.get(node, 0.)
+            if baseline > 1e-12:
+                scores[node] /= baseline
+            # else: leave raw score for brand-new nodes
+        for node, value in self.focus.items():
+            if node in self.last:
+                if value < 0:
+                    scores[node] *= max(0., 1+value)
+                else:
+                    scores[node] += value
+        return scores
+
+    def select(self, blocked=()):
+        if self.memory.half_life and self.history:
+            scores = self.memory.candidates(self, blocked, INACTIVE_CONTROLS, ACTIVE_CONTROLS)
+        else:
+            scores = self.potentials()
+        for i in INACTIVE_CONTROLS:
+            scores.pop(i, None)
+        for i in blocked:
+            scores.pop(i, None)
+        if not scores:
+            scores = {self.random.randrange(256): 1.0}
+
+        def age(i):
+            return 1 - exp(-(self.clock-self.last[i])/128)
+
+        for i, raw in scores.items():
+            scores[i] = raw * (1 + self.exploration*age(i)) + self.random.random()*1e-8
+        leader = max(scores, key=scores.get)
+        if self.random.random() >= self.spontaneous:
+            return leader
+
+        # A control can compete even when it has no incoming votes. Compare
+        # against the same unperturbed peak for all available controls.
+        self.stats['spike_trials'] += 1
+        peak = scores[leader]
+        for i in ACTIVE_CONTROLS:
+            if i in blocked:
+                continue
+            scores[i] = scores.get(i, 0.) + 2 * peak * age(i) * self.random.random()
+        winner = max(scores, key=scores.get)
+        if winner != leader:
+            self.stats['spike_changes'] += 1
+            self.stats['assisted_'+CONTROLS[winner]] += 1
+            self.stats['spontaneous'] += 1  # compatible with historical windows
+        return winner
+
+    def recent_literal(self):
+        # Prefer a complete recognized chunk over its final byte.
+        for tick in reversed(self.history):
+            for node in reversed(tick):
+                if node in self.chunks:
+                    return self.chunks[node]
+                if 0 <= node < 256:
+                    return bytes([node])
+        return b''
+
+    def write_candidate(self, control, buffer):
+        if control == WRITE_TEXT:
+            if self.focus and max(self.focus.values()) > 0:
+                node = max(self.focus, key=self.focus.get)
+                if 0 <= node < 256:
+                    return bytes([node])
+                if node in self.chunks:
+                    return self.chunks[node]
+            return self.recent_literal()
+        scores = self.potentials()
+        if control == WRITE_SEQUENCE and buffer:
+            # Use the buffer suffix as context, without replaying it into memory.
+            continuation = Counter()
+            for lag, byte in enumerate(reversed(buffer[-WINDOW:]), 1):
+                row = self.rows.get((byte, lag))
+                if row:
+                    total = _row_total(row)
+                    if total > 0:
+                        for dest, edge in row.items():
+                            if 0 <= dest < 256 or dest in self.chunks:
+                                continuation[dest] += ew(edge) / (total * lag**.5)
+            if continuation:
+                scores = continuation
+        choices = [n for n in scores if 0 <= n < 256 or n in self.chunks]
+        if not choices:
+            return self.recent_literal()
+        i = max(choices, key=scores.get)
+        return self.chunks[i] if i in self.chunks else bytes([i])
+
+    def fire(self, i):
+        """Internal targets change graph activity only. Reader owns text output."""
+        self.stats['actions'] += 1
+        if i in self.chunks:
+            self.tail = b''
+            for byte in self.chunks[i]:
+                self.activate(byte)
+            return
+        self.activate(i)
+        if i in CONTROLS:
+            self.stats[CONTROLS[i]] += 1
+
+    def sleep(self):
+        """Bounded consolidation. No outcomes, gradients or reward labels."""
+        self.stats['sleeps'] += 1
+        self.stats['sleep_tested'] += sum(
+            self.use[i] > 0 for i, source in self.born.items()
+            if source in ('sleep_chunks', 'sleep_events'))
+
+        # Batch-decay edge metadata before trimming.
+        self.decay_edges(1000)
+
+        # Half a percent of learned nodes. Keep the constituents of live
+        # associations intact. Older IDs break ties in activation counts.
+        referenced = set()
+        for src, _, dst in self.events.values():
+            referenced.update((src, dst))
+        learned = len(self.chunks) + len(self.events)
+        eligible = (i for i in self.last if i >= BASE and i not in referenced)
+        drop = set(sorted(eligible, key=lambda i: (self.use[i], i))[:learned//200])
+        for i in drop:
+            self.focus.pop(i, None)
+            self.last.pop(i)
+            self.use.pop(i, None)
+            self.chunks.pop(i, None)
+            self.events.pop(i, None)
+            self.born.pop(i, None)
+        self.history = deque((tuple(i for i in tick if i not in drop)
+                              for tick in self.history), maxlen=WINDOW+WIDTH)
+
+        # Multi-factor edge trimming: only remove edges that are stale on
+        # ALL dimensions. Mirrors the prior model's sleepstate_forget().
+        from .capacity import pressure as _pressure
+        load = _pressure(self.links, self.edge_limit)
+        threshold = 0.08 + 0.12 * load
+
+        candidates = {}
+        observed = set()
+        self.links = 0
+        trimmed = 0
+        for key, row in list(self.rows.items()):
+            src, lag = key
+            if src in drop:
+                del self.rows[key]
+                continue
+            kept = {}
+            for dst, edge in row.items():
+                if dst in drop:
+                    continue
+                w = ew(edge)
+                if isinstance(edge, list):
+                    stale = (w < threshold and edge[_ER] < threshold
+                             and edge[_EC] < 3 and edge[_EA] < threshold)
+                else:
+                    stale = w < threshold
+                if stale:
+                    trimmed += 1
+                    continue
+                kept[dst] = edge
+                if w < 4:
+                    continue
+                if lag == 1 and (0 <= src < 256 or src in self.chunks) and 0 <= dst < 256:
+                    raw = (bytes([src]) if 0 <= src < 256 else self.chunks[src]) + bytes([dst])
+                    if len(raw) <= WIDTH and raw not in self.literal:
+                        candidates[raw] = w/len(raw)
+                        if (src, lag, dst) in self.read_pairs:
+                            observed.add(raw)
+                elif dst < BASE and key+(dst,) not in self.pairs:
+                    candidates[key+(dst,)] = w/(lag+1)
+                    if (src, lag, dst) in self.read_pairs:
+                        observed.add((src, lag, dst))
+            if kept:
+                self.rows[key] = kept
+                self.links += len(kept)
+            else:
+                del self.rows[key]
+        self.read_pairs.clear()
+        self.stats['removed'] += len(drop)
+        self.stats['edges_trimmed'] += trimmed
+        self.stats['retained'] += len(self.born)
+        self.born.clear()
+        room = max(0, min(200, self.limit-len(self.last)))
+        for key in sorted(candidates, key=candidates.get, reverse=True)[:room]:
+            self.promote(key, 'sleep_chunks' if isinstance(key, bytes) else 'sleep_events')
+            if key in observed:
+                self.stats['read_formed'] += 1
+        self.index()
+        self.memory.compact(self)
