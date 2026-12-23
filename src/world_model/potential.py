@@ -22,6 +22,7 @@ EXTRA = (
     'probe', 'converge', 'bridge', 'cluster', 'sortByEdge', 'consensus',
     'histogram', 'equilibrate', 'spread', 'focusSpan',
     'frontHalf', 'backHalf',
+    'selectRandom', 'promoteRandom',
 )
 CONTROLS.update({-i: name for i, name in enumerate(EXTRA, 5)})
 CONTROL_ID = {v:k for k,v in CONTROLS.items()}
@@ -29,20 +30,21 @@ CONTROL_ID['clearText'] = CLEAR
 
 # Keep old control IDs valid in saved edges and associative compounds.
 CONTROL_GROUPS = {
-    'Broad': ('scan', 'spread', 'gate'),
+    'Broad': ('scan', 'spread', 'gate', 'promoteRandom'),
     'Sequence': ('focusSpan', 'decompose', 'writeText', 'writeSequence', 'writeTop'),
-    'Byte': ('isolate', 'firstByte', 'lastByte', 'writeByte'),
+    'Byte': ('isolate', 'firstByte', 'lastByte', 'writeByte', 'selectRandom'),
     'Buffer': ('appendText', 'backspace', 'frontHalf', 'backHalf', 'clear', 'submit'),
 }
 ACTIVE_CONTROLS = tuple(CONTROL_ID[name] for group in CONTROL_GROUPS.values() for name in group)
 INACTIVE_CONTROLS = frozenset(CONTROLS).difference(ACTIVE_CONTROLS)
 WRITERS = frozenset(CONTROL_ID[name] for name in (
-    'writeTop', 'writeSequence', 'appendText', 'writeByte', 'readActivation',
-    'readFiltered', 'writePivot', 'query_rank', 'joinText', 'joinTop',
-    'prependText', 'space', 'lineBreak'))
+    'writeTop', 'writeSequence', 'appendText', 'writeByte', 'selectRandom',
+    'readActivation', 'readFiltered', 'writePivot', 'query_rank', 'joinText',
+    'joinTop', 'prependText', 'space', 'lineBreak'))
 BASE = 260
 WINDOW = 6
 WIDTH = 32
+FORM_THRESHOLD = 4  # co-occurrences before compound node forms
 
 # Rich edge fields: [weight, recency, connection_strength, edge_activation]
 _EW = 0  # weight (accumulated co-occurrence count)
@@ -69,9 +71,12 @@ def _row_total(row):
 
 class PotentialGraph:
     def __init__(self, limit=46000, edge_limit=1200000, fanout=2048,
-                 exploration=.5, spontaneous=.15, seed=None, half_life=16):
+                 exploration=.5, spontaneous=.15, seed=None, half_life=16,
+                 form_threshold=FORM_THRESHOLD, sleep_trim=0.5):
         self.limit, self.edge_limit, self.fanout = limit, edge_limit, fanout
         self.exploration, self.spontaneous = exploration, spontaneous
+        self.form_threshold = form_threshold
+        self.sleep_trim = sleep_trim
         self.random = Random(seed)
         self.memory = ActivationTail(half_life)
         self.clock = self.links = 0
@@ -123,6 +128,28 @@ class PotentialGraph:
             edge[_EW] += 1.0
             edge[_ER] = 1.0  # reset recency on co-occurrence
             edge[_EA] = 1.0  # reset edge_activation on co-occurrence
+            if edge[_EW] == self.form_threshold:
+                self._try_form(source, distance, dest)
+
+    def _try_form(self, source, distance, dest):
+        """Form a compound node when an edge crosses the formation threshold.
+
+        Chunks form at lag 1 when both endpoints are literal.
+        Events form at all lags with probability 1/lag.
+        """
+        if len(self.last) >= self.limit:
+            return
+        if distance == 1 and (0 <= source < 256 or source in self.chunks) \
+                and (0 <= dest < 256 or dest in self.chunks):
+            head = bytes([source]) if 0 <= source < 256 else self.chunks[source]
+            tail = bytes([dest]) if 0 <= dest < 256 else self.chunks[dest]
+            raw = head + tail
+            if len(raw) <= WIDTH and raw not in self.literal:
+                self.promote(raw, 'active_chunks')
+        elif self.random.random() < 1.0 / distance:
+            key = (source, distance, dest)
+            if key not in self.pairs:
+                self.promote(key, 'active_events')
 
     def decay_edges(self, n_steps=100):
         """Batch decay of edge recency and activation fields."""
@@ -183,9 +210,14 @@ class PotentialGraph:
                     break
             if active[-1] in self.events:
                 break
+        # When a chunk covers the current byte, only the chunk receives
+        # incoming edges — the raw byte still enters history as a source.
+        has_chunk = len(active) > 1 and active[1] in self.chunks
         for dest in active:
             self.last[dest] = self.clock
             self.use[dest] += 1
+            if has_chunk and dest == i and i != active[1]:
+                continue  # chunk absorbs inbound edges
             # Predict a literal compound at its START. It becomes a source
             # only when its final byte has actually been observed.
             offset = len(self.chunks[dest])-1 if dest in self.chunks else 0
@@ -216,7 +248,8 @@ class PotentialGraph:
                         weight = 1 / (total * lag**.5)
                         for dest, edge in row.items():
                             scores[dest] += ew(edge) * weight
-        # Update per-node EMA on raw scores before normalizing.
+        # Update per-node EMA and normalize by running average.
+        # Nodes seen for the first time keep their raw score (no baseline yet).
         alpha = 0.01
         avg = self.avg_potential
         for node, raw in scores.items():
@@ -225,12 +258,8 @@ class PotentialGraph:
                 avg[node] = raw
             else:
                 avg[node] = prev + alpha * (raw - prev)
-        # Normalize: ratio of current score to its running average.
-        for node in scores:
-            baseline = avg.get(node, 0.)
-            if baseline > 1e-12:
-                scores[node] /= baseline
-            # else: leave raw score for brand-new nodes
+                if avg[node] > 1e-12:
+                    scores[node] = raw / avg[node]
         for node, value in self.focus.items():
             if node in self.last:
                 if value < 0:
@@ -343,7 +372,8 @@ class PotentialGraph:
             referenced.update((src, dst))
         learned = len(self.chunks) + len(self.events)
         eligible = (i for i in self.last if i >= BASE and i not in referenced)
-        drop = set(sorted(eligible, key=lambda i: (self.use[i], i))[:learned//200])
+        budget = max(1, int(learned * self.sleep_trim / 100))
+        drop = set(sorted(eligible, key=lambda i: (self.use[i], i))[:budget])
         for i in drop:
             self.focus.pop(i, None)
             self.last.pop(i)

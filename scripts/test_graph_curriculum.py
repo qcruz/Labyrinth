@@ -72,6 +72,11 @@ class Walkthrough(unittest.TestCase):
                         self.copy_visible(r,stage.encode())
                     elif stage in COPY:
                         self.copy_visible(r,b'126'[:COPY[stage]])
+                    elif stage=='multibyte':
+                        self.steps(r,'writeByte','writeByte')
+                    elif stage in ('upper','containsUpper'):
+                        # Copy a visible uppercase letter from the instruction.
+                        self.copy_visible(r,b'S')
                     elif stage!='submit':
                         self.steps(r,'writeByte')
                     self.steps(r,'submit')
@@ -100,7 +105,7 @@ class Walkthrough(unittest.TestCase):
         s['wins']=9
         self.steps(r,'writeByte','submit')
         challenge=s['current']
-        self.assertEqual(s['stage'],'containsN')
+        self.assertEqual(s['stage'],'multibyte')
         self.steps(r,'submit')
         self.assertEqual(r.env.page,'byte')
         self.assertIn(b'Submit one byte.',r.raw)
@@ -109,7 +114,7 @@ class Walkthrough(unittest.TestCase):
         self.assertEqual(r.env.page,'byte')
         self.steps(r,'writeByte','submit')
         self.assertEqual(r.env.state['current'],challenge)
-        self.assertEqual(r.env.page,'containsN')
+        self.assertEqual(r.env.page,'multibyte')
         self.assertEqual(r.env.state['wins'],0)
         self.assertEqual(r.graph.stats['review_passes'],1)
 

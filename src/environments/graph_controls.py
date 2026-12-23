@@ -238,6 +238,23 @@ class BufferControls:
                 for byte in self.buffer:
                     g.activate(byte)
             g.focus = dict.fromkeys(self.buffer, .1 if name=='absorbWeak' else 1.)
+        elif name == 'selectRandom':
+            # Write a random byte from the top activated literals.
+            scores = g.potentials()
+            lits = [(n, s) for n, s in scores.items() if (0 <= n < 256 or n in g.chunks) and s > 0]
+            if lits:
+                lits.sort(key=lambda x: x[1], reverse=True)
+                pool = lits[:max(8, len(lits) // 4)]
+                pick = g.random.choice(pool)[0]
+                return g.chunks[pick] if pick in g.chunks else bytes([pick])
+            return self.raw[-1:] if self.raw else b''
+        elif name == 'promoteRandom':
+            # Boost a random active node's focus.
+            scores = g.potentials()
+            active = [n for n, s in scores.items() if s > 0]
+            if active:
+                pick = g.random.choice(active)
+                g.focus[pick] = g.focus.get(pick, 0) + 1.0
         elif name in ('suppress','suppressContext','dampen'):
             context = self.options if name == 'suppress' else self.raw
             g.focus = {n:-.5 if name=='dampen' else -1. for n in g.potentials()

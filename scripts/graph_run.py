@@ -9,11 +9,14 @@ import time
 import traceback
 from pathlib import Path
 
+import random as stdlib_random
+
 from scripts.graph_schedule import Schedule
 from scripts.run_retention import rotate_graph
 from src.environments.graph_reading import Reader, Factoids, SandboxReader
 from src.world_model.activation_tail import ActivationTail
-from src.world_model.potential import PotentialGraph, CONTROLS, CONTROL_GROUPS, ACTIVE_CONTROLS, ew, _EC, _EA
+from src.world_model.potential import (PotentialGraph, CONTROLS, CONTROL_GROUPS, ACTIVE_CONTROLS,
+                                       ew, _EC, _EA, FORM_THRESHOLD as DEFAULT_FORM_THRESHOLD)
 
 ROOT = Path(__file__).resolve().parents[1]/'checkpoints'/'graph_only'
 SAVE = ROOT/'graph.json.gz'
@@ -32,7 +35,8 @@ def save(g, state):
                 last=g.last, use=g.use, born=g.born, events=g.events,
                 chunks={i: v.hex() for i,v in g.chunks.items()},
                 settings=dict(limit=g.limit, edge_limit=g.edge_limit, fanout=g.fanout,
-                              exploration=g.exploration, spontaneous=g.spontaneous, half_life=g.memory.half_life))
+                              exploration=g.exploration, spontaneous=g.spontaneous, half_life=g.memory.half_life,
+                              form_threshold=g.form_threshold, sleep_trim=g.sleep_trim))
     tmp = ROOT/'graph.tmp'
     with gzip.open(tmp, 'wt', compresslevel=1) as f:
         # Stream one adjacency row at a time instead of duplicating all edges.
@@ -71,13 +75,29 @@ def load():
 def run(cfg):
     continuous = cfg.get('continuous', False) and cfg['mode']=='training'
     publish(dict(status='Loading', mode=cfg['mode'], continuous=continuous))
+    sleep_every = cfg.get('sleep_every', 1000)
     if cfg['fresh']:
+        if cfg.get('randomize'):
+            # Randomize tunables so each fresh run explores a different config.
+            rng = stdlib_random.Random()
+            cfg['half_life'] = rng.randint(8, 64)
+            cfg['form_threshold'] = rng.randint(2, 8)
+            cfg['sleep_trim'] = round(rng.uniform(0.3, 3.0), 2)
+            cfg['sleep_every'] = rng.randint(5, 30) * 100
+            cfg['spontaneous'] = round(rng.uniform(0.08, 0.25), 2)
+            sleep_every = cfg['sleep_every']
         g = PotentialGraph(limit=cfg['limit'], exploration=cfg['exploration'],
-                           spontaneous=cfg['spontaneous'], half_life=cfg.get('half_life',16))
+                           spontaneous=cfg['spontaneous'], half_life=cfg.get('half_life', 16),
+                           form_threshold=cfg.get('form_threshold', DEFAULT_FORM_THRESHOLD),
+                           sleep_trim=cfg.get('sleep_trim', 0.5))
         state = dict(stage=cfg['stage'])
     else:
         g, state = load()
         g.spontaneous = cfg['spontaneous']
+        if 'form_threshold' in cfg:
+            g.form_threshold = cfg['form_threshold']
+        if 'sleep_trim' in cfg:
+            g.sleep_trim = cfg['sleep_trim']
         if 'half_life' in cfg:
             g.memory = ActivationTail(cfg['half_life'])
         if cfg.get('change_stage') and cfg['mode']=='training' and cfg['stage'] != state['stage']:
@@ -128,7 +148,9 @@ def run(cfg):
         delta = g.stats - baseline
         controls = sum(delta[k] for k in CONTROLS.values())
         return dict(growth_version=2, mode=mode(), end=g.stats['actions'], stage=state['stage'] if mode()=='training' else env.page,
-                    spike_rate=g.spontaneous, half_life=g.memory.half_life, selected=controls-delta['spontaneous'], counts=delta)
+                    spike_rate=g.spontaneous, half_life=g.memory.half_life,
+                    form_threshold=g.form_threshold, sleep_trim=g.sleep_trim, sleep_every=sleep_every,
+                    selected=controls-delta['spontaneous'], counts=delta)
 
     def edge_health():
         cs_nonzero = 0
@@ -174,10 +196,18 @@ def run(cfg):
                      half_life=g.memory.half_life,
                      control_activity={CONTROLS[i]:round(float(g.memory.activation[g.memory.slot[i]]),4)
                                        for i in ACTIVE_CONTROLS if i in g.memory.slot},
+                     control_detail={CONTROLS[i]: dict(
+                         activation=round(float(g.memory.activation[g.memory.slot[i]]), 4),
+                         signal=round(float(g.memory.signal[g.memory.slot[i]]), 4),
+                         avg_signal=round(float(g.memory.avg_signal[g.memory.slot[i]]), 4),
+                         cs_incoming=round(float(g.memory.cs_incoming[g.memory.slot[i]]), 4))
+                         for i in ACTIVE_CONTROLS if i in g.memory.slot},
                      prompt=reader.raw.decode('utf8','replace')[:500],
                      stage=state['stage'], wins=state.get('wins',0), reviewing='retry' in state and mode()=='training',
                      unique=len(state.get('passed',[])), budget=None if continuous else cfg['actions'],
-                     continuous=continuous, spike_rate=g.spontaneous, saved_at=saved_at, windows=windows[-6:],
+                     continuous=continuous, spike_rate=g.spontaneous, saved_at=saved_at,
+                     form_threshold=g.form_threshold, sleep_trim=g.sleep_trim, sleep_every=sleep_every,
+                     windows=windows[-6:],
                      partial=snapshot_window(),
                      edge_health=edge_health() if g.stats['actions'] % 100 < 2 else None,
                      organic={CONTROLS[i]: g.stats[CONTROLS[i]] - g.stats.get('assisted_'+CONTROLS[i], 0)
@@ -226,7 +256,7 @@ def run(cfg):
             g.stats['auto_actions'] += 1
         elif schedule:
             schedule.tick()
-        if g.stats['actions'] % 1000 == 0:
+        if g.stats['actions'] % sleep_every == 0:
             g.sleep()
         if g.stats['actions']-baseline['actions'] >= 10000:
             close_window()

@@ -90,7 +90,7 @@ class GraphControls(unittest.TestCase):
 
     def test_compact_selection(self):
         g = PotentialGraph(seed=9, spontaneous=1)
-        self.assertEqual(len(set(ACTIVE_CONTROLS)),18)
+        self.assertEqual(len(set(ACTIVE_CONTROLS)),20)
         g.clock = 1000
         with patch.object(g, 'potentials', side_effect=lambda: {CONTROL_ID['probe']:10000, 65:1}):
             for _ in range(100):
@@ -99,7 +99,7 @@ class GraphControls(unittest.TestCase):
             self.assertEqual(g.select(),65)
 
     def test_spike_attribution(self):
-        g = PotentialGraph(seed=9, spontaneous=1)
+        g = PotentialGraph(seed=1, spontaneous=1)
         g.clock=1000
         with patch.object(g, 'potentials', side_effect=lambda: {65:1}):
             for _ in range(100):

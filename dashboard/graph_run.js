@@ -57,6 +57,18 @@ const graphRun = (() => {
       field('HalfLife').value=d.half_life;
       field('HalfLife').dataset.loaded='1';
     }
+    if(!field('FormThreshold').dataset.loaded && d.form_threshold!=null){
+      field('FormThreshold').value=d.form_threshold;
+      field('FormThreshold').dataset.loaded='1';
+    }
+    if(!field('SleepTrim').dataset.loaded && d.sleep_trim!=null){
+      field('SleepTrim').value=d.sleep_trim;
+      field('SleepTrim').dataset.loaded='1';
+    }
+    if(!field('SleepEvery').dataset.loaded && d.sleep_every!=null){
+      field('SleepEvery').value=d.sleep_every;
+      field('SleepEvery').dataset.loaded='1';
+    }
     if(d.stages && !field('Stage').dataset.ready) {
       field('Stage').replaceChildren(...Object.entries(d.stages).map(([k,v])=>new Option(v,k)));
       field('Stage').dataset.ready='1';
@@ -74,7 +86,7 @@ const graphRun = (() => {
       const key=w.stage.toLowerCase();
       const target=['n','ne','nex','next'].includes(key) || (['containsn','n8','n4','n2','ne4','nex5','next6'].includes(key) && w.growth_version>=2);
       const selected=w.growth_version?w.selected:w.selected+['writeText','appendText','writeTop','writeSequence'].reduce((n,k)=>n+(c[k]||0),0);
-      for(const value of [fmt(w.end),w.stage,w.half_life||'Off',fmt(c.actions),fmt(selected),share(selected,selected+(c.spontaneous||0)),
+      for(const value of [fmt(w.end),w.stage,w.half_life||'Off',w.form_threshold??'—',w.sleep_trim??'—',w.sleep_every?fmt(w.sleep_every):'—',fmt(c.actions),fmt(selected),share(selected,selected+(c.spontaneous||0)),
                           w.spike_rate==null?'—':fmt(100*w.spike_rate)+'%',
                           w.spike_rate==null?fmt(c.spontaneous)+' forced':fmt(c.spike_changes)+' / '+fmt(c.spike_trials),
                           w.growth_version && target ? fmt(c[key+'_contains']) : '—',
@@ -89,7 +101,10 @@ const graphRun = (() => {
       return tr;
     }));
     if(d.half_life!=null) field('Saved').textContent+=' · '+(d.half_life ? d.half_life+' tick half-life' : 'Lag only');
-    if(d.spike_rate!=null) field('Saved').textContent+=' · '+fmt(100*d.spike_rate)+'% control spike probability';
+    if(d.spike_rate!=null) field('Saved').textContent+=' · '+fmt(100*d.spike_rate)+'% spike';
+    if(d.form_threshold!=null) field('Saved').textContent+=' · threshold='+d.form_threshold;
+    if(d.sleep_trim!=null) field('Saved').textContent+=' · trim='+d.sleep_trim+'%';
+    if(d.sleep_every!=null) field('Saved').textContent+=' · sleep every '+fmt(d.sleep_every);
     const organic=d.organic||{};
     const totalOrganic=Object.values(organic).reduce((n,v)=>n+v,0);
     const totalCtrl=Object.values(d.control_groups||{}).flat().reduce((n,k)=>n+(r[k]||0),0);
@@ -118,12 +133,19 @@ const graphRun = (() => {
     const total=Object.values(groups).flat().reduce((n,k)=>n+(r[k]||0),0);
     const free=total-(r.spontaneous||0);
     field('ControlSummary').textContent=total ? 'This run · '+fmt(free)+' of '+fmt(total)+' controls unassisted ('+share(free,total)+')' : 'Awaiting controls';
+    const detail=d.control_detail||{};
     field('ControlList').replaceChildren(...Object.entries(groups).flatMap(([title,names])=>
       names.map(k=>{
         const tr=document.createElement('tr'), uses=r[k]||0, spikes=r['assisted_'+k]||0;
         const org=organic[k]||0;
+        const cd=detail[k]||{};
         const split=d.control_split ? [fmt(uses-spikes),fmt(spikes),share(uses-spikes,uses)] : ['—','—','—'];
-        for(const value of [title,k,d.half_life?(d.control_activity?.[k]||0).toFixed(3):'—',fmt(uses),...split,fmt(org),fmt(s[k])]){
+        for(const value of [title,k,
+          cd.activation!=null?cd.activation.toFixed(3):'—',
+          cd.signal!=null?cd.signal.toFixed(3):'—',
+          cd.avg_signal!=null?cd.avg_signal.toFixed(4):'—',
+          cd.cs_incoming!=null?cd.cs_incoming.toFixed(2):'—',
+          fmt(uses),...split,fmt(org),fmt(s[k])]){
           const td=document.createElement('td');
           td.textContent=value;
           tr.append(td);
@@ -150,9 +172,10 @@ const graphRun = (() => {
     pending=true;
     field('Message').textContent='';
     try {
-      const body={action, change_stage:field('ChangeStage').checked, continuous:field('Continuous').checked, mode:field('Mode').value, stage:field('Stage').value,
+      const body={action, change_stage:field('ChangeStage').checked, continuous:field('Continuous').checked, randomize:field('Randomize').checked, mode:field('Mode').value, stage:field('Stage').value,
         limit:field('Limit').value, actions:field('Budget').value,
-        exploration:field('Age').value, half_life:field('HalfLife').valueAsNumber, spontaneous:Number(field('Random').value)/100};
+        exploration:field('Age').value, half_life:field('HalfLife').valueAsNumber, spontaneous:Number(field('Random').value)/100,
+        form_threshold:Number(field('FormThreshold').value), sleep_trim:Number(field('SleepTrim').value), sleep_every:Number(field('SleepEvery').value)};
       const res=await fetch('/graph-run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       const reply=await res.json();
       if(!reply.ok) throw Error(reply.error);
@@ -162,6 +185,19 @@ const graphRun = (() => {
     refresh();
   }
   for(const name of ['New','Resume','Stop']) field(name).onclick=()=>send(name.toLowerCase());
+  field('SaveConfig').onclick=async()=>{
+    if(pending) return;
+    pending=true;
+    field('Message').textContent='';
+    try {
+      const body={action:'save_config', form_threshold:Number(field('FormThreshold').value),
+        sleep_trim:Number(field('SleepTrim').value), sleep_every:Number(field('SleepEvery').value)};
+      const reply=await (await fetch('/graph-run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();
+      if(!reply.ok) throw Error(reply.error);
+      field('Message').textContent='Config saved';
+    } catch(e) { field('Message').textContent=e.message; }
+    finally {pending=false;}
+  };
   setInterval(()=>{if(document.getElementById('tab-graph').classList.contains('active')) refresh();},2000);
   return {refresh};
 })();

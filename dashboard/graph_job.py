@@ -34,7 +34,13 @@ def status():
     running = busy()
     if not running and info['status'] in ('Loading','Running','Saving'):
         info.update(status='Interrupted',error='See checkpoints/graph_only/worker.log')
-    return dict(info, schedule=graph_schedule.read(ROOT), stages={k:INSTRUCTIONS[k] for k in STAGES}, running=running, saved=(ROOT/'graph.json.gz').exists())
+    cfg_path = ROOT / 'config.json'
+    cfg = json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
+    return dict(info, schedule=graph_schedule.read(ROOT), stages={k:INSTRUCTIONS[k] for k in STAGES},
+                running=running, saved=(ROOT/'graph.json.gz').exists(),
+                form_threshold=cfg.get('form_threshold', 4),
+                sleep_trim=cfg.get('sleep_trim', 0.5),
+                sleep_every=cfg.get('sleep_every', 1000))
 
 
 def handle(p):
@@ -44,6 +50,14 @@ def handle(p):
     ROOT.mkdir(parents=True, exist_ok=True)
     if p.get('action') == 'schedule':
         return graph_schedule.configure(ROOT, p)
+    if p.get('action') == 'save_config':
+        cfg_path = ROOT / 'config.json'
+        existing = json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
+        for key in ('form_threshold', 'sleep_trim', 'sleep_every'):
+            if key in p:
+                existing[key] = p[key]
+        cfg_path.write_text(json.dumps(existing))
+        return dict(ok=True)
     if p.get('action') == 'stop':
         if busy():
             (ROOT/'stop').touch()
@@ -58,6 +72,7 @@ def handle(p):
     cfg['change_stage'] = (p.get('change_stage') is True and not cfg['fresh']
                            and cfg['mode']=='training')
     cfg['continuous'] = p.get('continuous') is True
+    cfg['randomize'] = p.get('randomize') is True
     if cfg['continuous'] and cfg['mode'] != 'training':
         raise ValueError('Sandbox sessions are limited to one hour.')
     if not cfg['fresh'] and not (ROOT/'graph.json.gz').is_file():
@@ -73,6 +88,18 @@ def handle(p):
         if type(ticks) is not int or not 0 <= ticks <= 4096:
             raise ValueError('Choose a whole half-life from 0 to 4096 ticks.')
         cfg['half_life'] = ticks
+    # Tunable graph parameters — also saved to config.json for persistence.
+    cfg_path = ROOT / 'config.json'
+    existing = json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
+    for key, cast, lo, hi, default in [('form_threshold', int, 2, 100, 4),
+                                         ('sleep_trim', float, 0.1, 20, 0.5),
+                                         ('sleep_every', int, 100, 100000, 1000)]:
+        v = cast(p.get(key, existing.get(key, default)))
+        if not lo <= v <= hi:
+            raise ValueError(f'{key} must be between {lo} and {hi}')
+        cfg[key] = v
+        existing[key] = v
+    cfg_path.write_text(json.dumps(existing))
     (ROOT/'stop').unlink(missing_ok=True)
     with (ROOT/'worker.log').open('w') as log:
         process = subprocess.Popen([sys.executable,'-u','-m','scripts.graph_run',json.dumps(cfg)],
