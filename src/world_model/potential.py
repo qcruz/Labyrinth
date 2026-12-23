@@ -1,5 +1,5 @@
 """Graph-only learner. One clock tick per byte, control or internal event."""
-from collections import Counter, defaultdict, deque
+from collections import Counter, defaultdict
 from math import exp, log
 from random import Random
 from .activation_tail import ActivationTail
@@ -86,7 +86,8 @@ class PotentialGraph:
         self.use = Counter()
         self.rows = defaultdict(dict)  # (source, lag) -> {dest: [w, r, cs, ea]}
         self.focus = {}
-        self.history = deque(maxlen=WINDOW + WIDTH)
+        self._sources = {}   # node -> clock tick of last activation
+        self._tick_active = []  # nodes activated this tick
         self.chunks = {}  # id -> literal bytes
         self.events = {}  # id -> (source, distance, destination)
         self.stats = Counter()
@@ -102,10 +103,18 @@ class PotentialGraph:
         self.literal = {raw: i for i, raw in self.chunks.items()}
         self.pairs = {key: i for i, key in self.events.items()}
 
+    def _source_horizon(self):
+        """Max lookback ticks: where activation decays below 0.1% of peak."""
+        d = self.memory.decay
+        if d > 0 and d < 1:
+            return max(1, int(log(0.001) / log(d)))
+        return 1
+
     def boundary(self):
         self.memory.clear()
         self.focus = {}
-        self.history.clear()
+        self._sources.clear()
+        self._tick_active = []
         self.tail = b''
         self.previous_input = None
 
@@ -200,18 +209,23 @@ class PotentialGraph:
         else:
             self.tail = b''
         # A lagged pair is an event, never a literal string or executable command.
-        for lag, prior in enumerate(reversed(self.history), 1):
-            if lag > WINDOW:
-                break
-            for src in prior:
-                event = self.pairs.get((src, lag, i))
-                if event is not None:
-                    active.append(event)
-                    break
-            if active[-1] in self.events:
-                break
+        # Find the closest matching event using source recency from _sources.
+        best_event = None
+        best_lag = 0
+        for src, src_tick in self._sources.items():
+            lag = self.clock - src_tick
+            if lag < 1:
+                continue
+            if best_event is not None and lag >= best_lag:
+                continue
+            event = self.pairs.get((src, lag, i))
+            if event is not None:
+                best_event = event
+                best_lag = lag
+        if best_event is not None:
+            active.append(best_event)
         # When a chunk covers the current byte, only the chunk receives
-        # incoming edges — the raw byte still enters history as a source.
+        # incoming edges — the raw byte still enters _sources as a source.
         has_chunk = len(active) > 1 and active[1] in self.chunks
         for dest in active:
             self.last[dest] = self.clock
@@ -221,33 +235,43 @@ class PotentialGraph:
             # Predict a literal compound at its START. It becomes a source
             # only when its final byte has actually been observed.
             offset = len(self.chunks[dest])-1 if dest in self.chunks else 0
-            for lag in range(1, min(WINDOW, len(self.history)-offset)+1):
-                for src in self.history[-lag-offset]:
-                    self.connect(src, lag, dest)
-                    if (external and dest < BASE and dest in self.rows[src, lag]):
-                        self.read_pairs.add((src, lag, dest))
-        self.history.append(tuple(active))
+            for src, src_tick in self._sources.items():
+                lag = self.clock - src_tick - offset
+                if lag < 1:
+                    continue
+                self.connect(src, lag, dest)
+                if external and dest < BASE and dest in self.rows[src, lag]:
+                    self.read_pairs.add((src, lag, dest))
+        # Update sources with this tick's activations, then prune stale entries.
+        for node in active:
+            self._sources[node] = self.clock
+        self._tick_active = active
         if self.memory.half_life:
-            self.memory.step(self, WINDOW)
+            self.memory.step(self)
+            # Prune sources whose activation has decayed below 0.1%.
+            if self.clock % 64 == 0:
+                cutoff = self.clock - self._source_horizon()
+                self._sources = {n: t for n, t in self._sources.items()
+                                 if t >= cutoff}
         if external:
             self.stats['external_bytes'] += 1
             if len(active) > 1 and active[1] in self.chunks:
                 self.stats['chunk_hits'] += 1
 
     def potentials(self):
-        """Phase-aligned votes normalized by per-node running averages."""
+        """Phase-aligned votes from recent sources, weighted by lag."""
         scores = defaultdict(float)
-        for lag, prior in enumerate(reversed(self.history), 1):
-            if lag > WINDOW:
-                break
-            for src in prior:
-                row = self.rows.get((src, lag))
-                if row:
-                    total = _row_total(row)
-                    if total > 0:
-                        weight = 1 / (total * lag**.5)
-                        for dest, edge in row.items():
-                            scores[dest] += ew(edge) * weight
+        for src, src_tick in self._sources.items():
+            lag = self.clock - src_tick
+            if lag < 1:
+                continue
+            row = self.rows.get((src, lag))
+            if row:
+                total = _row_total(row)
+                if total > 0:
+                    weight = 1 / (total * lag**.5)
+                    for dest, edge in row.items():
+                        scores[dest] += ew(edge) * weight
         # Update per-node EMA and normalize by running average.
         # Nodes seen for the first time keep their raw score (no baseline yet).
         alpha = 0.01
@@ -269,7 +293,7 @@ class PotentialGraph:
         return scores
 
     def select(self, blocked=()):
-        if self.memory.half_life and self.history:
+        if self.memory.half_life and self._sources:
             scores = self.memory.candidates(self, blocked, INACTIVE_CONTROLS, ACTIVE_CONTROLS)
         else:
             scores = self.potentials()
@@ -305,13 +329,18 @@ class PotentialGraph:
         return winner
 
     def recent_literal(self):
-        # Prefer a complete recognized chunk over its final byte.
-        for tick in reversed(self.history):
-            for node in reversed(tick):
-                if node in self.chunks:
-                    return self.chunks[node]
-                if 0 <= node < 256:
-                    return bytes([node])
+        # Prefer the most recently activated literal.
+        for node in reversed(self._tick_active):
+            if node in self.chunks:
+                return self.chunks[node]
+            if 0 <= node < 256:
+                return bytes([node])
+        # Fall back to most recent source that is a literal.
+        for node, _ in sorted(self._sources.items(), key=lambda x: x[1], reverse=True):
+            if node in self.chunks:
+                return self.chunks[node]
+            if 0 <= node < 256:
+                return bytes([node])
         return b''
 
     def write_candidate(self, control, buffer):
@@ -381,8 +410,8 @@ class PotentialGraph:
             self.chunks.pop(i, None)
             self.events.pop(i, None)
             self.born.pop(i, None)
-        self.history = deque((tuple(i for i in tick if i not in drop)
-                              for tick in self.history), maxlen=WINDOW+WIDTH)
+        for node in drop:
+            self._sources.pop(node, None)
 
         # Multi-factor edge trimming: only remove edges that are stale on
         # ALL dimensions. Mirrors the prior model's sleepstate_forget().

@@ -56,17 +56,11 @@ class ActivationTail:
         denom = (freq_a * freq_b) ** 0.5
         return log(1.0 + raw_weight) / max(1.0, denom)
 
-    def step(self, graph, window):
+    def step(self, graph):
         """Edge-activation spreading with IDF normalization and 2-hop reach.
 
-        Every edge carries an edge_activation field (ea) that is set to 1.0
-        on co-occurrence and decays over time.  Edges whose ea is above a
-        low threshold contribute a boosted signal proportional to ea and
-        connection_strength.  Edges that fire increment their connection_strength,
-        creating a self-reinforcing loop for paths that are repeatedly useful.
-
-        Hop-2: top-K destinations from fired edges spread further through
-        their lag-1 edges with 0.5 decay.
+        Uses graph._tick_active for the current tick's nodes and
+        graph._sources for recency-based lag computation.  No fixed window.
         """
         from .potential import ew, _EW, _ER, _EC, _EA
 
@@ -75,72 +69,63 @@ class ActivationTail:
         self.cs_incoming *= self.decay
 
         # 1. Direct activation from current tick
-        for node in graph.history[-1]:
+        for node in graph._tick_active:
             if node not in self.slot:
                 self.register(node, graph.clock)
             idx = self.slot[node]
             self.last[idx] = graph.clock
             self.activation[idx] += 1.
 
-        # 2. Edge-driven signal propagation
-        # Adaptive firing threshold: low when graph is sparse (let edges fire
-        # freely to build cs), rising with edge pressure so only strong paths
-        # survive in a crowded graph.
+        # 2. Edge-driven signal propagation from recent sources
         from .potential import _pressure_fn
         load = _pressure_fn(graph.links, graph.edge_limit)
-        fire_threshold = 0.01 + 0.09 * load  # 0.01 at empty → 0.10 at capacity
-        newly_activated = {}  # dst -> signal for hop-2 spreading
+        fire_threshold = 0.01 + 0.09 * load
+        newly_activated = {}
 
-        for lag, prior in enumerate(reversed(graph.history), 1):
-            if lag > window:
-                break
-            for source in prior:
-                src_idx = self.slot.get(source)
-                if src_idx is None:
-                    continue
+        for source, src_tick in graph._sources.items():
+            lag = graph.clock - src_tick
+            if lag < 1:
+                continue
+            src_idx = self.slot.get(source)
+            if src_idx is None:
+                continue
 
-                row = graph.rows.get((source, lag))
-                if not row:
-                    continue
+            row = graph.rows.get((source, lag))
+            if not row:
+                continue
 
-                total = sum(ew(e) for e in row.values())
-                if total <= 0:
-                    continue
+            total = sum(ew(e) for e in row.values())
+            if total <= 0:
+                continue
 
-                for dst, edge in row.items():
-                    if dst not in self.slot:
-                        if dst in graph.last:
-                            self.register(dst, graph.last[dst])
-                        else:
-                            continue
-                    dst_idx = self.slot[dst]
+            for dst, edge in row.items():
+                if dst not in self.slot:
+                    if dst in graph.last:
+                        self.register(dst, graph.last[dst])
+                    else:
+                        continue
+                dst_idx = self.slot[dst]
 
-                    w = ew(edge)
-                    idf_w = self._idf_weight(graph, source, dst, w)
-                    base_signal = idf_w / (total * lag ** .5)
+                w = ew(edge)
+                idf_w = self._idf_weight(graph, source, dst, w)
+                base_signal = idf_w / (total * lag ** .5)
 
-                    if isinstance(edge, list):
-                        ea = edge[_EA]
-                        cs = edge[_EC]
-                        # Edge fires when its decaying activation is still live.
-                        # ea is set to 1.0 on co-occurrence, decays between events.
-                        if ea > fire_threshold:
-                            # Boost proportional to ea and connection_strength factor.
-                            # cs_factor ramps: 0.5 at cs=0 to 1.0 at cs=5+.
-                            cs_factor = min(1.0, 0.5 + cs * 0.1)
-                            boost = ea * cs_factor
-                            self.signal[dst_idx] += base_signal * (1 + boost)
-                            # Reinforce: edge successfully propagated activation
-                            edge[_EC] += 1.0
-                            self.cs_incoming[dst_idx] += 1.0
-                            graph.stats['edges_fired'] += 1
-                            # Track for hop-2 spreading
-                            newly_activated[dst] = max(
-                                newly_activated.get(dst, 0), boost * 0.5)
-                        else:
-                            self.signal[dst_idx] += base_signal
+                if isinstance(edge, list):
+                    ea = edge[_EA]
+                    cs = edge[_EC]
+                    if ea > fire_threshold:
+                        cs_factor = min(1.0, 0.5 + cs * 0.1)
+                        boost = ea * cs_factor
+                        self.signal[dst_idx] += base_signal * (1 + boost)
+                        edge[_EC] += 1.0
+                        self.cs_incoming[dst_idx] += 1.0
+                        graph.stats['edges_fired'] += 1
+                        newly_activated[dst] = max(
+                            newly_activated.get(dst, 0), boost * 0.5)
                     else:
                         self.signal[dst_idx] += base_signal
+                else:
+                    self.signal[dst_idx] += base_signal
 
         # 3. Hop-2 spreading: activated destinations spread through their lag-1 edges
         if newly_activated:

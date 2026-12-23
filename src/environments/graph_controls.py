@@ -183,8 +183,8 @@ class BufferControls:
             return g.write_candidate(i,self.buffer)
         elif i in (DECOMPOSE, FIRST_BYTE, LAST_BYTE, ISOLATE, WRITE_BYTE):
             raw = self.staged
-            if not raw and g.history and g.history[-1] and g.history[-1][0] in g.events:
-                raw = bytes(parts(g,g.history[-1][0]))
+            if not raw and g._tick_active and g._tick_active[-1] in g.events:
+                raw = bytes(parts(g,g._tick_active[-1]))
             raw = raw or g.recent_literal()
             if not raw:
                 return b''
