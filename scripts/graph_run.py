@@ -224,7 +224,9 @@ def run(cfg):
                      partial=snapshot_window(),
                      edge_health=edge_health() if g.stats['actions'] % 100 < 2 else None,
                      organic={CONTROLS[i]: g.stats[CONTROLS[i]] - g.stats.get('assisted_'+CONTROLS[i], 0)
-                              for i in ACTIVE_CONTROLS}))
+                              for i in ACTIVE_CONTROLS},
+                     attempt_accuracy=round(g.stats['submit_correct'] / max(1, g.stats['submit_attempts']), 4),
+                     submit_attempts=g.stats['submit_attempts'], submit_correct=g.stats['submit_correct']))
     last_save, saved_at = checkpoint()
     rotate_graph(ROOT)
     report('Running')

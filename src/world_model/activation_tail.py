@@ -276,10 +276,9 @@ class ActivationTail:
         #   noise:      uniform [0, 1]
         backward_raw = pull + 0.01 * recency
         backward = 1. - np.exp(-backward_raw)
-        noise = np.random.random(size)
-        use = np.array([graph.use.get(self.ids[i], 0) for i in range(size)])
-        novelty = 1. / (1. + use)
-        scores = fwd * (1. + backward) - act + novelty + noise
+        base = fwd * (1. + backward) - act
+        noise = 0.01 + 0.99 * np.random.random(size)
+        scores = base + noise
 
         for n in (*inactive, *blocked):
             if n in self.slot:

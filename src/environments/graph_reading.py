@@ -228,6 +228,9 @@ class Reader(BufferControls):
             return
         transition = self.env.move(i, bytes(self.buffer))
         if i == SUBMIT:
+            g.stats['submit_attempts'] += 1
+            if transition == 'passes':
+                g.stats['submit_correct'] += 1
             self.buffer.clear()
             self.reset_controls()
         if transition:
