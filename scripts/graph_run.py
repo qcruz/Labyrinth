@@ -65,8 +65,15 @@ def load():
     for a,d,pairs in data['rows']:
         row = {}
         for dst, val in pairs:
-            # Backward compat: old format stores int counts, new format stores [w,r,cs,ea] lists.
-            row[dst] = val if isinstance(val, list) else [float(val), 1.0, 0.0, 0.0]
+            if isinstance(val, list):
+                # Migrate old _ER (recency, decayed 0-1) to _EAC (activation_center).
+                # Old recency values near 0 are stale; reset to 0.5 as a neutral center.
+                # Values near 1.0 are recent and likely formed at high activation.
+                if val[1] < 0.3:
+                    val[1] = 0.5  # neutral center for stale edges
+                row[dst] = val
+            else:
+                row[dst] = [float(val), 0.5, 0.0, 0.0]
         g.rows[a,d] = row
         g.links += len(row)
     g.index()

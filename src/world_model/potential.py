@@ -46,10 +46,10 @@ WINDOW = 6
 WIDTH = 32
 FORM_THRESHOLD = 4  # co-occurrences before compound node forms
 
-# Rich edge fields: [weight, recency, connection_strength, edge_activation]
+# Rich edge fields: [weight, activation_center, connection_strength, edge_activation]
 _EW = 0  # weight (accumulated co-occurrence count)
-_ER = 1  # recency (0-1, decays at edge_recency_decay rate)
-_EC = 2  # connection_strength (times edge successfully propagated activation)
+_EAC = 1  # activation_center (source activation level when edge formed/reinforced)
+_EC = 2  # connection_strength (confirmed prediction count)
 _EA = 3  # edge_activation (current firing level, decays at node activation rate)
 
 
@@ -127,13 +127,19 @@ class PotentialGraph:
 
     def connect(self, source, distance, dest):
         row = self.rows[source, distance]
+        # Get source activation level for the activation_center field.
+        src_act = 0.0
+        if self.memory.half_life and source in self.memory.slot:
+            src_act = float(self.memory.activation[self.memory.slot[source]])
         if dest not in row:
             self.links += 1
-            row[dest] = [1.0, 1.0, 0.0, 1.0]  # weight, recency, conn_str, edge_act=1.0 on creation
+            row[dest] = [1.0, max(src_act, 0.01), 0.0, 1.0]  # weight, act_center, conn_str, edge_act
         else:
             edge = row[dest]
             edge[_EW] += 1.0
-            edge[_ER] = 1.0  # reset recency on co-occurrence
+            # EMA update of activation_center toward current source activation.
+            alpha = 0.1
+            edge[_EAC] += alpha * (max(src_act, 0.01) - edge[_EAC])
             edge[_EA] = 1.0  # reset edge_activation on co-occurrence
             if edge[_EW] == self.form_threshold:
                 self._try_form(source, distance, dest)
@@ -159,13 +165,11 @@ class PotentialGraph:
                 self.promote(key, 'active_events')
 
     def decay_edges(self, n_steps=100):
-        """Batch decay of edge recency and activation fields."""
-        recency_factor = 0.99 ** n_steps
+        """Batch decay of edge activation field. Activation_center is stable."""
         ea_factor = self.memory.decay ** n_steps if self.memory.half_life else 0.
         for row in self.rows.values():
             for edge in row.values():
                 if isinstance(edge, list):
-                    edge[_ER] *= recency_factor
                     edge[_EA] *= ea_factor
 
     def promote(self, key, source):

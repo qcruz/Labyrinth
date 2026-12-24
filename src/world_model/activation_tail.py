@@ -1,8 +1,12 @@
 """Delayed edge votes with exponential persistence. Transient per reader."""
-from math import isfinite, log
+from math import exp, isfinite, log
 import numpy as np
 
 _CONTROL_CHECK = lambda n: n < 0 or 256 <= n <= 259
+
+# Tolerance for activation-center matching: source activation must be
+# within ±ACT_TOLERANCE of the edge's learned activation_center to count.
+ACT_TOLERANCE = 0.15
 
 
 class ActivationTail:
@@ -15,34 +19,41 @@ class ActivationTail:
 
     def clear(self):
         prev_avg = getattr(self, '_avg_map', {})
+        prev_avg_incoming = getattr(self, '_avg_incoming_map', {})
         self.slot = {}
         self.ids = []
-        self.activation = np.zeros(512)   # direct activation trace, decays
-        self.forward = np.zeros(512)      # multi-hop chain forward potential, fresh each tick
-        self.signal = np.zeros(512)       # legacy: decaying edge signal (dashboard)
-        self.last = np.zeros(512)         # last activation time
-        self.avg_signal = np.zeros(512)   # EMA of signal (dashboard)
-        self.cs_incoming = np.zeros(512)  # connection strength (dashboard/trim)
+        self.activation = np.zeros(512)       # direct activation trace, decays
+        self.forward = np.zeros(512)          # edge-count forward potential, fresh each tick
+        self.signal = np.zeros(512)           # legacy: decaying edge signal (dashboard)
+        self.last = np.zeros(512)             # last activation time
+        self.avg_signal = np.zeros(512)       # EMA of signal (dashboard)
+        self.cs_incoming = np.zeros(512)      # connection strength (dashboard/trim)
+        self.avg_incoming = np.zeros(512)     # EMA of active incoming edge count
         self._avg_map = prev_avg
+        self._avg_incoming_map = prev_avg_incoming
+        self._pending = {}  # dst -> [(src, lag, edge_ref)] predictions to confirm next tick
 
     def register(self, node, last):
         idx = len(self.ids)
         if idx == len(self.activation):
             for arr in (self.activation, self.forward, self.signal,
-                        self.last, self.avg_signal, self.cs_incoming):
+                        self.last, self.avg_signal, self.cs_incoming,
+                        self.avg_incoming):
                 arr.resize(2*idx, refcheck=False)
         self.ids.append(node)
         self.slot[node] = idx
         self.last[idx] = last
         if node in self._avg_map:
             self.avg_signal[idx] = self._avg_map[node]
+        if node in self._avg_incoming_map:
+            self.avg_incoming[idx] = self._avg_incoming_map[node]
         return idx
 
     def compact(self, graph):
         ids, slot = self.ids, self.slot
-        old_act, old_fwd, old_sig, old_avg, old_cs = (
+        old_act, old_fwd, old_sig, old_avg, old_cs, old_ai = (
             self.activation, self.forward, self.signal,
-            self.avg_signal, self.cs_incoming)
+            self.avg_signal, self.cs_incoming, self.avg_incoming)
         self.clear()
         for node in ids:
             if node in graph.last:
@@ -53,32 +64,39 @@ class ActivationTail:
                 self.signal[idx] = old_sig[old_idx]
                 self.avg_signal[idx] = old_avg[old_idx]
                 self.cs_incoming[idx] = old_cs[old_idx]
-
-    def _idf_weight(self, graph, src, dst, raw_weight):
-        """IDF normalization: log(1+w) / sqrt(freq_src * freq_dst)."""
-        freq_a = max(graph.use.get(src, 1), 1)
-        freq_b = max(graph.use.get(dst, 1), 1)
-        denom = (freq_a * freq_b) ** 0.5
-        return log(1.0 + raw_weight) / max(1.0, denom)
+                self.avg_incoming[idx] = old_ai[old_idx]
 
     def step(self, graph):
-        """Three-signal activation model.
+        """Edge-count forward potential model.
 
-        1. Activation: direct activation from current tick, decays.
-        2. Forward potential: multi-hop chain propagation through edges at
-           correct lags. Longer confirming chains = higher confidence.
-           Computed fresh each tick (not decaying).
-        3. Signal: legacy decaying edge signal for dashboard reporting.
+        1. Confirm predictions: nodes that activated this tick get their
+           pending edges reinforced (cs boost).
+        2. Activation: direct activation from current tick, decays.
+        3. Forward potential: count active incoming edges per destination.
+           An edge is "active" when the source's current activation level
+           is within ±tolerance of the edge's learned activation_center.
+           forward = 1 - exp(-active_count / avg_active_count)
         """
-        from .potential import ew, _EW, _ER, _EC, _EA
+        from .potential import ew, _EW, _EAC, _EC, _EA
 
         self.activation *= self.decay
         self.signal *= self.decay
         self.cs_incoming *= self.decay
 
-        size = len(self.ids)
+        # 1. Confirm predictions from last tick.
+        #    Nodes that actually activated get their predicting edges reinforced.
+        activated_this_tick = set(graph._tick_active)
+        for dst, predictions in self._pending.items():
+            if dst in activated_this_tick:
+                for src, lag, edge in predictions:
+                    if isinstance(edge, list):
+                        edge[_EC] += 1.0
+                        if dst in self.slot:
+                            self.cs_incoming[self.slot[dst]] += 1.0
+                        graph.stats['edges_fired'] += 1
+        self._pending = {}
 
-        # 1. Direct activation from current tick
+        # 2. Direct activation from current tick.
         for node in graph._tick_active:
             if node not in self.slot:
                 self.register(node, graph.clock)
@@ -92,11 +110,12 @@ class ActivationTail:
             self.forward.resize(size, refcheck=False)
         self.forward[:size] = 0.
 
-        # 2. Forward potential: hop-1 from active sources through edges.
-        #    Check lag-1, lag, and lag+1 to tolerate small timing shifts
-        #    across boundary resets. Merged rows use the strongest edge
-        #    per destination.
-        hop_frontier = {}  # dst -> chain_strength
+        # 3. Edge-count forward potential.
+        #    For each active source, check its outgoing edges (fuzzy lag ±1).
+        #    An edge is "active" when source activation is within ±tolerance
+        #    of the edge's activation_center. Count active edges per destination.
+        active_counts = {}   # dst -> count of active incoming edges
+        new_pending = {}     # dst -> [(src, lag, edge_ref)]
 
         for source, src_tick in graph._sources.items():
             lag = graph.clock - src_tick
@@ -105,9 +124,10 @@ class ActivationTail:
             src_idx = self.slot.get(source)
             if src_idx is None:
                 continue
+            src_act = float(self.activation[src_idx])
 
             # Merge adjacent lag rows for fuzzy matching.
-            merged = {}
+            merged = {}  # dst -> (edge, edge_lag)
             for dl in (-1, 0, 1):
                 check_lag = lag + dl
                 if check_lag < 1:
@@ -117,92 +137,68 @@ class ActivationTail:
                     continue
                 for dst, edge in row.items():
                     w = ew(edge)
-                    if dst not in merged or w > ew(merged[dst]):
-                        merged[dst] = edge
+                    prev = merged.get(dst)
+                    if prev is None or w > ew(prev[0]):
+                        merged[dst] = (edge, check_lag)
             if not merged:
                 continue
 
-            total = sum(ew(e) for e in merged.values())
-            if total <= 0:
-                continue
-
-            # Source's own activation scales its contribution.
-            src_act = float(self.activation[src_idx])
-            src_strength = max(src_act, 0.1)  # minimum so edges still propagate
-
-            for dst, edge in merged.items():
+            for dst, (edge, edge_lag) in merged.items():
                 if dst not in self.slot:
                     if dst in graph.last:
                         self.register(dst, graph.last[dst])
                     else:
                         continue
-                dst_idx = self.slot[dst]
 
-                w = ew(edge)
-                idf_w = self._idf_weight(graph, source, dst, w)
-                contribution = src_strength * idf_w / (total * lag ** .5)
-
+                # Check activation-center match.
                 if isinstance(edge, list):
-                    ea = edge[_EA]
-                    contribution *= (1.0 + ea)
-                    if ea > 0.01:
-                        edge[_EC] += 1.0
-                        self.cs_incoming[dst_idx] += 1.0
-                        graph.stats['edges_fired'] += 1
+                    center = edge[_EAC]
+                else:
+                    center = 1.0  # legacy edge, treat as always-active
 
-                self.forward[dst_idx] += contribution
-                # Legacy signal for dashboard
-                self.signal[dst_idx] += contribution
+                if abs(src_act - center) <= ACT_TOLERANCE:
+                    # This edge is active — source activation matches learned center.
+                    active_counts[dst] = active_counts.get(dst, 0) + 1
 
-                if contribution > 0.001:
-                    hop_frontier[dst] = max(
-                        hop_frontier.get(dst, 0), contribution)
+                    # Register as pending prediction for next-tick confirmation.
+                    if isinstance(edge, list):
+                        if dst not in new_pending:
+                            new_pending[dst] = []
+                        new_pending[dst].append((source, edge_lag, edge))
 
-        # 3. Multi-hop chain propagation (hops 2-4).
-        #    Each further hop uses lag-1 edges from the frontier,
-        #    extending the prediction chain. Longer chains increase
-        #    forward potential multiplicatively.
-        for depth in range(3):
-            if not hop_frontier:
-                break
-            # Top-K by chain strength, decreasing budget per hop.
-            budget = 16 >> depth  # 16, 8, 4
-            top = sorted(hop_frontier, key=hop_frontier.get, reverse=True)[:budget]
-            next_frontier = {}
+                    # Legacy signal for dashboard.
+                    dst_idx = self.slot[dst]
+                    w = ew(edge)
+                    self.signal[dst_idx] += w * 0.01  # small signal for dashboard tracking
 
-            for src2 in top:
-                strength = hop_frontier[src2]
-                row2 = graph.rows.get((src2, 1))
-                if not row2:
-                    continue
-                total2 = sum(ew(e) for e in row2.values())
-                if total2 <= 0:
-                    continue
-                for dst2, edge2 in row2.items():
-                    if dst2 not in self.slot:
-                        if dst2 in graph.last:
-                            self.register(dst2, graph.last[dst2])
-                        else:
-                            continue
-                    w2 = ew(edge2)
-                    contribution = strength * w2 / total2
-                    self.forward[self.slot[dst2]] += contribution
-                    self.signal[self.slot[dst2]] += contribution
-                    if contribution > 0.001:
-                        next_frontier[dst2] = max(
-                            next_frontier.get(dst2, 0), contribution)
+        self._pending = new_pending
 
-            hop_frontier = next_frontier
+        # Compute forward potential from active edge counts.
+        # forward = 1 - exp(-active_count / avg_active_count)
+        alpha = 0.02  # EMA rate for avg_incoming
+        for dst, count in active_counts.items():
+            idx = self.slot[dst]
+            avg = float(self.avg_incoming[idx])
+            if avg < 0.1:
+                # Cold start: set avg to current count.
+                self.avg_incoming[idx] = max(count, 0.5)
+                avg = max(count, 0.5)
+            else:
+                self.avg_incoming[idx] += alpha * (count - avg)
+                avg = float(self.avg_incoming[idx])
+            self._avg_incoming_map[dst] = float(self.avg_incoming[idx])
+            ratio = count / max(avg, 0.1)
+            self.forward[idx] = 1.0 - exp(-ratio)
 
         # Update legacy avg_signal for dashboard reporting.
-        alpha = 0.01
+        sig_alpha = 0.01
         size = len(self.ids)
         sig = self.signal[:size]
         avg = self.avg_signal[:size]
         mask = sig > 1e-12
         cold = mask & (avg < 1e-12)
         avg[cold] = sig[cold]
-        avg[mask] += alpha * (sig[mask] - avg[mask])
+        avg[mask] += sig_alpha * (sig[mask] - avg[mask])
         for i in np.flatnonzero(mask):
             self._avg_map[self.ids[i]] = float(avg[i])
 
@@ -212,8 +208,9 @@ class ActivationTail:
         Activation: decaying trace of direct activation. Nodes that were
         recently active have residual activation.
 
-        Forward potential: chain-based prediction from step(). Multi-hop
-        edge chains at correct lags predict which node comes next.
+        Forward potential: edge-count based. How many incoming edges are
+        active (source activation matches edge's learned center) vs the
+        node's average. High ratio = high confidence this node is next.
 
         Backward potential: pull from downstream nodes that haven't been
         visited. Control tokens are bottlenecks — they gate access to
