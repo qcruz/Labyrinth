@@ -145,19 +145,28 @@ class ActivationTail:
                     self.signal[self.slot[dst2]] += spread_strength * w2 / total2
 
     def candidates(self, graph, blocked, inactive, controls):
-        """Score = signal / avg_signal.
+        """Score = forward potential + backward pull + recency tiebreaker.
 
-        Activation spreading through edges at correct lags already encodes
-        what node is most likely to activate next.  EMA normalization surfaces
-        nodes receiving above-baseline signal — the intersection of current
-        activation and learned potential.
+        Forward potential: signal/avg_signal — which nodes are receiving
+        above-baseline activation from the current context through edges.
+
+        Backward pull: for each candidate node, how much unexplored territory
+        lies beyond it? Nodes with outgoing edges to high-recency destinations
+        accumulate pull. Control tokens are natural bottlenecks — they gate
+        access to entire branches of byte/compound nodes. When those branches
+        haven't been visited, the control gets pulled toward activation.
+
+        Recency tiebreaker: inverse recency breaks ties among equal-potential
+        nodes, favoring those that haven't been activated recently.
         """
+        from .potential import ew
+
         size = len(self.ids)
         if not size:
             return {}
         raw = self.signal[:size]
 
-        # Potential: activation above running average.
+        # 1. Forward potential: activation above running average.
         alpha = 0.01
         avg = self.avg_signal[:size]
         mask = raw > 1e-12
@@ -167,7 +176,55 @@ class ActivationTail:
         for i in np.flatnonzero(mask):
             self._avg_map[self.ids[i]] = float(avg[i])
         safe_avg = np.where(avg > 1e-12, avg, 1.)
-        scores = raw / safe_avg
+        potential = raw / safe_avg
+
+        # 2. Backward pull: each node's outgoing edges to high-recency
+        #    destinations create a pull proportional to how unexplored
+        #    those destinations are. Controls that gate large unvisited
+        #    branches accumulate the strongest pull.
+        recency = 1 - np.exp((self.last[:size] - graph.clock) / 128)
+        pull = np.zeros(size)
+
+        # Build a recency lookup for fast access during edge iteration.
+        recency_map = {}
+        for i in np.flatnonzero(recency > 0.1):
+            recency_map[self.ids[i]] = float(recency[i])
+
+        # For each node with any signal, check its outgoing edges at all
+        # lags present in _sources.  High-recency destinations pull activation
+        # backward to the source, weighted by edge strength and lag distance.
+        signal_idx = np.flatnonzero(raw > 1e-12)
+        if len(signal_idx) > 512:
+            top = np.argpartition(raw[signal_idx], -512)[-512:]
+            signal_idx = signal_idx[top]
+
+        # Collect active lags from sources for multi-lag pull.
+        active_lags = set()
+        for src_tick in graph._sources.values():
+            lag = graph.clock - src_tick
+            if 1 <= lag <= 6:
+                active_lags.add(lag)
+        if not active_lags:
+            active_lags = {1}
+
+        for sidx in signal_idx:
+            src = self.ids[sidx]
+            src_pull = 0.
+            for lag in active_lags:
+                row = graph.rows.get((src, lag))
+                if not row:
+                    continue
+                total = sum(ew(e) for e in row.values())
+                if total <= 0:
+                    continue
+                for dst, edge in row.items():
+                    r = recency_map.get(dst)
+                    if r is not None:
+                        src_pull += (ew(edge) / total) * r / lag ** .5
+            pull[sidx] = src_pull
+
+        # 3. Combine: forward potential + backward pull + recency tiebreaker.
+        scores = potential + pull + 0.01 * recency
 
         for n in (*inactive, *blocked):
             if n in self.slot:
