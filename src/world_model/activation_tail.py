@@ -272,13 +272,14 @@ class ActivationTail:
         #   forward:    already [0, 1] from 1 - exp(-ratio)
         #   backward:   squashed to [0, 1]
         #   activation: already [0, 1] (set to 1.0, decays)
+        #   novelty:    1/(1+use_count), decays from 1.0 as node is used
         #   noise:      uniform [0, 1]
-        # Every component is competitive — a high noise roll can match
-        # any signal, giving cold nodes a real chance to fire.
         backward_raw = pull + 0.01 * recency
         backward = 1. - np.exp(-backward_raw)
         noise = np.random.random(size)
-        scores = fwd * (1. + backward) - act + noise
+        use = np.array([graph.use.get(self.ids[i], 0) for i in range(size)])
+        novelty = 1. / (1. + use)
+        scores = fwd * (1. + backward) - act + novelty + noise
 
         for n in (*inactive, *blocked):
             if n in self.slot:
