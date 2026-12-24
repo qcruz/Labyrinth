@@ -224,9 +224,10 @@ class ActivationTail:
         from .potential import ew
 
         # Ensure all active controls are registered so they receive noise.
+        # Use graph.last if available, else clock 0 (high recency = unexplored).
         for ctrl in controls:
-            if ctrl not in self.slot and ctrl in graph.last:
-                self.register(ctrl, graph.last[ctrl])
+            if ctrl not in self.slot:
+                self.register(ctrl, graph.last.get(ctrl, 0))
 
         size = len(self.ids)
         if not size:
