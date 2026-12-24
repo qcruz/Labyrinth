@@ -320,22 +320,10 @@ class PotentialGraph:
             scores = {self.random.randrange(256): 1.0}
 
         # Tie-breaking only — the graph structure determines the winner.
+        # Exploration noise is already in the scores from candidates().
         for i in scores:
             scores[i] += self.random.random() * 1e-8
-        winner = max(scores, key=scores.get)
-
-        # Spontaneous exploration: random control injection when no control
-        # won organically. Seeds new edge patterns for controls to learn from.
-        if winner not in ACTIVE_CONTROLS and self.random.random() < self.spontaneous:
-            pool = [i for i in ACTIVE_CONTROLS if i not in blocked]
-            if pool:
-                self.stats['spike_trials'] += 1
-                chosen = self.random.choice(pool)
-                self.stats['spike_changes'] += 1
-                self.stats['assisted_' + CONTROLS[chosen]] += 1
-                self.stats['spontaneous'] += 1
-                return chosen
-        return winner
+        return max(scores, key=scores.get)
 
     def recent_literal(self):
         # Prefer the most recently activated literal.

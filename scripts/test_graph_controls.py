@@ -98,27 +98,26 @@ class GraphControls(unittest.TestCase):
             g.spontaneous = 0
             self.assertEqual(g.select(),65)
 
-    def test_spike_attribution(self):
-        g = PotentialGraph(seed=1, spontaneous=1)
-        g.clock=1000
-        with patch.object(g, 'potentials', side_effect=lambda: {65:1}):
-            for _ in range(100):
-                g.fire(g.select())
-        assisted=sum(g.stats['assisted_'+name] for name in CONTROLS.values())
-        self.assertGreater(assisted,0)
-        self.assertEqual(assisted,g.stats['spike_changes'])
-        total_ctrl=sum(g.stats[k] for k in CONTROLS.values())
-        self.assertLessEqual(assisted,total_ctrl)
-        # After boundary, potentials path is used (no _sources).
-        # One organic submit selection adds 1 to submit count.
-        g.spontaneous=0
+    def test_noise_exploration(self):
+        """Exploration noise causes multiple distinct controls to fire."""
+        g = PotentialGraph(seed=1, spontaneous=0.5, half_life=16)
+        # Build edges by training a few sequences with controls.
+        for _ in range(10):
+            g.boundary()
+            for byte in b'hello world':
+                g.activate(byte, external=True)
+            g.fire(SUBMIT)
         g.boundary()
-        pre_submit = g.stats['submit']
-        pre_assisted = g.stats.get('assisted_submit', 0)
-        with patch.object(g,'potentials',return_value={SUBMIT:1}):
-            g.fire(g.select())
-        self.assertEqual(g.stats['submit'], pre_submit + 1)
-        self.assertEqual(g.stats.get('assisted_submit', 0), pre_assisted)
+        for byte in b'hello world':
+            g.activate(byte, external=True)
+        fired = set()
+        for _ in range(200):
+            i = g.select()
+            g.fire(i)
+            if i in CONTROLS:
+                fired.add(i)
+        # With noise, more than one distinct control should fire.
+        self.assertGreater(len(fired), 1)
 
     def test_focus_earlier_span(self):
         r = self.reader('containsN')

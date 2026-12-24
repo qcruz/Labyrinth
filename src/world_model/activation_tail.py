@@ -223,6 +223,11 @@ class ActivationTail:
         """
         from .potential import ew
 
+        # Ensure all active controls are registered so they receive noise.
+        for ctrl in controls:
+            if ctrl not in self.slot and ctrl in graph.last:
+                self.register(ctrl, graph.last[ctrl])
+
         size = len(self.ids)
         if not size:
             return {}
@@ -265,8 +270,11 @@ class ActivationTail:
         # Multiplicative scoring: forward (edge prediction) * backward
         # (pull from unvisited downstream), minus activation to push
         # toward least-recently-fired nodes in the sequence.
+        # Random noise provides exploration: cold nodes (low activation)
+        # occasionally outscore hot nodes, replacing spontaneous injection.
         backward = pull + 0.01 * recency
-        scores = (1. + fwd) * (1. + backward) - act
+        noise = np.random.random(size) * graph.spontaneous
+        scores = (1. + fwd) * (1. + backward) - act + noise
 
         for n in (*inactive, *blocked):
             if n in self.slot:
