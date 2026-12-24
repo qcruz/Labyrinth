@@ -145,7 +145,7 @@ const graphRun = (() => {
     const totalOrganic=Object.values(organic).reduce((n,v)=>n+v,0);
     const totalCtrl=Object.values(d.control_groups||{}).flat().reduce((n,k)=>n+(r[k]||0),0);
     const eh=d.edge_health||d._edge_health||{};
-    const cards = [['Question passes',fmt(s.passes)],['Unique passed',fmt(d.unique)],
+    const cards = [['Question passes',fmt(s.passes)],['Attempt accuracy',d.submit_attempts ? (100*d.attempt_accuracy).toFixed(1)+'% ('+fmt(d.submit_correct)+'/'+fmt(d.submit_attempts)+')' : '—'],['Unique passed',fmt(d.unique)],
                    ['Organic controls',fmt(totalOrganic)+' / '+fmt(totalCtrl)+' ('+share(totalOrganic,totalCtrl)+')'],
                    ['Nodes',fmt(d.nodes)+' / '+fmt(d.limit)],['Directed edges',fmt(d.edges)],
                    ['Edge fire rate',eh.fire_rate!=null?eh.fire_rate+'%':'…'],
