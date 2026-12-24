@@ -4,9 +4,11 @@ import numpy as np
 
 _CONTROL_CHECK = lambda n: n < 0 or 256 <= n <= 259
 
-# Tolerance for activation-center matching: source activation must be
-# within ±ACT_TOLERANCE of the edge's learned activation_center to count.
-ACT_TOLERANCE = 0.15
+# Relative tolerance for activation-center matching: source activation
+# must be within ±(center * ACT_TOLERANCE) of the edge's learned center.
+# With decay ~0.985/tick (1.5% per tick), 1% tolerance means one tick
+# of decay naturally breaks the match.
+ACT_TOLERANCE = 0.01
 
 
 class ActivationTail:
@@ -96,13 +98,13 @@ class ActivationTail:
                         graph.stats['edges_fired'] += 1
         self._pending = {}
 
-        # 2. Direct activation from current tick.
+        # 2. Direct activation from current tick — set to 1.0 (not cumulative).
         for node in graph._tick_active:
             if node not in self.slot:
                 self.register(node, graph.clock)
             idx = self.slot[node]
             self.last[idx] = graph.clock
-            self.activation[idx] += 1.
+            self.activation[idx] = 1.
 
         # Resize forward to match current size (computed fresh).
         size = len(self.ids)
@@ -111,9 +113,10 @@ class ActivationTail:
         self.forward[:size] = 0.
 
         # 3. Edge-count forward potential.
-        #    For each active source, check its outgoing edges (fuzzy lag ±1).
-        #    An edge is "active" when source activation is within ±tolerance
-        #    of the edge's activation_center. Count active edges per destination.
+        #    For each active source, check outgoing edges (fuzzy lag ±1).
+        #    An edge is "active" when the source's current activation matches
+        #    the edge's learned activation_center within ±ACT_TOLERANCE.
+        #    Count active edges per destination node.
         active_counts = {}   # dst -> count of active incoming edges
         new_pending = {}     # dst -> [(src, lag, edge_ref)]
 
@@ -154,22 +157,22 @@ class ActivationTail:
                 if isinstance(edge, list):
                     center = edge[_EAC]
                 else:
-                    center = 1.0  # legacy edge, treat as always-active
+                    center = 1.0
+                if center < 1e-6 or abs(src_act - center) > center * ACT_TOLERANCE:
+                    continue
 
-                if abs(src_act - center) <= ACT_TOLERANCE:
-                    # This edge is active — source activation matches learned center.
-                    active_counts[dst] = active_counts.get(dst, 0) + 1
+                # Edge is active — source activation matches learned center.
+                active_counts[dst] = active_counts.get(dst, 0) + 1
 
-                    # Register as pending prediction for next-tick confirmation.
-                    if isinstance(edge, list):
-                        if dst not in new_pending:
-                            new_pending[dst] = []
-                        new_pending[dst].append((source, edge_lag, edge))
+                # Register as pending prediction for next-tick confirmation.
+                if isinstance(edge, list):
+                    if dst not in new_pending:
+                        new_pending[dst] = []
+                    new_pending[dst].append((source, edge_lag, edge))
 
-                    # Legacy signal for dashboard.
-                    dst_idx = self.slot[dst]
-                    w = ew(edge)
-                    self.signal[dst_idx] += w * 0.01  # small signal for dashboard tracking
+                # Legacy signal for dashboard.
+                dst_idx = self.slot[dst]
+                self.signal[dst_idx] += ew(edge) * 0.01
 
         self._pending = new_pending
 
@@ -227,9 +230,11 @@ class ActivationTail:
         act = self.activation[:size]
         fwd = self.forward[:size]
 
-        # Backward pull: each node's outgoing edges to high-recency
-        # destinations create a pull. Controls that gate large unvisited
-        # branches accumulate the strongest pull.
+        # Backward pull: each control's outgoing edges to high-recency
+        # (old, unvisited) destinations create pull. The control that gates
+        # the oldest unvisited nodes gets the strongest backward signal.
+        # This is the tie-breaker: when multiple controls have similar
+        # forward potential, pick the one that opens unexplored territory.
         recency = 1 - np.exp((self.last[:size] - graph.clock) / 128)
         pull = np.zeros(size)
 
@@ -237,25 +242,15 @@ class ActivationTail:
         for i in np.flatnonzero(recency > 0.1):
             recency_map[self.ids[i]] = float(recency[i])
 
-        # Nodes with forward signal check outgoing edges at active lags.
-        fwd_idx = np.flatnonzero(fwd > 1e-6)
-        if len(fwd_idx) > 512:
-            top = np.argpartition(fwd[fwd_idx], -512)[-512:]
-            fwd_idx = fwd_idx[top]
-
-        active_lags = set()
-        for src_tick in graph._sources.values():
-            lag = graph.clock - src_tick
-            if 1 <= lag <= 6:
-                active_lags.add(lag)
-        if not active_lags:
-            active_lags = {1}
-
-        for sidx in fwd_idx:
-            src = self.ids[sidx]
-            src_pull = 0.
-            for lag in active_lags:
-                row = graph.rows.get((src, lag))
+        # Compute backward pull for ALL registered controls, not just
+        # those with forward signal. Check outgoing edges at small lags.
+        for ctrl in controls:
+            if ctrl in blocked or ctrl not in self.slot:
+                continue
+            cidx = self.slot[ctrl]
+            ctrl_pull = 0.
+            for lag in range(1, 7):
+                row = graph.rows.get((ctrl, lag))
                 if not row:
                     continue
                 total = sum(ew(e) for e in row.values())
@@ -264,15 +259,14 @@ class ActivationTail:
                 for dst, edge in row.items():
                     r = recency_map.get(dst)
                     if r is not None:
-                        src_pull += (ew(edge) / total) * r / lag ** .5
-            pull[sidx] = src_pull
+                        ctrl_pull += (ew(edge) / total) * r / lag ** .5
+            pull[cidx] = ctrl_pull
 
-        # Multiplicative scoring: a node needs signal from all three
-        # channels to score high. Controls win when they were recently
-        # active (activation), the current chain predicts them (forward),
-        # and they gate unexplored territory (backward pull + recency).
+        # Multiplicative scoring: forward (edge prediction) * backward
+        # (pull from unvisited downstream), minus activation to push
+        # toward least-recently-fired nodes in the sequence.
         backward = pull + 0.01 * recency
-        scores = (1. + act) * (1. + fwd) * (1. + backward)
+        scores = (1. + fwd) * (1. + backward) - act
 
         for n in (*inactive, *blocked):
             if n in self.slot:

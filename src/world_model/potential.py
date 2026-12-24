@@ -126,6 +126,8 @@ class PotentialGraph:
         return repr(bytes([i]) if 0 <= i < 256 else self.chunks[i])
 
     def connect(self, source, distance, dest):
+        if source == dest:
+            return  # no self-edges
         row = self.rows[source, distance]
         # Get source activation level for the activation_center field.
         src_act = 0.0
@@ -322,9 +324,8 @@ class PotentialGraph:
             scores[i] += self.random.random() * 1e-8
         winner = max(scores, key=scores.get)
 
-        # Spontaneous exploration: random control injection at configured rate.
-        # Unlike the old spike mechanism, this doesn't scale by peak — it's
-        # a flat random selection to seed new edge patterns.
+        # Spontaneous exploration: random control injection when no control
+        # won organically. Seeds new edge patterns for controls to learn from.
         if winner not in ACTIVE_CONTROLS and self.random.random() < self.spontaneous:
             pool = [i for i in ACTIVE_CONTROLS if i not in blocked]
             if pool:
