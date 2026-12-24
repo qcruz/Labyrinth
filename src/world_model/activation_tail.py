@@ -267,19 +267,22 @@ class ActivationTail:
                         ctrl_pull += (ew(edge) / total) * r / lag ** .5
             pull[cidx] = ctrl_pull
 
-        # Multiplicative scoring: forward (edge prediction) * backward
-        # (pull from unvisited downstream), minus activation to push
-        # toward least-recently-fired nodes in the sequence.
-        # Random noise provides exploration: cold nodes (low activation)
-        # occasionally outscore hot nodes, replacing spontaneous injection.
-        backward = pull + 0.01 * recency
-        noise = np.random.random(size) * graph.spontaneous
+        # All signals normalized to [0, 1]:
+        #   forward:    already [0, 1] from 1 - exp(-ratio)
+        #   backward:   squashed to [0, 1]
+        #   activation: already [0, 1] (set to 1.0, decays)
+        #   noise:      uniform [0, 1]
+        # Every component is competitive — a high noise roll can match
+        # any signal, giving cold nodes a real chance to fire.
+        backward_raw = pull + 0.01 * recency
+        backward = 1. - np.exp(-backward_raw)
+        noise = np.random.random(size)
         scores = fwd * (1. + backward) - act + noise
 
         for n in (*inactive, *blocked):
             if n in self.slot:
                 scores[self.slot[n]] = 0.
-        if scores.max() <= 1.:
+        if scores.max() <= 0.:
             return {}
-        above = np.flatnonzero(scores > 1.)
+        above = np.flatnonzero(scores > 0.)
         return {self.ids[i]: float(scores[i]) for i in above}
