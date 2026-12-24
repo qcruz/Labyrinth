@@ -178,6 +178,7 @@ const graphRun = (() => {
         const split=d.control_split ? [fmt(uses-spikes),fmt(spikes),share(uses-spikes,uses)] : ['—','—','—'];
         for(const value of [title,k,
           cd.activation!=null?cd.activation.toFixed(3):'—',
+          cd.forward!=null?cd.forward.toFixed(3):'—',
           cd.signal!=null?cd.signal.toFixed(3):'—',
           cd.avg_signal!=null?cd.avg_signal.toFixed(4):'—',
           cd.cs_incoming!=null?cd.cs_incoming.toFixed(2):'—',

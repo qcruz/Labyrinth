@@ -263,12 +263,23 @@ class PotentialGraph:
             lag = self.clock - src_tick
             if lag < 1:
                 continue
-            row = self.rows.get((src, lag))
-            if row:
-                total = _row_total(row)
+            # Fuzzy lag matching: check lag-1, lag, lag+1.
+            merged = {}
+            for dl in (-1, 0, 1):
+                check_lag = lag + dl
+                if check_lag < 1:
+                    continue
+                row = self.rows.get((src, check_lag))
+                if row:
+                    for dest, edge in row.items():
+                        w = ew(edge)
+                        if dest not in merged or w > ew(merged[dest]):
+                            merged[dest] = edge
+            if merged:
+                total = sum(ew(e) for e in merged.values())
                 if total > 0:
                     weight = 1 / (total * lag**.5)
-                    for dest, edge in row.items():
+                    for dest, edge in merged.items():
                         scores[dest] += ew(edge) * weight
         # Update per-node EMA and normalize by running average.
         # Nodes seen for the first time keep their raw score (no baseline yet).

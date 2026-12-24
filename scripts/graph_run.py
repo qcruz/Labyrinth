@@ -203,6 +203,7 @@ def run(cfg):
                                        for i in ACTIVE_CONTROLS if i in g.memory.slot},
                      control_detail={CONTROLS[i]: dict(
                          activation=round(float(g.memory.activation[g.memory.slot[i]]), 4),
+                         forward=round(float(g.memory.forward[g.memory.slot[i]]), 4),
                          signal=round(float(g.memory.signal[g.memory.slot[i]]), 4),
                          avg_signal=round(float(g.memory.avg_signal[g.memory.slot[i]]), 4),
                          cs_incoming=round(float(g.memory.cs_incoming[g.memory.slot[i]]), 4))

@@ -17,17 +17,19 @@ class ActivationTail:
         prev_avg = getattr(self, '_avg_map', {})
         self.slot = {}
         self.ids = []
-        self.signal = np.zeros(512)
-        self.activation = np.zeros(512)
-        self.last = np.zeros(512)
-        self.avg_signal = np.zeros(512)
-        self.cs_incoming = np.zeros(512)
-        self._avg_map = prev_avg  # persist across clears
+        self.activation = np.zeros(512)   # direct activation trace, decays
+        self.forward = np.zeros(512)      # multi-hop chain forward potential, fresh each tick
+        self.signal = np.zeros(512)       # legacy: decaying edge signal (dashboard)
+        self.last = np.zeros(512)         # last activation time
+        self.avg_signal = np.zeros(512)   # EMA of signal (dashboard)
+        self.cs_incoming = np.zeros(512)  # connection strength (dashboard/trim)
+        self._avg_map = prev_avg
 
     def register(self, node, last):
         idx = len(self.ids)
-        if idx == len(self.signal):
-            for arr in (self.signal, self.activation, self.last, self.avg_signal, self.cs_incoming):
+        if idx == len(self.activation):
+            for arr in (self.activation, self.forward, self.signal,
+                        self.last, self.avg_signal, self.cs_incoming):
                 arr.resize(2*idx, refcheck=False)
         self.ids.append(node)
         self.slot[node] = idx
@@ -37,17 +39,20 @@ class ActivationTail:
         return idx
 
     def compact(self, graph):
-        ids, slot, signal, activation, avg, cs_in = (
-            self.ids, self.slot, self.signal, self.activation,
+        ids, slot = self.ids, self.slot
+        old_act, old_fwd, old_sig, old_avg, old_cs = (
+            self.activation, self.forward, self.signal,
             self.avg_signal, self.cs_incoming)
         self.clear()
         for node in ids:
             if node in graph.last:
                 idx = self.register(node, graph.last[node])
-                self.signal[idx] = signal[slot[node]]
-                self.activation[idx] = activation[slot[node]]
-                self.avg_signal[idx] = avg[slot[node]]
-                self.cs_incoming[idx] = cs_in[slot[node]]
+                old_idx = slot[node]
+                self.activation[idx] = old_act[old_idx]
+                self.forward[idx] = old_fwd[old_idx]
+                self.signal[idx] = old_sig[old_idx]
+                self.avg_signal[idx] = old_avg[old_idx]
+                self.cs_incoming[idx] = old_cs[old_idx]
 
     def _idf_weight(self, graph, src, dst, raw_weight):
         """IDF normalization: log(1+w) / sqrt(freq_src * freq_dst)."""
@@ -57,17 +62,21 @@ class ActivationTail:
         return log(1.0 + raw_weight) / max(1.0, denom)
 
     def step(self, graph):
-        """Edge-activation spreading with IDF normalization and 2-hop reach.
+        """Three-signal activation model.
 
-        Every edge propagates signal proportional to its weight. No gating —
-        all edges contribute equally so new connections to controls build up
-        naturally through co-occurrence.
+        1. Activation: direct activation from current tick, decays.
+        2. Forward potential: multi-hop chain propagation through edges at
+           correct lags. Longer confirming chains = higher confidence.
+           Computed fresh each tick (not decaying).
+        3. Signal: legacy decaying edge signal for dashboard reporting.
         """
         from .potential import ew, _EW, _ER, _EC, _EA
 
-        self.signal *= self.decay
         self.activation *= self.decay
+        self.signal *= self.decay
         self.cs_incoming *= self.decay
+
+        size = len(self.ids)
 
         # 1. Direct activation from current tick
         for node in graph._tick_active:
@@ -77,10 +86,17 @@ class ActivationTail:
             self.last[idx] = graph.clock
             self.activation[idx] += 1.
 
-        # 2. Edge-driven signal propagation from recent sources.
-        #    Every edge propagates. Edge activation boosts signal but does
-        #    not gate it — new edges contribute from the start.
-        newly_activated = {}
+        # Resize forward to match current size (computed fresh).
+        size = len(self.ids)
+        if size > len(self.forward):
+            self.forward.resize(size, refcheck=False)
+        self.forward[:size] = 0.
+
+        # 2. Forward potential: hop-1 from active sources through edges.
+        #    Check lag-1, lag, and lag+1 to tolerate small timing shifts
+        #    across boundary resets. Merged rows use the strongest edge
+        #    per destination.
+        hop_frontier = {}  # dst -> chain_strength
 
         for source, src_tick in graph._sources.items():
             lag = graph.clock - src_tick
@@ -90,15 +106,31 @@ class ActivationTail:
             if src_idx is None:
                 continue
 
-            row = graph.rows.get((source, lag))
-            if not row:
+            # Merge adjacent lag rows for fuzzy matching.
+            merged = {}
+            for dl in (-1, 0, 1):
+                check_lag = lag + dl
+                if check_lag < 1:
+                    continue
+                row = graph.rows.get((source, check_lag))
+                if not row:
+                    continue
+                for dst, edge in row.items():
+                    w = ew(edge)
+                    if dst not in merged or w > ew(merged[dst]):
+                        merged[dst] = edge
+            if not merged:
                 continue
 
-            total = sum(ew(e) for e in row.values())
+            total = sum(ew(e) for e in merged.values())
             if total <= 0:
                 continue
 
-            for dst, edge in row.items():
+            # Source's own activation scales its contribution.
+            src_act = float(self.activation[src_idx])
+            src_strength = max(src_act, 0.1)  # minimum so edges still propagate
+
+            for dst, edge in merged.items():
                 if dst not in self.slot:
                     if dst in graph.last:
                         self.register(dst, graph.last[dst])
@@ -108,27 +140,38 @@ class ActivationTail:
 
                 w = ew(edge)
                 idf_w = self._idf_weight(graph, source, dst, w)
-                base_signal = idf_w / (total * lag ** .5)
+                contribution = src_strength * idf_w / (total * lag ** .5)
 
                 if isinstance(edge, list):
                     ea = edge[_EA]
-                    # Edge activation provides a boost but never gates.
-                    boost = 1.0 + ea
-                    self.signal[dst_idx] += base_signal * boost
+                    contribution *= (1.0 + ea)
                     if ea > 0.01:
                         edge[_EC] += 1.0
                         self.cs_incoming[dst_idx] += 1.0
                         graph.stats['edges_fired'] += 1
-                        newly_activated[dst] = max(
-                            newly_activated.get(dst, 0), ea * 0.5)
-                else:
-                    self.signal[dst_idx] += base_signal
 
-        # 3. Hop-2 spreading: activated destinations spread through their lag-1 edges
-        if newly_activated:
-            top_k = sorted(newly_activated, key=newly_activated.get, reverse=True)[:8]
-            for src2 in top_k:
-                spread_strength = newly_activated[src2]
+                self.forward[dst_idx] += contribution
+                # Legacy signal for dashboard
+                self.signal[dst_idx] += contribution
+
+                if contribution > 0.001:
+                    hop_frontier[dst] = max(
+                        hop_frontier.get(dst, 0), contribution)
+
+        # 3. Multi-hop chain propagation (hops 2-4).
+        #    Each further hop uses lag-1 edges from the frontier,
+        #    extending the prediction chain. Longer chains increase
+        #    forward potential multiplicatively.
+        for depth in range(3):
+            if not hop_frontier:
+                break
+            # Top-K by chain strength, decreasing budget per hop.
+            budget = 16 >> depth  # 16, 8, 4
+            top = sorted(hop_frontier, key=hop_frontier.get, reverse=True)[:budget]
+            next_frontier = {}
+
+            for src2 in top:
+                strength = hop_frontier[src2]
                 row2 = graph.rows.get((src2, 1))
                 if not row2:
                     continue
@@ -142,63 +185,67 @@ class ActivationTail:
                         else:
                             continue
                     w2 = ew(edge2)
-                    self.signal[self.slot[dst2]] += spread_strength * w2 / total2
+                    contribution = strength * w2 / total2
+                    self.forward[self.slot[dst2]] += contribution
+                    self.signal[self.slot[dst2]] += contribution
+                    if contribution > 0.001:
+                        next_frontier[dst2] = max(
+                            next_frontier.get(dst2, 0), contribution)
+
+            hop_frontier = next_frontier
+
+        # Update legacy avg_signal for dashboard reporting.
+        alpha = 0.01
+        size = len(self.ids)
+        sig = self.signal[:size]
+        avg = self.avg_signal[:size]
+        mask = sig > 1e-12
+        cold = mask & (avg < 1e-12)
+        avg[cold] = sig[cold]
+        avg[mask] += alpha * (sig[mask] - avg[mask])
+        for i in np.flatnonzero(mask):
+            self._avg_map[self.ids[i]] = float(avg[i])
 
     def candidates(self, graph, blocked, inactive, controls):
-        """Score = forward potential + backward pull + recency tiebreaker.
+        """Score = (1 + activation) * (1 + forward) * (1 + backward).
 
-        Forward potential: signal/avg_signal — which nodes are receiving
-        above-baseline activation from the current context through edges.
+        Activation: decaying trace of direct activation. Nodes that were
+        recently active have residual activation.
 
-        Backward pull: for each candidate node, how much unexplored territory
-        lies beyond it? Nodes with outgoing edges to high-recency destinations
-        accumulate pull. Control tokens are natural bottlenecks — they gate
-        access to entire branches of byte/compound nodes. When those branches
-        haven't been visited, the control gets pulled toward activation.
+        Forward potential: chain-based prediction from step(). Multi-hop
+        edge chains at correct lags predict which node comes next.
 
-        Recency tiebreaker: inverse recency breaks ties among equal-potential
-        nodes, favoring those that haven't been activated recently.
+        Backward potential: pull from downstream nodes that haven't been
+        visited. Control tokens are bottlenecks — they gate access to
+        branches of byte/compound nodes. When those branches go unvisited,
+        their growing recency pulls backward through edges, converging on
+        the gating control.
         """
         from .potential import ew
 
         size = len(self.ids)
         if not size:
             return {}
-        raw = self.signal[:size]
 
-        # 1. Forward potential: activation above running average.
-        alpha = 0.01
-        avg = self.avg_signal[:size]
-        mask = raw > 1e-12
-        cold = mask & (avg < 1e-12)
-        avg[cold] = raw[cold]
-        avg[mask] += alpha * (raw[mask] - avg[mask])
-        for i in np.flatnonzero(mask):
-            self._avg_map[self.ids[i]] = float(avg[i])
-        safe_avg = np.where(avg > 1e-12, avg, 1.)
-        potential = raw / safe_avg
+        act = self.activation[:size]
+        fwd = self.forward[:size]
 
-        # 2. Backward pull: each node's outgoing edges to high-recency
-        #    destinations create a pull proportional to how unexplored
-        #    those destinations are. Controls that gate large unvisited
-        #    branches accumulate the strongest pull.
+        # Backward pull: each node's outgoing edges to high-recency
+        # destinations create a pull. Controls that gate large unvisited
+        # branches accumulate the strongest pull.
         recency = 1 - np.exp((self.last[:size] - graph.clock) / 128)
         pull = np.zeros(size)
 
-        # Build a recency lookup for fast access during edge iteration.
         recency_map = {}
         for i in np.flatnonzero(recency > 0.1):
             recency_map[self.ids[i]] = float(recency[i])
 
-        # For each node with any signal, check its outgoing edges at all
-        # lags present in _sources.  High-recency destinations pull activation
-        # backward to the source, weighted by edge strength and lag distance.
-        signal_idx = np.flatnonzero(raw > 1e-12)
-        if len(signal_idx) > 512:
-            top = np.argpartition(raw[signal_idx], -512)[-512:]
-            signal_idx = signal_idx[top]
+        # Nodes with forward signal check outgoing edges at active lags.
+        fwd_idx = np.flatnonzero(fwd > 1e-6)
+        if len(fwd_idx) > 512:
+            top = np.argpartition(fwd[fwd_idx], -512)[-512:]
+            fwd_idx = fwd_idx[top]
 
-        # Collect active lags from sources for multi-lag pull.
         active_lags = set()
         for src_tick in graph._sources.values():
             lag = graph.clock - src_tick
@@ -207,7 +254,7 @@ class ActivationTail:
         if not active_lags:
             active_lags = {1}
 
-        for sidx in signal_idx:
+        for sidx in fwd_idx:
             src = self.ids[sidx]
             src_pull = 0.
             for lag in active_lags:
@@ -223,13 +270,17 @@ class ActivationTail:
                         src_pull += (ew(edge) / total) * r / lag ** .5
             pull[sidx] = src_pull
 
-        # 3. Combine: forward potential + backward pull + recency tiebreaker.
-        scores = potential + pull + 0.01 * recency
+        # Multiplicative scoring: a node needs signal from all three
+        # channels to score high. Controls win when they were recently
+        # active (activation), the current chain predicts them (forward),
+        # and they gate unexplored territory (backward pull + recency).
+        backward = pull + 0.01 * recency
+        scores = (1. + act) * (1. + fwd) * (1. + backward)
 
         for n in (*inactive, *blocked):
             if n in self.slot:
                 scores[self.slot[n]] = 0.
-        if scores.max() < 1e-12:
+        if scores.max() <= 1.:
             return {}
-        nonzero = np.flatnonzero(scores > 1e-12)
-        return {self.ids[i]: float(scores[i]) for i in nonzero}
+        above = np.flatnonzero(scores > 1.)
+        return {self.ids[i]: float(scores[i]) for i in above}
