@@ -22,6 +22,7 @@ class ActivationTail:
     def clear(self):
         prev_avg = getattr(self, '_avg_map', {})
         prev_avg_incoming = getattr(self, '_avg_incoming_map', {})
+        prev_freq_map = getattr(self, '_freq_map', {})
         self.slot = {}
         self.ids = []
         self.activation = np.zeros(512)       # direct activation trace, decays
@@ -31,8 +32,10 @@ class ActivationTail:
         self.avg_signal = np.zeros(512)       # EMA of signal (dashboard)
         self.cs_incoming = np.zeros(512)      # connection strength (dashboard/trim)
         self.avg_incoming = np.zeros(512)     # EMA of active incoming edge count
+        self.fire_freq = np.zeros(512)        # EMA of activation level at fire time
         self._avg_map = prev_avg
         self._avg_incoming_map = prev_avg_incoming
+        self._freq_map = prev_freq_map
         self._pending = {}  # dst -> [(src, lag, edge_ref)] predictions to confirm next tick
 
     def register(self, node, last):
@@ -40,7 +43,7 @@ class ActivationTail:
         if idx == len(self.activation):
             for arr in (self.activation, self.forward, self.signal,
                         self.last, self.avg_signal, self.cs_incoming,
-                        self.avg_incoming):
+                        self.avg_incoming, self.fire_freq):
                 arr.resize(2*idx, refcheck=False)
         self.ids.append(node)
         self.slot[node] = idx
@@ -49,13 +52,16 @@ class ActivationTail:
             self.avg_signal[idx] = self._avg_map[node]
         if node in self._avg_incoming_map:
             self.avg_incoming[idx] = self._avg_incoming_map[node]
+        if node in self._freq_map:
+            self.fire_freq[idx] = self._freq_map[node]
         return idx
 
     def compact(self, graph):
         ids, slot = self.ids, self.slot
-        old_act, old_fwd, old_sig, old_avg, old_cs, old_ai = (
+        old_act, old_fwd, old_sig, old_avg, old_cs, old_ai, old_ff = (
             self.activation, self.forward, self.signal,
-            self.avg_signal, self.cs_incoming, self.avg_incoming)
+            self.avg_signal, self.cs_incoming, self.avg_incoming,
+            self.fire_freq)
         self.clear()
         for node in ids:
             if node in graph.last:
@@ -67,6 +73,7 @@ class ActivationTail:
                 self.avg_signal[idx] = old_avg[old_idx]
                 self.cs_incoming[idx] = old_cs[old_idx]
                 self.avg_incoming[idx] = old_ai[old_idx]
+                self.fire_freq[idx] = old_ff[old_idx]
 
     def step(self, graph):
         """Edge-count forward potential model.
@@ -99,10 +106,16 @@ class ActivationTail:
         self._pending = {}
 
         # 2. Direct activation from current tick — set to 1.0 (not cumulative).
+        #    Update fire_freq: decaying counter of fires.  Each fire adds 1.0,
+        #    counter decays by 0.99^gap (clock ticks since last fire).
+        #    Frequently-fired nodes accumulate high counters.
         for node in graph._tick_active:
             if node not in self.slot:
                 self.register(node, graph.clock)
             idx = self.slot[node]
+            gap = max(graph.clock - self.last[idx], 1)
+            self.fire_freq[idx] = self.fire_freq[idx] * (0.99 ** gap) + 1.0
+            self._freq_map[node] = float(self.fire_freq[idx])
             self.last[idx] = graph.clock
             self.activation[idx] = 1.
 
@@ -206,20 +219,15 @@ class ActivationTail:
             self._avg_map[self.ids[i]] = float(avg[i])
 
     def candidates(self, graph, blocked, inactive, controls):
-        """Score = (1 + activation) * (1 + forward) * (1 + backward).
+        """Score = fwd * (1 + backward) - activation + inverse_freq + noise.
 
-        Activation: decaying trace of direct activation. Nodes that were
-        recently active have residual activation.
-
-        Forward potential: edge-count based. How many incoming edges are
-        active (source activation matches edge's learned center) vs the
-        node's average. High ratio = high confidence this node is next.
-
-        Backward potential: pull from downstream nodes that haven't been
-        visited. Control tokens are bottlenecks — they gate access to
-        branches of byte/compound nodes. When those branches go unvisited,
-        their growing recency pulls backward through edges, converging on
-        the gating control.
+        Forward: edge-count based, [0,1]. How many incoming edges are active.
+        Backward: pull from downstream unvisited nodes, [0,1].
+        Activation: decaying trace, [0,1]. Penalizes recently-fired nodes.
+        Inverse frequency: 1/(1+fire_freq), [0,1]. Boosts rarely-fired nodes.
+          fire_freq = decaying counter of fires (each fire +1.0, decays 0.99^gap).
+          Frequently-fired nodes accumulate high counters, get low inv_freq.
+        Noise: uniform [0.01, 1.0]. Exploration — can beat any signal.
         """
         from .potential import ew
 
@@ -269,14 +277,15 @@ class ActivationTail:
             pull[cidx] = ctrl_pull
 
         # All signals normalized to [0, 1]:
-        #   forward:    already [0, 1] from 1 - exp(-ratio)
-        #   backward:   squashed to [0, 1]
-        #   activation: already [0, 1] (set to 1.0, decays)
-        #   novelty:    1/(1+use_count), decays from 1.0 as node is used
-        #   noise:      uniform [0, 1]
+        #   forward:      already [0, 1] from 1 - exp(-ratio)
+        #   backward:     squashed to [0, 1]
+        #   activation:   already [0, 1] (set to 1.0, decays)
+        #   inverse_freq: 1 - fire_freq; rarely-fired nodes ≈ 1, frequent ≈ 0
+        #   noise:        uniform [0.01, 1.0] — exploration, can beat any signal
         backward_raw = pull + 0.01 * recency
         backward = 1. - np.exp(-backward_raw)
-        base = fwd * (1. + backward) - act
+        inv_freq = 1. / (1. + self.fire_freq[:size])
+        base = fwd * (1. + backward) - act + inv_freq
         noise = 0.01 + 0.99 * np.random.random(size)
         scores = base + noise
 
