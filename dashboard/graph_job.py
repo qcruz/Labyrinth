@@ -40,7 +40,8 @@ def status():
                 running=running, saved=(ROOT/'graph.json.gz').exists(),
                 form_threshold=cfg.get('form_threshold', 4),
                 sleep_trim=cfg.get('sleep_trim', 0.5),
-                sleep_every=cfg.get('sleep_every', 1000))
+                sleep_every=cfg.get('sleep_every', 1000),
+                fanout=cfg.get('fanout', 2048))
 
 
 def handle(p):
@@ -53,7 +54,7 @@ def handle(p):
     if p.get('action') == 'save_config':
         cfg_path = ROOT / 'config.json'
         existing = json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
-        for key in ('form_threshold', 'sleep_trim', 'sleep_every'):
+        for key in ('form_threshold', 'sleep_trim', 'sleep_every', 'fanout'):
             if key in p:
                 existing[key] = p[key]
         cfg_path.write_text(json.dumps(existing))
@@ -93,7 +94,8 @@ def handle(p):
     existing = json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
     for key, cast, lo, hi, default in [('form_threshold', int, 2, 100, 4),
                                          ('sleep_trim', float, 0.1, 20, 0.5),
-                                         ('sleep_every', int, 100, 100000, 1000)]:
+                                         ('sleep_every', int, 100, 100000, 1000),
+                                         ('fanout', int, 64, 100000, 2048)]:
         v = cast(p.get(key, existing.get(key, default)))
         if not lo <= v <= hi:
             raise ValueError(f'{key} must be between {lo} and {hi}')

@@ -205,6 +205,7 @@
 <label title="Edge co-occurrence count before forming a compound node.">Form threshold <input id="graphFormThreshold" type="number" min="2" max="100" step="1" value="4" style="width:60px"></label>
 <label title="Percentage of learned nodes trimmed per sleep cycle.">Sleep trim % <input id="graphSleepTrim" type="number" min="0.1" max="20" step="0.1" value="0.5" style="width:65px"></label>
 <label title="Run sleep every N actions.">Sleep every <input id="graphSleepEvery" type="number" min="100" max="100000" step="100" value="1000" style="width:80px"> actions</label>
+<label title="Max edges per source-lag row.">Fanout <input id="graphFanout" type="number" min="64" max="100000" step="64" value="2048" style="width:80px"></label>
 <label title="Randomize tunables on each fresh run to explore different configs."><input type="checkbox" id="graphRandomize"> Randomize on new</label>
 <button id="graphSaveConfig">Save config</button>
 </div>
@@ -232,6 +233,9 @@
 <details><summary>Control use · this run and lifetime</summary>
 <div style="overflow:auto"><table><thead><tr><th>Group</th><th>Control</th><th>Activation</th><th>Signal</th><th>Avg signal</th><th>CS incoming</th><th>Uses this run</th><th>Unassisted</th><th>Spike-assisted</th><th>Unassisted %</th><th>Total organic</th><th>Lifetime uses</th></tr></thead><tbody id="graphControlList"></tbody></table></div>
 <p>A spike-assisted control replaced the original winner. Unassisted selections can still involve tie-breaking or random choices inside the control.</p></details></div>
+<div class="panel"><h3>Actions Per Pass (APP)</h3>
+<div class="chart-wrap"><canvas id="graphAPPChart"></canvas></div>
+<p id="graphAPPSummary" style="margin-top:8px"></p></div>
 <div class="panel"><h3>Recent activity</h3><p id="graphSaved"></p>
 <div style="overflow:auto"><table><thead><tr><th>End action</th><th>Stage at end</th><th>Half-life</th><th>Threshold</th><th>Trim %</th><th>Sleep every</th><th>Actions</th><th>Unassisted controls</th><th>Unassisted %</th><th>Spike %</th><th>Changed / trials</th><th>Contains target</th><th>Exact / submits</th><th>Passes</th><th>Input pairs</th><th>Sleep formed</th><th>Activated by next sleep</th><th>Nodes removed</th><th>Edges trimmed</th></tr></thead><tbody id="graphWindows"></tbody></table></div>
 <p>Up to 10,000 actions per row, newest first. Changed counts spikes that changed the winning target. Earlier rows show forced controls instead. Target counts use the stage at row end. At length-limited stages, the target must fit within the byte limit. Exact counts only the target itself. Sleep trims the least active 0.5% of learned nodes and 1% of remaining edges. Edge trims exclude links lost with nodes. Activation counts refer to the previous sleep’s compounds. A dash means unavailable.</p></div>

@@ -36,7 +36,8 @@ def save(g, state):
                 chunks={i: v.hex() for i,v in g.chunks.items()},
                 settings=dict(limit=g.limit, edge_limit=g.edge_limit, fanout=g.fanout,
                               exploration=g.exploration, spontaneous=g.spontaneous, half_life=g.memory.half_life,
-                              form_threshold=g.form_threshold, sleep_trim=g.sleep_trim))
+                              form_threshold=g.form_threshold, sleep_trim=g.sleep_trim),
+)
     tmp = ROOT/'graph.tmp'
     with gzip.open(tmp, 'wt', compresslevel=1) as f:
         # Stream one adjacency row at a time instead of duplicating all edges.
@@ -89,7 +90,8 @@ def run(cfg):
         g = PotentialGraph(limit=cfg['limit'], exploration=cfg['exploration'],
                            spontaneous=cfg['spontaneous'], half_life=cfg.get('half_life', 16),
                            form_threshold=cfg.get('form_threshold', DEFAULT_FORM_THRESHOLD),
-                           sleep_trim=cfg.get('sleep_trim', 0.5))
+                           sleep_trim=cfg.get('sleep_trim', 0.5),
+                           fanout=cfg.get('fanout', 2048))
         state = dict(stage=cfg['stage'])
     else:
         g, state = load()
@@ -98,12 +100,15 @@ def run(cfg):
             g.form_threshold = cfg['form_threshold']
         if 'sleep_trim' in cfg:
             g.sleep_trim = cfg['sleep_trim']
+        if 'fanout' in cfg:
+            g.fanout = cfg['fanout']
         if 'half_life' in cfg:
             g.memory = ActivationTail(cfg['half_life'])
         if cfg.get('change_stage') and cfg['mode']=='training' and cfg['stage'] != state['stage']:
             if 'retry' in state:
                 state['current'] = state.pop('retry')
             state.update(stage=cfg['stage'], wins=0)
+            state.pop('passed', None)  # Reset progress on stage change.
     env = Factoids(state) if cfg['mode']=='training' else SandboxReader()
     schedule = Schedule(ROOT, state) if cfg['mode']=='training' else None
     training_reader = None
@@ -149,7 +154,7 @@ def run(cfg):
         controls = sum(delta[k] for k in CONTROLS.values())
         return dict(growth_version=2, mode=mode(), end=g.stats['actions'], stage=state['stage'] if mode()=='training' else env.page,
                     spike_rate=g.spontaneous, half_life=g.memory.half_life,
-                    form_threshold=g.form_threshold, sleep_trim=g.sleep_trim, sleep_every=sleep_every,
+                    form_threshold=g.form_threshold, sleep_trim=g.sleep_trim, sleep_every=sleep_every, fanout=g.fanout,
                     selected=controls-delta['spontaneous'], counts=delta)
 
     def edge_health():
@@ -206,7 +211,7 @@ def run(cfg):
                      stage=state['stage'], wins=state.get('wins',0), reviewing='retry' in state and mode()=='training',
                      unique=len(state.get('passed',[])), budget=None if continuous else cfg['actions'],
                      continuous=continuous, spike_rate=g.spontaneous, saved_at=saved_at,
-                     form_threshold=g.form_threshold, sleep_trim=g.sleep_trim, sleep_every=sleep_every,
+                     form_threshold=g.form_threshold, sleep_trim=g.sleep_trim, sleep_every=sleep_every, fanout=g.fanout,
                      windows=windows[-6:],
                      partial=snapshot_window(),
                      edge_health=edge_health() if g.stats['actions'] % 100 < 2 else None,

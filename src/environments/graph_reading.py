@@ -7,34 +7,13 @@ from src.world_model.potential import CONTROLS, SCAN, SUBMIT, WRITERS
 from .graph_controls import BufferControls
 from src.data_generators.replay_labels import answer, media
 
-from scripts.graph_stages import STAGES, INSTRUCTIONS, COPY, HIDDEN, CONTAINS, WORDS, accepts
+from scripts.graph_stages import (STAGES, INSTRUCTIONS, COPY, HIDDEN, CONTAINS,
+                                  WORDS, CONTROL_STAGES, FILL_STAGES, accepts)
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# Stages where the answer doesn't affect acceptance — any text works as prompt.
-_EARLY_STAGES = frozenset(('control', 'submit', 'write', 'nonempty', 'byte',
-                           'multibyte', 'digit', 'letter', 'upper', 'containsUpper'))
-
-
-def _load_passages():
-    """Load diverse text passages from all available data sources."""
-    passages = []
-    for name in ('gentrain_db', 'wikicomp_db', 'math_db'):
-        path = ROOT / 'data' / f'{name}.json'
-        if not path.exists():
-            continue
-        with path.open() as f:
-            rows = json.load(f).get('questions', [])
-        for q in rows:
-            ctx = q.get('context_tokens')
-            if ctx and len(ctx) >= 4:
-                passages.append(' '.join(ctx))
-    return passages
-
 
 class Factoids:
-    _passages = None  # class-level cache
-
     def __init__(self, state, path=ROOT/'data/textprod_db.json'):
         self.state = state
         self.rng = Random()
@@ -45,25 +24,46 @@ class Factoids:
                           and q.get('context_tokens') and answer(q)}
         if not self.questions:
             raise ValueError('No active text questions')
-        self.ids = list(self.questions)
-        if Factoids._passages is None:
-            Factoids._passages = _load_passages()
-        state['passed'] = [k for k in state.get('passed', []) if k in self.questions]
-        state.pop('history', None)  # Legacy manual back stack.
-        if state.get('current') not in self.questions:
-            state['current'] = self.rng.choice(self.ids)
+        self.ids = sorted(self.questions)
 
-        # Older checkpoints stored IDs without the task that earned the pass.
-        saved = state.get('passed_tasks', {})
-        state['passed_tasks'] = {k: saved.get(k, 'byte') for k in state['passed']}
-        if state.get('retry') not in self.questions or state['current'] not in state['passed_tasks']:
+        # Assign each question a fixed control stage type. First 10 per stage
+        # are served in order (easy→hard), the rest cycle round-robin.
+        pool = state.get('pool_tasks', {})
+        if not pool or not all(k in self.questions for k in pool):
+            n = len(CONTROL_STAGES)
+            block = 10  # examples per stage in the ordered intro
+            ordered = block * n  # first 150 questions in stage order
+            pool = {}
+            for i, qid in enumerate(self.ids):
+                if i < ordered:
+                    pool[qid] = CONTROL_STAGES[i // block]
+                else:
+                    pool[qid] = CONTROL_STAGES[i % n]
+        state['pool_tasks'] = pool
+
+        # Migrate old linear stages to pool system.
+        stage = state.get('stage', 'pool')
+        if stage not in ('pool', *FILL_STAGES):
+            state['stage'] = 'pool'
+        state.setdefault('stage', 'pool')
+
+        state['passed'] = [k for k in state.get('passed', []) if k in self.questions]
+        state.pop('history', None)
+        state.pop('passed_tasks', None)
+        if state.get('current') not in self.questions:
+            unseen = [k for k in self.ids if k not in set(state['passed'])]
+            state['current'] = self.rng.choice(unseen if unseen else self.ids)
+        if state.get('retry') not in self.questions:
             state.pop('retry', None)
 
     @property
     def page(self):
-        if 'retry' in self.state:
-            return self.state['passed_tasks'][self.state['current']]
-        return self.state['stage']
+        s = self.state
+        if s['stage'] == 'pool':
+            if 'retry' not in s and len(s['passed']) >= len(self.ids):
+                return 'NEXT'
+            return s['pool_tasks'][s['current']]
+        return s['stage']
 
     def review(self, key):
         self.state.setdefault('retry', self.state['current'])
@@ -71,17 +71,13 @@ class Factoids:
 
     def read(self):
         prompt, target = self.questions[self.state['current']]
-        # Early stages: use a random diverse passage instead of repeating
-        # the same factoid format.  The answer doesn't affect acceptance.
-        if self.page in _EARLY_STAGES and self._passages:
-            prompt = self.rng.choice(self._passages)
-            target = ''
-        if self.page == 'answer':
+        page = self.page
+        if page == 'answer':
             return (prompt + ' ').encode()
-        instruction = INSTRUCTIONS[self.page]
-        if self.page in HIDDEN:
+        instruction = INSTRUCTIONS[page]
+        if page in HIDDEN:
             return f"{instruction}\n{prompt} ".encode()
-        if self.page in COPY:
+        if page in COPY:
             return f"{instruction}\n{prompt} {target}".encode()
         if target:
             return f"{prompt} {target}\n{instruction}".encode()
@@ -89,39 +85,57 @@ class Factoids:
 
     def move(self, control, output):
         s = self.state
+        page = self.page
         wrote = control in WRITERS and bool(output)
-        if control != SUBMIT and self.page != 'control' and not (self.page == 'write' and wrote):
+        if control != SUBMIT and page != 'control' and not (page == 'write' and wrote):
             return None
         current = s['current']
         target = self.questions[current][1].encode()
-        ok = accepts(self.page, output, target, wrote)
+        ok = accepts(page, output, target, wrote)
         if not ok:
             if not s['passed']:
+                # No passed questions to review — skip to next unseen question.
+                unseen = [k for k in self.ids if k != current and k not in set(s.get('passed', []))]
+                if unseen:
+                    s['current'] = unseen[0]
+                    return 'skip'
                 return None
-            # Keep the original challenge across any number of review misses.
             pool = s['passed']
-            if len(pool) > 1 and current in s['passed_tasks']:
+            if len(pool) > 1 and current in pool:
                 pool = [k for k in pool if k != current]
             self.review(self.rng.choice(pool))
             return 'review'
         if 'retry' in s:
             s['current'] = s.pop('retry')
             return 'review_passes'
-        s['passed_tasks'].setdefault(current, self.page)
         if current not in s['passed']:
             s['passed'].append(current)
-        s['wins'] = s.get('wins', 0) + 1
-        if s['wins'] >= 10 and self.page != STAGES[-1]:
-            s['stage'] = STAGES[STAGES.index(self.page)+1]
-            s['wins'] = 0
-        if len(s['passed']) < len(self.ids):
-            if len(s['passed']) < len(self.ids)//2:
-                while s['current'] in s['passed']:
-                    s['current'] = self.rng.choice(self.ids)
+        if s['stage'] == 'pool':
+            # Graduate when all pool questions passed AND model submits NEXT.
+            if len(s['passed']) >= len(self.ids) and page == 'NEXT':
+                s['stage'] = FILL_STAGES[0]
+                s['wins'] = 0
+                s['passed'] = []
+                s['current'] = self.rng.choice(self.ids)
             else:
-                s['current'] = self.rng.choice(sorted(self.questions.keys()-set(s['passed'])))
+                unseen = [k for k in self.ids if k not in set(s['passed'])]
+                if unseen:
+                    s['current'] = unseen[0]
+                else:
+                    s['current'] = self.rng.choice(self.ids)
         else:
-            s['current'] = self.rng.choice(self.ids)
+            # Fill-in phase: wins-based advancement.
+            s['wins'] = s.get('wins', 0) + 1
+            if s['wins'] >= 10 and s['stage'] != FILL_STAGES[-1]:
+                idx = FILL_STAGES.index(s['stage'])
+                s['stage'] = FILL_STAGES[idx + 1]
+                s['wins'] = 0
+            passed_set = set(s['passed'])
+            unseen = [k for k in self.ids if k not in passed_set]
+            if unseen:
+                s['current'] = self.rng.choice(unseen)
+            else:
+                s['current'] = self.rng.choice(self.ids)
         return 'passes'
 
 

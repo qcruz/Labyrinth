@@ -1,17 +1,24 @@
-"""Ordered graph curriculum shared by the dashboard and training environment."""
-# Limits apply to passage only. The output buffer itself remains unrestricted.
-CONTAINS = {
-    'containsN': ('N', None), 'N8': ('N', 8), 'N4': ('N', 4), 'N2': ('N', 2),
-    'NE4': ('NE', 4), 'NEX5': ('NEX', 5), 'NEXT6': ('NEXT', 6),
-}
+"""Pool-based graph curriculum shared by the dashboard and training environment."""
+
+# Control training pool — stage types assigned to individual questions.
+CONTROL_STAGES = ('control', 'submit', 'write', 'nonempty', 'byte',
+                  'multibyte', 'digit', 'letter', 'upper', 'containsUpper',
+                  'containsN', 'N', 'NE', 'NEX', 'NEXT')
+
+# Stages that require text to contain a specific word.
+CONTAINS = {'containsN': ('N', None)}
 WORDS = ('N', 'NE', 'NEX', 'NEXT')
+
+# Fill-in-the-blank stages — answer-dependent, after pool graduation.
 COPY = {'copy1': 1, 'copy2': 2, 'copyAnswer': None}
 HIDDEN = {'predict1': 1, 'predict2': 2, 'answer': None}
-STAGES = ('control', 'submit', 'write', 'nonempty', 'byte',
-          'multibyte', 'digit', 'letter', 'upper', 'containsUpper',
-          'containsN', 'N8', 'N4', 'N2', 'N', 'NE4', 'NE',
-          'NEX5', 'NEX', 'NEXT6', 'NEXT', *COPY, *HIDDEN)
+FILL_STAGES = (*COPY, *HIDDEN)
+
+# All stages for dashboard display and validation.
+STAGES = ('pool', *CONTROL_STAGES, *FILL_STAGES)
+
 INSTRUCTIONS = {
+    'pool': 'Control training pool.',
     'control': 'Use any control.', 'submit': 'Submit.',
     'write': 'Write something into the buffer.', 'nonempty': 'Submit any nonempty text.',
     'byte': 'Submit one byte.',
@@ -21,8 +28,7 @@ INSTRUCTIONS = {
     'upper': 'Submit one uppercase letter.',
     'containsUpper': 'Submit text containing an uppercase letter.',
     **{word: f'Submit {word}.' for word in WORDS},
-    **{stage: (f'Submit up to {limit} bytes containing {word}.' if limit else
-               f'Submit text containing {word}.') for stage,(word,limit) in CONTAINS.items()},
+    'containsN': 'Submit text containing N.',
     'copy1': 'Copy the first answer byte.', 'copy2': 'Copy the first two answer bytes or the shorter answer.',
     'copyAnswer': 'Copy the full answer.',
     'predict1': 'Predict the first answer byte.',

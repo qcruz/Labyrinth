@@ -59,8 +59,9 @@ class ActivationTail:
     def step(self, graph):
         """Edge-activation spreading with IDF normalization and 2-hop reach.
 
-        Uses graph._tick_active for the current tick's nodes and
-        graph._sources for recency-based lag computation.  No fixed window.
+        Every edge propagates signal proportional to its weight. No gating —
+        all edges contribute equally so new connections to controls build up
+        naturally through co-occurrence.
         """
         from .potential import ew, _EW, _ER, _EC, _EA
 
@@ -76,10 +77,9 @@ class ActivationTail:
             self.last[idx] = graph.clock
             self.activation[idx] += 1.
 
-        # 2. Edge-driven signal propagation from recent sources
-        from .potential import _pressure_fn
-        load = _pressure_fn(graph.links, graph.edge_limit)
-        fire_threshold = 0.01 + 0.09 * load
+        # 2. Edge-driven signal propagation from recent sources.
+        #    Every edge propagates. Edge activation boosts signal but does
+        #    not gate it — new edges contribute from the start.
         newly_activated = {}
 
         for source, src_tick in graph._sources.items():
@@ -112,18 +112,15 @@ class ActivationTail:
 
                 if isinstance(edge, list):
                     ea = edge[_EA]
-                    cs = edge[_EC]
-                    if ea > fire_threshold:
-                        cs_factor = min(1.0, 0.5 + cs * 0.1)
-                        boost = ea * cs_factor
-                        self.signal[dst_idx] += base_signal * (1 + boost)
+                    # Edge activation provides a boost but never gates.
+                    boost = 1.0 + ea
+                    self.signal[dst_idx] += base_signal * boost
+                    if ea > 0.01:
                         edge[_EC] += 1.0
                         self.cs_incoming[dst_idx] += 1.0
                         graph.stats['edges_fired'] += 1
                         newly_activated[dst] = max(
-                            newly_activated.get(dst, 0), boost * 0.5)
-                    else:
-                        self.signal[dst_idx] += base_signal
+                            newly_activated.get(dst, 0), ea * 0.5)
                 else:
                     self.signal[dst_idx] += base_signal
 
@@ -148,25 +145,19 @@ class ActivationTail:
                     self.signal[self.slot[dst2]] += spread_strength * w2 / total2
 
     def candidates(self, graph, blocked, inactive, controls):
-        """Target score = potential + inverse recency + neighbor path score.
+        """Score = signal / avg_signal.
 
-        potential: activation above running average (contextual relevance).
-        recency:   inverse of time since last use (unused nodes score higher).
-        path:      edge-weighted sum of neighbor scores via lag-1 edges.
-                   Propagates target signal backward so nodes on the path
-                   between context and target get boosted.
+        Activation spreading through edges at correct lags already encodes
+        what node is most likely to activate next.  EMA normalization surfaces
+        nodes receiving above-baseline signal — the intersection of current
+        activation and learned potential.
         """
-        from .potential import ew
-
-        for n in graph.focus:
-            if n not in self.slot and n in graph.last:
-                self.register(n, graph.last[n])
         size = len(self.ids)
         if not size:
             return {}
         raw = self.signal[:size]
 
-        # 1. Potential: activation above running average.
+        # Potential: activation above running average.
         alpha = 0.01
         avg = self.avg_signal[:size]
         mask = raw > 1e-12
@@ -176,55 +167,8 @@ class ActivationTail:
         for i in np.flatnonzero(mask):
             self._avg_map[self.ids[i]] = float(avg[i])
         safe_avg = np.where(avg > 1e-12, avg, 1.)
-        potential = raw / safe_avg
+        scores = raw / safe_avg
 
-        # 2. Inverse recency: unused nodes get a boost.
-        recency = 1 - np.exp((self.last[:size] - graph.clock) / 128)
-
-        # 3. Path score: for every node with positive forward signal,
-        #    check if its lag-1 edges reach activated targets.  Nodes
-        #    on the path between context and target get boosted.
-        #    Uses activation (decaying trace of recent byte stream) as
-        #    the target signal — no inverse index needed.
-        path = np.zeros(size)
-        act = self.activation[:size]
-        active_idx = np.flatnonzero(act > 0.01)
-        signal_idx = np.flatnonzero(raw > 1e-12)
-        if len(active_idx) and len(signal_idx):
-            active_map = {self.ids[i]: float(act[i]) for i in active_idx}
-            # Cap to top 512 by signal strength for speed.
-            if len(signal_idx) > 512:
-                top = np.argpartition(raw[signal_idx], -512)[-512:]
-                signal_idx = signal_idx[top]
-            for sidx in signal_idx:
-                src = self.ids[sidx]
-                row = graph.rows.get((src, 1))
-                if not row:
-                    continue
-                total = sum(ew(e) for e in row.values())
-                if total <= 0:
-                    continue
-                for dst, edge in row.items():
-                    if dst in active_map:
-                        path[sidx] += (ew(edge) / total) * active_map[dst]
-
-        # Combine: all three terms are additive.
-        scores = potential + recency + path
-
-        # 4. Control cs boost: controls with high accumulated connection
-        #    strength get a bonus to compete with byte signal volume.
-        cs_in = self.cs_incoming[:size]
-        for i in np.flatnonzero(cs_in > 0):
-            if _CONTROL_CHECK(self.ids[i]):
-                scores[i] += log(1.0 + cs_in[i]) * 0.3
-
-        for n, strength in graph.focus.items():
-            if n in self.slot:
-                i = self.slot[n]
-                if strength < 0:
-                    scores[i] *= max(0., 1 + strength)
-                else:
-                    scores[i] += strength
         for n in (*inactive, *blocked):
             if n in self.slot:
                 scores[self.slot[n]] = 0.

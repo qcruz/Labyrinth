@@ -69,6 +69,10 @@ const graphRun = (() => {
       field('SleepEvery').value=d.sleep_every;
       field('SleepEvery').dataset.loaded='1';
     }
+    if(!field('Fanout').dataset.loaded && d.fanout!=null){
+      field('Fanout').value=d.fanout;
+      field('Fanout').dataset.loaded='1';
+    }
     if(d.stages && !field('Stage').dataset.ready) {
       field('Stage').replaceChildren(...Object.entries(d.stages).map(([k,v])=>new Option(v,k)));
       field('Stage').dataset.ready='1';
@@ -100,6 +104,38 @@ const graphRun = (() => {
       }
       return tr;
     }));
+    // APP chart — Actions Per Pass over windows (chronological order)
+    if(typeof Chart!=='undefined') {
+      const chronological=[...(d.windows||[])];
+      if(d.partial?.counts?.actions) chronological.push(d.partial);
+      let cumActions=0, cumPasses=0;
+      const labels=[], windowAPP=[], cumulativeAPP=[];
+      for(const w of chronological) {
+        const c=w.counts;
+        cumActions+=c.actions||0;
+        cumPasses+=c.passes||0;
+        labels.push(fmt(w.end));
+        windowAPP.push(c.passes ? Math.round((c.actions||0)/c.passes) : null);
+        cumulativeAPP.push(cumPasses ? Math.round(cumActions/cumPasses) : null);
+      }
+      const canvas=document.getElementById('graphAPPChart');
+      if(canvas && labels.length) {
+        Chart.getChart?.(canvas)?.destroy();
+        new Chart(canvas.getContext('2d'),{type:'line',data:{labels,datasets:[
+          {label:'Window APP',data:windowAPP,borderColor:'#58a6ff',backgroundColor:'rgba(88,166,255,0.1)',fill:true,tension:0.3,pointRadius:2},
+          {label:'Cumulative APP',data:cumulativeAPP,borderColor:'#f0883e',borderDash:[6,3],tension:0.3,pointRadius:2}
+        ]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{labels:{color:'#c9d1d9',font:{size:11}}}},
+          scales:{x:{ticks:{color:'#8b949e',maxTicksLimit:12}},y:{ticks:{color:'#8b949e'},title:{display:true,text:'Actions per pass',color:'#8b949e'}}}}});
+      }
+      const summaryEl=field('APPSummary');
+      if(summaryEl) {
+        const latest=windowAPP.filter(v=>v!=null);
+        const cumLatest=cumulativeAPP.filter(v=>v!=null);
+        summaryEl.textContent=cumLatest.length ? 'Cumulative APP: '+fmt(cumLatest[cumLatest.length-1])+
+          (latest.length ? ' · Latest window: '+fmt(latest[latest.length-1]) : '') +
+          ' · '+fmt(cumPasses)+' total passes in '+fmt(chronological.length)+' windows' : 'No passes yet';
+      }
+    }
     if(d.half_life!=null) field('Saved').textContent+=' · '+(d.half_life ? d.half_life+' tick half-life' : 'Lag only');
     if(d.spike_rate!=null) field('Saved').textContent+=' · '+fmt(100*d.spike_rate)+'% spike';
     if(d.form_threshold!=null) field('Saved').textContent+=' · threshold='+d.form_threshold;
@@ -175,7 +211,7 @@ const graphRun = (() => {
       const body={action, change_stage:field('ChangeStage').checked, continuous:field('Continuous').checked, randomize:field('Randomize').checked, mode:field('Mode').value, stage:field('Stage').value,
         limit:field('Limit').value, actions:field('Budget').value,
         exploration:field('Age').value, half_life:field('HalfLife').valueAsNumber, spontaneous:Number(field('Random').value)/100,
-        form_threshold:Number(field('FormThreshold').value), sleep_trim:Number(field('SleepTrim').value), sleep_every:Number(field('SleepEvery').value)};
+        form_threshold:Number(field('FormThreshold').value), sleep_trim:Number(field('SleepTrim').value), sleep_every:Number(field('SleepEvery').value), fanout:Number(field('Fanout').value)};
       const res=await fetch('/graph-run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       const reply=await res.json();
       if(!reply.ok) throw Error(reply.error);
@@ -191,7 +227,7 @@ const graphRun = (() => {
     field('Message').textContent='';
     try {
       const body={action:'save_config', form_threshold:Number(field('FormThreshold').value),
-        sleep_trim:Number(field('SleepTrim').value), sleep_every:Number(field('SleepEvery').value)};
+        sleep_trim:Number(field('SleepTrim').value), sleep_every:Number(field('SleepEvery').value), fanout:Number(field('Fanout').value)};
       const reply=await (await fetch('/graph-run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();
       if(!reply.ok) throw Error(reply.error);
       field('Message').textContent='Config saved';

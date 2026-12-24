@@ -128,8 +128,6 @@ class PotentialGraph:
     def connect(self, source, distance, dest):
         row = self.rows[source, distance]
         if dest not in row:
-            if self.links >= self.edge_limit or len(row) >= self.fanout:
-                return
             self.links += 1
             row[dest] = [1.0, 1.0, 0.0, 1.0]  # weight, recency, conn_str, edge_act=1.0 on creation
         else:
@@ -304,28 +302,23 @@ class PotentialGraph:
         if not scores:
             scores = {self.random.randrange(256): 1.0}
 
-        def age(i):
-            return 1 - exp(-(self.clock-self.last[i])/128)
-
-        for i, raw in scores.items():
-            scores[i] = raw * (1 + self.exploration*age(i)) + self.random.random()*1e-8
-        leader = max(scores, key=scores.get)
-        if self.random.random() >= self.spontaneous:
-            return leader
-
-        # A control can compete even when it has no incoming votes. Compare
-        # against the same unperturbed peak for all available controls.
-        self.stats['spike_trials'] += 1
-        peak = scores[leader]
-        for i in ACTIVE_CONTROLS:
-            if i in blocked:
-                continue
-            scores[i] = scores.get(i, 0.) + 2 * peak * age(i) * self.random.random()
+        # Tie-breaking only — the graph structure determines the winner.
+        for i in scores:
+            scores[i] += self.random.random() * 1e-8
         winner = max(scores, key=scores.get)
-        if winner != leader:
-            self.stats['spike_changes'] += 1
-            self.stats['assisted_'+CONTROLS[winner]] += 1
-            self.stats['spontaneous'] += 1  # compatible with historical windows
+
+        # Spontaneous exploration: random control injection at configured rate.
+        # Unlike the old spike mechanism, this doesn't scale by peak — it's
+        # a flat random selection to seed new edge patterns.
+        if winner not in ACTIVE_CONTROLS and self.random.random() < self.spontaneous:
+            pool = [i for i in ACTIVE_CONTROLS if i not in blocked]
+            if pool:
+                self.stats['spike_trials'] += 1
+                chosen = self.random.choice(pool)
+                self.stats['spike_changes'] += 1
+                self.stats['assisted_' + CONTROLS[chosen]] += 1
+                self.stats['spontaneous'] += 1
+                return chosen
         return winner
 
     def recent_literal(self):
@@ -413,11 +406,29 @@ class PotentialGraph:
         for node in drop:
             self._sources.pop(node, None)
 
-        # Multi-factor edge trimming: only remove edges that are stale on
-        # ALL dimensions. Mirrors the prior model's sleepstate_forget().
-        from .capacity import pressure as _pressure
-        load = _pressure(self.links, self.edge_limit)
-        threshold = 0.08 + 0.12 * load
+        # Per-node percentile edge trimming: each source node loses its
+        # least-activated edges every cycle, freeing budget for new connections.
+        # Activation count = co-occurrence weight + spread fire count.
+        from collections import defaultdict as _dd
+        node_edges = _dd(list)  # src -> [(key, dst, activation_count)]
+        for key, row in self.rows.items():
+            src = key[0]
+            if src in drop:
+                continue
+            for dst, edge in row.items():
+                if dst not in drop:
+                    act = edge[_EW] + edge[_EC] if isinstance(edge, list) else float(edge)
+                    node_edges[src].append((key, dst, act))
+
+        trim_rate = self.sleep_trim / 100
+        to_remove = set()
+        for src, edges in node_edges.items():
+            n_pct = max(1, int(len(edges) * trim_rate))
+            n_over = max(0, len(edges) - self.fanout)
+            n_trim = max(n_pct, n_over)
+            edges.sort(key=lambda x: x[2])
+            for key, dst, w in edges[:n_trim]:
+                to_remove.add((key, dst))
 
         candidates = {}
         observed = set()
@@ -430,18 +441,12 @@ class PotentialGraph:
                 continue
             kept = {}
             for dst, edge in row.items():
-                if dst in drop:
-                    continue
-                w = ew(edge)
-                if isinstance(edge, list):
-                    stale = (w < threshold and edge[_ER] < threshold
-                             and edge[_EC] < 3 and edge[_EA] < threshold)
-                else:
-                    stale = w < threshold
-                if stale:
-                    trimmed += 1
+                if dst in drop or (key, dst) in to_remove:
+                    if (key, dst) in to_remove:
+                        trimmed += 1
                     continue
                 kept[dst] = edge
+                w = ew(edge)
                 if w < 4:
                     continue
                 if lag == 1 and (0 <= src < 256 or src in self.chunks) and 0 <= dst < 256:

@@ -98,11 +98,11 @@ def trial(g, env, variant, seed, budget, trace=False):
 
 
 def walkthrough(g,state):
-    """Script a feasible N8 path. No choice here contributes to trial counts."""
+    """Script a feasible containsN path. No choice here contributes to trial counts."""
     q=Factoids(state)
     if 'retry' in state:
         state['current']=state.pop('retry')
-    state['stage']='N8'
+    state['pool_tasks'][state['current']]='containsN'
     reader=Reader(g,q)
     print('Scripted example',reader.raw)
     endpoint=reader.raw.rindex(b'N')+1
@@ -129,7 +129,7 @@ def main():
     p.add_argument('--budget',type=int,default=5000)
     p.add_argument('--walkthrough', action='store_true')
     p.add_argument('--trace',action='store_true')
-    p.add_argument('--stage',choices=['N8','N','NE'],default='N8')
+    p.add_argument('--stage',choices=['containsN','N','NE'],default='containsN')
     args=p.parse_args()
     g,state=load()
     # This audit compares the historical six-lag baseline and its heuristics.
