@@ -274,7 +274,7 @@ class ActivationTail:
         # occasionally outscore hot nodes, replacing spontaneous injection.
         backward = pull + 0.01 * recency
         noise = np.random.random(size) * graph.spontaneous
-        scores = (1. + fwd) * (1. + backward) - act + noise
+        scores = fwd * (1. + backward) - act + noise
 
         for n in (*inactive, *blocked):
             if n in self.slot:
