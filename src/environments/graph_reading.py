@@ -203,8 +203,10 @@ class Reader(BufferControls):
             self._log(i)
         if i == SCAN:
             g.focus.clear()
+            self._log('|read|')
             for byte in self.raw:
                 g.activate(byte)
+                self._log(byte)
         if emitted:
             g.focus.clear()
             self.buffer.extend(emitted)
@@ -212,6 +214,7 @@ class Reader(BufferControls):
             g.stats['written_bytes'] += len(emitted)
             for byte in emitted:
                 g.activate(byte)
+                self._log(byte)
         if i == SUBMIT:
             self.last_submit = repr(bytes(self.buffer[:80]))
             g.stats['nonempty'] += int(bool(self.buffer))

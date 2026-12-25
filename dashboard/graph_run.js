@@ -169,8 +169,14 @@ const graphRun = (() => {
     const logEl=field('ActivationLog');
     if(logEl && log.length) {
       const text=log.map(t=>{
-        if(typeof t==='string') return '(ctrl:'+t+')';
-        if(t>=32&&t<127) return '['+String.fromCharCode(t)+']';
+        if(typeof t==='string') {
+          if(t==='|read|') return '\n--- read ---\n';
+          return '(ctrl:'+t+')';
+        }
+        if(t>=32&&t<127) return String.fromCharCode(t);
+        if(t===10) return '\\n';
+        if(t===13) return '\\r';
+        if(t===9) return '\\t';
         return '[0x'+t.toString(16).padStart(2,'0')+']';
       }).join('');
       logEl.textContent=text;
