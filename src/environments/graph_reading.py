@@ -180,8 +180,10 @@ class Reader(BufferControls):
     def observe(self):
         self.raw = self.env.read()
         self.graph.previous_input = None
+        self._log('|read|')
         for byte in self.raw:
             self.graph.activate(byte, external=True)
+            self._log(byte)
         self.buffer.clear()
         self.options = b' '.join(k.encode() for k in self.env.nav.offered) if hasattr(self.env,'nav') else b''
         self.reset_controls()
