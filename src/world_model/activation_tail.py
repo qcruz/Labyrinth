@@ -142,9 +142,9 @@ class ActivationTail:
                 continue
             src_act = float(self.activation[src_idx])
 
-            # Merge adjacent lag rows for fuzzy matching.
+            # Merge nearby lag rows for fuzzy matching (±LAG_FUZZ).
             merged = {}  # dst -> (edge, edge_lag)
-            for dl in (-1, 0, 1):
+            for dl in range(-3, 4):
                 check_lag = lag + dl
                 if check_lag < 1:
                     continue
@@ -263,9 +263,9 @@ class ActivationTail:
                 continue
             cidx = self.slot[ctrl]
             ctrl_pull = 0.
-            for lag in range(1, 7):
-                row = graph.rows.get((ctrl, lag))
-                if not row:
+            # Check all outgoing edges from this control at any lag.
+            for (src, lag), row in graph.rows.items():
+                if src != ctrl or lag < 1:
                     continue
                 total = sum(ew(e) for e in row.values())
                 if total <= 0:

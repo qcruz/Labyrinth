@@ -86,6 +86,7 @@ class PotentialGraph:
         self.last.update(dict.fromkeys(CONTROLS, 0))
         self.use = Counter()
         self.rows = defaultdict(dict)  # (source, lag) -> {dest: [w, r, cs, ea]}
+        self.in_count = Counter()     # dest -> total incoming edge count
         self.focus = {}
         self._sources = {}   # node -> clock tick of last activation
         self._tick_active = []  # nodes activated this tick
@@ -126,31 +127,64 @@ class PotentialGraph:
             return 'event ' + str(self.events[i])
         return repr(bytes([i]) if 0 <= i < 256 else self.chunks[i])
 
+    _LAG_FUZZ = 3  # edges within ±3 lags of an existing edge reinforce it
+
     def connect(self, source, distance, dest):
         if source == dest:
             return  # no self-edges
-        row = self.rows[source, distance]
         # Get source activation level for the activation_center field.
         src_act = 0.0
         if self.memory.half_life and source in self.memory.slot:
             src_act = float(self.memory.activation[self.memory.slot[source]])
-        if dest not in row:
-            # Enforce per-node edge cap: if at limit, drop weakest edge.
-            if self.max_edges and len(row) >= self.max_edges:
-                weakest = min(row, key=lambda d: (row[d][_EW] + row[d][_EC]) if isinstance(row[d], list) else float(row[d]))
-                del row[weakest]
-                self.links -= 1
-            self.links += 1
-            row[dest] = [1.0, max(src_act, 0.01), 0.0, 1.0]  # weight, act_center, conn_str, edge_act
-        else:
-            edge = row[dest]
+
+        # Fuzzy dedup: check if source→dest already exists within ±LAG_FUZZ.
+        existing_row = None
+        existing_lag = None
+        for dl in range(-self._LAG_FUZZ, self._LAG_FUZZ + 1):
+            check_lag = distance + dl
+            if check_lag < 1:
+                continue
+            row = self.rows.get((source, check_lag))
+            if row and dest in row:
+                existing_row = row
+                existing_lag = check_lag
+                break
+
+        if existing_row is not None:
+            # Reinforce existing edge.
+            edge = existing_row[dest]
             edge[_EW] += 1.0
-            # EMA update of activation_center toward current source activation.
             alpha = 0.1
             edge[_EAC] += alpha * (max(src_act, 0.01) - edge[_EAC])
-            edge[_EA] = 1.0  # reset edge_activation on co-occurrence
+            edge[_EA] = 1.0
             if edge[_EW] == self.form_threshold:
-                self._try_form(source, distance, dest)
+                self._try_form(source, existing_lag, dest)
+        else:
+            # New edge. Enforce incoming edge cap on dest.
+            if self.max_edges and self.in_count[dest] >= self.max_edges:
+                self._evict_weakest_incoming(dest)
+            row = self.rows[source, distance]
+            row[dest] = [1.0, max(src_act, 0.01), 0.0, 1.0]
+            self.links += 1
+            self.in_count[dest] += 1
+
+    def _evict_weakest_incoming(self, dest):
+        """Remove the weakest incoming edge to dest across all sources/lags."""
+        weakest_key = None
+        weakest_strength = float('inf')
+        for key, row in self.rows.items():
+            if dest in row:
+                edge = row[dest]
+                s = (edge[_EW] + edge[_EC]) if isinstance(edge, list) else float(edge)
+                if s < weakest_strength:
+                    weakest_strength = s
+                    weakest_key = key
+        if weakest_key is not None:
+            del self.rows[weakest_key][dest]
+            if not self.rows[weakest_key]:
+                del self.rows[weakest_key]
+            self.links -= 1
+            self.in_count[dest] -= 1
 
     def _try_form(self, source, distance, dest):
         """Form a compound node when an edge crosses the formation threshold.
@@ -275,9 +309,9 @@ class PotentialGraph:
             lag = self.clock - src_tick
             if lag < 1:
                 continue
-            # Fuzzy lag matching: check lag-1, lag, lag+1.
+            # Fuzzy lag matching: check ±3.
             merged = {}
-            for dl in (-1, 0, 1):
+            for dl in range(-3, 4):
                 check_lag = lag + dl
                 if check_lag < 1:
                     continue
@@ -497,5 +531,10 @@ class PotentialGraph:
             self.promote(key, 'sleep_chunks' if isinstance(key, bytes) else 'sleep_events')
             if key in observed:
                 self.stats['read_formed'] += 1
+        # Rebuild incoming edge counts after trimming.
+        self.in_count = Counter()
+        for row in self.rows.values():
+            for dst in row:
+                self.in_count[dst] += 1
         self.index()
         self.memory.compact(self)

@@ -76,6 +76,8 @@ def load():
                 row[dst] = [float(val), 0.5, 0.0, 0.0]
         g.rows[a,d] = row
         g.links += len(row)
+        for dst in row:
+            g.in_count[dst] += 1
     g.index()
     return g, data['state']
 
