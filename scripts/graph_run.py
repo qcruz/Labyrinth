@@ -109,6 +109,7 @@ def run(cfg):
             g.sleep_trim = cfg['sleep_trim']
         if 'fanout' in cfg:
             g.fanout = cfg['fanout']
+            g.max_edges = cfg['fanout']
         if 'half_life' in cfg:
             g.memory = ActivationTail(cfg['half_life'])
         if cfg.get('change_stage') and cfg['mode']=='training' and cfg['stage'] != state['stage']:

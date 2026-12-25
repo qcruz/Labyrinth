@@ -74,6 +74,7 @@ class PotentialGraph:
                  exploration=.5, spontaneous=.15, seed=None, half_life=16,
                  form_threshold=FORM_THRESHOLD, sleep_trim=0.5):
         self.limit, self.edge_limit, self.fanout = limit, edge_limit, fanout
+        self.max_edges = fanout  # per-node edge cap, adjustable
         self.exploration, self.spontaneous = exploration, spontaneous
         self.form_threshold = form_threshold
         self.sleep_trim = sleep_trim
@@ -134,6 +135,11 @@ class PotentialGraph:
         if self.memory.half_life and source in self.memory.slot:
             src_act = float(self.memory.activation[self.memory.slot[source]])
         if dest not in row:
+            # Enforce per-node edge cap: if at limit, drop weakest edge.
+            if self.max_edges and len(row) >= self.max_edges:
+                weakest = min(row, key=lambda d: (row[d][_EW] + row[d][_EC]) if isinstance(row[d], list) else float(row[d]))
+                del row[weakest]
+                self.links -= 1
             self.links += 1
             row[dest] = [1.0, max(src_act, 0.01), 0.0, 1.0]  # weight, act_center, conn_str, edge_act
         else:
@@ -441,7 +447,7 @@ class PotentialGraph:
         to_remove = set()
         for src, edges in node_edges.items():
             n_pct = max(1, int(len(edges) * trim_rate))
-            n_over = max(0, len(edges) - self.fanout)
+            n_over = max(0, len(edges) - self.max_edges) if self.max_edges else 0
             n_trim = max(n_pct, n_over)
             edges.sort(key=lambda x: x[2])
             for key, dst, w in edges[:n_trim]:
