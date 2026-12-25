@@ -141,16 +141,7 @@ class BufferControls:
         self.graph.focus.clear()
 
     def blocked(self):
-        unavailable = set()
-        if not self.buffer:
-            unavailable.update(NEED_DRAFT)
-        if not self.staged:
-            unavailable.update(NEED_STAGE)
-        if not self.undo:
-            unavailable.add(ID['rewind'])
-        if not self.options:
-            unavailable.update((ID['optionState'], ID['suppress']))
-        return unavailable
+        return set()  # All controls always selectable; they fail silently if prerequisites aren't met
 
     def apply(self, i):
         """Resolve against the pre-action state. Return bytes to append."""

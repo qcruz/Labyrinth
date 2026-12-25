@@ -70,11 +70,11 @@ def _row_total(row):
 
 
 class PotentialGraph:
-    def __init__(self, limit=46000, edge_limit=1200000, fanout=2048,
+    def __init__(self, limit=46000, edge_limit=1200000, edge_cap=2048,
                  exploration=.5, spontaneous=.15, seed=None, half_life=16,
                  form_threshold=FORM_THRESHOLD, sleep_trim=0.5):
-        self.limit, self.edge_limit, self.fanout = limit, edge_limit, fanout
-        self.max_edges = fanout  # per-node edge cap, adjustable
+        self.limit, self.edge_limit, self.edge_cap = limit, edge_limit, edge_cap
+        self.max_edges = edge_cap  # per-node incoming edge cap, adjustable
         self.exploration, self.spontaneous = exploration, spontaneous
         self.form_threshold = form_threshold
         self.sleep_trim = sleep_trim
@@ -87,6 +87,7 @@ class PotentialGraph:
         self.use = Counter()
         self.rows = defaultdict(dict)  # (source, lag) -> {dest: [w, r, cs, ea]}
         self.in_count = Counter()     # dest -> total incoming edge count
+        self.in_edges = defaultdict(set)  # dest -> {(source, lag), ...} reverse index
         self.focus = {}
         self._sources = {}   # node -> clock tick of last activation
         self._tick_active = []  # nodes activated this tick
@@ -167,13 +168,15 @@ class PotentialGraph:
             row[dest] = [1.0, max(src_act, 0.01), 0.0, 1.0]
             self.links += 1
             self.in_count[dest] += 1
+            self.in_edges[dest].add((source, distance))
 
     def _evict_weakest_incoming(self, dest):
-        """Remove the weakest incoming edge to dest across all sources/lags."""
+        """Remove the weakest incoming edge to dest using reverse index."""
         weakest_key = None
         weakest_strength = float('inf')
-        for key, row in self.rows.items():
-            if dest in row:
+        for key in self.in_edges.get(dest, ()):
+            row = self.rows.get(key)
+            if row and dest in row:
                 edge = row[dest]
                 s = (edge[_EW] + edge[_EC]) if isinstance(edge, list) else float(edge)
                 if s < weakest_strength:
@@ -185,6 +188,7 @@ class PotentialGraph:
                 del self.rows[weakest_key]
             self.links -= 1
             self.in_count[dest] -= 1
+            self.in_edges[dest].discard(weakest_key)
 
     def _try_form(self, source, distance, dest):
         """Form a compound node when an edge crosses the formation threshold.
@@ -352,6 +356,9 @@ class PotentialGraph:
             scores = self.memory.candidates(self, blocked, INACTIVE_CONTROLS, ACTIVE_CONTROLS)
         else:
             scores = self.potentials()
+        # Only actionable nodes: controls (256-275) and raw bytes (0-255).
+        # Chunks/events contribute to forward potential but are never selected.
+        scores = {i: v for i, v in scores.items() if i < BASE}
         for i in INACTIVE_CONTROLS:
             scores.pop(i, None)
         for i in blocked:
@@ -531,10 +538,12 @@ class PotentialGraph:
             self.promote(key, 'sleep_chunks' if isinstance(key, bytes) else 'sleep_events')
             if key in observed:
                 self.stats['read_formed'] += 1
-        # Rebuild incoming edge counts after trimming.
+        # Rebuild incoming edge counts and reverse index after trimming.
         self.in_count = Counter()
-        for row in self.rows.values():
+        self.in_edges = defaultdict(set)
+        for key, row in self.rows.items():
             for dst in row:
                 self.in_count[dst] += 1
+                self.in_edges[dst].add(key)
         self.index()
         self.memory.compact(self)

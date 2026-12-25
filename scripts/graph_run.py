@@ -34,7 +34,9 @@ def save(g, state):
     data = dict(state=state, read_pairs=list(g.read_pairs), clock=g.clock, next_id=g.next_id, stats=g.stats,
                 last=g.last, use=g.use, born=g.born, events=g.events,
                 chunks={i: v.hex() for i,v in g.chunks.items()},
-                settings=dict(limit=g.limit, edge_limit=g.edge_limit, fanout=g.fanout,
+                memory_maps=dict(freq=g.memory._freq_map, avg=g.memory._avg_map,
+                                 avg_incoming=g.memory._avg_incoming_map),
+                settings=dict(limit=g.limit, edge_limit=g.edge_limit, edge_cap=g.edge_cap,
                               exploration=g.exploration, spontaneous=g.spontaneous, half_life=g.memory.half_life,
                               form_threshold=g.form_threshold, sleep_trim=g.sleep_trim),
 )
@@ -54,7 +56,10 @@ def save(g, state):
 def load():
     with gzip.open(SAVE, 'rt') as f:
         data = json.load(f)
-    g = PotentialGraph(**data['settings'])
+    settings = data['settings']
+    if 'fanout' in settings and 'edge_cap' not in settings:
+        settings['edge_cap'] = settings.pop('fanout')
+    g = PotentialGraph(**settings)
     g.clock, g.next_id = data['clock'], data['next_id']
     g.stats.update(data['stats'])
     g.read_pairs = {tuple(row) for row in data['read_pairs']}
@@ -78,7 +83,27 @@ def load():
         g.links += len(row)
         for dst in row:
             g.in_count[dst] += 1
+            g.in_edges[dst].add((a, d))
     g.index()
+    # Restore persisted ActivationTail maps (fire frequency, signal averages).
+    mm = data.get('memory_maps', {})
+    if mm.get('freq'):
+        g.memory._freq_map = {int(k): v for k, v in mm['freq'].items()}
+    elif g.clock > 0:
+        # Bootstrap fire_freq from use counts for graphs saved before persistence.
+        # Estimate steady-state: node fired every (clock/use) ticks with 0.99 decay.
+        from math import log
+        for node, count in g.use.items():
+            if count > 0:
+                avg_gap = max(g.clock / count, 1)
+                decay_per_gap = 0.99 ** avg_gap
+                # Steady-state of geometric series: 1 / (1 - r)
+                steady = 1.0 / max(1.0 - decay_per_gap, 0.001)
+                g.memory._freq_map[node] = min(steady, 200.0)
+    if mm.get('avg'):
+        g.memory._avg_map = {int(k): v for k, v in mm['avg'].items()}
+    if mm.get('avg_incoming'):
+        g.memory._avg_incoming_map = {int(k): v for k, v in mm['avg_incoming'].items()}
     return g, data['state']
 
 
@@ -100,7 +125,7 @@ def run(cfg):
                            spontaneous=cfg['spontaneous'], half_life=cfg.get('half_life', 16),
                            form_threshold=cfg.get('form_threshold', DEFAULT_FORM_THRESHOLD),
                            sleep_trim=cfg.get('sleep_trim', 0.5),
-                           fanout=cfg.get('fanout', 2048))
+                           edge_cap=cfg.get('edge_cap', cfg.get('fanout', 2048)))
         state = dict(stage=cfg['stage'])
     else:
         g, state = load()
@@ -109,8 +134,11 @@ def run(cfg):
             g.form_threshold = cfg['form_threshold']
         if 'sleep_trim' in cfg:
             g.sleep_trim = cfg['sleep_trim']
-        if 'fanout' in cfg:
-            g.fanout = cfg['fanout']
+        if 'edge_cap' in cfg:
+            g.edge_cap = cfg['edge_cap']
+            g.max_edges = cfg['edge_cap']
+        elif 'fanout' in cfg:  # backwards compat with old configs
+            g.edge_cap = cfg['fanout']
             g.max_edges = cfg['fanout']
         if 'half_life' in cfg:
             g.memory = ActivationTail(cfg['half_life'])
@@ -164,7 +192,7 @@ def run(cfg):
         controls = sum(delta[k] for k in CONTROLS.values())
         return dict(growth_version=2, mode=mode(), end=g.stats['actions'], stage=state['stage'] if mode()=='training' else env.page,
                     spike_rate=g.spontaneous, half_life=g.memory.half_life,
-                    form_threshold=g.form_threshold, sleep_trim=g.sleep_trim, sleep_every=sleep_every, fanout=g.fanout,
+                    form_threshold=g.form_threshold, sleep_trim=g.sleep_trim, sleep_every=sleep_every, edge_cap=g.edge_cap,
                     selected=controls-delta['spontaneous'], counts=delta)
 
     def edge_health():
@@ -220,9 +248,10 @@ def run(cfg):
                          for i in ACTIVE_CONTROLS if i in g.memory.slot},
                      prompt=reader.raw.decode('utf8','replace')[:500],
                      stage=state['stage'], wins=state.get('wins',0), reviewing='retry' in state and mode()=='training',
-                     unique=len(state.get('passed',[])), budget=None if continuous else cfg['actions'],
+                     unique=len(state.get('passed',[])), seen=len(state.get('seen',[])),
+                     budget=None if continuous else cfg['actions'],
                      continuous=continuous, spike_rate=g.spontaneous, saved_at=saved_at,
-                     form_threshold=g.form_threshold, sleep_trim=g.sleep_trim, sleep_every=sleep_every, fanout=g.fanout,
+                     form_threshold=g.form_threshold, sleep_trim=g.sleep_trim, sleep_every=sleep_every, edge_cap=g.edge_cap,
                      windows=windows[-6:],
                      partial=snapshot_window(),
                      edge_health=edge_health() if g.stats['actions'] % 100 < 2 else None,
@@ -230,6 +259,8 @@ def run(cfg):
                               for i in ACTIVE_CONTROLS},
                      attempt_accuracy=round(g.stats['submit_correct'] / max(1, g.stats['submit_attempts']), 4),
                      submit_attempts=g.stats['submit_attempts'], submit_correct=g.stats['submit_correct'],
+                     forced_submits=g.stats['forced_submits'], byte_answers=g.stats['byte_answers'],
+                     step_cap=30,
                      activation_log=reader.activation_log[-2000:]))
     last_save, saved_at = checkpoint()
     rotate_graph(ROOT)

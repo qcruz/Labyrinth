@@ -1,21 +1,26 @@
-"""Pool-based graph curriculum shared by the dashboard and training environment."""
+"""Tiered graph curriculum shared by the dashboard and training environment."""
 
-# Control training pool — stage types assigned to individual questions.
-CONTROL_STAGES = ('control', 'submit', 'write', 'nonempty', 'byte',
-                  'multibyte', 'digit', 'letter', 'upper', 'containsUpper',
-                  'containsN', 'N', 'NE', 'NEX', 'NEXT')
+# Difficulty tiers — 10 questions each, easiest to hardest.
+TIERS = ('control', 'submit', 'write', 'nonempty', 'byte',
+         'multibyte', 'digit', 'letter', 'upper', 'containsUpper',
+         'containsN', 'N', 'NE', 'NEX', 'NEXT',
+         'copy1', 'copy2', 'copyAnswer',
+         'predict1', 'predict2', 'answer')
+
+SLOTS_PER_TIER = 10
 
 # Stages that require text to contain a specific word.
 CONTAINS = {'containsN': ('N', None)}
 WORDS = ('N', 'NE', 'NEX', 'NEXT')
 
-# Fill-in-the-blank stages — answer-dependent, after pool graduation.
+# Fill-in-the-blank stages — answer-dependent.
 COPY = {'copy1': 1, 'copy2': 2, 'copyAnswer': None}
 HIDDEN = {'predict1': 1, 'predict2': 2, 'answer': None}
-FILL_STAGES = (*COPY, *HIDDEN)
 
-# All stages for dashboard display and validation.
-STAGES = ('pool', *CONTROL_STAGES, *FILL_STAGES)
+# Legacy aliases for imports that reference old names.
+CONTROL_STAGES = TIERS[:15]
+FILL_STAGES = TIERS[15:]
+STAGES = TIERS
 
 INSTRUCTIONS = {
     'pool': 'Control training pool.',
@@ -37,7 +42,7 @@ INSTRUCTIONS = {
 }
 
 
-def accepts(stage, output, target, wrote=False):
+def accepts(stage, output, target):
     if stage in CONTAINS:
         word, limit = CONTAINS[stage]
         return word.encode() in output and (limit is None or len(output) <= limit)
@@ -56,5 +61,5 @@ def accepts(stage, output, target, wrote=False):
         return len(output) == 1 and output[0:1].isalpha() and output[0:1].isupper()
     if stage == 'containsUpper':
         return any(bytes([b]).isalpha() and bytes([b]).isupper() for b in output)
-    return {'control': True, 'submit': True, 'write': wrote,
+    return {'control': True, 'submit': True, 'write': bool(output),
             'nonempty': bool(output), 'byte': len(output) == 1}[stage]

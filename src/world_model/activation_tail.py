@@ -258,34 +258,37 @@ class ActivationTail:
 
         # Compute backward pull for ALL registered controls, not just
         # those with forward signal. Check outgoing edges at small lags.
-        for ctrl in controls:
-            if ctrl in blocked or ctrl not in self.slot:
+        # Build per-source index to avoid scanning all rows per control.
+        ctrl_set = set(controls) - set(blocked)
+        for (src, lag), row in graph.rows.items():
+            if src not in ctrl_set or lag < 1 or src not in self.slot:
                 continue
-            cidx = self.slot[ctrl]
-            ctrl_pull = 0.
-            # Check all outgoing edges from this control at any lag.
-            for (src, lag), row in graph.rows.items():
-                if src != ctrl or lag < 1:
-                    continue
-                total = sum(ew(e) for e in row.values())
-                if total <= 0:
-                    continue
-                for dst, edge in row.items():
-                    r = recency_map.get(dst)
-                    if r is not None:
-                        ctrl_pull += (ew(edge) / total) * r / lag ** .5
-            pull[cidx] = ctrl_pull
+            total = sum(ew(e) for e in row.values())
+            if total <= 0:
+                continue
+            cidx = self.slot[src]
+            for dst, edge in row.items():
+                r = recency_map.get(dst)
+                if r is not None:
+                    pull[cidx] += (ew(edge) / total) * r / lag ** .5
 
         # All signals normalized to [0, 1]:
         #   forward:      already [0, 1] from 1 - exp(-ratio)
         #   backward:     squashed to [0, 1]
         #   activation:   already [0, 1] (set to 1.0, decays)
-        #   inverse_freq: 1 - fire_freq; rarely-fired nodes ≈ 1, frequent ≈ 0
+        #   inverse_freq: 1/(1+fire_freq); rarely-fired nodes ≈ 1, frequent ≈ 0
         #   noise:        uniform [0.01, 1.0] — exploration, can beat any signal
+        #
+        # Normalize base to [0, 1] by dividing by max, preserving relative
+        # differences. Clamping destroyed forward signal differentiation.
         backward_raw = pull + 0.01 * recency
         backward = 1. - np.exp(-backward_raw)
         inv_freq = 1. / (1. + self.fire_freq[:size])
         base = fwd * (1. + backward) - act + inv_freq
+        base = np.clip(base, 0., None)  # floor at 0, no ceiling
+        bmax = base.max()
+        if bmax > 0:
+            base /= bmax  # normalize to [0, 1]
         noise = 0.01 + 0.99 * np.random.random(size)
         scores = base + noise
 

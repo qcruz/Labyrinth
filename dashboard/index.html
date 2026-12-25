@@ -205,7 +205,7 @@
 <label title="Edge co-occurrence count before forming a compound node.">Form threshold <input id="graphFormThreshold" type="number" min="2" max="100" step="1" value="4" style="width:60px"></label>
 <label title="Percentage of learned nodes trimmed per sleep cycle.">Sleep trim % <input id="graphSleepTrim" type="number" min="0.1" max="20" step="0.1" value="0.5" style="width:65px"></label>
 <label title="Run sleep every N actions.">Sleep every <input id="graphSleepEvery" type="number" min="100" max="100000" step="100" value="1000" style="width:80px"> actions</label>
-<label title="Max edges per source-lag row.">Fanout <input id="graphFanout" type="number" min="64" max="100000" step="64" value="2048" style="width:80px"></label>
+<label title="Max incoming edges per node.">Edge cap <input id="graphEdgeCap" type="number" min="64" max="100000" step="64" value="2048" style="width:80px"></label>
 <label title="Randomize tunables on each fresh run to explore different configs."><input type="checkbox" id="graphRandomize"> Randomize on new</label>
 <button id="graphSaveConfig">Save config</button>
 </div>

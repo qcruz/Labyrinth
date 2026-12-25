@@ -69,9 +69,9 @@ const graphRun = (() => {
       field('SleepEvery').value=d.sleep_every;
       field('SleepEvery').dataset.loaded='1';
     }
-    if(!field('Fanout').dataset.loaded && d.fanout!=null){
-      field('Fanout').value=d.fanout;
-      field('Fanout').dataset.loaded='1';
+    if(!field('EdgeCap').dataset.loaded && d.edge_cap!=null){
+      field('EdgeCap').value=d.edge_cap;
+      field('EdgeCap').dataset.loaded='1';
     }
     if(d.stages && !field('Stage').dataset.ready) {
       field('Stage').replaceChildren(...Object.entries(d.stages).map(([k,v])=>new Option(v,k)));
@@ -145,7 +145,9 @@ const graphRun = (() => {
     const totalOrganic=Object.values(organic).reduce((n,v)=>n+v,0);
     const totalCtrl=Object.values(d.control_groups||{}).flat().reduce((n,k)=>n+(r[k]||0),0);
     const eh=d.edge_health||d._edge_health||{};
-    const cards = [['Question passes',fmt(s.passes)],['Attempt accuracy',d.submit_attempts ? (100*d.attempt_accuracy).toFixed(1)+'% ('+fmt(d.submit_correct)+'/'+fmt(d.submit_attempts)+')' : '—'],['Unique passed',fmt(d.unique)],
+    const cards = [['Question passes',fmt(s.passes)],['Attempt accuracy',d.submit_attempts ? (100*d.attempt_accuracy).toFixed(1)+'% ('+fmt(d.submit_correct)+'/'+fmt(d.submit_attempts)+')' : '—'],
+                   ['Slots passed',fmt(d.unique)],['Seen pool',fmt(d.seen)],
+                   ['Forced submits',fmt(d.forced_submits)],['Byte escapes',fmt(d.byte_answers)],
                    ['Organic controls',fmt(totalOrganic)+' / '+fmt(totalCtrl)+' ('+share(totalOrganic,totalCtrl)+')'],
                    ['Nodes',fmt(d.nodes)+' / '+fmt(d.limit)],['Directed edges',fmt(d.edges)],
                    ['Edge fire rate',eh.fire_rate!=null?eh.fire_rate+'%':'…'],
@@ -228,7 +230,7 @@ const graphRun = (() => {
       const body={action, change_stage:field('ChangeStage').checked, continuous:field('Continuous').checked, randomize:field('Randomize').checked, mode:field('Mode').value, stage:field('Stage').value,
         limit:field('Limit').value, actions:field('Budget').value,
         exploration:field('Age').value, half_life:field('HalfLife').valueAsNumber, spontaneous:Number(field('Random').value)/100,
-        form_threshold:Number(field('FormThreshold').value), sleep_trim:Number(field('SleepTrim').value), sleep_every:Number(field('SleepEvery').value), fanout:Number(field('Fanout').value)};
+        form_threshold:Number(field('FormThreshold').value), sleep_trim:Number(field('SleepTrim').value), sleep_every:Number(field('SleepEvery').value), edge_cap:Number(field('EdgeCap').value)};
       const res=await fetch('/graph-run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       const reply=await res.json();
       if(!reply.ok) throw Error(reply.error);
@@ -244,7 +246,7 @@ const graphRun = (() => {
     field('Message').textContent='';
     try {
       const body={action:'save_config', form_threshold:Number(field('FormThreshold').value),
-        sleep_trim:Number(field('SleepTrim').value), sleep_every:Number(field('SleepEvery').value), fanout:Number(field('Fanout').value)};
+        sleep_trim:Number(field('SleepTrim').value), sleep_every:Number(field('SleepEvery').value), edge_cap:Number(field('EdgeCap').value)};
       const reply=await (await fetch('/graph-run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();
       if(!reply.ok) throw Error(reply.error);
       field('Message').textContent='Config saved';

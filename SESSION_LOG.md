@@ -2,6 +2,105 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 117 · 25 December 2026 · Tiered curriculum, scoring fixes, tier advancement
+
+**Scope.** Fix model stuck in endless loops — redesign question flow with tiered curriculum, fix scoring that produced pure noise, fix tier advancement that never progressed.
+
+### Tiered Curriculum System
+
+Replaced flat question pool with 21-tier difficulty progression (`scripts/graph_stages.py`):
+
+```
+control → submit → write → nonempty → byte → multibyte → digit → letter →
+upper → containsUpper → containsN → N → NE → NEX → NEXT →
+copy1 → copy2 → copyAnswer → predict1 → predict2 → answer
+```
+
+Each tier has 10 required slots with random feed text from the question bank. The `Factoids` class (`src/environments/graph_reading.py`) manages slots, seen/passed tracking, and tier advancement:
+
+- **Correct on new required slot**: mark passed, increment wins, check tier completion
+- **All 10 required passed**: advance to next tier, create 10 new required slots
+- **Correct on review slot**: create bonus slot with fresh text (no tier advancement)
+- **Wrong answer**: jump to random slot from seen pool
+- **Non-control selected**: treated as wrong answer (byte escape), skip question
+
+### Question Flow Redesign
+
+`Reader.step()` rewritten with two paths:
+
+1. **Non-control selected** = wrong answer. Fire the byte, skip to a random seen question. Tracked as `byte_answers`.
+2. **Control selected** = program step. Execute the control, continue building answer. 30-step cap (`STEP_CAP`) triggers forced submit. No blocked controls — all always selectable, fail silently if prerequisites unmet.
+
+### Scoring Fix: fire_freq Persistence
+
+**Root cause found**: `ActivationTail._freq_map` (fire frequency persistence across `clear()` calls) was never saved to disk in `graph_run.py`. Every load started with empty `_freq_map` → `fire_freq=0` for all nodes → `inv_freq=1.0` everywhere → base score clamped to 1.0 for everything → pure uniform noise selection.
+
+**Three fixes applied:**
+
+| Fix | File | Effect |
+|-----|------|--------|
+| Persist `_freq_map`, `_avg_map`, `_avg_incoming_map` | `scripts/graph_run.py` save/load | fire_freq survives restart |
+| Bootstrap from use counts on old graphs | `scripts/graph_run.py` load | Immediate values without fresh start |
+| Normalize base instead of clamp | `activation_tail.py` candidates() | `base /= max` preserves relative signal |
+
+Before: `np.clip(base, 0, 1)` destroyed differentiation (fwd=1.0 + inv=0.5 → 1.5 → clamped to 1.0, same as fwd=0.5 + inv=0.5 → 1.0). Now: normalization maps to [0,1] preserving proportional differences.
+
+### Tier Advancement Fix
+
+Correct answers always created a new bonus slot and jumped to it, never returning to unpassed required slots. The model endlessly chained bonus slots on easy tiers (control, submit) without completing the 10 required. Fixed: after correct answer, next question is a random unpassed required slot if any remain. Bonus slots only created when all required are passed.
+
+### Reverse Index for Edge Eviction
+
+`_evict_weakest_incoming()` was scanning all 75k rows (O(all_edges)) to find incoming edges for a single node. Added `in_edges[dest] → {(source, lag)}` reverse index for O(incoming) eviction. Maintained in `connect()`, `sleep()`, and `load()`.
+
+### Rename: fanout → edge_cap
+
+Renamed throughout: `potential.py`, `graph_run.py`, `graph_job.py`, `graph_run.js`, `index.html`. Load migration handles old `fanout` key.
+
+### Selection Pool Filtering
+
+`select()` now filters to `i < BASE` — only bytes (0-255) and controls (256-275). Chunks and events (~1500 nodes) contributed to forward potential but were competing in selection, diluting control probability from ~33% to ~1.3%.
+
+### Results
+
+| Metric | Before | After |
+|--------|--------|-------|
+| Throughput | 0.06 actions/sec | 6.1 actions/sec |
+| Control selection % | ~1.3% (noise) | 96% |
+| Dead controls | Most monopolized | All 20 active, even distribution |
+| Tier advancement | Stuck at tier 1 | Reached tier 5 (`byte`) in 40 min |
+| Forced submits | N/A | 5 / 14,655 actions |
+
+**Live run after fixes** (13,930 actions, 40 min):
+
+| KPI | Value |
+|-----|-------|
+| Stage | `byte` (tier 5/21) |
+| Submit accuracy | 11.4% (116/1018) |
+| Unique passed | 48 slots |
+| Seen pool | 50 |
+| Non-empty submits | 50% |
+| Byte escapes | 4.2% of actions |
+
+Accuracy declined from 14.1% (10K window) to 5.6% (current partial) as the `byte` tier requires exactly 1 byte — harder than earlier tiers that accept any submit.
+
+### Files Changed
+
+- `src/environments/graph_reading.py` — Factoids tiered curriculum, Reader step rewrite
+- `src/environments/graph_controls.py` — blocked() returns empty set
+- `src/world_model/activation_tail.py` — normalize instead of clamp, fire_freq fix
+- `src/world_model/potential.py` — reverse index, edge_cap rename, selection filtering
+- `scripts/graph_stages.py` — 21 tiers, SLOTS_PER_TIER, accepts()
+- `scripts/graph_run.py` — save/load memory maps, bootstrap, edge_cap migration
+- `scripts/test_graph_curriculum.py` — 12 tests for tiered curriculum
+- `dashboard/graph_run.js` — new KPIs, fanout→edge_cap
+- `dashboard/graph_job.py` — fanout→edge_cap
+- `dashboard/index.html` — fanout→edge_cap label
+
+**Next session:** Monitor `byte` tier learning. Trace successful vs failed 1-byte submissions to see if productive control sequences emerge. Check whether cs_incoming on controls grows over time (indicates learned contextual patterns).
+
+---
+
 ## Session 116 · 23 December 2026 · Rich edge activation, control scoring and organic selection
 
 **Scope.** Port edge-level activation mechanics from the prior token-graph world model into the graph-only PotentialGraph learner. Diagnose and fix the near-zero organic control selection rate that kept unique question passes stuck at 56-58.
