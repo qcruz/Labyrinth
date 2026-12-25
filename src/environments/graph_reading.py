@@ -188,8 +188,8 @@ class Reader(BufferControls):
 
     def _log(self, token):
         self.activation_log.append(token)
-        if len(self.activation_log) > 500:
-            del self.activation_log[:250]
+        if len(self.activation_log) > 5000:
+            del self.activation_log[:2500]
 
     def step(self):
         g = self.graph
