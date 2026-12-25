@@ -226,7 +226,8 @@ def run(cfg):
                      organic={CONTROLS[i]: g.stats[CONTROLS[i]] - g.stats.get('assisted_'+CONTROLS[i], 0)
                               for i in ACTIVE_CONTROLS},
                      attempt_accuracy=round(g.stats['submit_correct'] / max(1, g.stats['submit_attempts']), 4),
-                     submit_attempts=g.stats['submit_attempts'], submit_correct=g.stats['submit_correct']))
+                     submit_attempts=g.stats['submit_attempts'], submit_correct=g.stats['submit_correct'],
+                     activation_log=reader.activation_log[-200:]))
     last_save, saved_at = checkpoint()
     rotate_graph(ROOT)
     report('Running')

@@ -173,6 +173,7 @@ class Reader(BufferControls):
         self.buffer = bytearray()
         self.last = ''
         self.last_submit = None
+        self.activation_log = []  # rolling log of activated tokens, capped
         graph.boundary()
         self.observe()
 
@@ -185,12 +186,21 @@ class Reader(BufferControls):
         self.options = b' '.join(k.encode() for k in self.env.nav.offered) if hasattr(self.env,'nav') else b''
         self.reset_controls()
 
+    def _log(self, token):
+        self.activation_log.append(token)
+        if len(self.activation_log) > 500:
+            del self.activation_log[:250]
+
     def step(self):
         g = self.graph
         i = g.select(self.blocked())
         self.last = g.label(i)
         emitted = self.apply(i) if i in CONTROLS else b''
         g.fire(i)
+        if i in CONTROLS:
+            self._log(CONTROLS[i])
+        elif 0 <= i < 256:
+            self._log(i)
         if i == SCAN:
             g.focus.clear()
             for byte in self.raw:

@@ -165,6 +165,17 @@ const graphRun = (() => {
     }));
     field('Observation').textContent=d.prompt || 'No observation yet';
     field('Output').textContent='Target '+(d.target||'—')+' · Staged '+(d.staged||'—')+' · Buffer '+(d.buffer||'—')+' · Last submit '+(d.last_submit||'—');
+    const log=d.activation_log||[];
+    const logEl=field('ActivationLog');
+    if(logEl && log.length) {
+      const text=log.map(t=>{
+        if(typeof t==='string') return '(ctrl:'+t+')';
+        if(t>=32&&t<127) return '['+String.fromCharCode(t)+']';
+        return '[0x'+t.toString(16).padStart(2,'0')+']';
+      }).join('');
+      logEl.textContent=text;
+      logEl.scrollTop=logEl.scrollHeight;
+    }
     const groups=d.control_groups || {Controls:d.controls || []};
     const total=Object.values(groups).flat().reduce((n,k)=>n+(r[k]||0),0);
     const free=total-(r.spontaneous||0);
