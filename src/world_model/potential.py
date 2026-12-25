@@ -392,14 +392,27 @@ class PotentialGraph:
         self.decay_edges(1000)
 
         # Half a percent of learned nodes. Keep the constituents of live
-        # associations intact. Older IDs break ties in activation counts.
+        # associations intact. Nodes with high connection strength (confirmed
+        # predictions across their edges) are retained — they represent
+        # reliable compression patterns.
         referenced = set()
         for src, _, dst in self.events.values():
             referenced.update((src, dst))
+        # Compute total connection strength per node (src + dst edges).
+        node_cs = defaultdict(float)
+        node_edges = defaultdict(int)
+        for (src, _), row in self.rows.items():
+            for dst, edge in row.items():
+                cs = edge[_EC] if isinstance(edge, list) else 0.0
+                node_cs[src] += cs
+                node_cs[dst] += cs
+                node_edges[src] += 1
+                node_edges[dst] += 1
         learned = len(self.chunks) + len(self.events)
         eligible = (i for i in self.last if i >= BASE and i not in referenced)
         budget = max(1, int(learned * self.sleep_trim / 100))
-        drop = set(sorted(eligible, key=lambda i: (self.use[i], i))[:budget])
+        # Retain nodes with high use + connection strength + edge count.
+        drop = set(sorted(eligible, key=lambda i: (self.use[i] + node_cs[i] + node_edges[i], i))[:budget])
         for i in drop:
             self.focus.pop(i, None)
             self.last.pop(i)

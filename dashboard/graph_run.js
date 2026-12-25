@@ -251,6 +251,6 @@ const graphRun = (() => {
     } catch(e) { field('Message').textContent=e.message; }
     finally {pending=false;}
   };
-  setInterval(()=>{if(document.getElementById('tab-graph').classList.contains('active')) refresh();},2000);
+  setInterval(()=>{if(document.getElementById('tab-graph').classList.contains('active') && document.getElementById('graphAutoRefresh').checked) refresh();},2000);
   return {refresh};
 })();
