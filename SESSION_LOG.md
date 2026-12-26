@@ -2,6 +2,22 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 118 · 26 December 2026 · Hierarchical graph recognition and retention
+
+**Research question.** Can recurring patterns of bytes, actions and internal states make productive controls more likely as the graph fills up?
+
+**Finding.** In a saved graph at 5,923 actions, 12,522 of 13,506 associations could never match because the old matcher required a primary byte or control at the endpoint. References from those associations alone protected 2,221 constituents. This made graph growth a poor proxy for usable memory.
+
+**Changes.** Associations now recognize nested patterns and contribute to individual control scores. They cannot execute a sequence. Learned constituents compete independently at sleep. Missing constituents leave dormant associations. Forecast hits and misses now influence selection and retention alongside connection strength, age and use. The ±3 lag tolerance groups similar observations. It does not restrict compounds to three ticks. See the [architecture](docs/ARCHITECTURE_SPEC.md) and [formulas](docs/GRAPH_DESIGN.md).
+
+Graph only opens first. Training and sandbox share control scoring, draft operations and state observations. The curriculum adds A–N and M–Z before exact N. The dashboard separates total passes, distinct questions and frontier wins, shows successful control traces and compares winners before and after noise.
+
+**Baseline before the recognition update.** At 13,236 actions the worker recorded 277 passes in 1,009 submissions (27.5%), 187 raw byte exits and 10,257 changed winners in 13,236 paired decisions (77.5%). The frontier was uppercase while the displayed review was letter. Settings were 20,000 nodes, edge cap 384, half-life 45 ticks, formation threshold 4 and 1.5% trimming every 2,000 actions.
+
+**Verification.** 55 isolated tests passed. A short in-memory check on a saved graph recorded 318 hits in 4,430 association forecasts, including 5 in 199 forecasts to controls. This verifies that the route is active. It cannot establish improvement over the baseline. The running worker needs a stop and save followed by resume to load the changes.
+
+**Next comparison.** Hold settings fixed. Across successive sleep intervals, compare association forecasts to controls with other sources predicting controls. Within the same tier or sandbox page, compare successful rounds, distinct new questions or pages reached per 1,000 actions and the share of winners changed by noise. Check whether dormant associations accumulate. A rising hit rate with flat exploration could indicate a predictable loop.
+
 ## Session 117 · 25 December 2026 · Tiered curriculum, scoring fixes, tier advancement
 
 **Scope.** Fix model stuck in endless loops — redesign question flow with tiered curriculum, fix scoring that produced pure noise, fix tier advancement that never progressed.

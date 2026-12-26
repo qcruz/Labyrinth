@@ -12,12 +12,12 @@ from pathlib import Path
 import random as stdlib_random
 
 from scripts.graph_schedule import Schedule
-from scripts.graph_stages import TIERS, SLOTS_PER_TIER
+from scripts.graph_stages import TIERS, SLOTS_PER_TIER, curriculum
 from scripts.run_retention import rotate_graph
 from src.environments.graph_reading import Reader, Factoids, SandboxReader
-from src.world_model.activation_tail import ActivationTail
+from scripts.graph_metrics import SelectionMetrics, graph_records
 from src.world_model.potential import (PotentialGraph, CONTROLS, CONTROL_GROUPS, ACTIVE_CONTROLS,
-                                       ew, _EC, _EA, FORM_THRESHOLD as DEFAULT_FORM_THRESHOLD)
+                                       LEGACY_AGE, FORM_THRESHOLD as DEFAULT_FORM_THRESHOLD)
 
 ROOT = Path(__file__).resolve().parents[1]/'checkpoints'/'graph_only'
 SAVE = ROOT/'graph.json.gz'
@@ -33,7 +33,7 @@ def publish(info):
 
 def save(g, state):
     data = dict(state=state, read_pairs=list(g.read_pairs), clock=g.clock, next_id=g.next_id, stats=g.stats,
-                last=g.last, use=g.use, born=g.born, events=g.events,
+                last=g.last, use=g.use, created=g.created, born=g.born, events=g.events,
                 chunks={i: v.hex() for i,v in g.chunks.items()},
                 memory_maps=dict(freq=g.memory._freq_map, avg=g.memory._avg_map,
                                  avg_incoming=g.memory._avg_incoming_map),
@@ -68,6 +68,11 @@ def load():
         getattr(g,key).update({int(i): v for i,v in data[key].items()})
     g.events = {int(i): tuple(v) for i,v in data['events'].items()}
     g.chunks = {int(i): bytes.fromhex(v) for i,v in data['chunks'].items()}
+    # Old snapshots have last activation times but no creation times.
+    legacy_tick = max(0, g.clock - LEGACY_AGE)
+    for node in g.last:
+        g.created.setdefault(node, legacy_tick)
+    g.created.update({int(k): v for k, v in data.get('created', {}).items()})
     for a,d,pairs in data['rows']:
         row = {}
         for dst, val in pairs:
@@ -75,11 +80,13 @@ def load():
                 # Migrate old _ER (recency, decayed 0-1) to _EAC (activation_center).
                 # Old recency values near 0 are stale; reset to 0.5 as a neutral center.
                 # Values near 1.0 are recent and likely formed at high activation.
-                if val[1] < 0.3:
+                if 'memory_maps' not in data and val[1] < 0.3:
                     val[1] = 0.5  # neutral center for stale edges
+                if len(val) == 4:
+                    val.append(legacy_tick)
                 row[dst] = val
             else:
-                row[dst] = [float(val), 0.5, 0.0, 0.0]
+                row[dst] = [float(val), 0.5, 0.0, 0.0, legacy_tick]
         g.rows[a,d] = row
         g.links += len(row)
         for dst in row:
@@ -105,6 +112,7 @@ def load():
         g.memory._avg_map = {int(k): v for k, v in mm['avg'].items()}
     if mm.get('avg_incoming'):
         g.memory._avg_incoming_map = {int(k): v for k, v in mm['avg_incoming'].items()}
+    g.fit_state_nodes()
     return g, data['state']
 
 
@@ -120,16 +128,16 @@ def run(cfg):
             cfg['form_threshold'] = rng.randint(2, 8)
             cfg['sleep_trim'] = round(rng.uniform(0.3, 3.0), 2)
             cfg['sleep_every'] = rng.randint(5, 30) * 100
-            cfg['spontaneous'] = round(rng.uniform(0.08, 0.25), 2)
             sleep_every = cfg['sleep_every']
         g = PotentialGraph(limit=cfg['limit'], exploration=cfg['exploration'],
                            spontaneous=cfg['spontaneous'], half_life=cfg.get('half_life', 16),
                            form_threshold=cfg.get('form_threshold', DEFAULT_FORM_THRESHOLD),
                            sleep_trim=cfg.get('sleep_trim', 0.5),
                            edge_cap=cfg.get('edge_cap', cfg.get('fanout', 2048)))
-        state = dict(stage=cfg['stage'])
+        state = dict(stage=cfg['stage'], legacy_ranges=False)
     else:
         g, state = load()
+        state.setdefault('legacy_ranges', state['stage'] in TIERS[TIERS.index('N'):])
         g.spontaneous = cfg['spontaneous']
         if 'form_threshold' in cfg:
             g.form_threshold = cfg['form_threshold']
@@ -141,15 +149,19 @@ def run(cfg):
         elif 'fanout' in cfg:  # backwards compat with old configs
             g.edge_cap = cfg['fanout']
             g.max_edges = cfg['fanout']
+        for dest in g.in_edges:
+            g.trim_incoming(dest)
         if 'half_life' in cfg:
-            g.memory = ActivationTail(cfg['half_life'])
+            g.memory.set_half_life(cfg['half_life'])
         if cfg.get('change_stage') and cfg['mode']=='training' and cfg['stage'] != state['stage']:
-            state.update(stage=cfg['stage'], wins=0)
+            state.update(stage=cfg['stage'], wins=0, current=None, legacy_ranges=False)
         # Migrate old slot-based state to simple format.
         for old_key in ('slots', 'passed', 'retry', 'text_cursor'):
             state.pop(old_key, None)
         if 'cursor' not in state:
             state['cursor'] = 0
+    tiers = curriculum(state)
+    state.setdefault('unique_baseline', g.stats['submit_correct'])
     env = Factoids(state) if cfg['mode']=='training' else SandboxReader()
     schedule = Schedule(ROOT, state) if cfg['mode']=='training' else None
     training_reader = None
@@ -157,7 +169,8 @@ def run(cfg):
     session_start = None
     session_revision = None
     initial = g.stats.copy()
-    reader = Reader(g, env)
+    metrics = {key: SelectionMetrics(state, key) for key in ('training', 'sandbox')}
+    reader = Reader(g, env, metrics[cfg['mode']])
     if cfg['fresh'] and SAVE.exists():
         os.link(SAVE, ROOT/f'archive-{time.time_ns()}.json.gz')
     start = time.monotonic()
@@ -184,52 +197,31 @@ def run(cfg):
         # Sleep may have removed nodes during the session. Reactivate visible
         # context without double-counting external bytes or clearing the draft.
         g.boundary()
-        for byte in reader.raw:
-            g.activate(byte)
-        for byte in reader.buffer:
-            g.activate(byte)
+        reader.feed(reader.raw + reader.buffer, log=False)
         report('Running')
 
     def snapshot_window():
         delta = g.stats - baseline
-        controls = sum(delta[k] for k in CONTROLS.values())
         return dict(growth_version=2, mode=mode(), end=g.stats['actions'], stage=state['stage'] if mode()=='training' else env.page,
-                    spike_rate=g.spontaneous, half_life=g.memory.half_life,
+                    half_life=g.memory.half_life,
                     form_threshold=g.form_threshold, sleep_trim=g.sleep_trim, sleep_every=sleep_every, edge_cap=g.edge_cap,
-                    selected=controls-delta['spontaneous'], counts=delta)
+                    counts=delta)
 
-    def edge_health():
-        cs_nonzero = 0
-        cs_max = 0.
-        ea_nonzero = 0
-        ea_max = 0.
-        ctrl_ids = set(CONTROLS)
-        ctrl_cs_total = 0
-        ctrl_edges = 0
-        for row in g.rows.values():
-            for dst, edge in row.items():
-                if not isinstance(edge, list):
-                    continue
-                if edge[_EC] > 0:
-                    cs_nonzero += 1
-                    cs_max = max(cs_max, edge[_EC])
-                if edge[_EA] > 0.01:
-                    ea_nonzero += 1
-                    ea_max = max(ea_max, edge[_EA])
-                if dst in ctrl_ids:
-                    ctrl_edges += 1
-                    ctrl_cs_total += edge[_EC]
-        return dict(cs_nonzero=cs_nonzero, cs_max=round(cs_max, 1),
-                    ea_live=ea_nonzero, ea_max=round(ea_max, 4),
-                    ctrl_edges=ctrl_edges, ctrl_cs_total=round(ctrl_cs_total, 1),
-                    fire_rate=round(100 * cs_nonzero / max(1, g.links), 1))
+    records = None
+    refresh_records_at = 0.
 
     def checkpoint():
         save(g, state)
         return time.monotonic(), int(time.time())
     def report(status):
+        nonlocal records, refresh_records_at
+        if records is None or time.monotonic() >= refresh_records_at or (
+                status == 'Saving' and records['action'] != g.stats['actions']):
+            records = graph_records(g)
+            refresh_records_at = time.monotonic() + 60
         elapsed = time.monotonic()-start
         delta = g.stats-initial
+        nav = getattr(env, "nav", None)
         publish(dict(status=status, mode=mode(), page=env.page,
                      auto_remaining=remaining, next_sandbox=schedule.left() if schedule else None,
                      schedule_revision=schedule.config['revision'] if schedule else None,
@@ -237,7 +229,7 @@ def run(cfg):
                      chunks=len(g.chunks), events=len(g.events), stats=g.stats,
                      seconds=int(elapsed), run=delta, target=reader.last,
                      buffer=repr(bytes(reader.buffer[-48:])), staged=repr(reader.staged[:48]),
-                     last_submit=reader.last_submit, controls=[CONTROLS[i] for i in ACTIVE_CONTROLS],
+                     last_submit=reader.last_submit, last_result=reader.last_result, controls=[CONTROLS[i] for i in ACTIVE_CONTROLS],
                      control_groups=CONTROL_GROUPS, control_split=True,
                      half_life=g.memory.half_life,
                      control_activity={CONTROLS[i]:round(float(g.memory.activation[g.memory.slot[i]]),4)
@@ -245,21 +237,25 @@ def run(cfg):
                      control_detail={CONTROLS[i]: dict(
                          activation=round(float(g.memory.activation[g.memory.slot[i]]), 4),
                          forward=round(float(g.memory.forward[g.memory.slot[i]]), 4),
-                         signal=round(float(g.memory.signal[g.memory.slot[i]]), 4),
-                         avg_signal=round(float(g.memory.avg_signal[g.memory.slot[i]]), 4),
+                         frequency=round(float(g.memory.fire_freq[g.memory.slot[i]]), 4),
+                         avg_incoming=round(float(g.memory.avg_incoming[g.memory.slot[i]]), 4),
                          cs_incoming=round(float(g.memory.cs_incoming[g.memory.slot[i]]), 4))
                          for i in ACTIVE_CONTROLS if i in g.memory.slot},
                      prompt=reader.raw.decode('utf8','replace')[:500],
-                     stage=state['stage'], wins=state.get('wins',0), reviewing='retry' in state and mode()=='training',
-                     unique=TIERS.index(state['stage'])*SLOTS_PER_TIER + state.get('wins',0), seen=len(state.get('seen',[])),
+                     stage=state['stage'], wins=state.get('wins',0), reviewing=mode()=='training' and env.page != state['stage'],
+                     unique_passed=len(state.get('passed_ids', [])), unique_baseline=state['unique_baseline'],
+                     tier=tiers.index(state['stage'])+1, tiers=len(tiers), wins_needed=SLOTS_PER_TIER,
+                     progress=tiers.index(state['stage'])*SLOTS_PER_TIER + state.get('wins',0),
+                     seen=len(state.get('seen',[])),
                      budget=None if continuous else cfg['actions'],
-                     continuous=continuous, spike_rate=g.spontaneous, saved_at=saved_at,
+                     continuous=continuous, saved_at=saved_at,
                      form_threshold=g.form_threshold, sleep_trim=g.sleep_trim, sleep_every=sleep_every, edge_cap=g.edge_cap,
                      windows=windows[-6:],
                      partial=snapshot_window(),
-                     edge_health=edge_health() if g.stats['actions'] % 100 < 2 else None,
-                     organic={CONTROLS[i]: g.stats[CONTROLS[i]] - g.stats.get('assisted_'+CONTROLS[i], 0)
-                              for i in ACTIVE_CONTROLS},
+                     edge_health=records['health'], graph_records=records,
+                     selections={key: tracker.report(reader) for key, tracker in metrics.items()},
+                     offered=list(nav.offered) if nav else [],
+                     last_command=nav.last if nav else None,
                      attempt_accuracy=round(g.stats['submit_correct'] / max(1, g.stats['submit_attempts']), 4),
                      submit_attempts=g.stats['submit_attempts'], submit_correct=g.stats['submit_correct'],
                      forced_submits=g.stats['forced_submits'], byte_answers=g.stats['byte_answers'],
@@ -294,7 +290,7 @@ def run(cfg):
                 session_revision = schedule.config['revision']
                 training_reader = reader
                 env = SandboxReader()
-                reader = Reader(g,env)
+                reader = Reader(g, env, metrics['sandbox'])
                 remaining = schedule.config['duration']
                 state['since_sandbox'] = 0
                 g.stats['sandbox_sessions'] += 1

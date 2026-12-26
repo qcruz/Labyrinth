@@ -1,7 +1,5 @@
-"""Isolated signal checks. No dashboard, corpus or trainer needed."""
-from math import sqrt
+"""Isolated timing and decay checks for graph actions."""
 import unittest
-from unittest.mock import patch
 from src.world_model.potential import PotentialGraph, SCAN, SUBMIT, BASE
 
 
@@ -11,33 +9,39 @@ class ActivationTests(unittest.TestCase):
 
     def test_offsets_align(self):
         g = self.graph()
-        for src,lag in zip(b'ABC',(3,2,1)):
-            g.connect(src,lag,ord('E'))
-        with patch.object(g,'connect'):
-            g.activate(65)
-            g.activate(66)
-            self.assertNotIn(69,g.memory.slot)
-            g.activate(67)
-        self.assertAlmostEqual(g.memory.signal[g.memory.slot[69]],1+1/sqrt(2)+1/sqrt(3))
-        self.assertEqual(g.select(),69)
+        for src, lag in zip(b'ABC', (3, 2, 1)):
+            g.connect(src, lag, ord('E'))
+        for byte in b'AB':
+            g.activate(byte)
+            self.assertNotIn(69, g.memory._pending)
+        g.activate(67)
+        self.assertEqual({(src, lag) for src, lag, _ in g.memory._pending[69]},
+                         {(65, 3), (66, 2), (67, 1)})
+        g.activate(69)
+        for src, lag in zip(b'ABC', (3, 2, 1)):
+            self.assertEqual(g.rows[src, lag][69][2], 1)
 
     def test_control_and_byte_decay_together(self):
         g = self.graph()
-        g.connect(SCAN,1,SUBMIT)
-        g.connect(SCAN,1,69)
-        with patch.object(g,'connect'):
-            g.fire(SCAN)
-            for n in range(32):
-                g.activate(65)
-                if n in (15,31):
-                    expected = .5 if n==15 else .25
-                    self.assertAlmostEqual(g.memory.activation[g.memory.slot[SCAN]],expected)
-                    for dst in (SUBMIT,69):
-                        self.assertAlmostEqual(g.memory.signal[g.memory.slot[dst]],expected/2)
-                    self.assertNotIn(SUBMIT,g.potentials())
-            self.assertEqual(g.select({SUBMIT}),69)
+        g.activate(65)
+        g.fire(SCAN)
+        for n in range(32):
+            g.activate(66)
+            if n in (15, 31):
+                for node, age in [(65, n+2), (SCAN, n+1)]:
+                    self.assertAlmostEqual(g.memory.activation[g.memory.slot[node]], 2**(-age/16))
         g.boundary()
         self.assertFalse(g.memory.slot)
+
+    def test_control_predicts_next_control(self):
+        g = self.graph()
+        g.fire(SCAN)
+        g.fire(SUBMIT)
+        g.boundary()
+        g.fire(SCAN)
+        self.assertGreater(g.memory.forward[g.memory.slot[SUBMIT]], 0)
+        g.fire(SUBMIT)
+        self.assertEqual(g.rows[SCAN, 1][SUBMIT][2], 1)
 
     def test_sleep_and_repeated_sources(self):
         g = self.graph()
@@ -46,7 +50,8 @@ class ActivationTests(unittest.TestCase):
             g.connect(SCAN,1,BASE+i)
         g.fire(SCAN)
         g.fire(SCAN)
-        self.assertAlmostEqual(g.memory.activation[g.memory.slot[SCAN]],1+2**(-1/16))
+        self.assertEqual(g.memory.activation[g.memory.slot[SCAN]], 1)
+        self.assertGreater(g.memory.fire_freq[g.memory.slot[SCAN]], 1)
         g.sleep()
         self.assertNotIn(BASE,g.memory.slot)
         self.assertIn(SCAN,g.memory.slot)

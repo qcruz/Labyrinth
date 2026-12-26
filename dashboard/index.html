@@ -124,25 +124,25 @@
   .weight-table .w-shape { color: var(--muted); font-size: 10px; }
   .weight-table .w-stats { font-variant-numeric: tabular-nums; }
 </style>
-<link rel="stylesheet" href="workspace.css?v=4">
+<link rel="stylesheet" href="workspace.css?v=6">
 <link rel="stylesheet" href="world_view.css">
 </head>
 <body>
 
 <nav class="rail">
 <strong><svg viewBox="0 0 32 32"><path d="M3 23V3h26v26H3 M9 23V9h14v14h-8v-8h3"/></svg>Labyrinth</strong>
-<small>Workspace</small><button class="tab-btn active" data-tab="home" onclick="switchTab('home')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg>Overview</button>
+<small>Workspace</small><button class="tab-btn active" data-tab="graph" onclick="switchTab('graph')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6L18 12 5 18Z"/><circle cx="5" cy="6" r="2"/><circle cx="18" cy="12" r="2"/><circle cx="5" cy="18" r="2"/></svg>Graph only</button>
+<button class="tab-btn" data-tab="home" onclick="switchTab('home')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg>Overview</button>
 <button class="tab-btn" data-tab="board" onclick="switchTab('board')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3z M9 4v16 M15 4v16"/></svg>Project board</button>
-<button class="tab-btn" data-tab="graph" onclick="switchTab('graph')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6L18 12 5 18Z"/><circle cx="5" cy="6" r="2"/><circle cx="18" cy="12" r="2"/><circle cx="5" cy="18" r="2"/></svg>Graph only</button>
 <small>Diagnostics</small><button class="tab-btn" data-tab="training" onclick="switchTab('training')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 13h5l3-9 4 16 3-7h5"/></svg>Training</button>
 <button class="tab-btn" data-tab="an" onclick="switchTab('an')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 7-14 7z M3 3h4v4H3z M17 10h4v4h-4z M3 17h4v4H3z"/></svg>Action network</button>
 <button class="tab-btn" data-tab="experience" onclick="switchTab('experience')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h5v18H3z M10 3h4v18h-4z M16 4l4-1 3 17-4 1z"/></svg>Experience library</button>
 <button class="tab-btn" data-tab="wm" onclick="switchTab('wm')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10"/></svg>World model</button>
 <button class="tab-btn" data-tab="questions" onclick="switchTab('questions')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H9l-6 4z M8 9h8 M8 13h5"/></svg>Questions</button>
-<button class="tab-btn" data-tab="sandbox" onclick="switchTab('sandbox')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8 M10 3v7L3 21h18l-7-11V3 M7 15h10"/></svg>Sandbox</button>
+<button class="tab-btn" data-tab="sandbox" onclick="switchTab('sandbox')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8 M10 3v7L3 21h18l-7-11V3 M7 15h10"/></svg>Legacy sandbox</button>
 
 </nav>
-<header class="topline"><h1 id="pageName">Overview</h1>
+<header class="topline"><h1 id="pageName">Graph only</h1>
 <span class="train-status" id="trainStatus">Checking trainer…</span>
 <span id="diskWarning" role="status" style="color:#e6b85c" hidden></span>
 <button class="refresh-btn" onclick="loadData()">↻ Reload</button>
@@ -189,61 +189,87 @@
     </div>
 </div></section>
 <div class="fresh"><label id="epochRangeLabel">Chart window <select id="epochRange"></select></label><div class="status" id="statusText">Loading…</div><label><input type="checkbox" id="autoRefresh" checked> Auto refresh · 30s</label></div>
-<section class="tab-panel desk" id="tab-graph">
-<h3>Graph only · Byte exploration</h3>
+<section class="tab-panel active desk" id="tab-graph">
+<div style="display:flex;flex-wrap:wrap;align-items:center;gap:16px"><h3 id="graphStatus" style="margin:0">Waiting for graph status</h3><label style="font-size:13px"><input type="checkbox" id="graphAutoRefresh" checked> Auto refresh</label></div>
 <div class="panel">
-<p>Separate checkpoint. Resume the same graph in either environment. The controls here apply only to this experiment.</p>
 <div class="line">
 <label>Environment <select id="graphMode"><option value="training">Factoid training</option><option value="sandbox">Sandbox</option></select></label>
 <label><input type="checkbox" id="graphContinuous"> Continuous training</label>
 <label>Actions <input type="number" min="1" max="10000000" id="graphBudget" value="10000" style="width:110px"></label>
-<label title="Applies to new and resumed runs. Older controls get stronger random boosts.">Control spike % <input id="graphRandom" type="number" min="0" max="100" step=".1" value="15" style="width:65px"></label>
-<label title="Ticks include input bytes, internal activations and controls. Zero restores the original lag-only scoring.">Activation half-life <input id="graphHalfLife" type="number" min="0" max="4096" step="1" value="16" style="width:70px"> ticks</label>
-<button id="graphResume" disabled>Resume graph</button><button id="graphStop" disabled>Stop &amp; save</button>
-</div>
+<button class="solid" id="graphResume" disabled>Resume graph</button><button id="graphStop" disabled>Stop &amp; save</button>
+</div><details><summary>Graph settings</summary>
 <div class="line" style="margin-top:10px">
+<label title="Ticks include input bytes, internal activations and controls. Zero restores the original lag-only scoring.">Activation half-life <input id="graphHalfLife" type="number" min="0" max="4096" step="1" value="16" style="width:70px"> ticks</label>
 <label title="Edge co-occurrence count before forming a compound node.">Form threshold <input id="graphFormThreshold" type="number" min="2" max="100" step="1" value="4" style="width:60px"></label>
 <label title="Percentage of learned nodes trimmed per sleep cycle.">Sleep trim % <input id="graphSleepTrim" type="number" min="0.1" max="20" step="0.1" value="0.5" style="width:65px"></label>
 <label title="Run sleep every N actions.">Sleep every <input id="graphSleepEvery" type="number" min="100" max="100000" step="100" value="1000" style="width:80px"> actions</label>
 <label title="Max incoming edges per node.">Edge cap <input id="graphEdgeCap" type="number" min="64" max="100000" step="64" value="2048" style="width:80px"></label>
 <label title="Randomize tunables on each fresh run to explore different configs."><input type="checkbox" id="graphRandomize"> Randomize on new</label>
 <button id="graphSaveConfig">Save config</button>
-</div>
+</div></details>
 <div class="line" style="margin-top:14px">
 <label><input type="checkbox" id="graphAuto" disabled> Auto sandbox</label>
 <label>Every <input id="graphEvery" type="number" min="1" max="10000" value="10" style="width:74px"> thousand training actions</label>
 <label>Sandbox actions <input id="graphDuration" type="number" min="1" max="1000000" value="320" style="width:90px"></label>
 </div><p id="graphSchedule" role="status">Auto sandbox is off by default.</p>
-<details open style="margin-top:16px"><summary>Training stage and new graph settings</summary>
+<details><summary>Training stage and new graph settings</summary>
 <div class="line" style="margin-top:12px">
 <label>Start at <select id="graphStage"><option value="control">Any control</option></select></label>
 <label><input type="checkbox" id="graphChangeStage"> Use selected stage on resume (resets stage wins if changed)</label>
 </div><div class="line" style="margin-top:12px">
 <label>Nodes <input id="graphLimit" type="number" value="46000" style="width:90px"></label>
-<label>Age bonus <input id="graphAge" type="number" step=".1" value="0.5" style="width:65px"></label>
 <button id="graphNew" disabled>Start new graph</button>
 </div><p>Starting fresh archives the previous graph. Ten passes advance each training stage. Continuous training saves every two minutes until Stop &amp; save. Timed runs and sandbox stop within one hour.</p>
 </details>
 <p id="graphMessage" role="status"></p></div>
-<div style="display:flex;align-items:center;gap:16px"><h3 id="graphStatus" style="margin:0">Waiting for graph status</h3><label style="font-size:13px"><input type="checkbox" id="graphAutoRefresh" checked> Auto refresh</label></div>
+<section class="primary-kpis" id="graphProgress" aria-label="Training progress"></section>
 <section class="primary-kpis" id="graphKpis"></section>
+<div class="panel">
+<div class="line"><h3>Selection and outcomes</h3><label>History <select id="graphHistory"><option value="">Live environment</option><option value="training">Training</option><option value="sandbox">Sandbox</option></select></label><label>Compare <select id="graphScope"><option value="">All rounds</option></select></label></div>
+<p id="graphSelectionNote"></p>
+<div class="graph-scroll"><table><thead><tr><th>Choices in round</th><th>Rounds</th><th>Submits</th><th>Successes</th><th>Success / round</th><th>Success / submit</th></tr></thead><tbody id="graphComparison"></tbody></table></div>
+<details><summary>Recent decisions · before noise → selected</summary><pre id="graphTrace"></pre></details>
+<details><summary>Successful sequences · last five per stage or page</summary>
+<p>Rank is the selected action’s position before noise. Each step shows the resulting stage and buffer, previewed up to 48 bytes.</p>
+<pre id="graphSuccessTrace"></pre></details>
+</div>
 <div class="panel"><h3>Current observation</h3><pre id="graphObservation" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
-<p id="graphOutput" style="overflow-wrap:anywhere"></p>
+<p id="graphCommands" hidden></p><p id="graphOutput" style="overflow-wrap:anywhere"></p>
 <p id="graphControlSummary"></p>
-<details open><summary>Activation stream</summary><pre id="graphActivationLog" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow-y:auto;font-size:12px;line-height:1.4;background:var(--surface);padding:8px;border-radius:6px;border:1px solid var(--border)"></pre></details>
+<details><summary>Activation stream</summary><pre id="graphActivationLog" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow-y:auto;font-size:12px;line-height:1.4;background:var(--surface);padding:8px;border-radius:6px;border:1px solid var(--border)"></pre></details>
 <details><summary>Control use · this run and lifetime</summary>
-<div style="overflow:auto"><table><thead><tr><th>Group</th><th>Control</th><th>Activation</th><th>Forward</th><th>Signal</th><th>Avg signal</th><th>CS incoming</th><th>Uses this run</th><th>Unassisted</th><th>Spike-assisted</th><th>Unassisted %</th><th>Total organic</th><th>Lifetime uses</th></tr></thead><tbody id="graphControlList"></tbody></table></div>
-<p>A spike-assisted control replaced the original winner. Unassisted selections can still involve tie-breaking or random choices inside the control.</p></details></div>
-<div class="panel"><h3>Actions Per Pass (APP)</h3>
+<div style="overflow:auto"><table><thead><tr><th>Group</th><th>Control</th><th>Activation</th><th>Forward</th><th>Fire frequency</th><th>Avg active edges</th><th>CS incoming</th><th>Uses this run</th><th>Matched</th><th>Changed</th><th>Match %</th><th>Lifetime uses</th></tr></thead><tbody id="graphControlList"></tbody></table></div>
+<p>Matched and changed count measured selections of this control in completed rounds for the selected scope. Uses include both environments.</p></details></div>
+<section class="panel" aria-labelledby="graphRecordsTitle">
+<div class="line"><h3 id="graphRecordsTitle">Graph records</h3><small id="graphRecordsAt"></small></div>
+<p id="graphLeaders"></p>
+<details><summary>Node and edge leaders</summary>
+<div class="graph-scroll"><table><thead><tr><th>Record</th><th>Node or path</th><th>Count</th><th>Details</th></tr></thead>
+<tbody id="graphRecords"></tbody></table></div>
+<p>Records cover the current graph. Counts accumulate while each node or edge survives. The strongest edge has the most confirmed predictions. Lag and age use graph ticks.</p>
+</details>
+<details><summary>Compound activation and prediction</summary>
+<div class="graph-scroll"><table><thead><tr><th>Node type</th><th>Ever active / total</th><th>Edges in / node</th><th>Edges out / node</th><th>Strength in / edge</th><th>Strength out / edge</th><th>Outgoing hits</th><th>Hits to controls</th></tr></thead>
+<tbody id="graphPredictionGroups"></tbody></table></div>
+<p id="graphDormant"></p>
+<p>Strength counts confirmed predictions per surviving edge. Hit rates use resolved predictions since tracking began. A hit means the destination activated, regardless of question success.</p>
+</details>
+<details><summary>Edge age distribution</summary>
+<div class="graph-scroll"><table><thead><tr><th>Age in ticks</th><th>All edges</th><th>Share</th><th>Control pairs</th><th>Share</th></tr></thead>
+<tbody id="graphAges"></tbody></table></div>
+<p>Each control pair connects two control nodes. Ages describe surviving edges at the snapshot. Older checkpoints may have estimated creation times.</p>
+</details>
+</section>
+<div class="panel"><h3>Training · actions per pass</h3>
 <div class="chart-wrap"><canvas id="graphAPPChart"></canvas></div>
 <p id="graphAPPSummary" style="margin-top:8px"></p></div>
 <div class="panel"><h3>Recent activity</h3><p id="graphSaved"></p>
-<div style="overflow:auto"><table><thead><tr><th>End action</th><th>Stage at end</th><th>Half-life</th><th>Threshold</th><th>Trim %</th><th>Sleep every</th><th>Actions</th><th>Unassisted controls</th><th>Unassisted %</th><th>Spike %</th><th>Changed / trials</th><th>Contains target</th><th>Exact / submits</th><th>Passes</th><th>Input pairs</th><th>Sleep formed</th><th>Activated by next sleep</th><th>Nodes removed</th><th>Edges trimmed</th></tr></thead><tbody id="graphWindows"></tbody></table></div>
-<p>Up to 10,000 actions per row, newest first. Changed counts spikes that changed the winning target. Earlier rows show forced controls instead. Target counts use the stage at row end. At length-limited stages, the target must fit within the byte limit. Exact counts only the target itself. Sleep trims the least active 0.5% of learned nodes and 1% of remaining edges. Edge trims exclude links lost with nodes. Activation counts refer to the previous sleep’s compounds. A dash means unavailable.</p></div>
-<div class="panel"><h3>Lifetime activity</h3><p id="graphCounts"></p><p id="graphGrowth"></p>
+<div style="overflow:auto"><table><thead><tr><th>End action</th><th>Stage at end</th><th>Half-life</th><th>Threshold</th><th>Trim %</th><th>Sleep every</th><th>Actions</th><th>Random choice</th><th>Successes</th><th>Input pairs</th><th>Sleep formed</th><th>Nodes removed</th><th>Edges trimmed</th></tr></thead><tbody id="graphWindows"></tbody></table></div>
+<p>Up to 10,000 actions per window, newest first. Success means a training pass or an accepted sandbox command. Older windows lack paired measurements.</p></div>
+<div class="panel"><h3>Lifetime activity</h3><p id="graphCounts"></p><p id="graphGrowth"></p><p id="graphHealth"></p>
 <p>External bytes include revisited pages and exclude scans. Read-linked counts include new input pairs and sleep promotions supported by external reading. Total formed also includes internal patterns. Retained nodes survived their first subsequent sleep.</p></div>
 </section>
-<main class="tab-panel active desk" id="tab-home">
+<main class="tab-panel desk" id="tab-home">
 <h3>Predicted byte accuracy</h3>
 <section class="primary-kpis" aria-label="Predicted byte accuracy" id="overviewKPIs"></section>
 <details id="transfer" class="panel">
@@ -806,7 +832,7 @@
 
 <script src="world_view.js"></script>
 <script src="workspace.js?v=17"></script>
-<script src="graph_run.js?v=12"></script>
+<script src="graph_run.js?v=21"></script>
 <script src="experience.js?v=3"></script>
 <script>
 // ═══════════════════ TAB SWITCHING ═══════════════════

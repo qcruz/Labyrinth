@@ -37,73 +37,62 @@ class Walkthrough(unittest.TestCase):
             self.steps(r, 'lastByte', 'appendText')
 
     def test_tier_init(self):
-        """First tier starts with 10 seen slots."""
-        r = self.make()
-        s = r.env.state
-        self.assertEqual(s['stage'], 'control')
-        self.assertEqual(len(s['slots']), SLOTS_PER_TIER)
-        self.assertEqual(len(s['seen']), SLOTS_PER_TIER)
-        self.assertEqual(len(s['passed']), 0)
+        env = self.make().env
+        self.assertEqual(env.page, 'control')
+        self.assertEqual(env.state['seen'], [('control', 0)])
+        self.assertEqual(env.state['wins'], 0)
 
-    def test_correct_answer_new_slot(self):
-        """Correct answer creates a new slot with fresh text."""
+    def test_correct_answer_new_question(self):
         r = self.make()
-        s = r.env.state
-        old_current = s['current']
-        old_slot_count = len(s['slots'])
-        # Control stage: any submit passes.
         self.steps(r, 'submit')
-        self.assertIn(old_current, s['passed'])
-        self.assertEqual(len(s['slots']), old_slot_count + 1)
-        self.assertNotEqual(s['current'], old_current)
+        self.assertEqual(r.env.state['current'], ['control', 1])
+        self.assertEqual(r.env.state['wins'], 1)
 
     def test_wrong_answer_returns_to_seen(self):
-        """Wrong answer jumps to a random seen slot."""
-        r = self.make(stage='NEXT')
-        s = r.env.state
-        seen_before = list(s['seen'])
-        # Submit empty — wrong for NEXT stage (needs b'NEXT').
+        r = self.make('NEXT')
+        r.env.move(SUBMIT, b'NEXT')
         self.steps(r, 'submit')
-        # Current should be in the seen pool.
-        self.assertIn(s['current'], seen_before)
+        self.assertEqual(r.env.state['current'], ['NEXT', 0])
+        # A JSON round trip turns tuple entries into lists.
+        restored = Factoids(json.loads(json.dumps(r.env.state)), self.path)
+        restored.skip()
+        self.assertEqual(restored.state['current'], ['NEXT', 1])
+
+    def test_unique_passes_survive_resume_and_reviews(self):
+        env = self.make().env
+        first = env.state['current']
+        env.move(SUBMIT, b'')
+        restored = Factoids(json.loads(json.dumps(env.state)), self.path)
+        second = restored.state['current']
+        restored.state['current'] = first
+        restored.move(SUBMIT, b'')
+        self.assertEqual(len(restored.state['passed_ids']), 1)
+        restored.state['current'] = second
+        restored.move(SUBMIT, b'')
+        self.assertEqual(len(restored.state['passed_ids']), 2)
 
     def test_tier_advancement(self):
-        """Passing all 10 required slots advances to next tier."""
-        r = self.make()
-        s = r.env.state
-        self.assertEqual(s['stage'], 'control')
-        # Pass all 10 required slots.
-        required = [sl['id'] for sl in s['slots'] if sl.get('required')]
-        self.assertEqual(len(required), SLOTS_PER_TIER)
-        for sid in required:
-            s['current'] = sid
-            r.env.move(SUBMIT, b'x')
-        self.assertEqual(s['stage'], 'submit')
-        self.assertEqual(s['wins'], 0)
-        # New tier's required slots should exist.
-        new_required = [sl['id'] for sl in s['slots']
-                        if sl['tier'] == 'submit' and sl.get('required')]
-        self.assertEqual(len(new_required), SLOTS_PER_TIER)
+        env = self.make().env
+        for _ in range(SLOTS_PER_TIER):
+            env.move(SUBMIT, b'x')
+        self.assertEqual(env.page, 'submit')
+        self.assertEqual(env.state['wins'], 0)
 
     def test_review_correct_no_advance(self):
-        """Correct answer on already-passed slot doesn't count toward advancement."""
-        r = self.make()
-        s = r.env.state
-        # Pass one slot.
-        first = s['current']
-        r.env.move(SUBMIT, b'x')
-        self.assertEqual(s['wins'], 1)
-        # Re-answer the same slot (now passed).
-        s['current'] = first
-        r.env.move(SUBMIT, b'x')
-        # Wins should NOT increase.
-        self.assertEqual(s['wins'], 1)
-        # But a new slot with fresh text should be created.
-        self.assertNotEqual(s['current'], first)
+        env = self.make().env
+        for _ in range(SLOTS_PER_TIER):
+            env.move(SUBMIT, b'x')
+        env.skip()
+        self.assertEqual(env.page, 'control')
+        self.assertEqual(env.move(SUBMIT, b'x'), 'passes')
+        self.assertEqual(env.state['wins'], 0)
+        self.assertEqual(env.page, 'submit')
 
     def test_byte_escape_skips(self):
         """Non-control activation triggers skip to next question."""
         r = self.make()
+        r.env.move(SUBMIT, b'N')
+        r.observe()
         s = r.env.state
         old_current = s['current']
         # Force a raw byte selection.
@@ -116,6 +105,8 @@ class Walkthrough(unittest.TestCase):
         """After STEP_CAP controls, a forced submit occurs."""
         from src.environments.graph_reading import STEP_CAP
         r = self.make(stage='N')
+        r.env.move(SUBMIT, b'N')
+        r.observe()
         s = r.env.state
         old_current = s['current']
         # Fire STEP_CAP controls (scan is harmless).
@@ -184,10 +175,52 @@ class Walkthrough(unittest.TestCase):
         """Can advance through multiple tiers."""
         r = self.make()
         s = r.env.state
-        for tier_idx in range(3):  # control -> submit -> write
-            required = [sl['id'] for sl in s['slots']
-                        if sl['tier'] == s['stage'] and sl.get('required')]
-            for sid in required:
-                s['current'] = sid
+        for stage in TIERS[:3]:
+            self.assertEqual(r.env.page, stage)
+            for _ in range(SLOTS_PER_TIER):
                 r.env.move(SUBMIT, b'x')
         self.assertEqual(s['stage'], 'nonempty')
+
+    def test_ranges(self):
+        env = self.make('upper').env
+        for stage, first, last, bad, following in [
+                ('upper', b'A', b'Z', b'a', 'A-N'),
+                ('A-N', b'A', b'N', b'O', 'M-Z'),
+                ('M-Z', b'M', b'Z', b'L', 'N')]:
+            self.assertEqual(env.page, stage)
+            self.assertTrue(accepts(stage, first, b''))
+            self.assertTrue(accepts(stage, last, b''))
+            for invalid in (b'', bad, b'n', b'NN', b'N '):
+                self.assertFalse(accepts(stage, invalid, b''))
+            for _ in range(SLOTS_PER_TIER):
+                self.assertEqual(env.move(SUBMIT, b'N'), 'passes')
+            self.assertEqual(env.page, following)
+
+    def test_exact_n_and_review_results(self):
+        r = self.make('N')
+        self.steps(r, 'scan')
+        self.assertIsNone(r.last_submit)
+        self.assertEqual(r.env.state['wins'], 0)
+        r.buffer.extend(b'N ')
+        self.steps(r, 'submit')
+        self.assertIn('miss', r.last_result)
+        self.assertEqual(r.env.state['wins'], 0)
+        r.buffer.extend(b'N')
+        self.steps(r, 'submit')
+        self.assertIn('tier win', r.last_result)
+        r.env.state['current'] = ['upper', 2]
+        r.observe()
+        r.buffer.extend(b'N')
+        self.steps(r, 'submit')
+        self.assertIn('review pass', r.last_result)
+        self.assertEqual(r.graph.stats['submit_correct'], 2)
+        self.assertEqual(r.env.state['wins'], 1)
+
+    def test_resume_past_ranges(self):
+        from scripts.graph_stages import curriculum
+        s = dict(stage='N', wins=2, legacy_ranges=True)
+        env = Factoids(s, self.path)
+        self.assertEqual(curriculum(s).index(s['stage'])*10+s['wins'], 72)
+        for _ in range(8):
+            env.move(SUBMIT, b'N')
+        self.assertEqual(env.page, 'NE')

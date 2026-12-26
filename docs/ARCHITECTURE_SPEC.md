@@ -1,8 +1,36 @@
 # Summertalk architecture specification
 
-**Session 115 update · 21 December 2026** · [Project overview](../README.md) · [Review protocol](review_template.md) · [Earlier specification](archive/ARCHITECTURE_SPEC-S78-S87.md)
+**Session 118 · 26 December 2026** · [Overview](../README.md) · [Graph design](GRAPH_DESIGN.md) · [Session log](../SESSION_LOG.md)
 
-This specification describes the desktop incremental trainer and its experimental byte-enabled checkpoint. Check the checkpoint mode before interpreting a result.
+## Graph only
+
+The graph stores experience and selects actions directly. The graph worker uses its own checkpoint under `checkpoints/graph_only/`. The encoded trainer described later has a separate checkpoint and learning process.
+
+### From observation to action
+
+1. Each observed byte or executed control advances the clock. A node fires at activation 1 and decays exponentially with the configured half-life. The empty or nonempty states of the draft and staging area share an observation tick.
+2. The reader recognizes literal sequences and associations between earlier sources and current endpoints. A match can complete a higher association on the same tick. The worker admits up to eight association matches per tick.
+3. With activation memory enabled, incoming links contribute reliability-weighted support when source activation matches the learned center within 1%. Forward support, downstream novelty, recency and firing frequency determine the normalized score. Exploration noise then affects the winner.
+4. Only bytes and the 20 active controls compete. An association can raise the potential of a control through a learned outgoing link. Recognition alone executes nothing.
+5. A submission is evaluated against the current question or page. A failed training attempt can return to a seen question at its original tier. Ten frontier wins advance the tier. Sandbox navigation requires an exact offered command. A raw byte ends a draft without submitting it.
+
+### Formation and retention
+
+Bytes, controls and internal state nodes are permanent. All links compete for capacity, even between permanent nodes. Incoming limits apply during observation. Sleep ranks outgoing links per source and learned nodes across the graph.
+
+Repeated observations build directed links. The ±3 tick tolerance merges nearby lag observations for a given pair. Longer lags remain eligible. Adjacent literals can form longer chunks. Other pairs can form timed associations, including associations of associations. The configured repetition threshold, promotion rules and available space constrain growth. Sleep can promote up to 200 candidates.
+
+A confirmed forecast adds connection strength. Measured hits and trials estimate predictive reliability. For example, 10 hits in 10 trials and 10 hits in 100 trials add the same strength but receive different reliability weights. Literal forecasts wait for the complete suffix. Historical strength is retained separately where misses were never recorded.
+
+Sleep ranks learned nodes by age-adjusted activity and incident confirmations weighted by outgoing reliability. Edge ranking also favors shorter lags. A constituent can retire independently. Dependent associations become dormant and remain eligible for ordinary trimming. See [retention formulas](GRAPH_DESIGN.md#retention-by-activity-over-the-lifetime-of-a-node-or-edge).
+
+### Evaluation boundary
+
+A predicted activation can be a failed submit or a repeated page. Track task success and exploration separately from link accuracy. Compare the same tiers or pages across equivalent action budgets. Graph only uses no separate reward head or policy network.
+
+## Encoded desktop trainer
+
+The remaining sections describe the Session 115 neural architecture and its experimental byte-enabled checkpoint.
 
 ## Fresh encoded checkpoints
 

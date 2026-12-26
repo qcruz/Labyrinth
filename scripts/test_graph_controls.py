@@ -14,6 +14,9 @@ class Page:
     def read(self):
         return b'Submit X.'
 
+    def skip(self):
+        pass
+
     def move(self, action, data):
         if action == SUBMIT:
             self.sent.append(data)
@@ -128,11 +131,14 @@ class GraphControls(unittest.TestCase):
         self.assertFalse(r.buffer)
         self.run_controls(r,'lastByte','appendText','submit')
         self.assertEqual(r.env.sent,[b'b'])
-        self.assertEqual(r.graph.stats['containsn_submitted'],1)
+        from scripts.graph_stages import accepts
+        self.assertEqual(r.graph.stats['submit_attempts'],1)
+        self.assertFalse(accepts(r.env.page, r.env.sent[-1], b''))
         r.staged = b'AN'
         self.run_controls(r,'appendText','submit')
-        self.assertEqual(r.graph.stats['containsn_contains'],1)
-        self.assertEqual(r.graph.stats['containsn_correct'],0)
+        self.assertEqual(r.env.sent[-1], b'AN')
+        self.assertTrue(accepts(r.env.page, r.env.sent[-1], b''))
+        self.assertFalse(accepts('N', r.env.sent[-1], b''))
 
     def test_sleep_trim_rates(self):
         g = PotentialGraph()
@@ -142,7 +148,7 @@ class GraphControls(unittest.TestCase):
             g.connect(0, 1, i)
         g.sleep()
         self.assertEqual(g.stats['removed'], 2)
-        # Per-node trim removes at least 1 edge per source (the weakest).
+        # 0.5% of 199 rounds to one edge (the weakest).
         self.assertEqual(g.stats['edges_trimmed'], 1)
         self.assertEqual(g.links, 198)
         # Verify stale edges get trimmed: weakest edge is removed each cycle.
@@ -160,3 +166,80 @@ class GraphControls(unittest.TestCase):
         r.graph.sleep()
         self.assertTrue(set(CONTROLS).issubset(r.graph.last))
         self.assertEqual(r.graph.stats['actions'],300)
+
+
+class IntegratedControls(unittest.TestCase):
+    def setUp(self):
+        from scripts.graph_metrics import SelectionMetrics
+        self.g = PotentialGraph(seed=7)
+        self.reader = Reader(self.g, Page('N'), SelectionMetrics({}, 'training'))
+
+    def step(self, name):
+        with patch.object(self.g, 'select', return_value=CONTROL_ID[name]):
+            self.reader.step()
+
+    def test_state_is_context_only(self):
+        from src.world_model.potential import (STATE_NODES, BUFFER_EMPTY, STAGED_EMPTY,
+                                               BUFFER_NONEMPTY, STAGED_NONEMPTY)
+        g = self.g
+        self.assertEqual(set(g._sources) & STATE_NODES.keys(), {BUFFER_EMPTY, STAGED_EMPTY})
+        tick = g.clock
+        self.step('lastByte')
+        self.assertEqual(g.clock, tick+1)
+        self.assertEqual(set(g._sources) & STATE_NODES.keys(), {BUFFER_EMPTY, STAGED_NONEMPTY})
+        self.assertIn(CONTROL_ID['lastByte'], g.rows[STAGED_EMPTY, 1])
+        self.step('appendText')
+        self.assertEqual(bytes(self.reader.buffer), b'.')
+        self.assertEqual(set(g._sources) & STATE_NODES.keys(), {BUFFER_NONEMPTY, STAGED_EMPTY})
+        self.assertEqual(g.stats['external_bytes'], len(self.reader.raw))
+        before = {}
+        g.memory.candidates(g, (), INACTIVE_CONTROLS, ACTIVE_CONTROLS, before)
+        self.assertFalse(set(before) & STATE_NODES.keys())
+        g.sleep()
+        self.assertTrue(STATE_NODES.keys() <= g.last.keys())
+
+    def test_activation_manipulation(self):
+        g = self.g
+        self.step('gate')
+        self.assertNotIn(ord('S'), g._sources)
+        self.assertIn(ord('.'), g._sources)
+        self.reader.staged = b'AB'
+        tick = g.clock
+        self.step('decompose')
+        self.assertEqual(g.clock, tick+1)
+        for byte in b'AB':
+            self.assertEqual(g.memory.activation[g.memory.slot[byte]], 1.)
+        with patch.object(g.random, 'choice', return_value=65):
+            self.step('isolate')
+        self.assertEqual(g.memory.activation[g.memory.slot[66]], 0.)
+        self.assertEqual(g.memory.activation[g.memory.slot[65]], 1.)
+        self.assertEqual(self.reader.staged, b'A')
+        self.assertFalse(self.reader.buffer)
+
+    def test_spread_and_promote_are_observable(self):
+        g = self.g
+        g.connect(65, 1, 66)
+        g.activate(65)
+        self.step('spread')
+        self.assertIn(66, g._tick_active)
+        self.assertEqual(g.memory.activation[g.memory.slot[66]], 1.)
+        with patch.object(g.random, 'choice', return_value=65):
+            self.step('promoteRandom')
+        self.assertEqual(g._sources[65], g.clock)
+        self.assertEqual(g.memory.activation[g.memory.slot[65]], 1.)
+
+    def test_writers_share_scores_and_random_byte_is_one_byte(self):
+        g = self.g
+        g.promote(b'abc', 'sleep_chunks')
+        seq = g.next_id-1
+        g.activate(seq)
+        g.activate(122)
+        before = {}
+        g.memory.candidates(g, (), INACTIVE_CONTROLS, ACTIVE_CONTROLS, before)
+        with patch('numpy.random.random', side_effect=AssertionError('unexpected noise')):
+            scores = g.potentials()
+            self.assertTrue(all(scores[n] == v for n,v in before.items()))
+            with patch.object(g,'potentials',return_value={seq:.9, 65:1., 66:.2}):
+                self.assertEqual(self.reader.apply(CONTROL_ID['writeSequence']), b'abc')
+                self.assertEqual(self.reader.apply(CONTROL_ID['writeTop']), b'A')
+                self.assertEqual(len(self.reader.apply(CONTROL_ID['selectRandom'])), 1)

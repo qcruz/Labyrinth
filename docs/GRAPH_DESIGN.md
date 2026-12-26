@@ -1,6 +1,6 @@
 # Graph-Only Model — Design Notes
 
-**Updated 25 December 2026**
+**Updated 26 December 2026**
 
 ## What it is
 
@@ -21,16 +21,17 @@ read prompt bytes → activate nodes → select (control or byte) → fire → r
 Each `activate()` call ticks the clock, decays all activations, creates edges
 from recent sources to the new node, and updates forward potential.
 
-`select()` scores every registered node and picks the winner. The score
-combines five normalized [0,1] signals:
+The graph scores registered nodes. Only raw bytes and the 20 active
+controls compete for selection. The graph clips the deterministic score at
+zero and divides it by the maximum before adding exploration noise.
 
 ```
-score = forward * (1 + backward) - activation + inverse_freq + noise
+score = normalize(forward * (1 + backward) - activation + inverse_freq) + noise
 ```
 
 - **Forward**: edge-count potential. How many incoming edges have sources
   whose current activation matches the edge's learned center. Normalized
-  via `1 - exp(-active_count / avg_active_count)`.
+  via `1 - exp(-reliability_weighted_support / avg_active_count)`.
 - **Backward**: pull from downstream unvisited nodes. Controls that gate
   access to old, unexplored territory get stronger pull.
 - **Activation**: decaying trace (set to 1.0 on fire, decays per tick).
@@ -38,8 +39,37 @@ score = forward * (1 + backward) - activation + inverse_freq + noise
 - **Inverse frequency**: `1 / (1 + fire_freq)` where fire_freq is a
   decaying counter (+1 per fire, decays 0.99^gap). Penalizes nodes that
   fire frequently, boosts rare ones.
-- **Noise**: uniform [0.01, 1.0]. Sole exploration mechanism. Can
+- **Noise**: uniform [0.01, 1.0]. Some controls also sample internally. Noise can
   occasionally beat any signal, giving cold nodes a chance.
+
+## Control execution and timing
+
+At tick `t`, a source last observed at `s` predicts the next tick using lag
+`t + 1 - s`. A source firing now can therefore predict its immediate
+successor. Pending edge confirmations use the next actual activation.
+
+With activation memory enabled, ranked writes and selection share a cached
+noise-free score vector for each tick. `writeTop` ranks literals,
+`writeSequence` prefers compounds and `selectRandom` samples one byte.
+`writeText` stages a focused or recent literal. Zero half-life retains
+the optional lag-only scoring path.
+
+`gate` suppresses below-average active literals. `spread` recalls up to
+eight literal neighbors of four strong sources. `promoteRandom` recalls
+one active literal. `decompose` recalls distinct constituent bytes together.
+`isolate` suppresses other constituents and recalls the selected byte.
+Recall shares the action tick and never appends bytes by itself.
+
+Two observations accompany the last tick before each decision. They report
+`bufferEmpty` or `bufferNonempty` and `stagedEmpty` or `stagedNonempty`.
+These four permanent nodes can learn edges and participate in associations.
+They never execute or enter the text buffer. A full older graph makes space
+once on load by removing up to four low-ranked, learned nodes.
+
+The dashboard retains the last five successful sequences per tier or sandbox
+page in the checkpoint. Each step records the chosen control, its rank before
+noise, the staged bytes and a buffer preview. Previews are limited to 48 bytes.
+These records are diagnostic only.
 
 ## Compression dynamics
 
@@ -62,34 +92,63 @@ score = forward * (1 + backward) - activation + inverse_freq + noise
    ±1% relative tolerance. This means edges fire precisely when the
    temporal pattern they learned recurs.
 
-## Trimming — connection-strength-based retention
+### Hierarchical recognition
 
-The goal: reliable recurring patterns should be reinforced and never trimmed.
-Longer pattern chunks occur less frequently but encode more structure. A
-node's value is measured by its connection strength — how often it has
-actually predicted its connections correctly.
+The matcher starts with the current byte or control, the longest matched
+literal, and any state or recalled literals. It looks up associations by
+destination and checks their recorded lag against earlier source activations.
+New matches can be destinations of higher associations on the same tick.
+At most eight associations activate per tick, preferring shallow matches
+and shorter lags. The limit bounds the added work per observation.
 
-### Node trimming (sleep)
+A matched compound becomes a source of predictions for subsequent ticks.
+A learned link to a control contributes to its forward potential. Only
+individual controls can execute. Association recognition never queues
+actions, replays controls or advances the graph clock.
 
-Nodes are eligible for removal if they are learned (not raw bytes/controls)
-and not referenced by live associations. The trimming criterion should
-prioritize keeping nodes that:
+For each resolved edge forecast, record one trial and, if correct, one hit.
+Literal forecasts wait for the full sequence before checking the suffix.
+The reliability factor is `2 * (hits + 1) / (trials + 2)`. Unmeasured links
+start at 1. Historical confirmations stay in strength and are excluded from
+the new hit ratio because earlier checkpoints did not count misses.
+The dashboard shows the observed ratios without smoothing under Graph
+records → Compound activation and prediction. A hit predicts an activation,
+which may occur even when the answer is incorrect.
 
-- Have high total connection strength (sum of _EC across all edges)
-- Have high average connection strength (total _EC / edge count)
-- Are highly connected (many edges = many contexts where they participate)
+## Retention by activity over the lifetime of a node or edge
 
-Current: sorted by `use[i]` (activation count). This should evolve toward
-connection-strength-weighted retention: `total_EC + edge_count * bonus`.
+Age is measured in graph ticks. A smoothing term of 128 ticks limits the
+initial advantage of a new observation. Checkpoints preserve creation times
+independently of last activation. When loading an older checkpoint, existing
+learned nodes and edges receive an estimated age of 2,048 ticks or the graph
+age, whichever is smaller. This estimate is used once and persisted.
 
-### Edge trimming (sleep)
+### Nodes
 
-Each source node loses its weakest edges (bottom sleep_trim% per cycle).
-Edge strength = `_EW + _EC` (co-occurrence weight + confirmed predictions).
-Stale edges that never fire naturally fall to the bottom and get trimmed.
+Sleep protects the fixed byte, control and internal state nodes. Every
+learned node competes independently, including constituents of other nodes.
+If a constituent retires, any dependent associations become dormant without
+a cascade of deletions. They keep their IDs and compete at future sleeps.
+New nodes cannot reuse retired IDs. The score is
+`outgoing_reliability * (activation count + incident confirmations) / (age + 128)`.
+Outgoing reliability pools measured hits and trials over surviving outgoing edges.
+Older nodes lose ties. The trim budget still uses the configured percentage
+of learned nodes.
 
-Edges that survive trimming are the ones that consistently predict
-correctly — they are the compression model's learned temporal patterns.
+### Edges
+
+All recent sources for a destination contribute before its incoming cap is
+applied. Reinforced and proposed links compete together. Both incoming
+capacity enforcement and outgoing sleep trimming use
+`reliability * (co-occurrences + confirmed predictions) / ((age + 128) * sqrt(lag))`.
+Shorter lags win ties, then lower node IDs. Sleep rounds the per-source
+percentage to the nearest whole edge and enforces the outgoing cap.
+Sparse sources can retain their sole edge.
+
+Worker counters distinguish proposed links (`edge_candidates`), proposals
+discarded on their creation tick (`edge_rejected`), older links displaced
+by the incoming limit (`edge_displaced`) and nodes removed on their first
+sleep (`first_sleep_removed`). These counters do not influence selection.
 
 ## Novelty search agent
 
@@ -108,15 +167,12 @@ and byte combinations:
    with their context. These edges accumulate connection strength when
    they predict correctly.
 
-4. **Connection strength prevents trimming**: well-connected nodes with
-   high _EC survive sleep trimming. The compression model retains what
-   works and discards what doesn't.
+4. **Retention**. Confirmed links improve survival odds. Every learned node
+   still competes for space, including highly connected compounds.
 
-5. **Activation potential drives recall**: when a learned pattern recurs
-   in input, the edges activate (source activation matches learned center),
-   generating forward potential on the destination. This scores the
-   appropriate control tokens higher, causing the learned sequence of
-   actions to replay.
+5. **Recall**. Recognized patterns can increase control potential. A useful
+   sequence must win one decision at a time. Repeated failures can also
+   become predictable, so task outcomes must be checked independently.
 
 ## What success looks like
 
@@ -131,9 +187,41 @@ and byte combinations:
 
 - 20 active controls, organized in 4 groups (Broad, Sequence, Byte, Buffer)
 - Scoring: `fwd * (1 + backward) - act + inv_freq + noise`
-- Edge fields: [weight, activation_center, connection_strength, edge_activation]
-- Sleep trims bottom 1.5% of nodes by use count, bottom 1.5% of edges per
-  source by weight+cs. Fanout cap per source node.
+- Edge fields: [weight, activation_center, connection_strength, edge_activation, created_tick, optional trials and hits]
+- Sleep uses a configurable trim fraction for learned nodes and for edges
+  per source. New edges are subject to an incoming limit per destination.
 - Activation-center matching at 1% relative tolerance
 - Inverse frequency via decaying fire counter (0.99^gap decay)
 - 42% attempt accuracy observed on pool questions (early run)
+
+
+## Reading Graph only
+
+Graph only opens first. Use Environment to choose a standalone run or
+enable Auto sandbox to interleave bounded visits with training. Each visit
+uses the same graph. The training draft stays paused until the visit ends.
+Sandbox observations include the page and the exact offered commands.
+Only a submitted command matching a current offer navigates. A raw byte
+ends the draft and rereads the current page. A training byte exit instead
+selects a previous question when available.
+
+Selection and outcomes compares the highest eligible score before exploration
+noise with the action actually selected. Both use the same tiny tie-break.
+A matched choice can still involve randomness inside the control. With
+half-life zero, selections are reported as unmeasured.
+
+- Random choice divides changed selections by all paired selections.
+- A round is changed if any choice changed. Each completed round contributes
+  one outcome, attributed to its starting stage or page. Rounds missing
+  any comparison appear separately.
+- Success means an accepted training response or a valid sandbox command.
+  Success per round includes byte exits as misses. Success per submit excludes
+  byte exits. Both include forced submits at the control step limit.
+- History separates training and sandbox totals. Counts start with the
+  updated worker. Only the last 12 completed traces per environment are kept.
+  A partial round is visible while active and contributes to action windows,
+  but enters outcome metrics only on completion.
+
+Compare similar stages and round lengths. Longer rounds have more chances
+to change. This comparison cannot establish the success rate of a separate
+noise-free run.

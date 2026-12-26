@@ -12,7 +12,9 @@ from scripts import graph_run as worker, graph_schedule
 class Stub:
     page='control'
     def read(self):
-        return b'Test page'
+        return b'T'
+    def skip(self):
+        pass
     def move(self,*args):
         return None
 
@@ -22,7 +24,7 @@ class WorkerTests(unittest.TestCase):
         d=tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.root=Path(d.name)
-        self.cfg=dict(mode='training',limit=2048,spontaneous=.15,exploration=.5,
+        self.cfg=dict(mode='training',limit=512,edge_cap=64,spontaneous=.15,exploration=.5,
                       stage='control',fresh=True,actions=2001)
         for mock in (patch.object(graph_job,'ROOT',self.root),
                      patch.multiple(worker,ROOT=self.root,SAVE=self.root/'graph.json.gz',

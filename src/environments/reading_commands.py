@@ -73,7 +73,7 @@ class Navigation:
     def menu(self):
         if self.env._current_page == "library":
             books = self.env._library_books
-            start = self.env._library_book_idx % len(books)
+            start = self.env._library_book_idx % len(books) if books else 0
             indices = [(start + i) % len(books) for i in range(len(books))]
             self.books = dict(zip(BOOKS, (i for i in indices if books[i].get("chapters"))))
         self.offered = self.choices()

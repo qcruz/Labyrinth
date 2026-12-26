@@ -50,28 +50,50 @@ const graphRun = (() => {
   }
   field('Continuous').onchange=field('Mode').onchange=settings;
   settings();
+  function renderRecords(snapshot) {
+    const entries=snapshot?.records||[];
+    const row=values=>{
+      const tr=document.createElement('tr');
+      for(const value of values){
+        const td=document.createElement('td');
+        td.textContent=value;
+        tr.append(td);
+      }
+      return tr;
+    };
+    field('RecordsAt').textContent=snapshot
+      ? 'Action '+fmt(snapshot.action)+' · refreshes every minute and on save'
+      : 'Available after the updated worker starts';
+    const leads=entries.filter(x=>['Most activated node','Strongest edge'].includes(x.title));
+    field('Leaders').textContent=leads.map(x=>x.title+' · '+x.name+' · '+fmt(x.value)+' '+x.unit).join('   |   ');
+    field('Records').replaceChildren(...entries.map(x=>row([x.title,x.name,fmt(x.value)+' '+x.unit,x.detail])));
+    const mean=(sum,n)=>n?(sum/n).toFixed(2):'—';
+    const rate=(hits,n)=>n?share(hits,n)+' ('+fmt(hits)+' / '+fmt(n)+')':'—';
+    field('PredictionGroups').replaceChildren(...Object.entries(snapshot?.groups||{}).map(([name,g])=>
+      row([name,fmt(g.used)+' / '+fmt(g.nodes),mean(g.incoming,g.nodes),mean(g.outgoing,g.nodes),
+        mean(g.in_strength,g.incoming),mean(g.out_strength,g.outgoing),
+        rate(g.hits,g.trials),rate(g.control_hits,g.control_trials)])));
+    field('Dormant').textContent=snapshot?.groups
+      ? fmt(snapshot.dormant)+' associations have retired constituents and are dormant.'
+      : 'Available when the updated worker publishes a snapshot.';
+    const bands=['Under 100','100–999','1,000–9,999','10,000+'];
+    field('Ages').replaceChildren(...(snapshot?bands.map((band,i)=>{
+      const all=snapshot.ages[i], controls=snapshot.control_ages[i];
+      return row([band,fmt(all),share(all,snapshot.links),fmt(controls),share(controls,snapshot.paths)]);
+    }):[]));
+  }
   function render(d) {
+    renderRecords(d.graph_records);
     const s = d.stats || {}, r = d.run || {};
     if(!pending) schedule(d);
-    if(!field('HalfLife').dataset.loaded && d.half_life!=null){
-      field('HalfLife').value=d.half_life;
-      field('HalfLife').dataset.loaded='1';
-    }
-    if(!field('FormThreshold').dataset.loaded && d.form_threshold!=null){
-      field('FormThreshold').value=d.form_threshold;
-      field('FormThreshold').dataset.loaded='1';
-    }
-    if(!field('SleepTrim').dataset.loaded && d.sleep_trim!=null){
-      field('SleepTrim').value=d.sleep_trim;
-      field('SleepTrim').dataset.loaded='1';
-    }
-    if(!field('SleepEvery').dataset.loaded && d.sleep_every!=null){
-      field('SleepEvery').value=d.sleep_every;
-      field('SleepEvery').dataset.loaded='1';
-    }
-    if(!field('EdgeCap').dataset.loaded && d.edge_cap!=null){
-      field('EdgeCap').value=d.edge_cap;
-      field('EdgeCap').dataset.loaded='1';
+    const settingsValues=d.settings||d;
+    for(const [name,key] of Object.entries({HalfLife:'half_life',FormThreshold:'form_threshold',
+        SleepTrim:'sleep_trim',SleepEvery:'sleep_every',EdgeCap:'edge_cap'})){
+      const input=field(name);
+      if(!input.dataset.loaded && settingsValues[key]!=null){
+        input.value=settingsValues[key];
+        input.dataset.loaded='1';
+      }
     }
     if(d.stages && !field('Stage').dataset.ready) {
       field('Stage').replaceChildren(...Object.entries(d.stages).map(([k,v])=>new Option(v,k)));
@@ -80,24 +102,25 @@ const graphRun = (() => {
     field('New').disabled = d.running;
     field('Resume').disabled = d.running || !d.saved;
     field('Stop').disabled = !d.running;
-    field('Status').textContent = [d.status,d.mode,d.reviewing ? 'Review · '+(d.stages?.[d.page]||d.page)+' · Retry '+d.stage : d.stages?.[d.page]||d.page,d.mode==='training' && d.stage!=='answer' ? fmt(d.wins)+'/10' : '',d.continuous ? fmt(r.actions)+' actions · continuous' : d.budget && fmt((r.actions||0)-(r.auto_actions||0))+' / '+fmt(d.budget)+' actions'].filter(Boolean).join(' · ');
+    const sandbox=d.mode==='sandbox';
+    field('Status').textContent=[d.status,d.mode,
+      sandbox ? d.page : d.stage && d.stage+' · '+fmt(d.wins)+'/10',
+      d.reviewing && 'Review · '+d.page,
+      d.continuous ? fmt(r.actions)+' actions · continuous' :
+        d.budget && fmt((r.actions||0)-(r.auto_actions||0))+' / '+fmt(d.budget)+' actions'
+    ].filter(Boolean).join(' · ');
     if (d.error) field('Message').textContent = d.error;
+    field('Auto').disabled=!!(d.running && !d.selections && !d.schedule?.enabled) || !d.schedule;
     field('Saved').textContent=d.saved_at ? 'Last save '+new Date(d.saved_at*1000).toLocaleString() : 'Activity windows begin on the next run.';
     const rows=[...(d.windows||[])];
     if(d.partial?.counts?.actions) rows.push(d.partial);
     field('Windows').replaceChildren(...rows.reverse().map(w=>{
       const tr=document.createElement('tr'), c=w.counts;
-      const key=w.stage.toLowerCase();
-      const target=['n','ne','nex','next'].includes(key) || (['containsn','n8','n4','n2','ne4','nex5','next6'].includes(key) && w.growth_version>=2);
-      const selected=w.growth_version?w.selected:w.selected+['writeText','appendText','writeTop','writeSequence'].reduce((n,k)=>n+(c[k]||0),0);
-      for(const value of [fmt(w.end),w.stage,w.half_life||'Off',w.form_threshold??'—',w.sleep_trim??'—',w.sleep_every?fmt(w.sleep_every):'—',fmt(c.actions),fmt(selected),share(selected,selected+(c.spontaneous||0)),
-                          w.spike_rate==null?'—':fmt(100*w.spike_rate)+'%',
-                          w.spike_rate==null?fmt(c.spontaneous)+' forced':fmt(c.spike_changes)+' / '+fmt(c.spike_trials),
-                          w.growth_version && target ? fmt(c[key+'_contains']) : '—',
-                          w.growth_version && target ? fmt(c[key+'_correct'])+' / '+fmt(c[key+'_submitted']) :
-                            key==='n'?fmt(c.n_exact)+' / '+fmt(c.n_attempts):'—',
-                          fmt(c.passes),w.growth_version?fmt(c.input_pairs):'—',
-                          fmt((c.formed||0)-(c.input_pairs||0)),w.growth_version?fmt(c.sleep_tested):'—',fmt(c.removed),c.edges_trimmed==null?'—':fmt(c.edges_trimmed)]) {
+      for(const value of [fmt(w.end),w.stage,w.half_life||'Off',w.form_threshold??'—',w.sleep_trim??'—',
+          w.sleep_every?fmt(w.sleep_every):'—',fmt(c.actions),
+          c.paired ? share(c.flips||0,c.paired)+' ('+fmt(c.flips)+' / '+fmt(c.paired)+')' : '—',
+          fmt(w.mode==='sandbox'?c.commands:c.passes),fmt(c.input_pairs),
+          fmt((c.formed||0)-(c.input_pairs||0)),fmt(c.removed),fmt(c.edges_trimmed)]) {
         const td=document.createElement('td');
         td.textContent=value;
         tr.append(td);
@@ -106,8 +129,8 @@ const graphRun = (() => {
     }));
     // APP chart — Actions Per Pass over windows (chronological order)
     if(typeof Chart!=='undefined') {
-      const chronological=[...(d.windows||[])];
-      if(d.partial?.counts?.actions) chronological.push(d.partial);
+      const chronological=(d.windows||[]).filter(w=>w.mode==="training");
+      if(d.partial?.mode==="training" && d.partial.counts?.actions) chronological.push(d.partial);
       let cumActions=0, cumPasses=0;
       const labels=[], windowAPP=[], cumulativeAPP=[];
       for(const w of chronological) {
@@ -119,11 +142,11 @@ const graphRun = (() => {
         cumulativeAPP.push(cumPasses ? Math.round(cumActions/cumPasses) : null);
       }
       const canvas=document.getElementById('graphAPPChart');
-      if(canvas && labels.length) {
+      if(canvas) {
         Chart.getChart?.(canvas)?.destroy();
         new Chart(canvas.getContext('2d'),{type:'line',data:{labels,datasets:[
           {label:'Window APP',data:windowAPP,borderColor:'#58a6ff',backgroundColor:'rgba(88,166,255,0.1)',fill:true,tension:0.3,pointRadius:2},
-          {label:'Cumulative APP',data:cumulativeAPP,borderColor:'#f0883e',borderDash:[6,3],tension:0.3,pointRadius:2}
+          {label:'Displayed APP',data:cumulativeAPP,borderColor:'#f0883e',borderDash:[6,3],tension:0.3,pointRadius:2}
         ]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{labels:{color:'#c9d1d9',font:{size:11}}}},
           scales:{x:{ticks:{color:'#8b949e',maxTicksLimit:12}},y:{ticks:{color:'#8b949e'},title:{display:true,text:'Actions per pass',color:'#8b949e'}}}}});
       }
@@ -131,48 +154,108 @@ const graphRun = (() => {
       if(summaryEl) {
         const latest=windowAPP.filter(v=>v!=null);
         const cumLatest=cumulativeAPP.filter(v=>v!=null);
-        summaryEl.textContent=cumLatest.length ? 'Cumulative APP: '+fmt(cumLatest[cumLatest.length-1])+
+        summaryEl.textContent=cumLatest.length ? 'Displayed APP: '+fmt(cumLatest[cumLatest.length-1])+
           (latest.length ? ' · Latest window: '+fmt(latest[latest.length-1]) : '') +
           ' · '+fmt(cumPasses)+' total passes in '+fmt(chronological.length)+' windows' : 'No passes yet';
       }
     }
     if(d.half_life!=null) field('Saved').textContent+=' · '+(d.half_life ? d.half_life+' tick half-life' : 'Lag only');
-    if(d.spike_rate!=null) field('Saved').textContent+=' · '+fmt(100*d.spike_rate)+'% spike';
     if(d.form_threshold!=null) field('Saved').textContent+=' · threshold='+d.form_threshold;
     if(d.sleep_trim!=null) field('Saved').textContent+=' · trim='+d.sleep_trim+'%';
     if(d.sleep_every!=null) field('Saved').textContent+=' · sleep every '+fmt(d.sleep_every);
-    const organic=d.organic||{};
-    const totalOrganic=Object.values(organic).reduce((n,v)=>n+v,0);
-    const totalCtrl=Object.values(d.control_groups||{}).flat().reduce((n,k)=>n+(r[k]||0),0);
-    const eh=d.edge_health||d._edge_health||{};
-    const cards = [['Total passes',fmt(d.submit_correct)],['Unique passed',fmt(d.unique)],['Attempt accuracy',d.submit_attempts ? (100*d.attempt_accuracy).toFixed(1)+'% ('+fmt(d.submit_correct)+'/'+fmt(d.submit_attempts)+')' : '—'],
-                   ['Tier wins',d.wins+'/10'],['Seen pool',fmt(d.seen)],
-                   ['Forced submits',fmt(d.forced_submits)],['Byte escapes',fmt(d.byte_answers)],
-                   ['Organic controls',fmt(totalOrganic)+' / '+fmt(totalCtrl)+' ('+share(totalOrganic,totalCtrl)+')'],
-                   ['Nodes',fmt(d.nodes)+' / '+fmt(d.limit)],['Directed edges',fmt(d.edges)],
-                   ['Edge fire rate',eh.fire_rate!=null?eh.fire_rate+'%':'…'],
-                   ['Edges fired (cs>0)',fmt(eh.cs_nonzero)],['Max conn_strength',fmt(eh.cs_max)],
-                   ['Live edges (ea>thr)',fmt(eh.ea_live)],['Control edges',fmt(eh.ctrl_edges)],
-                   ['Control cs total',fmt(eh.ctrl_cs_total)],['Edges fired stat',fmt(s.edges_fired)],
-                   ['External bytes',fmt(r.external_bytes)],['Read-linked / 1k',s.actions ? (1000*(s.read_formed||0)/s.actions).toFixed(2) : '—'],
-                   ['Sandbox commands',fmt(s.commands)]];
-    field('Kpis').replaceChildren(...cards.map(([label,value])=>{
+    const history=field('History'), scope=field('Scope');
+    const mode=history.value||d.mode, commands=mode==='sandbox';
+    const t=d.selections?.[mode];
+    history.onchange=()=>render(d);
+    const keys=Object.keys(t?.pages||{}).sort();
+    const signature=JSON.stringify([mode,keys]);
+    if(scope.dataset.signature!==signature) {
+      const previous=scope.dataset.mode===mode ? scope.value : '';
+      scope.replaceChildren(new Option(commands?'All pages':'All stages',''),
+        ...keys.map(k=>new Option(k,k)));
+      scope.value=keys.includes(previous)?previous:'';
+      scope.dataset.mode=mode;
+      scope.dataset.signature=signature;
+    }
+    scope.onchange=()=>render(d);
+    const m=(scope.value?t?.pages?.[scope.value]:t?.total)||{};
+    const submits=(m.rounds||0)-(m.bytes||0);
+    const cards=t?[
+      [commands?'Commands / round':'Passes / round',share(m.success,m.rounds)],
+      ['Random choice',share(m.flips,m.paired)],
+      [commands?'Commands / submit':'Passes / submit',share(m.success,submits)],
+      ['Rounds',fmt(m.rounds)],
+      ['Nodes',fmt(d.nodes)+' / '+fmt(d.limit)],['Edges',fmt(d.edges)]
+    ]:[
+      ['Commands',fmt(s.commands)],
+      ['All submissions',fmt(d.submit_attempts)],['Byte skips',fmt(d.byte_answers)],
+      ['Nodes',fmt(d.nodes)+' / '+fmt(d.limit)],['Edges',fmt(d.edges)]
+    ];
+    field('SelectionNote').textContent=t
+      ? 'Completed '+mode+' rounds since tracking began · '+fmt(m.flips)+' of '+fmt(m.paired)+' choices changed by noise · '+fmt(m.bytes)+' byte skips · '+fmt(m.forced)+' forced submits. Skips count as failed rounds.'
+      : 'Paired tracking starts on the next updated worker. Earlier runs have no comparison data.';
+    const groupsToShow=[['same','All matched'],['changed','At least one changed'],['unpaired','Unmeasured']];
+    field('Comparison').replaceChildren(...groupsToShow.filter(([k])=>k!=='unpaired'||m[k]).map(([k,title])=>{
+      const tr=document.createElement('tr'), n=m[k], wins=m[k+'_success'], attempts=m[k+'_submits'];
+      for(const v of [title,...(t?[fmt(n),fmt(attempts),fmt(wins),share(wins,n),share(wins,attempts)]:Array(5).fill('—'))]){
+        const td=document.createElement('td');td.textContent=v;tr.append(td);
+      }
+      return tr;
+    }));
+    const trace=[...(t?.recent||[])];
+    if(t?.pending?.length) trace.push({page:d.page,outcome:'pending',steps:t.pending});
+    field('Trace').textContent=trace.reverse().filter(x=>!scope.value||scope.value===x.page).map(x=>
+      x.page+' · '+x.outcome+(x.forced?' · forced':'')+'\n'+
+      x.steps.map(([a,b],i)=>(i+1)+'. '+(a??'—')+' → '+b).join('\n')
+    ).join('\n\n')||'No matching rounds in the last 12.';
+    const winsByPage=Object.entries(t?.successes||{}).filter(([page])=>!scope.value||page===scope.value)
+      .flatMap(([page,items])=>items.map(item=>({...item,page})))
+      .sort((a,b)=>b.steps[0].action-a.steps[0].action);
+    field('SuccessTrace').textContent=winsByPage.map(item=>
+      item.page+' · action '+fmt(item.steps[0].action)+(item.forced?' · forced submit':'')+'\n'+
+      item.steps.map(step=>step.control+' · rank '+(step.rank??'—')+' · staged '+step.staged+
+        ' · buffer '+step.buffer+' ('+fmt(step.length)+' bytes)').join('\n')
+    ).join('\n\n')||'No recorded successes for this selection.';
+    field('Commands').hidden=!sandbox;
+    field('Commands').textContent='Offered · '+(d.offered||[]).join('  ')+' · Last accepted · '+(d.last_command||'—');
+    const stages=Object.keys(d.stages||{}), tier=d.tier??(stages.indexOf(d.stage)+1);
+    const needed=d.wins_needed??10, total=d.tiers??stages.length;
+    const progress=d.progress??d.unique;
+    const training=[
+      ['Questions passed',fmt(d.submit_correct),'Includes repeat passes'],
+      ['Unique passed',d.unique_passed==null?'—':fmt(d.unique_passed),
+       d.unique_passed==null?'Tracking starts on resume':d.unique_baseline?
+         'Tracked since pass '+fmt(d.unique_baseline):'Distinct question IDs'],
+      ['Tier progression',tier?tier+' / '+total:'—',
+       d.stage?d.stage+' · '+fmt(d.wins)+' / '+needed+' wins · '+fmt(progress)+' / '+(total*needed)+' overall':'Awaiting training']
+    ];
+    function drawCards(id, items) {
+      field(id).replaceChildren(...items.map(([label,value,note])=>{
       const card=document.createElement('article');
       card.className='panel tile';
       const title=document.createElement('small'), number=document.createElement('b');
       title.textContent=label;
       number.textContent=value;
       card.append(title,number);
+      if(note){
+        const detail=document.createElement('p');
+        detail.textContent=note;
+        card.append(detail);
+      }
       return card;
-    }));
+      }));
+    }
+    drawCards('Progress',training);
+    drawCards('Kpis',cards);
     field('Observation').textContent=d.prompt || 'No observation yet';
-    field('Output').textContent='Target '+(d.target||'—')+' · Staged '+(d.staged||'—')+' · Buffer '+(d.buffer||'—')+' · Last submit '+(d.last_submit||'—');
+    field('Output').textContent='Target '+(d.target||'—')+' · Staged '+(d.staged||'—')+' · Buffer '+(d.buffer||'—')+' · Last submit '+(d.last_result||d.last_submit||'—');
     const log=d.activation_log||[];
     const logEl=field('ActivationLog');
     if(logEl && log.length) {
       const text=log.map(t=>{
         if(typeof t==='string') {
-          if(t==='|read|') return '\n━━━ read ━━━\n';
+          if(t==='|read|') return '\n━━━ input ━━━\n';
+          if(t==='|scan|') return '\n━━━ rescan ━━━\n';
           return ' «'+t+'» ';
         }
         if(t===10) return '\n';
@@ -183,24 +266,25 @@ const graphRun = (() => {
       logEl.textContent=text;
       logEl.scrollTop=logEl.scrollHeight;
     }
+    const health=d.edge_health;
+    if(health) field('Health').textContent=fmt(health.cs_nonzero)+' confirmed edges · '+health.fire_rate+'% of edges · '+fmt(health.ea_live)+' live edges · '+fmt(health.ctrl_edges)+' incoming control edges';
+    else if(!s.actions) field('Health').textContent='';
     const groups=d.control_groups || {Controls:d.controls || []};
-    const total=Object.values(groups).flat().reduce((n,k)=>n+(r[k]||0),0);
-    const free=total-(r.spontaneous||0);
-    field('ControlSummary').textContent=total ? 'This run · '+fmt(free)+' of '+fmt(total)+' controls unassisted ('+share(free,total)+')' : 'Awaiting controls';
+    field('ControlSummary').textContent='Checkpoint · '+fmt(s.actions)+' actions · '+fmt(d.submit_correct)+' training passes · '+fmt(s.commands)+' sandbox commands · '+fmt(d.byte_answers)+' byte skips · '+fmt(d.forced_submits)+' forced submits';
     const detail=d.control_detail||{};
     field('ControlList').replaceChildren(...Object.entries(groups).flatMap(([title,names])=>
       names.map(k=>{
-        const tr=document.createElement('tr'), uses=r[k]||0, spikes=r['assisted_'+k]||0;
-        const org=organic[k]||0;
-        const cd=detail[k]||{};
-        const split=d.control_split ? [fmt(uses-spikes),fmt(spikes),share(uses-spikes,uses)] : ['—','—','—'];
+        const tr=document.createElement('tr'), uses=r[k]||0;
+        const cd=detail[k]||{}, counts=m.controls?.[k]||{};
+        const same=counts.same||0, changed=counts.changed||0;
+        const split=m.paired ? [fmt(same),fmt(changed),share(same,same+changed)] : ['—','—','—'];
         for(const value of [title,k,
           cd.activation!=null?cd.activation.toFixed(3):'—',
           cd.forward!=null?cd.forward.toFixed(3):'—',
-          cd.signal!=null?cd.signal.toFixed(3):'—',
-          cd.avg_signal!=null?cd.avg_signal.toFixed(4):'—',
+          cd.frequency!=null?cd.frequency.toFixed(2):'—',
+          cd.avg_incoming!=null?cd.avg_incoming.toFixed(2):'—',
           cd.cs_incoming!=null?cd.cs_incoming.toFixed(2):'—',
-          fmt(uses),...split,fmt(org),fmt(s[k])]){
+          fmt(uses),...split,fmt(s[k])]){
           const td=document.createElement('td');
           td.textContent=value;
           tr.append(td);
@@ -209,7 +293,7 @@ const graphRun = (() => {
       })
     ));
     field('Counts').textContent=[['actions',s.actions],['scans',s.scan],['submits',s.submit],
-      ['forced or spike-assisted controls',s.spontaneous],['distinct questions passed',d.unique],['reviews',s.review],['reviews passed',s.review_passes],
+      ['curriculum progress',progress],['seen entries',d.seen],
       ['external bytes',s.external_bytes]].map(([k,v])=>fmt(v)+' '+k).join(' · ');
     field('Growth').textContent=[['sleeps',s.sleeps],['literal compounds',d.chunks],['associations',d.events],
       ['formed',s.formed],['input pairs',s.input_pairs],['sleep formations',(s.formed||0)-(s.input_pairs||0)],['read-linked',s.read_formed],['retained',s.retained],['nodes removed',s.removed],['edges trimmed',s.edges_trimmed],['edges lost with nodes',s.incident_edges_removed]].map(([k,v])=>fmt(v)+' '+k).join(' · ');
@@ -229,7 +313,7 @@ const graphRun = (() => {
     try {
       const body={action, change_stage:field('ChangeStage').checked, continuous:field('Continuous').checked, randomize:field('Randomize').checked, mode:field('Mode').value, stage:field('Stage').value,
         limit:field('Limit').value, actions:field('Budget').value,
-        exploration:field('Age').value, half_life:field('HalfLife').valueAsNumber, spontaneous:Number(field('Random').value)/100,
+        exploration:0.5, half_life:field('HalfLife').valueAsNumber, spontaneous:0,
         form_threshold:Number(field('FormThreshold').value), sleep_trim:Number(field('SleepTrim').value), sleep_every:Number(field('SleepEvery').value), edge_cap:Number(field('EdgeCap').value)};
       const res=await fetch('/graph-run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       const reply=await res.json();
@@ -245,14 +329,15 @@ const graphRun = (() => {
     pending=true;
     field('Message').textContent='';
     try {
-      const body={action:'save_config', form_threshold:Number(field('FormThreshold').value),
+      const body={action:'save_config', half_life:field('HalfLife').valueAsNumber, form_threshold:Number(field('FormThreshold').value),
         sleep_trim:Number(field('SleepTrim').value), sleep_every:Number(field('SleepEvery').value), edge_cap:Number(field('EdgeCap').value)};
       const reply=await (await fetch('/graph-run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();
       if(!reply.ok) throw Error(reply.error);
-      field('Message').textContent='Config saved';
+      field('Message').textContent='Settings saved for the next start or resume.';
     } catch(e) { field('Message').textContent=e.message; }
     finally {pending=false;}
   };
   setInterval(()=>{if(document.getElementById('tab-graph').classList.contains('active') && document.getElementById('graphAutoRefresh').checked) refresh();},2000);
+  refresh();
   return {refresh};
 })();

@@ -2,19 +2,25 @@
 
 [![License MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
-**21 December 2026** · [Session 115 and results](SESSION_LOG.md) · [Roadmap](ROADMAP.md)
+**26 December 2026** · [Session 118](SESSION_LOG.md) · [Architecture](docs/ARCHITECTURE_SPEC.md) · [Graph mechanics](docs/GRAPH_DESIGN.md)
 
-**Next major milestone — [sandbox-only learning](docs/SANDBOX_ONLY.md).** Can a model improve on unseen tasks and retain old skills after learning exclusively through sandbox experience? The next experiment starts from a single seeded, pretrained checkpoint, removes regular question training and measures transfer with frozen evaluations.
+**Summertalk** is a continual learning experiment. **Labyrinth** provides its environments and dashboard. The current experiment asks whether the same graph can compress a stream of bytes and learn which actions bring useful new observations.
 
-The desktop trainer currently combines TextProd practice, sandbox exploration, sparse next-byte prediction and Sleepstate. Self-tests read the [persistent graph](docs/ARCHITECTURE_SPEC.md#sparse-next-byte-self-tests) before revealing the next byte. New encoded checkpoints learn relative future value from confirmed payouts. The dashboard tracks **next-byte accuracy** across sampled predictions and **average composite score** across running domain accuracies on a 0–100 scale. The sandbox-only runner is planned.
+## Graph only
 
-**Summertalk** is a continual learning research project and AI model built with Python and PyTorch. The model combines a persistent graph of observations with a transformer that learns how to explore, update and use that graph.
+Open **Graph only** in the dashboard. Training presents questions of increasing difficulty. Sandbox pages describe the commands available at each step. Both environments use the same graph to choose bytes and controls. The graph can recognize a sequence involving several controls, but each control still has to win its own decision.
 
-**Labyrinth** is the framework and dashboard for training and evaluating Summertalk. It provides the task environments, runs training sessions and tracks how the model’s memory and performance change over time.
+For example, after a write the graph observes a nonempty buffer. A recurring association between the prompt, the write and the buffer state can increase the potential of submit. Only the environment can say whether the submitted bytes solved the question.
 
-The project asks whether an agent can use its own experience to improve across tasks while retaining earlier skills. A central design choice is to make memory operations part of the agent’s action space. The same network that decides when to answer also decides when to explore a relationship, save an alternative or strengthen a memory.
+- **Questions passed** includes repeat successes. **Unique passed** counts distinct question IDs. Tier progress tracks the frontier, which can differ from the question under review.
+- **Random choice** measures how often adding exploration noise changes the winning action. Some controls also sample internally.
+- **Graph records** shows which kinds of nodes activate and how often their links predict later activations. Compare these with success on fresh questions and valid sandbox commands.
 
-[Architecture](docs/ARCHITECTURE_SPEC.md) · [Control tokens](docs/CONTROL_TOKENS.md) · [Environments](docs/ENVIRONMENTS.md) · [Evaluation](docs/reviews/byte-model-evaluation.md)
+The next milestone is to demonstrate that learned connections improve navigation on unfamiliar sandbox pages. Repeatedly predicting the same page could also improve graph accuracy. [Session 118](SESSION_LOG.md) describes how to distinguish these outcomes.
+
+## Earlier encoded trainer
+
+The following sections describe the separate neural training path. Its next-byte and composite scores belong to that experiment. See the [encoded sandbox proposal](docs/SANDBOX_ONLY.md).
 
 ## Design goals
 

@@ -5,13 +5,22 @@
 # before blind stages (byte/multibyte) which give no hint.
 TIERS = ('control', 'submit', 'write', 'nonempty',
          'digit', 'letter', 'upper',
-         'N', 'NE', 'NEX', 'NEXT',
+         'A-N', 'M-Z', 'N', 'NE', 'NEX', 'NEXT',
          'byte', 'multibyte',
          'containsUpper', 'containsN',
          'copy1', 'copy2', 'copyAnswer',
          'predict1', 'predict2', 'answer')
 
+RANGES = {'A-N': b'ABCDEFGHIJKLMN', 'M-Z': b'MNOPQRSTUVWXYZ'}
+LEGACY_TIERS = tuple(t for t in TIERS if t not in RANGES)
 SLOTS_PER_TIER = 10
+
+
+def curriculum(state):
+    # Keep existing checkpoints past the insertion point on their original
+    # progression scale. Do not award wins for tiers they never attempted.
+    return LEGACY_TIERS if state.get('legacy_ranges') else TIERS
+
 
 # Stages that require text to contain a specific word.
 CONTAINS = {'containsN': ('N', None)}
@@ -22,8 +31,8 @@ COPY = {'copy1': 1, 'copy2': 2, 'copyAnswer': None}
 HIDDEN = {'predict1': 1, 'predict2': 2, 'answer': None}
 
 # Legacy aliases for imports that reference old names.
-CONTROL_STAGES = TIERS[:15]
-FILL_STAGES = TIERS[15:]
+CONTROL_STAGES = TIERS[:TIERS.index('copy1')]
+FILL_STAGES = TIERS[TIERS.index('copy1'):]
 STAGES = TIERS
 
 INSTRUCTIONS = {
@@ -36,6 +45,8 @@ INSTRUCTIONS = {
     'letter': 'Submit one letter.\na b c d e f g h i j k l m n o p q r s t u v w x y z',
     'upper': 'Submit one uppercase letter.\nA B C D E F G H I J K L M N O P Q R S T U V W X Y Z',
     'containsUpper': 'Submit text containing an uppercase letter.\nA B C D E F G H I J K L M N O P Q R S T U V W X Y Z',
+    **{name: f"Submit one uppercase letter from {name[0]} to {name[-1]}.\n" +
+       " ".join(options.decode("ascii")) for name, options in RANGES.items()},
     **{word: f'Submit {word}.\n{word}' for word in WORDS},
     'containsN': 'Submit text containing N.\nN',
     'copy1': 'Copy the first answer byte.', 'copy2': 'Copy the first two answer bytes or the shorter answer.',
@@ -47,6 +58,8 @@ INSTRUCTIONS = {
 
 
 def accepts(stage, output, target):
+    if stage in RANGES:
+        return len(output) == 1 and output in RANGES[stage]
     if stage in CONTAINS:
         word, limit = CONTAINS[stage]
         return word.encode() in output and (limit is None or len(output) <= limit)

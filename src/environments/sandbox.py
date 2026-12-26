@@ -527,10 +527,12 @@ class SandboxEnv(ControlEnv):
             chosen = requested
         return requested, chosen, count, flags
 
-    def _on_skip(self, info):
+    def _on_skip(self, info, *, destination=None):
         # A named destination is optional. Never execute or save the draft.
         self._voluntary_exits += 1
-        target = " ".join(self._tool_input()).strip().casefold()
+        target = destination if destination is not None else " ".join(self._tool_input()).strip().casefold()
+        if destination is not None and destination not in self._page_sequence:
+            raise ValueError('Unknown sandbox destination')
         self._visit_io["route"] = "named" if target in self._page_sequence else "next"
         self.action_log.append(dict(step=self.step_count, page=self._current_page, control="skip"))
         self._page_idx = (self._page_sequence.index(target) if target in self._page_sequence

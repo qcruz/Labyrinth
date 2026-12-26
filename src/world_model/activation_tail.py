@@ -2,7 +2,6 @@
 from math import exp, isfinite, log
 import numpy as np
 
-_CONTROL_CHECK = lambda n: n < 0 or 256 <= n <= 259
 
 # Relative tolerance for activation-center matching: source activation
 # must be within ±(center * ACT_TOLERANCE) of the edge's learned center.
@@ -13,16 +12,20 @@ ACT_TOLERANCE = 0.01
 
 class ActivationTail:
     def __init__(self, half_life):
+        self.set_half_life(half_life)
+        self.clear()
+
+    def set_half_life(self, half_life):
         if not isfinite(half_life) or not 0 <= half_life <= 4096:
             raise ValueError('Activation half-life must be 0 to 4096 ticks')
         self.half_life = half_life
         self.decay = 2.0**(-1/half_life) if half_life else 0.
-        self.clear()
 
     def clear(self):
         prev_avg = getattr(self, '_avg_map', {})
         prev_avg_incoming = getattr(self, '_avg_incoming_map', {})
         prev_freq_map = getattr(self, '_freq_map', {})
+        self._base = None
         self.slot = {}
         self.ids = []
         self.activation = np.zeros(512)       # direct activation trace, decays
@@ -36,6 +39,7 @@ class ActivationTail:
         self._avg_map = prev_avg
         self._avg_incoming_map = prev_avg_incoming
         self._freq_map = prev_freq_map
+        self._delayed = {}  # completion tick -> predicted literal chunks
         self._pending = {}  # dst -> [(src, lag, edge_ref)] predictions to confirm next tick
 
     def register(self, node, last):
@@ -63,6 +67,9 @@ class ActivationTail:
             self.avg_signal, self.cs_incoming, self.avg_incoming,
             self.fire_freq)
         self.clear()
+        for history in (self._avg_map, self._avg_incoming_map, self._freq_map):
+            for node in history.keys() - graph.last.keys():
+                del history[node]
         for node in ids:
             if node in graph.last:
                 idx = self.register(node, graph.last[node])
@@ -86,23 +93,37 @@ class ActivationTail:
            is within ±tolerance of the edge's learned activation_center.
            forward = 1 - exp(-active_count / avg_active_count)
         """
-        from .potential import ew, _EW, _EAC, _EC, _EA
+        from .potential import ew, _EAC, _EC, _HITS, _TRIALS, reliability
 
+        self._base = None
         self.activation *= self.decay
         self.signal *= self.decay
         self.cs_incoming *= self.decay
 
-        # 1. Confirm predictions from last tick.
-        #    Nodes that actually activated get their predicting edges reinforced.
-        activated_this_tick = set(graph._tick_active)
+        # Resolve forecasts only after observation. Compound literal links
+        # predict a start, so wait for the full contiguous byte suffix.
+        observed = set(graph._tick_active)
+        due = self._delayed.pop(graph.clock, [])
         for dst, predictions in self._pending.items():
-            if dst in activated_this_tick:
-                for src, lag, edge in predictions:
-                    if isinstance(edge, list):
-                        edge[_EC] += 1.0
-                        if dst in self.slot:
-                            self.cs_incoming[self.slot[dst]] += 1.0
-                        graph.stats['edges_fired'] += 1
+            if dst in graph.chunks and len(graph.chunks[dst]) > 1:
+                end = graph.clock + len(graph.chunks[dst]) - 1
+                self._delayed.setdefault(end, []).append((dst, predictions))
+            else:
+                due.append((dst, predictions))
+        for dst, predictions in due:
+            hit = graph.tail.endswith(graph.chunks[dst]) if dst in graph.chunks else dst in observed
+            for src, lag, edge in predictions:
+                if graph.rows.get((src, lag), {}).get(dst) is not edge:
+                    continue
+                if len(edge) <= _HITS:
+                    edge.extend([0] * (_HITS + 1 - len(edge)))
+                edge[_TRIALS] += 1
+                if hit:
+                    edge[_HITS] += 1
+                    edge[_EC] += 1.0
+                    if dst in self.slot:
+                        self.cs_incoming[self.slot[dst]] += 1.0
+                    graph.stats['edges_fired'] += 1
         self._pending = {}
 
         # 2. Direct activation from current tick — set to 1.0 (not cumulative).
@@ -126,15 +147,17 @@ class ActivationTail:
         self.forward[:size] = 0.
 
         # 3. Edge-count forward potential.
-        #    For each active source, check outgoing edges (fuzzy lag ±1).
+        #    For each active source, check outgoing edges (fuzzy lag ±3).
         #    An edge is "active" when the source's current activation matches
         #    the edge's learned activation_center within ±ACT_TOLERANCE.
         #    Count active edges per destination node.
-        active_counts = {}   # dst -> count of active incoming edges
+        active_counts = {}   # unweighted count for historical baseline
+        support = {}
         new_pending = {}     # dst -> [(src, lag, edge_ref)]
 
         for source, src_tick in graph._sources.items():
-            lag = graph.clock - src_tick
+            # Predict tick t+1, including the source just observed at t.
+            lag = graph.clock + 1 - src_tick
             if lag < 1:
                 continue
             src_idx = self.slot.get(source)
@@ -160,6 +183,8 @@ class ActivationTail:
                 continue
 
             for dst, (edge, edge_lag) in merged.items():
+                if dst in graph.broken_events:
+                    continue
                 if dst not in self.slot:
                     if dst in graph.last:
                         self.register(dst, graph.last[dst])
@@ -176,6 +201,9 @@ class ActivationTail:
 
                 # Edge is active — source activation matches learned center.
                 active_counts[dst] = active_counts.get(dst, 0) + 1
+                weight = (reliability(edge[_HITS], edge[_TRIALS])
+                          if isinstance(edge, list) and len(edge) > _HITS else 1.)
+                support[dst] = support.get(dst, 0.) + weight
 
                 # Register as pending prediction for next-tick confirmation.
                 if isinstance(edge, list):
@@ -203,7 +231,7 @@ class ActivationTail:
                 self.avg_incoming[idx] += alpha * (count - avg)
                 avg = float(self.avg_incoming[idx])
             self._avg_incoming_map[dst] = float(self.avg_incoming[idx])
-            ratio = count / max(avg, 0.1)
+            ratio = support[dst] / max(avg, 0.1)
             self.forward[idx] = 1.0 - exp(-ratio)
 
         # Update legacy avg_signal for dashboard reporting.
@@ -218,8 +246,8 @@ class ActivationTail:
         for i in np.flatnonzero(mask):
             self._avg_map[self.ids[i]] = float(avg[i])
 
-    def candidates(self, graph, blocked, inactive, controls):
-        """Score = fwd * (1 + backward) - activation + inverse_freq + noise.
+    def base_scores(self, graph, blocked, controls):
+        """Score = fwd * (1 + backward) - activation + inverse_freq.
 
         Forward: edge-count based, [0,1]. How many incoming edges are active.
         Backward: pull from downstream unvisited nodes, [0,1].
@@ -227,9 +255,10 @@ class ActivationTail:
         Inverse frequency: 1/(1+fire_freq), [0,1]. Boosts rarely-fired nodes.
           fire_freq = decaying counter of fires (each fire +1.0, decays 0.99^gap).
           Frequently-fired nodes accumulate high counters, get low inv_freq.
-        Noise: uniform [0.01, 1.0]. Exploration — can beat any signal.
         """
         from .potential import ew
+        if not blocked and self._base is not None:
+            return self._base
 
         # Ensure all active controls are registered so they receive noise.
         # Use graph.last if available, else clock 0 (high recency = unexplored).
@@ -239,7 +268,7 @@ class ActivationTail:
 
         size = len(self.ids)
         if not size:
-            return {}
+            return np.empty(0)
 
         act = self.activation[:size]
         fwd = self.forward[:size]
@@ -289,6 +318,14 @@ class ActivationTail:
         bmax = base.max()
         if bmax > 0:
             base /= bmax  # normalize to [0, 1]
+        if not blocked:
+            self._base = base
+        return base
+
+    def candidates(self, graph, blocked, inactive, controls, before=None):
+        from .potential import BASE, STATE_NODES
+        base = self.base_scores(graph, blocked, controls)
+        size = len(base)
         noise = 0.01 + 0.99 * np.random.random(size)
         scores = base + noise
 
@@ -297,5 +334,8 @@ class ActivationTail:
                 scores[self.slot[n]] = 0.
         if scores.max() <= 0.:
             return {}
-        above = np.flatnonzero(scores > 0.)
+        # Keep normalization and noise draws unchanged, but only rank actions.
+        above = [i for i, node in enumerate(self.ids) if node < BASE and node not in STATE_NODES and scores[i] > 0.]
+        if before is not None:
+            before.update((self.ids[i], float(base[i])) for i in above)
         return {self.ids[i]: float(scores[i]) for i in above}

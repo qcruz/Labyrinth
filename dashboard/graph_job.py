@@ -28,6 +28,25 @@ def busy():
     return False
 
 
+def graph_settings(values, existing):
+    settings = {}
+    for key, cast, lo, hi, default in (
+        ('half_life', int, 0, 4096, 16),
+        ('form_threshold', int, 2, 100, 4),
+        ('sleep_trim', float, 0.1, 20, 0.5),
+        ('sleep_every', int, 100, 100000, 1000),
+        ('edge_cap', int, 64, 100000, existing.get('fanout', 2048)),
+    ):
+        raw = values.get(key, existing.get(key, default))
+        if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+            raise ValueError(f'Invalid {key}')
+        value = cast(raw)
+        if not lo <= value <= hi or (cast is int and float(raw) != value):
+            raise ValueError(f'{key} must be between {lo} and {hi}')
+        settings[key] = value
+    return settings
+
+
 def status():
     path = ROOT/'status.json'
     info = json.loads(path.read_text()) if path.exists() else dict(status='Ready')
@@ -36,12 +55,12 @@ def status():
         info.update(status='Interrupted',error='See checkpoints/graph_only/worker.log')
     cfg_path = ROOT / 'config.json'
     cfg = json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
+    cfg.setdefault('half_life', info.get('half_life', 16))
+    defaults = graph_settings({}, cfg)
+    for key, value in defaults.items():
+        info.setdefault(key, value)
     return dict(info, schedule=graph_schedule.read(ROOT), stages={k:INSTRUCTIONS[k] for k in STAGES},
-                running=running, saved=(ROOT/'graph.json.gz').exists(),
-                form_threshold=cfg.get('form_threshold', 4),
-                sleep_trim=cfg.get('sleep_trim', 0.5),
-                sleep_every=cfg.get('sleep_every', 1000),
-                edge_cap=cfg.get('edge_cap', cfg.get('fanout', 2048)))
+                running=running, saved=(ROOT/'graph.json.gz').exists(), settings=defaults)
 
 
 def handle(p):
@@ -54,9 +73,7 @@ def handle(p):
     if p.get('action') == 'save_config':
         cfg_path = ROOT / 'config.json'
         existing = json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
-        for key in ('form_threshold', 'sleep_trim', 'sleep_every', 'edge_cap'):
-            if key in p:
-                existing[key] = p[key]
+        existing.update(graph_settings(p, existing))
         cfg_path.write_text(json.dumps(existing))
         return dict(ok=True)
     if p.get('action') == 'stop':
@@ -84,23 +101,11 @@ def handle(p):
         if not lo <= v <= hi:
             raise ValueError(f'{key} must be between {lo} and {hi}')
         cfg[key] = v
-    if 'half_life' in p:
-        ticks = p['half_life']
-        if type(ticks) is not int or not 0 <= ticks <= 4096:
-            raise ValueError('Choose a whole half-life from 0 to 4096 ticks.')
-        cfg['half_life'] = ticks
-    # Tunable graph parameters — also saved to config.json for persistence.
     cfg_path = ROOT / 'config.json'
     existing = json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
-    for key, cast, lo, hi, default in [('form_threshold', int, 2, 100, 4),
-                                         ('sleep_trim', float, 0.1, 20, 0.5),
-                                         ('sleep_every', int, 100, 100000, 1000),
-                                         ('edge_cap', int, 64, 100000, 2048)]:
-        v = cast(p.get(key, existing.get(key, default)))
-        if not lo <= v <= hi:
-            raise ValueError(f'{key} must be between {lo} and {hi}')
-        cfg[key] = v
-        existing[key] = v
+    settings = graph_settings(p, existing)
+    cfg.update(settings)
+    existing.update(settings)
     cfg_path.write_text(json.dumps(existing))
     (ROOT/'stop').unlink(missing_ok=True)
     with (ROOT/'worker.log').open('w') as log:

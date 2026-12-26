@@ -143,10 +143,17 @@ class BufferControls:
     def blocked(self):
         return set()  # All controls always selectable; they fail silently if prerequisites aren't met
 
+    def _active_literals(self):
+        g = self.graph
+        return {n: float(g.memory.activation[idx]) for n in g._sources
+                if literal(g, n) and (idx := g.memory.slot.get(n)) is not None
+                and g.memory.activation[idx] > 0}
+
     def apply(self, i):
         """Resolve against the pre-action state. Return bytes to append."""
         g = self.graph
         name = CONTROLS[i]
+        self.recall = ()
         if i in MODIFY:
             self.undo.append((bytes(self.buffer), self.staged))
         if name == 'focusSpan':
@@ -160,6 +167,7 @@ class BufferControls:
                     if node is not None:
                         self.staged = span
                         g.focus = {node: 1.}
+                        self.recall = (node,)
                         break
         elif i == WRITE_TEXT:
             self.staged = g.write_candidate(i,self.buffer)
@@ -167,15 +175,15 @@ class BufferControls:
             data,self.staged = self.staged,b''
             return data
         elif i == WRITE_SEQUENCE:
-            # The last six visible bytes extend across the prompt/draft boundary.
-            context = (self.raw[-WINDOW:] + self.buffer[-WINDOW:])[-WINDOW:]
-            return g.write_candidate(i,context)
+            return g.write_candidate(i,self.buffer)
         elif i == WRITE_TOP:
             return g.write_candidate(i,self.buffer)
         elif i in (DECOMPOSE, FIRST_BYTE, LAST_BYTE, ISOLATE, WRITE_BYTE):
             raw = self.staged
-            if not raw and g._tick_active and g._tick_active[-1] in g.events:
-                raw = bytes(parts(g,g._tick_active[-1]))
+            if not raw:
+                event = next((n for n in reversed(g._tick_active) if n in g.events), None)
+                if event is not None:
+                    raw = bytes(parts(g, event))
             raw = raw or g.recent_literal()
             if not raw:
                 return b''
@@ -192,7 +200,10 @@ class BufferControls:
                 self.staged = raw[-1:]
             else:
                 self.staged = bytes([g.random.choice(raw)])
-            # Reactivate individual constituents without reading a fake sequence.
+            if i == ISOLATE:
+                g.suppress_sources(set(raw).difference(self.staged))
+            self.recall = tuple(dict.fromkeys(self.staged))
+            # Retain an explicit staging hint for writeText.
             g.focus = dict.fromkeys(self.staged,1.)
         elif name in ('frontHalf', 'backHalf'):
             mid = -(-len(self.buffer) // 2)  # ceiling division
@@ -230,22 +241,36 @@ class BufferControls:
                     g.activate(byte)
             g.focus = dict.fromkeys(self.buffer, .1 if name=='absorbWeak' else 1.)
         elif name == 'selectRandom':
-            # Write a random byte from the top activated literals.
             scores = g.potentials()
-            lits = [(n, s) for n, s in scores.items() if (0 <= n < 256 or n in g.chunks) and s > 0]
-            if lits:
-                lits.sort(key=lambda x: x[1], reverse=True)
-                pool = lits[:max(8, len(lits) // 4)]
-                pick = g.random.choice(pool)[0]
-                return g.chunks[pick] if pick in g.chunks else bytes([pick])
-            return self.raw[-1:] if self.raw else b''
-        elif name == 'promoteRandom':
-            # Boost a random active node's focus.
-            scores = g.potentials()
-            active = [n for n, s in scores.items() if s > 0]
-            if active:
-                pick = g.random.choice(active)
-                g.focus[pick] = g.focus.get(pick, 0) + 1.0
+            pool = sorted((n for n in scores if 0 <= n < 256 and scores[n] > 0),
+                          key=scores.get, reverse=True)
+            if not pool:
+                return self.raw[-1:]
+            return bytes([g.random.choice(pool[:max(8, len(pool)//4)])])
+        elif name in ('promoteRandom', 'gate', 'spread'):
+            active = self._active_literals()
+            if not g.memory.half_life:
+                active = {n: v for n, v in g.potentials().items() if literal(g,n) and v > 0}
+            if not active:
+                return b''
+            if name == 'gate':
+                mean = sum(active.values()) / len(active)
+                g.suppress_sources([n for n, v in active.items() if v < mean])
+                ranked = Counter({n:v for n,v in active.items() if v >= mean}).most_common(32)
+            elif name == 'spread':
+                # A bounded one-hop recall, ranked by the graph's current
+                # potential among literal neighbors of the strongest sources.
+                seeds = Counter(active).most_common(4)
+                neighbors, _ = fanout(g, [n for n, _ in seeds], range(1, WINDOW+1))
+                scores = g.potentials()
+                ranked = Counter({n:scores[n] for n in neighbors
+                                  if scores.get(n, 0) > 0}).most_common(8)
+                self.recall = tuple(n for n, _ in ranked)
+            else:
+                pick = g.random.choice(list(active))
+                ranked = [(pick, 1.)]
+                self.recall = (pick,)
+            g.focus = dict(ranked)
         elif name in ('suppress','suppressContext','dampen'):
             context = self.options if name == 'suppress' else self.raw
             g.focus = {n:-.5 if name=='dampen' else -1. for n in g.potentials()

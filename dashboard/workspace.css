@@ -99,3 +99,26 @@ button.solid {background:var(--accent);color:#09261e;font-weight:650;border-colo
   .primary-kpis svg {display:none}
   .primary-kpis .tile small {font-size:12px}
 }
+
+/* Graph runs have their own worker, settings and refresh cadence. */
+body:has(#tab-graph.active) :is(.fresh, #runTools, .topline button, #trainStatus) {display:none}
+#tab-graph {padding-top:18px}
+#tab-graph .panel {margin-top:12px}
+#tab-graph details {margin-top:12px}
+#tab-graph summary {cursor:pointer;color:var(--accent);font-weight:550}
+#tab-graph h3 {margin:0;font-size:16px}
+#graphKpis {grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:10px;margin:0}
+#graphKpis .tile {padding:14px;display:grid;gap:6px}
+#graphKpis b {font-size:24px;letter-spacing:-.5px}
+#graphKpis small {font-size:12px;color:var(--muted)}
+#graphKpis article:first-child b,#graphCommands {color:var(--accent)}
+.graph-scroll {overflow:auto;margin-top:10px}
+#tab-graph table {width:100%;white-space:nowrap}
+#tab-graph pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;padding:12px;border-radius:8px;background:var(--bg);font:13px/1.6 ui-monospace,monospace}
+#graphMessage:empty {display:none}
+#graphMessage {color:#f5bd74}
+
+#graphProgress {grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:10px;margin:0}
+#graphProgress .tile {display:grid;gap:4px;padding:14px}
+#graphProgress b {font-size:28px;color:var(--accent)}
+#graphProgress p {margin:0}
