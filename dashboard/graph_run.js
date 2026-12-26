@@ -145,8 +145,8 @@ const graphRun = (() => {
     const totalOrganic=Object.values(organic).reduce((n,v)=>n+v,0);
     const totalCtrl=Object.values(d.control_groups||{}).flat().reduce((n,k)=>n+(r[k]||0),0);
     const eh=d.edge_health||d._edge_health||{};
-    const cards = [['Question passes',fmt(s.passes)],['Attempt accuracy',d.submit_attempts ? (100*d.attempt_accuracy).toFixed(1)+'% ('+fmt(d.submit_correct)+'/'+fmt(d.submit_attempts)+')' : '—'],
-                   ['Slots passed',fmt(d.unique)],['Seen pool',fmt(d.seen)],
+    const cards = [['Total passes',fmt(d.submit_correct)],['Unique passed',fmt(d.unique)],['Attempt accuracy',d.submit_attempts ? (100*d.attempt_accuracy).toFixed(1)+'% ('+fmt(d.submit_correct)+'/'+fmt(d.submit_attempts)+')' : '—'],
+                   ['Tier wins',d.wins+'/10'],['Seen pool',fmt(d.seen)],
                    ['Forced submits',fmt(d.forced_submits)],['Byte escapes',fmt(d.byte_answers)],
                    ['Organic controls',fmt(totalOrganic)+' / '+fmt(totalCtrl)+' ('+share(totalOrganic,totalCtrl)+')'],
                    ['Nodes',fmt(d.nodes)+' / '+fmt(d.limit)],['Directed edges',fmt(d.edges)],

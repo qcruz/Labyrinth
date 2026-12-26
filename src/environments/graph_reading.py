@@ -14,12 +14,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class Factoids:
-    """Tiered curriculum. 10 question slots per difficulty tier.
+    """Tiered curriculum. Correct → new question, 10 correct → advance tier.
 
-    Each slot gets random feed text from the question bank. The text is fixed
-    once assigned. Correct answers on new slots count toward tier advancement.
-    Correct answers on review slots earn new content but don't advance.
-    Wrong answers return to a random seen slot.
+    Wrong answers return to a random previously-seen question for review.
     """
 
     def __init__(self, state, path=ROOT/'data/textprod_db.json'):
@@ -34,61 +31,34 @@ class Factoids:
             raise ValueError('No active text questions')
         self.rng.shuffle(self.text_pool)
 
-        # State: stage (current tier), slots, seen, passed, wins, text_cursor.
         state.setdefault('stage', TIERS[0])
         if state['stage'] not in TIERS:
             state['stage'] = TIERS[0]
         state.setdefault('wins', 0)
-        state.setdefault('text_cursor', 0)
-
-        # Slots: list of {id, text_idx, tier} dicts. Each is a question.
-        # Seen: slot ids the model has been exposed to.
-        # Passed: slot ids answered correctly.
-        self.slot_map = {}
-        slots = state.get('slots', [])
-        if not slots:
-            # Seed tier 1 with 10 slots, all marked seen.
-            slots = self._make_tier(state)
-            state['seen'] = [s['id'] for s in slots]
-            state['passed'] = []
-        else:
-            for s in slots:
-                self.slot_map[s['id']] = s
-        state['slots'] = slots
+        state.setdefault('cursor', 0)
+        # seen: list of (tier, text_idx) for review on wrong answers.
         state.setdefault('seen', [])
-        state.setdefault('passed', [])
+        # current: (tier, text_idx) of the active question.
+        if not state.get('current'):
+            state['current'] = self._next_text(state)
+            state['seen'].append(tuple(state['current']))
 
-        if state.get('current') not in self.slot_map:
-            state['current'] = self.rng.choice(state['seen'])
-
-    def _make_tier(self, state):
-        """Create SLOTS_PER_TIER required slots at the current stage."""
-        slots = state.get('slots', [])
-        next_id = max((s['id'] for s in slots), default=0) + 1
-        cursor = state.get('text_cursor', 0)
-        tier = state['stage']
-        new = []
-        for i in range(SLOTS_PER_TIER):
-            idx = (cursor + i) % len(self.text_pool)
-            new.append(dict(id=next_id + i, text_idx=idx, tier=tier, required=True))
-        state['text_cursor'] = (cursor + SLOTS_PER_TIER) % len(self.text_pool)
-        slots.extend(new)
-        state['slots'] = slots
-        for s in new:
-            self.slot_map[s['id']] = s
-        return new
+    def _next_text(self, state):
+        """Return (tier, text_idx) for a new question at current stage."""
+        idx = state['cursor'] % len(self.text_pool)
+        state['cursor'] = (state['cursor'] + 1) % len(self.text_pool)
+        return [state['stage'], idx]
 
     @property
     def page(self):
         return self.state['stage']
 
-    def _slot_text(self, slot):
-        return self.text_pool[slot['text_idx'] % len(self.text_pool)]
+    def _text(self, entry):
+        return self.text_pool[entry[1] % len(self.text_pool)]
 
     def read(self):
-        slot = self.slot_map[self.state['current']]
-        prompt, target = self._slot_text(slot)
-        page = self.page
+        prompt, target = self._text(self.state['current'])
+        page = self.state['current'][0]  # tier of this question
         if page == 'answer':
             return (prompt + ' ').encode()
         instruction = INSTRUCTIONS[page]
@@ -103,50 +73,24 @@ class Factoids:
     def move(self, control, output):
         s = self.state
         current = s['current']
-        slot = self.slot_map[current]
-        _, target = self._slot_text(slot)
-        ok = accepts(s['stage'], output, target.encode())
-        seen = s['seen']
-        passed = s['passed']
+        _, target = self._text(current)
+        ok = accepts(current[0], output, target.encode())
         if not ok:
-            # Wrong answer — jump to a random seen slot.
-            others = [sid for sid in seen if sid != current]
-            s['current'] = self.rng.choice(others) if others else current
+            # Wrong answer — random previously-seen question (any tier).
+            if len(s['seen']) > 1:
+                others = [q for q in s['seen'] if q != current]
+                s['current'] = list(self.rng.choice(others))
             return 'skip'
-        # Correct answer.
-        is_new = current not in passed
-        if is_new:
-            passed.append(current)
+        # Correct answer. Only current-tier questions count toward advancement.
+        if current[0] == s['stage']:
             s['wins'] = s.get('wins', 0) + 1
-            # Tier advancement: all required slots for current tier passed.
-            required = [sl['id'] for sl in s['slots']
-                        if sl['tier'] == s['stage'] and sl.get('required')]
-            passed_set = set(passed)
-            if required and all(sid in passed_set for sid in required):
-                tier_idx = TIERS.index(s['stage'])
-                if tier_idx < len(TIERS) - 1:
-                    s['stage'] = TIERS[tier_idx + 1]
-                    s['wins'] = 0
-                    new_slots = self._make_tier(s)
-                    for sl in new_slots:
-                        seen.append(sl['id'])
-        # Next question: if unpassed required slots remain, go to one of those.
-        # Otherwise create a bonus review slot with fresh text.
-        unpassed_required = [sl['id'] for sl in s['slots']
-                             if sl['tier'] == s['stage'] and sl.get('required')
-                             and sl['id'] not in set(passed)]
-        if unpassed_required:
-            s['current'] = self.rng.choice(unpassed_required)
-        else:
-            cursor = s.get('text_cursor', 0)
-            next_id = max((sl['id'] for sl in s['slots']), default=0) + 1
-            idx = cursor % len(self.text_pool)
-            new_slot = dict(id=next_id, text_idx=idx, tier=s['stage'])
-            s['text_cursor'] = (cursor + 1) % len(self.text_pool)
-            s['slots'].append(new_slot)
-            self.slot_map[new_slot['id']] = new_slot
-            seen.append(new_slot['id'])
-            s['current'] = new_slot['id']
+        if s['wins'] >= SLOTS_PER_TIER:
+            tier_idx = TIERS.index(s['stage'])
+            if tier_idx < len(TIERS) - 1:
+                s['stage'] = TIERS[tier_idx + 1]
+            s['wins'] = 0
+        s['current'] = self._next_text(s)
+        s['seen'].append(tuple(s['current']))
         return 'passes'
 
 
@@ -231,9 +175,10 @@ class Reader(BufferControls):
             # Skip without calling move() — byte escape is not a real attempt.
             s = self.env.state
             seen = s.get('seen', [])
-            others = [sid for sid in seen if sid != s.get('current')]
+            current = tuple(s.get('current', []))
+            others = [q for q in seen if q != current]
             if others:
-                s['current'] = self.env.rng.choice(others)
+                s['current'] = list(self.env.rng.choice(others))
             self._next_question('skip')
             return
 

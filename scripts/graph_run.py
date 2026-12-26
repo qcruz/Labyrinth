@@ -12,6 +12,7 @@ from pathlib import Path
 import random as stdlib_random
 
 from scripts.graph_schedule import Schedule
+from scripts.graph_stages import TIERS, SLOTS_PER_TIER
 from scripts.run_retention import rotate_graph
 from src.environments.graph_reading import Reader, Factoids, SandboxReader
 from src.world_model.activation_tail import ActivationTail
@@ -143,10 +144,12 @@ def run(cfg):
         if 'half_life' in cfg:
             g.memory = ActivationTail(cfg['half_life'])
         if cfg.get('change_stage') and cfg['mode']=='training' and cfg['stage'] != state['stage']:
-            if 'retry' in state:
-                state['current'] = state.pop('retry')
             state.update(stage=cfg['stage'], wins=0)
-            state.pop('passed', None)  # Reset progress on stage change.
+        # Migrate old slot-based state to simple format.
+        for old_key in ('slots', 'passed', 'retry', 'text_cursor'):
+            state.pop(old_key, None)
+        if 'cursor' not in state:
+            state['cursor'] = 0
     env = Factoids(state) if cfg['mode']=='training' else SandboxReader()
     schedule = Schedule(ROOT, state) if cfg['mode']=='training' else None
     training_reader = None
@@ -248,7 +251,7 @@ def run(cfg):
                          for i in ACTIVE_CONTROLS if i in g.memory.slot},
                      prompt=reader.raw.decode('utf8','replace')[:500],
                      stage=state['stage'], wins=state.get('wins',0), reviewing='retry' in state and mode()=='training',
-                     unique=len(state.get('passed',[])), seen=len(state.get('seen',[])),
+                     unique=TIERS.index(state['stage'])*SLOTS_PER_TIER + state.get('wins',0), seen=len(state.get('seen',[])),
                      budget=None if continuous else cfg['actions'],
                      continuous=continuous, spike_rate=g.spontaneous, saved_at=saved_at,
                      form_threshold=g.form_threshold, sleep_trim=g.sleep_trim, sleep_every=sleep_every, edge_cap=g.edge_cap,

@@ -1,9 +1,13 @@
 """Tiered graph curriculum shared by the dashboard and training environment."""
 
 # Difficulty tiers — 10 questions each, easiest to hardest.
-TIERS = ('control', 'submit', 'write', 'nonempty', 'byte',
-         'multibyte', 'digit', 'letter', 'upper', 'containsUpper',
-         'containsN', 'N', 'NE', 'NEX', 'NEXT',
+# Easiest first. Character-class stages with visible answer options come
+# before blind stages (byte/multibyte) which give no hint.
+TIERS = ('control', 'submit', 'write', 'nonempty',
+         'digit', 'letter', 'upper',
+         'N', 'NE', 'NEX', 'NEXT',
+         'byte', 'multibyte',
+         'containsUpper', 'containsN',
          'copy1', 'copy2', 'copyAnswer',
          'predict1', 'predict2', 'answer')
 
@@ -28,12 +32,12 @@ INSTRUCTIONS = {
     'write': 'Write something into the buffer.', 'nonempty': 'Submit any nonempty text.',
     'byte': 'Submit one byte.',
     'multibyte': 'Submit two or more bytes.',
-    'digit': 'Submit one digit.',
-    'letter': 'Submit one letter.',
-    'upper': 'Submit one uppercase letter.',
-    'containsUpper': 'Submit text containing an uppercase letter.',
-    **{word: f'Submit {word}.' for word in WORDS},
-    'containsN': 'Submit text containing N.',
+    'digit': 'Submit one digit.\n0 1 2 3 4 5 6 7 8 9',
+    'letter': 'Submit one letter.\na b c d e f g h i j k l m n o p q r s t u v w x y z',
+    'upper': 'Submit one uppercase letter.\nA B C D E F G H I J K L M N O P Q R S T U V W X Y Z',
+    'containsUpper': 'Submit text containing an uppercase letter.\nA B C D E F G H I J K L M N O P Q R S T U V W X Y Z',
+    **{word: f'Submit {word}.\n{word}' for word in WORDS},
+    'containsN': 'Submit text containing N.\nN',
     'copy1': 'Copy the first answer byte.', 'copy2': 'Copy the first two answer bytes or the shorter answer.',
     'copyAnswer': 'Copy the full answer.',
     'predict1': 'Predict the first answer byte.',
