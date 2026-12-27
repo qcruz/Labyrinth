@@ -2,6 +2,191 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 120 · Control impulses and working memory
+
+**27 December 2026 · Graph-only training and sandbox · Local implementation `impulse_v2` · Live benchmark pending**
+
+The model can now revisit a prompt, change which sources are active, manipulate individual bytes, store intermediate results and submit a draft using 24 controls. Each control fires a graph node. Its effects change the evidence available for the next decision. The research question is whether these local changes can organize into useful procedures through experience.
+
+### Why Scan dominated the previous run
+
+The model was on the digit tier, reviewing a 144-byte **write** question. The review only required writing something after reading the prompt. At action 701 the worker stopped at step 28 of 30. The buffer was empty. Each Scan had been taking roughly seven seconds.
+
+| Snapshot near action 696 | Observed |
+|---|---:|
+| Scan forward support | 946.32 |
+| BackHalf forward support | 39.60 |
+| All eligible support | 988.98 |
+| Scan share | 95.7% |
+| Scan activation after replay | 0.109 |
+| Repetition pressure on consecutive checks | about 0.074 |
+| Extra adaptive spikes across the run | 4 |
+
+Scan replayed all 144 bytes. With a 45-tick half-life, its own trace fell to `2^(-144/45) ≈ 0.109` before the next choice. Each replay restored much of the same context while making Scan look rested. At that pressure, Session 119's adaptive probability rose from 0.100% to only 0.105% per competing control. Increasing exploration globally would also disturb decisions where the model was already making progress.
+
+**The change** is to separate the time spent processing bytes from the time since an actuator fired. Scan also advances through the observed text one span at a time. Reading a familiar 144-byte prompt again now requires a series of decisions, each of which gives another control a chance to win.
+
+### What a control can change
+
+| Resource | Role and lifetime |
+|---|---|
+| Observed prefix | External bytes received so far. Neither Scan nor FocusSpan can look ahead. |
+| Graph | Byte, control, state and compound nodes connected by learned directional edges. A recalled literal becomes a source of future predictions. |
+| Focus | A temporary preference used by writeText. Recall and suppression also change which sources vote in the graph. |
+| Stage | A working sequence of bytes. Staging alone writes nothing to the answer. |
+| Tape | A sparse row of byte cells with a movable head. Unwritten cells contain zero. |
+| Buffer | The draft that Submit sends to the environment. |
+
+A new question or page clears the stage, focus, tape, scan cursor and draft. The graph retains learned connections. The control traces continue across rounds within a reader and reset when the reader is initialized. Four existing observation nodes report whether the stage and buffer are empty. They cannot win action selection.
+
+### All 24 active controls
+
+Names match the dashboard. The same selector serves training and sandbox. Older inactive control IDs remain readable in saved graphs. Recognizing a compound containing controls can raise their potential, but every action must win its own decision.
+
+#### Broad controls · Change the sources of activation
+
+| Control | Operation | Practical use |
+|---|---|---|
+| `scan` | From the cursor, stage and recall the longest known span up to eight bytes, falling back to one byte. Advance and wrap at the observed end. | Revisit text in order in one graph tick per span. |
+| `spread` | Follow links at lags 1–6 from four strong literal sources. Recall up to eight neighbors ranked by positive potential. | Bring related continuations into the next decision. |
+| `gate` | Suppress active literals below their mean activation and focus up to 32 of the remaining literals. | Reduce competition from weaker context. |
+| `promoteRandom` | Uniformly sample an active literal, focus it and refresh its activation. | Give a fading source another opportunity to drive a prediction. |
+
+#### Sequence controls · Choose a representation
+
+| Control | Operation | Practical use |
+|---|---|---|
+| `focusSpan` | Pick a random endpoint in the observed input. Stage and recall the longest known suffix up to eight bytes ending there. | Jump to an earlier region without walking the cursor. |
+| `decompose` | Stage a span and reactivate its distinct bytes together. | Make the constituents of a compound available individually. |
+| `writeText` | Stage and recall the strongest positively focused literal, falling back to a recent literal. | Inspect or edit a candidate before adding it to the draft. |
+| `writeSequence` | Emit the highest-scoring positive literal chunk. Fall back to a predicted byte or recent literal. | Write a learned multi-byte pattern in one action. |
+| `writeTop` | Emit the highest-scoring positive byte, falling back to the last byte of a recent literal. | Make a precision prediction even when a longer chunk ranks higher. |
+
+#### Byte controls · Select a symbol
+
+For Decompose, FirstByte, LastByte, Isolate and WriteByte, an empty stage allows a fallback to a recent active association's literal content, then to a recent literal. Association expansion reads at most 32 bytes and never executes embedded controls.
+
+| Control | Operation | Practical use |
+|---|---|---|
+| `firstByte` | Keep and recall the first byte. | Extract a prefix symbol. |
+| `lastByte` | Keep and recall the final byte. | Extract a suffix symbol. |
+| `isolate` | Sample a byte position, suppress other constituent values and recall the chosen byte. | Separate a candidate from a competing group. |
+| `writeByte` | Copy the first staged byte into the buffer without consuming the stage. With no stage, rank the available constituents. | Reuse a symbol or write it several times. |
+| `selectRandom` | Emit a sampled positive-scoring byte from the top quarter of candidates, considering at least eight when available. Fall back to the last observed byte. | Explore an alternative output directly. |
+
+#### Tape controls · Keep intermediate results
+
+Each operation focuses and recalls its resulting byte. A tape read can therefore activate a learned pathway to another control. The head starts at cell 0 and can move in either direction.
+
+| Control | Operation | Practical use |
+|---|---|---|
+| `moveLeft` | Decrement the head position and read that cell into the stage. | Return to earlier work or open a cell left of zero. |
+| `moveRight` | Increment the head position and read that cell into the stage. | Advance or retrieve a saved value. |
+| `storeByte` | Store the first staged byte at the head and retain just that byte in the stage. Storing zero releases the cell. | Preserve a value while attention moves elsewhere. |
+| `incrementByte` | Add one to the first staged byte modulo 256. The tape changes only on StoreByte. | Transform a symbol or advance a counter. |
+
+#### Buffer controls · Build and deliver a draft
+
+| Control | Operation | Practical use |
+|---|---|---|
+| `appendText` | Append the whole stage and empty it. | Commit a prepared span to the draft. |
+| `backspace` | Remove the last byte and recall the newly exposed one, if present. | Correct a suffix. |
+| `frontHalf` | Keep the first half, including an odd middle byte. | Narrow a draft toward its beginning. |
+| `backHalf` | Keep the second half, excluding an odd middle byte. | Discard a prefix. Both half edits recall distinct bytes from the last six retained positions. |
+| `clear` | Clear the buffer, stage and focus. Preserve tape and scan position. | Restart a draft while retaining intermediate work. |
+| `submit` | Send the buffer to the environment. | Attempt a training answer or an exact offered sandbox command. |
+
+### Walkthrough 1 · Extract one digit
+
+Suppose the full prompt has arrived and the graph knows the span `5 6 7`. This is one possible path, with no rule that identifies the correct character for the model.
+
+| Action | Stage | Buffer | Effect on the next decision |
+|---|---|---|---|
+| focusSpan, landing on the final 7 | `5 6 7` | empty | The span becomes an active source. |
+| lastByte | `7` | empty | The byte 7 can drive its outgoing edges. |
+| writeByte | `7` | `7` | The graph receives the emitted byte and observes a nonempty draft. |
+| submit | — | sends `7` | The digit evaluator accepts one ASCII digit after the complete prompt. |
+
+AppendText could replace WriteByte at step three. Both produce the same draft here. They leave different stage states, so the next control can receive different evidence. A Clear before Submit would still destroy the answer. The controller has to learn that distinction.
+
+### Walkthrough 2 · Retrieve a value after changing focus
+
+Begin with ASCII Z staged. A blank tape cell holds byte 0, which differs from ASCII digit 0 (byte 48).
+
+| Action | Head | Staged byte | Stored cells |
+|---|---:|---|---|
+| storeByte | 0 | 90 (Z) | cell 0 holds 90 |
+| moveLeft | −1 | 0 | cell 0 holds 90 |
+| incrementByte | −1 | 1 | cell 0 holds 90 |
+| storeByte | −1 | 1 | cells −1 and 0 hold 1 and 90 |
+| moveRight | 0 | 90 (Z) | unchanged |
+| writeByte | 0 | 90 (Z) | unchanged, draft now contains Z |
+
+In a separate isolated test, two manually supplied edges connected byte 0 to Scan and byte 255 to Submit. With exploration off, reading the two symbols selected the corresponding controls. This establishes a mechanism for conditional action selection. Whether an agent can discover reliable branching procedures unaided remains open. A finite graph, per-round tape reset and 30-action budget also limit the current system. We have no proof of Turing completeness.
+
+### How impulses change the score
+
+The following equations describe the positive half-life streaming configuration. They apply to controls in both environments.
+
+**Two clocks.** Graph time advances with each control and each processed byte. It drives lag matching, edge updates and ordinary activation decay. Impulse time advances once per external byte or control. Internally emitted bytes still update the graph, but cannot age the writer's own impulse. Recalled sources share the action tick.
+
+**Recovery and repeated use.** Let `d` be elapsed impulse ticks since a control fired and `H` the configured activation half-life. A never-used control has zero impulse trace and load. At each firing, decay that control's previous load and add one. Between firings, evaluate the load at the current impulse time.
+
+```text
+trace       = 2^(-d/H)
+load        = load_at_last_fire × 2^(-d/4)
+activation  = max(graph_activation, trace)
+inhibition  = temporal_inhibition + max(0, load − 1)
+recovery    = 0.10 + 0.90 × (1 − activation)
+```
+
+The first use adds no extra inhibition. Four consecutive uses produce loads of approximately 1.00, 1.84, 2.55 and 3.14. The fourth adds about 2.14 to inhibition. The four-impulse half-life is an experimental setting. It permits repeated actions such as writing a doubled letter while reducing the appeal of a sustained loop.
+
+**Deterministic potential.** Support is the summed forward evidence arriving through the graph. Novelty estimates the unfamiliarity reachable along downstream edges over four hops.
+
+```text
+evidence  = ln(1 + support) / (1 + ln(1 + inhibition))
+P         = evidence × (1 + downstream_novelty) × recovery
+score     = P / (1 + P)
+threshold = max(2/3, historical_mean + 3 × sample_standard_deviation)
+```
+
+Each control tracks its own deterministic score history. The threshold uses prior observations, with a standard deviation of one until there are two samples. Older checkpoints retain learned graph data and restart threshold statistics when migrating to `impulse_v2`.
+
+**Exploration.** Find the leading eligible control before noise. Its share of forward support estimates predictability. If eligible support sums to zero, pressure is zero.
+
+```text
+pressure = leader_support_share × leader_activation × (1 − leader_downstream_novelty)
+leader_spike_probability = 0.001
+alternative_spike_probability = 0.001 + 0.009 × pressure²
+```
+
+With exploration enabled, the model can also vary factor exponents and apply jitter of up to ±5% of each threshold. Independent spikes add one to two times the larger of the score scale and that control's threshold. The same explored scores govern qualification and selection. A spike may lose. The deterministic ranking remains available for comparison.
+
+**Eligibility and timing.** Scan and FocusSpan need observed input. Backspace needs a draft, and half edits need two bytes. AppendText, StoreByte and IncrementByte require a stage. A one-byte stage excludes FirstByte, LastByte and Isolate. Clear needs something in the draft, stage or focus. Other operations can still find little useful evidence. No eligibility check reads the expected answer.
+
+If no candidate qualifies while input remains, the model reads another byte. At the end of input it can select among eligible controls even when none clears threshold. Submit remains legal throughout. Early training submissions fail. After full input, introductory control and write tiers can pass on the action itself. Otherwise the round forces submission at 30 controls if still open.
+
+### Where learning occurs
+
+An action changes the active sources, draft or scratch state. These changes alter the next score calculation. As events recur, the graph updates directional edges, forecast statistics and compound patterns. Sleep can remove weak patterns. A successful action may expose new observations, which can change the novelty reachable from earlier nodes.
+
+The scoring coefficients remain hand-set. A recurring sequence can predict itself accurately and still fail the task. The central experiment is whether access to new observations, combined with inhibition and exploration, makes productive paths more persistent than unproductive ones.
+
+### Verification and next benchmark
+
+**103 local tests passed.** The checks covered single-tick Scan on a 144-byte input, internal output preserving actuator recency, falling scores for repeated Scan at fixed support, tape reads and writes, wraparound, reset, conditional selection, controller eligibility, scheduling and checkpoint handling. The tape test also exposed a non-streaming noise offset when exploration was disabled. That path was corrected.
+
+**Next comparison.** Use a fresh 25,000-node checkpoint with the same 45-tick half-life. Compare equal action windows and report elapsed time separately.
+
+1. Track actions per second, external bytes per action, consecutive Scans and rounds reaching the forced-submit limit.
+2. Compare digit wins per attempt, voluntary wins, actions between wins and the frequency of Clear followed by Submit.
+3. Compare interruption and early-submission rates. A faster loop could still waste the same number of actions.
+4. Inspect mean pressure (`pressure_sum / pressure_checks`), adaptive spikes and random choices separately. They measure pressure, additional spike draws and changed winners respectively.
+5. Inspect successful sequences for tape reads followed by useful actions. Tape use alone does not demonstrate learning.
+
+**Implementation map.** The local experiment spans `src/environments/graph_controls.py` (operations and eligibility), `src/environments/graph_reading.py` (stream and submission timing), `src/world_model/potential.py` (impulse history and writers), `src/world_model/activation_tail.py` (scoring and exploration) and `scripts/graph_run.py` (checkpoint and status reporting). This session publishes the design and test record. The live performance comparison is pending.
+
 ## Session 119 · 27 December 2026 · Adaptive exploration during repeated control sequences
 
 **Baseline.** The 25,000-node bounded-score run reached 3/10 digit wins at action 5,552. Its last digit win came at action 3,208. Eight of nine recent digit attempts ended in Clear → Submit, erasing the buffer. Across the first 251 digit rounds, noise changed 894 of 3,700 decisions. All three wins included a changed choice, but so did 239 of 251 rounds. Two wins came from the 30-action limit. The trace suggests that different paths can converge on the same unsuccessful ending.
