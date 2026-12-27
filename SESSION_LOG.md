@@ -2,6 +2,19 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 119 · 27 December 2026 · Adaptive exploration during repeated control sequences
+
+**Baseline.** The 25,000-node bounded-score run reached 3/10 digit wins at action 5,552. Its last digit win came at action 3,208. Eight of nine recent digit attempts ended in Clear → Submit, erasing the buffer. Across the first 251 digit rounds, noise changed 894 of 3,700 decisions. All three wins included a changed choice, but so did 239 of 251 rounds. Two wins came from the 30-action limit. The trace suggests that different paths can converge on the same unsuccessful ending.
+
+**Local experiment prepared for dashboard testing.** Use the deterministic leading eligible control's share of total eligible forward support as a context-dependent predictability estimate. This is a proxy for repetition. A single dominant transition can also raise it. Use the existing exponential activation trace and normalized four-hop downstream novelty.
+
+    pressure = support_share × activation × (1 − downstream_novelty)
+    alternative_spike_probability = 0.001 + 0.009 × pressure²
+
+Zero support leaves the baseline intact. The leader retains its 0.1% spike chance. Alternatives independently receive 0.1–1% per streaming check before threshold evaluation. With 20 controls the probability of any spike ranges from 1.98% to 17.47%. Spike amplitude, ±5% jitter, deterministic scoring, waiting and submission rules stay unchanged. No labels, buffer inspection or failure counters enter the calculation. High downstream novelty dampens disruption of potentially productive routines.
+
+**Verification and next comparison.** 98 local tests passed. The benchmark is pending. Start a new graph-only worker with the same 25,000-node settings. Compare digit wins per round, voluntary wins, Clear → Submit frequency, early submissions and actions between wins at comparable action counts. Check pressure_sum / pressure_checks and adaptive_spikes in graph stats. Extra spikes count draws, including those that lose. Watch for increased interruptions while reading. This log records the local experiment ahead of the code release.
+
 ## Session 118 · 26 December 2026 · Hierarchical graph recognition and retention
 
 **Research question.** Can recurring patterns of bytes, actions and internal states make productive controls more likely as the graph fills up?
