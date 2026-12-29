@@ -1,9 +1,15 @@
 """Tiered graph curriculum shared by the dashboard and training environment."""
 
-# Difficulty tiers — 10 questions each, easiest to hardest.
-# Easiest first. Character-class stages with visible answer options come
-# before blind stages (byte/multibyte) which give no hint.
+# New runs narrow the accepted output before asking for exact sequences.
 TIERS = ('control', 'submit', 'write', 'nonempty',
+         'byte', 'letter', 'containsUpper', 'upper', 'A-N', 'M-Z',
+         'containsDigit', 'digit', 'containsN', 'N',
+         'multibyte', 'NE', 'NEX', 'NEXT',
+         'copy1', 'copy2', 'copyAnswer',
+         'predict1', 'predict2', 'answer')
+
+# Saved tier indices and completed-control requirements belong to the run.
+PREVIOUS_TIERS = ('control', 'submit', 'write', 'nonempty',
          'digit', 'letter', 'upper',
          'A-N', 'M-Z', 'N', 'NE', 'NEX', 'NEXT',
          'byte', 'multibyte',
@@ -12,14 +18,14 @@ TIERS = ('control', 'submit', 'write', 'nonempty',
          'predict1', 'predict2', 'answer')
 
 RANGES = {'A-N': b'ABCDEFGHIJKLMN', 'M-Z': b'MNOPQRSTUVWXYZ'}
-LEGACY_TIERS = tuple(t for t in TIERS if t not in RANGES)
+LEGACY_TIERS = tuple(t for t in PREVIOUS_TIERS if t not in RANGES)
 SLOTS_PER_TIER = 10
 
 
 def curriculum(state):
-    # Keep existing checkpoints past the insertion point on their original
-    # progression scale. Do not award wins for tiers they never attempted.
-    return LEGACY_TIERS if state.get('legacy_ranges') else TIERS
+    if state.get('legacy_ranges'):
+        return LEGACY_TIERS
+    return PREVIOUS_TIERS if state.get('curriculum_version') == 1 else TIERS
 
 
 # Stages that require text to contain a specific word.
@@ -41,6 +47,7 @@ INSTRUCTIONS = {
     'write': 'Write something into the buffer.', 'nonempty': 'Submit any nonempty text.',
     'byte': 'Submit one byte.',
     'multibyte': 'Submit two or more bytes.',
+    'containsDigit': 'Submit text containing a digit.\n0 1 2 3 4 5 6 7 8 9',
     'digit': 'Submit one digit.\n0 1 2 3 4 5 6 7 8 9',
     'letter': 'Submit one letter.\na b c d e f g h i j k l m n o p q r s t u v w x y z',
     'upper': 'Submit one uppercase letter.\nA B C D E F G H I J K L M N O P Q R S T U V W X Y Z',
@@ -70,6 +77,8 @@ def accepts(stage, output, target):
         return output == target[:length]
     if stage == 'multibyte':
         return len(output) >= 2
+    if stage == 'containsDigit':
+        return any(48 <= b <= 57 for b in output)
     if stage == 'digit':
         return len(output) == 1 and 48 <= output[0] <= 57
     if stage == 'letter':

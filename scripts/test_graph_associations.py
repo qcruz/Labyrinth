@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from scripts import graph_run
 from scripts.graph_metrics import graph_records
-from src.world_model.potential import (PotentialGraph, SCAN, SUBMIT, CLEAR, STAGED_EMPTY,
+from src.world_model.potential import (PotentialGraph, SCAN, SUBMIT, CLEAR,
     ACTIVE_CONTROLS, INACTIVE_CONTROLS, _TRIALS, _HITS, _EC, edge_usefulness)
 
 
@@ -22,18 +22,19 @@ class Associations(unittest.TestCase):
         chunk = promote(g, b'AB')
         event = promote(g, (SCAN, 1, chunk))
         outer = promote(g, (65, 1, event))
-        sibling = promote(g, (65, 1, STAGED_EMPTY))
+        sibling = promote(g, (65, 1, 66))
         g.connect(outer, 1, SUBMIT)
         g.fire(SCAN)
         g.activate(65)
-        g.activate(66, state=(STAGED_EMPTY,))
+        g.activate(66)
         self.assertTrue({event, outer, sibling} <= set(g._tick_active))
         self.assertEqual(g.stats['actions'], 1)
         self.assertEqual(g.stats['submit'], 0)
         self.assertGreater(g.memory.forward[g.memory.slot[SUBMIT]], 0.)
         before = {}
         g.memory.candidates(g, (), INACTIVE_CONTROLS, ACTIVE_CONTROLS, before)
-        self.assertGreater(before[SUBMIT], before[CLEAR])
+        self.assertGreater(before[SUBMIT], 0.)
+        self.assertNotIn(CLEAR, before)
         self.assertTrue(set(before).isdisjoint({chunk, event, outer, sibling}))
         g.fire(SUBMIT)
         self.assertEqual(g.rows[outer, 1][SUBMIT][_EC], 1)

@@ -4,7 +4,7 @@ Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_
 
 ## Session 121 · Last-byte copying and the value of novelty
 
-**28 December 2026 · Graph-only training · Review of activation_use_v8 · Proposed observation run**
+**28 December 2026 · Graph-only training · Review of activation_use_v8 · Implemented in activation_use_v9**
 
 ### What the agent learned
 
@@ -36,6 +36,10 @@ Keep forecast hits, trials and connection strength independent of exploration va
 - Blend linear and squared novelty equally. Give unexpected observations a small bonus proportional to novelty × (1 − novelty) × (1 − prior byte support), scaled by 0.15. Support is graph evidence, not a calibrated probability.
 - Use the resulting bounded value for the existing realized novelty signal in selection. Give confirmed paths a 25% credit floor plus 75% of that value. Keep four hops and the 0.8 discount. Preserve the strongest confirmed path rule.
 - Keep the control set, sampling, exploration ratio and sleep rules unchanged. No answer labels, prompt inspection, external rewards or added model tables.
+
+### Implementation and verification
+
+The graph-only worker now applies these settings in training and sandbox. Version v9 resets incompatible score histories and preserves existing graph data and use totals on resume. The local graph regression suite passed 136 tests. The pre-change run reached A–N. Live performance of v9 remains to be evaluated.
 
 ### What to observe
 

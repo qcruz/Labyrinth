@@ -31,6 +31,7 @@ def busy():
 def graph_settings(values, existing):
     settings = {}
     for key, cast, lo, hi, default in (
+        ('exploration', float, 0, 1, .25),
         ('half_life', int, 0, 4096, 16),
         ('form_threshold', int, 2, 100, 4),
         ('sleep_trim', float, 0.1, 20, 0.5),
@@ -44,6 +45,11 @@ def graph_settings(values, existing):
         if not lo <= value <= hi or (cast is int and float(raw) != value):
             raise ValueError(f'{key} must be between {lo} and {hi}')
         settings[key] = value
+    # Control destinations have to retain evidence from many different prompts.
+    raw = values.get('control_cap', existing.get('control_cap', min(100000,2*settings['edge_cap'])))
+    if isinstance(raw,bool) or not 64 <= int(raw) <= 100000 or float(raw) != int(raw):
+        raise ValueError('Control cap must be an integer between 64 and 100000')
+    settings['control_cap'] = int(raw)
     return settings
 
 
@@ -59,7 +65,7 @@ def status():
     defaults = graph_settings({}, cfg)
     for key, value in defaults.items():
         info.setdefault(key, value)
-    return dict(info, schedule=graph_schedule.read(ROOT), stages={k:INSTRUCTIONS[k] for k in STAGES},
+    return dict(info, mlp_available=True, schedule=graph_schedule.read(ROOT), stages={k:INSTRUCTIONS[k] for k in STAGES},
                 running=running, saved=(ROOT/'graph.json.gz').exists(), settings=defaults)
 
 
@@ -95,8 +101,7 @@ def handle(p):
         raise ValueError('Sandbox sessions are limited to one hour.')
     if not cfg['fresh'] and not (ROOT/'graph.json.gz').is_file():
         raise ValueError('Create a graph first.')
-    for key,cast,lo,hi in [('limit',int,512,100000),('actions',int,1,10000000),
-                           ('exploration',float,0,10),('spontaneous',float,0,1)]:
+    for key,cast,lo,hi in [('limit',int,512,100000),('actions',int,1,10000000)]:
         v = 10000 if cfg['continuous'] and key == 'actions' else cast(p.get(key,''))
         if not lo <= v <= hi:
             raise ValueError(f'{key} must be between {lo} and {hi}')
@@ -105,6 +110,9 @@ def handle(p):
     existing = json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
     settings = graph_settings(p, existing)
     cfg.update(settings)
+    cfg['mlp'] = p.get('mlp') is True
+    if cfg['mlp'] and (cfg['mode'] != 'training' or cfg['half_life'] <= 0):
+        raise ValueError('Experimental MLP requires training with positive activation half-life.')
     existing.update(settings)
     cfg_path.write_text(json.dumps(existing))
     (ROOT/'stop').unlink(missing_ok=True)

@@ -33,59 +33,147 @@ class GraphControls(unittest.TestCase):
             for _ in names:
                 r.step()
 
-    def test_stage_and_submit(self):
+    def test_scan_is_one_recall_even_for_long_input(self):
+        r = self.reader()
+        r.raw = b'AB' * 72
+        g = r.graph
+        g.promote(b'AB', 'sleep_chunks')
+        start, seen = g.clock, g.stats['external_bytes']
+        self.run_controls(r, 'scan')
+        self.assertFalse(r.buffer)
+        self.assertNotIn(g.literal[b'AB'], g._sources)
+        self.run_controls(r, 'scan', 'scan')
+        self.assertEqual(g.clock-start, 3)
+        self.assertEqual(g.stats['external_bytes'], seen)
+        self.assertEqual(g.impulse_state(SCAN)[0], 1.)
+        self.assertGreater(g.impulse_state(SCAN)[1], 2.)
+        g.potentials()
+        idx = g.memory.slot[SCAN]
+        self.assertTrue(0 < g.memory.features[idx, 3] <= 1.)
+
+    def test_internal_bytes_do_not_age_impulses(self):
+        r = self.reader()
+        g = r.graph
+        self.run_controls(r, 'scan')
+        r.feed(b'x'*144)
+        g.potentials()
+        self.assertEqual(g.memory.features[g.memory.slot[SCAN], 2], 1.)
+        g.activate(65, external=True)
+        self.assertAlmostEqual(g.impulse_state(SCAN)[0], g.memory.decay)
+        g.boundary()
+        self.assertEqual(g.impulse_state(SCAN), (0.,0.))
+
+    def test_no_external_scratch_state(self):
+        r = self.reader()
+        for attr in ('staged','tape','head','center','width','phase','wave'):
+            self.assertFalse(hasattr(r,attr))
+        for name in ('moveLeft','moveRight','storeByte','incrementByte','stageActive','appendText'):
+            self.assertIn(CONTROL_ID[name],INACTIVE_CONTROLS)
+            with self.assertRaises(ValueError):
+                r.apply(CONTROL_ID[name])
+        self.assertNotIn(0,r.graph.induced)
+        r.feed(bytes([0]),external=True)
+        self.run_controls(r,'appendActive','submit')
+        self.assertEqual(r.env.sent,[bytes([0])])
+
+    def test_repeated_impulses_reduce_equal_support(self):
+        r = self.reader()
+        g = r.graph
+        scores = []
+        for _ in range(4):
+            self.run_controls(r, 'scan')
+            g.memory.forward[g.memory.slot[SCAN]] = 946.
+            g.memory._base = None
+            with patch('src.world_model.activation_tail.effective_novelty', return_value={}):
+                scores.append(g.potentials()[SCAN])
+        self.assertTrue(all(a > b for a,b in zip(scores, scores[1:])), scores)
+
+    def test_direct_write_and_submit(self):
         for page in ('N','library'):
             r = self.reader(page)
-            self.run_controls(r, 'writeText','decompose')
-            self.assertEqual(r.staged,r.raw)
-            self.assertEqual(set(r.graph.focus),set(r.raw))
+            self.run_controls(r, 'appendActiveCompound','decompose')
+            self.assertEqual(r.buffer,r.raw)
+            self.assertEqual(set(r.graph.induced),set(r.raw))
             with patch.object(r.graph.random,'choice',return_value=ord('X')):
-                self.run_controls(r,'isolate')
-            self.assertEqual(r.staged,b'X')
-            self.assertFalse(r.buffer)
-            self.run_controls(r,'appendText','submit')
+                self.run_controls(r,'clear','appendRandom')
+            self.assertEqual(r.buffer,b'X')
+            self.run_controls(r,'submit')
             self.assertEqual(r.env.sent,[b'X'])
-            self.assertFalse(r.buffer or r.staged or r.undo)
+            self.assertFalse(r.buffer)
+
+    def test_emission_is_not_observed(self):
+        r = self.reader()
+        g = r.graph
+        g.connect(65,1,66)
+        g.activate(65, external=True)
+        self.run_controls(r,'appendPotential')
+        self.assertEqual(r.buffer,b'B')
+        self.assertEqual(g.rows[65,1][66][5:], [1,0])
+        self.assertEqual(g.use[66],0)
+        self.assertEqual(g.activity(66),1.)
+
+    def test_last_byte_never_reads_context(self):
+        r = self.reader()
+        self.assertIn(CONTROL_ID['keepLast'],r.blocked())
+        r.apply(CONTROL_ID['keepLast'])
+        self.assertFalse(r.buffer)
+        for n in ('writeText','writeByte','writeTop','focusSpan','selectRandom'):
+            self.assertIn(CONTROL_ID[n],INACTIVE_CONTROLS)
+
+    def test_competing_pulses_change_ranking_without_changing_edges(self):
+        r = self.reader()
+        g = r.graph
+        g.boundary()
+        g.connect(65,1,66)
+        g.connect(65,1,67)
+        g.activate(65)
+        pulse = CONTROL_ID['pulseWave']
+        r.apply(pulse)
+        self.assertEqual((g.focus[66],g.focus[67]),(.5,-.5))
+        g.memory._base = None
+        scores = g.potentials()
+        self.assertGreater(scores[66], scores[67])
+        self.assertEqual(g.rows[65,1][66],g.rows[65,1][67])
 
     def test_binary(self):
         r = self.reader()
-        r.staged = b'\xffz\x00'
-        self.run_controls(r,'firstByte','writeByte')
-        r.staged = b'\xffz\x00'
-        self.run_controls(r,'lastByte','appendText')
-        self.assertEqual(r.buffer,b'\xff\x00')
-        self.run_controls(r,'clearText','rewind','backspace','space','lineBreak')
-        self.assertEqual(r.buffer,b'\xff \n')
+        r.buffer.extend(bytes([255,122,0]))
+        self.run_controls(r,'keepFirst')
+        self.assertEqual(r.buffer,bytes([255]))
+        r.buffer.extend(bytes([122,0]))
+        self.run_controls(r,'keepLast')
+        self.assertEqual(r.buffer,bytes([0]))
+        self.run_controls(r,'backspace')
+        self.assertFalse(r.buffer)
 
-    def test_event_is_data(self):
+    def test_association_never_executes_or_overrides_byte(self):
+        from scripts.graph_stages import INSTRUCTIONS
+        for page, expected in [('digit', b'9'), ('letter', b'z'), ('upper', b'Z')]:
+            r = self.reader(page)
+            g = r.graph
+            g.promote((32,1,expected[0]), 'sleep_events')
+            r.feed(INSTRUCTIONS[page].encode(), external=True)
+            self.assertIn(g.next_id-1, g._tick_active)
+            r.raw = b'decoy'
+            self.run_controls(r,'appendActive','submit')
+            self.assertEqual(r.env.sent,[expected])
+
+    def test_recall_does_not_confirm_forecasts(self):
         r = self.reader()
         g = r.graph
-        g.promote((65,1,SUBMIT),'sleep_events')
-        g.promote((g.next_id-1,2,66),'sleep_events')
-        g.fire(g.next_id-1)
-        self.run_controls(r,'decompose')
-        self.assertEqual(r.staged,b'AB')
-        self.assertFalse(r.env.sent or r.buffer)
-        self.assertEqual(g.stats['submit'],0)
-
-    def test_rephrase_with_compound_neighbor(self):
-        r = self.reader()
-        g = r.graph
-        compound = g.literal[r.raw]
-        self.assertGreater(compound, 255)
-        r.buffer.extend(b'AB')
-        for src in r.buffer:
-            g.connect(src, 1, compound)
-            g.connect(src, 1, ord('A'))
-        self.run_controls(r, 'rephrase')
-        self.assertIn(compound, g.focus)
-        self.assertNotIn(ord('A'), g.focus)
+        g.connect(65,1,66)
+        g.activate(65, external=True)
+        g.fire(SCAN, recall=(66,))
+        self.assertEqual(g.rows[65,1][66][5:], [1,0])
+        self.assertEqual(g.use[66], 0)
+        self.assertEqual(g.activity(66),1.)
+        self.assertNotIn(66, g._tick_active)
+        self.assertNotIn(66, g._sources)
 
     def test_dispatch(self):
-        for action in CONTROLS.values():
+        for action in (CONTROLS[i] for i in ACTIVE_CONTROLS):
             with self.subTest(action=action):
                 r = self.reader()
-                r.staged=b'ABC'
                 r.buffer.extend(b'Abc')
                 r.options=b'bookaxz'
                 self.run_controls(r, action)
@@ -93,13 +181,13 @@ class GraphControls(unittest.TestCase):
 
     def test_compact_selection(self):
         g = PotentialGraph(seed=9, spontaneous=1)
-        self.assertEqual(len(set(ACTIVE_CONTROLS)),20)
+        self.assertEqual(len(set(ACTIVE_CONTROLS)),len(ACTIVE_CONTROLS))
         g.clock = 1000
         with patch.object(g, 'potentials', side_effect=lambda: {CONTROL_ID['probe']:10000, 65:1}):
             for _ in range(100):
-                self.assertNotIn(g.select(), INACTIVE_CONTROLS)
+                self.assertIn(g.select(), ACTIVE_CONTROLS)
             g.spontaneous = 0
-            self.assertEqual(g.select(),65)
+            self.assertIn(g.select(), ACTIVE_CONTROLS)
 
     def test_noise_exploration(self):
         """Controls with forward signal fire organically; noise breaks ties."""
@@ -123,22 +211,27 @@ class GraphControls(unittest.TestCase):
         # Controls with trained edges fire organically.
         self.assertGreater(len(fired), 0)
 
-    def test_focus_earlier_span(self):
-        r = self.reader('containsN')
-        with patch.object(r.graph.random,'randrange',return_value=3):
-            self.run_controls(r,'focusSpan')
-        self.assertEqual(r.staged,b'ub')
-        self.assertFalse(r.buffer)
-        self.run_controls(r,'lastByte','appendText','submit')
-        self.assertEqual(r.env.sent,[b'b'])
-        from scripts.graph_stages import accepts
-        self.assertEqual(r.graph.stats['submit_attempts'],1)
-        self.assertFalse(accepts(r.env.page, r.env.sent[-1], b''))
-        r.staged = b'AN'
-        self.run_controls(r,'appendText','submit')
-        self.assertEqual(r.env.sent[-1], b'AN')
-        self.assertTrue(accepts(r.env.page, r.env.sent[-1], b''))
-        self.assertFalse(accepts('N', r.env.sent[-1], b''))
+    def test_directed_staging(self):
+        r = self.reader()
+        g = r.graph
+        g.connect(65,1,66)
+        r.buffer.extend(b'A')
+        self.run_controls(r,'appendConnected')
+        self.assertEqual(r.buffer,b'AB')
+        self.run_controls(r,'keepLast','appendPrevious')
+        self.assertEqual(r.buffer,b'BA')
+
+    def test_wave_and_band(self):
+        r = self.reader()
+        g = r.graph
+        self.run_controls(r,'scanNewer')
+        self.assertTrue(g.induced)
+        self.assertLessEqual(len(g.induced),32)
+        with patch.object(g,'potentials',return_value={65:1.,66:.9,67:.8,68:.7}):
+            r.apply(CONTROL_ID['pulsePairs'])
+        self.assertAlmostEqual(g.focus[65],g.focus[66])
+        self.assertGreater(g.focus[65],0.)
+        self.assertAlmostEqual(g.focus[67],-g.focus[65])
 
     def test_sleep_trim_rates(self):
         g = PotentialGraph()
@@ -178,55 +271,40 @@ class IntegratedControls(unittest.TestCase):
         with patch.object(self.g, 'select', return_value=CONTROL_ID[name]):
             self.reader.step()
 
-    def test_state_is_context_only(self):
-        from src.world_model.potential import (STATE_NODES, BUFFER_EMPTY, STAGED_EMPTY,
-                                               BUFFER_NONEMPTY, STAGED_NONEMPTY)
-        g = self.g
-        self.assertEqual(set(g._sources) & STATE_NODES.keys(), {BUFFER_EMPTY, STAGED_EMPTY})
-        tick = g.clock
-        self.step('lastByte')
-        self.assertEqual(g.clock, tick+1)
-        self.assertEqual(set(g._sources) & STATE_NODES.keys(), {BUFFER_EMPTY, STAGED_NONEMPTY})
-        self.assertIn(CONTROL_ID['lastByte'], g.rows[STAGED_EMPTY, 1])
-        self.step('appendText')
-        self.assertEqual(bytes(self.reader.buffer), b'.')
-        self.assertEqual(set(g._sources) & STATE_NODES.keys(), {BUFFER_NONEMPTY, STAGED_EMPTY})
-        self.assertEqual(g.stats['external_bytes'], len(self.reader.raw))
-        before = {}
-        g.memory.candidates(g, (), INACTIVE_CONTROLS, ACTIVE_CONTROLS, before)
-        self.assertFalse(set(before) & STATE_NODES.keys())
-        g.sleep()
-        self.assertTrue(STATE_NODES.keys() <= g.last.keys())
+    def test_no_synthetic_state_nodes(self):
+        from src.world_model.potential import STATE_NODES
+        self.step('appendActive')
+        self.assertEqual(self.reader.buffer,b'.')
+        self.assertTrue(STATE_NODES.keys().isdisjoint(self.g.last))
+        self.assertTrue(STATE_NODES.keys().isdisjoint(self.g._sources))
 
     def test_activation_manipulation(self):
         g = self.g
-        self.step('gate')
-        self.assertNotIn(ord('S'), g._sources)
-        self.assertIn(ord('.'), g._sources)
-        self.reader.staged = b'AB'
+        self.reader.buffer.extend(b'AB')
         tick = g.clock
         self.step('decompose')
         self.assertEqual(g.clock, tick+1)
         for byte in b'AB':
-            self.assertEqual(g.memory.activation[g.memory.slot[byte]], 1.)
-        with patch.object(g.random, 'choice', return_value=65):
-            self.step('isolate')
-        self.assertEqual(g.memory.activation[g.memory.slot[66]], 0.)
-        self.assertEqual(g.memory.activation[g.memory.slot[65]], 1.)
-        self.assertEqual(self.reader.staged, b'A')
-        self.assertFalse(self.reader.buffer)
+            self.assertEqual(g.activity(byte),1.)
+        self.reader.buffer[:] = b'A'
+        self.step('isolate')
+        self.assertLess(g.activity(66),g.activity(65))
+        self.assertEqual(self.reader.buffer,b'A')
 
-    def test_spread_and_promote_are_observable(self):
+    def test_spread_and_boost_are_induced(self):
         g = self.g
+        g.boundary()
         g.connect(65, 1, 66)
+        g.connect(65, 2, 67)
         g.activate(65)
         self.step('spread')
-        self.assertIn(66, g._tick_active)
-        self.assertEqual(g.memory.activation[g.memory.slot[66]], 1.)
+        self.assertEqual(g.activity(66), 1.)
+        self.assertAlmostEqual(g.activity(67), 4/7)
+        old = g._sources[65]
         with patch.object(g.random, 'choice', return_value=65):
-            self.step('promoteRandom')
-        self.assertEqual(g._sources[65], g.clock)
-        self.assertEqual(g.memory.activation[g.memory.slot[65]], 1.)
+            self.step('boostRandom')
+        self.assertEqual(g._sources[65], old)
+        self.assertEqual(g.activity(65), 1.)
 
     def test_writers_share_scores_and_random_byte_is_one_byte(self):
         g = self.g
@@ -240,6 +318,6 @@ class IntegratedControls(unittest.TestCase):
             scores = g.potentials()
             self.assertTrue(all(scores[n] == v for n,v in before.items()))
             with patch.object(g,'potentials',return_value={seq:.9, 65:1., 66:.2}):
-                self.assertEqual(self.reader.apply(CONTROL_ID['writeSequence']), b'abc')
-                self.assertEqual(self.reader.apply(CONTROL_ID['writeTop']), b'A')
-                self.assertEqual(len(self.reader.apply(CONTROL_ID['selectRandom'])), 1)
+                self.assertEqual(self.reader.apply(CONTROL_ID['appendCompound']),b'abc')
+                self.assertEqual(self.reader.apply(CONTROL_ID['appendPotential']),b'A')
+                self.assertEqual(len(self.reader.apply(CONTROL_ID['appendRandom'])), 1)

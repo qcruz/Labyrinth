@@ -11,6 +11,17 @@ from src.world_model.potential import PotentialGraph, edge_usefulness, LEGACY_AG
 
 
 class Retention(TestCase):
+    def test_large_batch_matches_full_ranking_with_ties(self):
+        for cap in (1,32,62):
+            g = PotentialGraph(edge_cap=cap)
+            for src in range(64):
+                g._observe_edge(src,1+src%7,80)
+            expected = sorted(g.in_edges[80],key=lambda k: (
+                edge_usefulness(g.rows[k][80],k[1],g.clock),-k[1],-k[0]))[-cap:]
+            g.trim_incoming(80)
+            self.assertEqual(g.in_edges[80],set(expected))
+            self.assertEqual(g.links,cap)
+
     def test_batch_is_order_independent(self):
         for order in ([1, 2, 3, 4], [4, 3, 2, 1]):
             g = PotentialGraph(edge_cap=2)

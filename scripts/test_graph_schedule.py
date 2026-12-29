@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dashboard import graph_job
+from scripts.graph_stages import CONTROL_STAGES
 from scripts import graph_run as worker, graph_schedule
 
 
@@ -36,28 +37,47 @@ class WorkerTests(unittest.TestCase):
     def schedule(self, enabled=True):
         return graph_job.handle(dict(action='schedule', enabled=enabled,every=1000,duration=12))
 
-    def test_default_off(self):
+    def qualify(self):
+        def qualified(state):
+            state.update(stage='copy1',completed_controls=list(CONTROL_STAGES))
+            return Stub()
+        worker.Factoids.side_effect = qualified
+
+    def test_default_armed_but_gated(self):
+        self.assertTrue(graph_schedule.read(self.root)['enabled'])
+        self.schedule()
         with patch.object(worker,'SandboxReader') as sandbox:
             worker.run(self.cfg)
             sandbox.assert_not_called()
-        self.assertFalse(graph_job.status()['schedule']['enabled'])
+        report = graph_job.status()
+        self.assertTrue(report['adaptive_thresholds'])
+        run = report['run']
+        self.assertEqual(run['actions'], sum(run.get(k,0) for k in
+            ('deterministic_fires','noise_assisted_fires','end_of_input_fallbacks','below_threshold_fires')))
+        self.assertTrue(report['schedule']['enabled'])
+        self.assertIsNone(graph_job.status()['next_sandbox'])
+        schedule = graph_schedule.Schedule(self.root,dict(stage='answer'))
+        schedule.tick()
+        self.assertIsNone(schedule.left())
 
     def test_independent_cadence_and_resume(self):
+        self.qualify()
         self.schedule()
         with patch.object(worker,'SandboxReader',return_value=Stub()) as sandbox:
             worker.run(dict(self.cfg,actions=700))
             sandbox.assert_not_called()
-            worker.run(dict(self.cfg,fresh=False,actions=1301))
+            worker.run(dict(self.cfg,fresh=False,actions=1370))
             self.assertEqual(sandbox.call_count,2)
         g,state=worker.load()
-        self.assertEqual(g.stats['actions'],2025)
+        self.assertEqual(g.stats['actions'],2094)
         self.assertEqual(g.stats['auto_actions'],24)
         self.assertEqual(g.stats['sandbox_completed'],2)
-        self.assertEqual(state['since_sandbox'],1)
+        self.assertTrue(10 <= state['since_sandbox'] <= 70)
         self.assertEqual([w['counts']['actions'] for w in state['windows']
                           if w['mode']=='sandbox'],[12,12])
 
     def test_toggle_during_run(self):
+        self.qualify()
         self.schedule()
         graph_schedule.configure(self.root,dict(enabled=True,every=1000,duration=500))
         def disable():

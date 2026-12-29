@@ -2,19 +2,27 @@
 
 [![License MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
-**26 December 2026** · [Session 118](SESSION_LOG.md) · [Architecture](docs/ARCHITECTURE_SPEC.md) · [Graph mechanics](docs/GRAPH_DESIGN.md)
+**28 December 2026** · [Session 121](SESSION_LOG.md) · [Architecture](docs/ARCHITECTURE_SPEC.md) · [Graph mechanics](docs/GRAPH_DESIGN.md)
 
 **Summertalk** is a continual learning experiment. **Labyrinth** provides its environments and dashboard. The current experiment asks whether the same graph can compress a stream of bytes and learn which actions bring useful new observations.
 
 ## Graph only
 
-Open **Graph only** in the dashboard. Training presents questions of increasing difficulty. Sandbox pages describe the commands available at each step. Both environments use the same graph to choose bytes and controls. The graph can recognize a sequence involving several controls, but each control still has to win its own decision.
+Open **Graph only** in the dashboard. Training presents questions of increasing difficulty. Sandbox pages describe the commands available at each step. During input, a winning byte or compound prediction lets the next real byte arrive. Only a winning control executes. Both environments select actions from [38 controls](docs/GRAPH_DESIGN.md#control-execution-and-timing). Writers append graph literals directly to the single output buffer. The graph provides all other working memory. Auto sandbox starts its countdown after all control tiers are complete. The default visit lasts 320 actions every 10,000 training actions, starting at a round boundary. The graph can recognize a sequence involving several controls, but each control still has to win its own decision.
 
-For example, after a write the graph observes a nonempty buffer. A recurring association between the prompt, the write and the buffer state can increase the potential of submit. Only the environment can say whether the submitted bytes solved the question.
+In **Graph settings**, **Exploration** sets the [policy balance](docs/GRAPH_DESIGN.md#activation-potential-v2) from 0 to 1. Start with 0.25 for 25% exploration and 75% exploitation. **Policy changes** measures how often the pre-noise policy chooses a different leader from exploitation alone. **Random choice** measures changes after noise and thresholding. The control table shows the last decision, including forecast, policy inputs and cumulative use credit.
+
+For optional [Experimental MLP](docs/GRAPH_DESIGN.md#experimental-mlp) runs, enable the toggle before starting or resuming training. Leave it unchecked for fixed scoring.
+
+The current worker reports `activation_use_v9`. A confirmed forecast contributes to precision regardless of novelty. The graph gives more backward credit to paths leading to unfamiliar observations, with a small bonus for surprise. It uses no answer labels in that calculation. For a clean comparison with v8, start a fresh checkpoint. Resuming keeps earlier use totals.
+
+For faster novelty propagation on large graphs, optionally install SciPy with `python3 -m pip install scipy`. The worker falls back to NumPy when SciPy is unavailable.
 
 - **Questions passed** includes repeat successes. **Unique passed** counts distinct question IDs. Tier progress tracks the frontier, which can differ from the question under review.
 - **Random choice** measures how often adding exploration noise changes the winning action. Some controls also sample internally.
 - **Graph records** shows which kinds of nodes activate and how often their links predict later activations. Compare these with success on fresh questions and valid sandbox commands.
+
+The graph estimates [reachable novelty](docs/GRAPH_DESIGN.md#reachable-novelty) up to four directed links ahead. Every live node gets a 50/50 blend of its own novelty and the novelty reachable through its edges. Compare downstream-only **Avg reach** with **New nodes / use** in the control table to see whether higher estimates precede more discoveries.
 
 The next milestone is to demonstrate that learned connections improve navigation on unfamiliar sandbox pages. Repeatedly predicting the same page could also improve graph accuracy. [Session 118](SESSION_LOG.md) describes how to distinguish these outcomes.
 

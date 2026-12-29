@@ -1,0 +1,235 @@
+"""Graph-only reverse use and exploration tests on isolated state."""
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+from scripts import graph_run
+from dashboard.graph_job import graph_settings
+from src.world_model.activation_tail import score_features
+from src.world_model.potential import (PotentialGraph, ACTIVE_CONTROLS, SCAN, SUBMIT,
+                                       _USE, edge_usefulness, formation_priority)
+
+
+def execute(g, node):
+    selected = g.select(set(ACTIVE_CONTROLS)-{node})
+    assert selected == node
+    g.fire(selected)
+
+
+class UseTests(unittest.TestCase):
+    def test_self_forecast_requires_another_observation(self):
+        g = PotentialGraph()
+        with self.assertRaises(ValueError):
+            g.connect(65,0,65)
+        for _ in range(2):
+            g.activate(65, external=True)
+        self.assertIn(65, g.rows[65,1])
+        self.assertFalse(g.activation_use)
+        g.activate(65, external=True)
+        self.assertGreater(g.activation_use[65], .2)
+        self.assertLess(g.activation_use[65], .8)
+        self.assertEqual(g.clock, 3)
+
+    def test_novelty_modulates_use_without_changing_hit(self):
+        for novelty in (0., .5, 1.):
+            g = PotentialGraph()
+            g.connect(65,1,66)
+            g.activate(65)
+            with patch('src.world_model.novelty.observation_novelty',return_value=novelty):
+                g.activate(66, external=True)
+            edge = g.rows[65,1][66]
+            self.assertEqual(edge[5:7],[1,1])
+            # One previously untested edge carries 0.5 / (1 + 1) support.
+            value = .5*novelty*(1+novelty) + .15*novelty*(1-novelty)*.75
+            self.assertAlmostEqual(edge[7],.2*value)
+            self.assertAlmostEqual(edge[_USE],.8*(.25+.75*value))
+            self.assertAlmostEqual(g.activation_use[65],edge[_USE])
+
+    def test_surprise_uses_pre_observation_support_even_without_scoring(self):
+        def observe(hits, scoring):
+            g = PotentialGraph()
+            g.connect(65,1,66)
+            edge = g.rows[65,1][66]
+            edge.extend([10,hits])
+            g.activate(65,score_next=scoring)
+            with patch('src.world_model.novelty.observation_novelty', return_value=.5):
+                g.activate(66,external=True)
+            self.assertEqual(edge[5:7],[11,hits+1])
+            return edge[_USE]
+        self.assertGreater(observe(0,True),observe(10,True))
+        self.assertEqual(observe(10,True),observe(10,False))
+
+    def test_surprise_only_modulates_intermediate_novelty(self):
+        from src.world_model.novelty import observation_value
+        for support in (0.,.5,1.):
+            values = [observation_value(i/100,support) for i in range(101)]
+            self.assertEqual(values[0],0.)
+            self.assertEqual(values[-1],1.)
+            self.assertEqual(values,sorted(values))
+        self.assertAlmostEqual(observation_value(.5,0)-observation_value(.5,1),.0375)
+
+    def test_literal_preserves_only_immediate_byte_context(self):
+        g = PotentialGraph()
+        for node in b"ABC":
+            g.activate(node, external=True)
+        self.assertIn(67, g.rows[66,1])
+        self.assertNotIn(67, g.rows[65,2])
+        self.assertIn(g.literal[b"BC"], g.rows[65,1])
+        g.boundary()
+        g.activate(67, external=True)
+        self.assertNotIn(67, g.rows.get((67,1), {}))
+
+    def test_direct_novelty_does_not_duplicate_recovery(self):
+        from src.world_model.novelty import effective_novelty
+        g = PotentialGraph()
+        g.activate(65, external=True)
+        initial = effective_novelty(g)[65]
+        g.clock += 64
+        self.assertEqual(effective_novelty(g)[65], initial)
+
+    def test_historical_chain_and_no_synthetic_observation(self):
+        g = PotentialGraph(exploration=0)
+        g.connect(65,1,SCAN)
+        g.connect(SCAN,1,SUBMIT)
+        g.connect(SUBMIT,1,66)
+        g.activate(65)
+        execute(g,SCAN)
+        execute(g,SUBMIT)
+        self.assertFalse(g.activation_use)
+        g.activate(66, external=True)
+        self.assertAlmostEqual(g.activation_use[SUBMIT],.8)
+        self.assertAlmostEqual(g.activation_use[SCAN],.64)
+        self.assertAlmostEqual(g.activation_use[65],.512)
+        self.assertEqual(g.use[65],1)
+        self.assertAlmostEqual(g.rows[65,1][SCAN][_USE],.512)
+        with tempfile.TemporaryDirectory() as folder, patch.object(graph_run,'SAVE',Path(folder)/'graph.json.gz'):
+            graph_run.save(g,{})
+            h,_=graph_run.load()
+            self.assertEqual(h.activation_use,g.activation_use)
+            self.assertAlmostEqual(h.rows[65,1][SCAN][_USE],.512)
+
+    def test_one_winner_all_forecasts_measured(self):
+        g=PotentialGraph()
+        g.connect(65,2,67)
+        g.connect(66,1,67)
+        g.rows[65,2][67].extend([100,51])
+        g.activate(65, external=True)
+        g.activate(66, external=True)
+        g.activate(67, external=True)
+        self.assertEqual(g.rows[66,1][67][5:7],[1,1])
+        self.assertEqual(g.rows[65,2][67][5:7],[101,52])
+        self.assertAlmostEqual(g.activation_use[65],.8)
+        self.assertEqual(g.activation_use[66],0.)
+        self.assertEqual(g.stats['use_impulses'],1)
+
+    def test_delayed_literal_gets_credit_only_on_completion(self):
+        for final in (66,67):
+            g=PotentialGraph()
+            g.promote(b'AB','sleep_chunks')
+            chunk=g.literal[b'AB']
+            g.connect(SCAN,1,chunk)
+            g.fire(SCAN)
+            g.activate(65,external=True)
+            self.assertFalse(g.activation_use)
+            g.activate(final,external=True)
+            self.assertAlmostEqual(g.activation_use[SCAN],.8 if final==66 else 0.)
+
+    def test_lagged_hit_uses_original_source_and_skips_replacements(self):
+        g=PotentialGraph()
+        g.connect(65,1,SCAN)
+        g.connect(SCAN,1,66)
+        g.activate(65)
+        execute(g,SCAN)
+        g.rows[65,1][SCAN]=list(g.rows[65,1][SCAN])
+        g.activate(66,external=True)
+        self.assertEqual(g.activation_use[65],0.)
+        self.assertAlmostEqual(g.activation_use[SCAN],.8)
+
+    def test_uncertainty_increases_competing_spike(self):
+        from src.world_model.activation_tail import prediction_uncertainty
+        self.assertEqual(prediction_uncertainty(np.array([0.,0.])),1.)
+        self.assertEqual(prediction_uncertainty(np.array([1.,0.])),0.)
+        self.assertGreater(prediction_uncertainty(np.array([.9,.8])),
+                           prediction_uncertainty(np.array([.9,.1])))
+        g = PotentialGraph(exploration=.5)
+        g.connect(65,1,SCAN)
+        g.activate(65,external=True)
+        limits = {SCAN:.1,SUBMIT:.1}
+        blocked = set(ACTIVE_CONTROLS)-limits.keys()
+        with patch.object(g.random,'random',return_value=.9):
+            self.assertEqual(g.select(blocked,thresholds=limits),SCAN)
+        with patch.object(g.random,'random',return_value=0.), patch.object(
+                g.random,'uniform',return_value=1.5), patch('numpy.random.random',
+                return_value=np.array([.5])):
+            # Both pulse. The unsupported control competes without inventing an edge.
+            before = {}
+            scores = g.memory.candidates(g,blocked,(),ACTIVE_CONTROLS,before,thresholds=limits)
+            self.assertGreater(scores[SUBMIT],0.)
+            self.assertEqual(before[SUBMIT],0.)
+            self.assertNotIn(SUBMIT,g.rows[65,1])
+        draws = [0. if node == SUBMIT else .9 for node in sorted(limits)]
+        with patch('src.world_model.activation_tail.sample_powers',return_value=(1.,1.,1.)), \
+                patch.object(g.random,'random',side_effect=draws), \
+                patch.object(g.random,'uniform',return_value=1.9):
+            self.assertEqual(g.select(blocked,thresholds=limits),SUBMIT)
+            self.assertEqual(g.before_noise,SCAN)
+            self.assertGreater(g.memory.last_decision[SUBMIT]['explored'],0.)
+        g.exploration=0
+        self.assertEqual(g.select(blocked,thresholds=limits),SCAN)
+
+    def test_use_changes_retention_and_promotion(self):
+        a = [8.,1.,3.,1.,0,5,3,0.,0.]
+        b = a[:-1]+[2.]
+        for rank in (edge_usefulness,formation_priority):
+            self.assertGreater(rank(b,2,100),rank(a,2,100))
+        g = PotentialGraph(edge_cap=1)
+        g.connect(65,1,SCAN)
+        g.rows[65,1][SCAN]=b
+        g.connect(66,1,SCAN)
+        self.assertIn(SCAN,g.rows[65,1])
+
+    def test_exploration_blends_without_altering_forecast(self):
+        x=np.array([[.8,0.,0.,0.,.8],[.4,1.,0.,0.,0.]])
+        a,b=[score_features(x,exploration=w) for w in (0.,1.)]
+        self.assertGreater(a[0],a[1])
+        self.assertLess(b[0],b[1])
+        np.testing.assert_allclose(score_features(x,exploration=.25),.75*a+.25*b)
+        self.assertEqual(graph_settings({},dict(exploration=0))['exploration'],0)
+        with self.assertRaises(ValueError):
+            graph_settings(dict(exploration=1.01),{})
+
+    def test_zero_noise_and_unsupported_control(self):
+        g=PotentialGraph(exploration=0)
+        g.activate(65)
+        with patch.object(g.random,'random',side_effect=AssertionError('unexpected noise')):
+            execute(g,SCAN)
+        self.assertEqual(g.activation_use[65],0.)
+        self.assertEqual(g.activation_use[SCAN],0.)
+
+    def test_separate_control_capacity(self):
+        g=PotentialGraph(edge_cap=1,control_cap=2)
+        for src in (65,66):
+            g.connect(src,1,SCAN)
+            g.connect(src,1,67)
+        self.assertEqual(g.in_count[SCAN],2)
+        self.assertEqual(g.in_count[67],1)
+        self.assertEqual(graph_settings({},dict(edge_cap=448))['control_cap'],896)
+
+    def test_use_protects_compound_and_promotes_reliable_pair(self):
+        g=PotentialGraph(exploration=0)
+        for raw in (b'AB',b'BC'):
+            g.promote(raw,'sleep_chunks')
+        good,poor=g.literal[b'AB'],g.literal[b'BC']
+        g.activation_use[good]=1.
+        g.sleep()
+        self.assertIn(good,g.last)
+        self.assertNotIn(poor,g.last)
+        g.connect(65,1,SCAN)
+        g.connect(66,1,SCAN)
+        g.form_threshold=1
+        g.rows[66,1][SCAN].extend([1,1,0.,3.])
+        g.limit=len(g.last)
+        g.sleep()
+        self.assertIn((66,1,SCAN),g.pairs)

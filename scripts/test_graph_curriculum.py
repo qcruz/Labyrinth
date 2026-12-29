@@ -29,12 +29,46 @@ class Walkthrough(unittest.TestCase):
             with patch.object(r.graph, 'select', return_value=i):
                 r.step()
 
-    def copy_visible(self, r, data):
-        start = r.raw.index(data)
-        for offset in range(len(data)):
-            with patch.object(r.graph.random, 'randrange', return_value=start+offset+1):
-                self.steps(r, 'focusSpan')
-            self.steps(r, 'lastByte', 'appendText')
+    def test_any_control_pass_is_not_a_submission(self):
+        from scripts.graph_metrics import SelectionMetrics
+        r = self.make()
+        r.telemetry = SelectionMetrics({}, 'training')
+        self.steps(r, 'appendActive')
+        self.assertEqual(r.env.state['wins'], 1)
+        self.assertEqual(r.graph.stats['control_passes'], 1)
+        self.assertEqual(r.graph.stats['passes'], 1)
+        self.assertEqual(r.graph.stats['submit_attempts'], 0)
+        self.assertEqual(r.graph.stats['submit_correct'], 0)
+        self.assertEqual(r.telemetry.data['total']['control_passes'], 1)
+        self.assertEqual(r.telemetry.data['total']['success'], 1)
+        r.env.state.update(stage='submit', wins=0)
+        self.steps(r, 'appendActive')
+        self.assertIn('review pass', r.last_result)
+        self.assertEqual(r.env.state['wins'], 0)
+        self.assertEqual(r.env.page, 'submit')
+        self.steps(r, 'appendActive')
+        self.assertEqual(r.graph.stats['passes'], 2)
+        self.steps(r, 'submit')
+        self.assertEqual(r.env.state['wins'], 1)
+        self.assertEqual(r.graph.stats['submit_attempts'], 1)
+        self.assertEqual(r.graph.stats['submit_correct'], 1)
+
+    def test_write_requires_emission_nonempty_requires_submission(self):
+        from scripts.graph_metrics import SelectionMetrics
+        r = self.make('write')
+        r.telemetry = SelectionMetrics({}, 'training')
+        self.steps(r, 'scan')
+        self.assertEqual(r.env.state['wins'], 0)
+        self.steps(r, 'appendActive')
+        self.assertEqual(r.env.state['wins'], 1)
+        self.assertEqual(r.graph.stats['submit_attempts'], 0)
+        self.assertEqual(r.telemetry.data['total']['write_passes'], 1)
+        r = self.make('nonempty')
+        self.steps(r, 'appendActive')
+        self.assertEqual(r.env.state['wins'], 0)
+        self.steps(r, 'submit')
+        self.assertEqual(r.env.state['wins'], 1)
+        self.assertEqual(r.graph.stats['submit_attempts'], 1)
 
     def test_tier_init(self):
         env = self.make().env
@@ -88,18 +122,17 @@ class Walkthrough(unittest.TestCase):
         self.assertEqual(env.state['wins'], 0)
         self.assertEqual(env.page, 'submit')
 
-    def test_byte_escape_skips(self):
-        """Non-control activation triggers skip to next question."""
+    def test_byte_prediction_cannot_interrupt_reading(self):
+        from src.environments.graph_reading import control_thresholds
         r = self.make()
-        r.env.move(SUBMIT, b'N')
-        r.observe()
-        s = r.env.state
-        old_current = s['current']
-        # Force a raw byte selection.
-        with patch.object(r.graph, 'select', return_value=65):  # 'A'
-            r.step()
-        self.assertNotEqual(s['current'], old_current)
-        self.assertEqual(r.graph.stats['byte_answers'], 1)
+        g = r.graph
+        g.potentials()
+        base = g.memory._base.copy()
+        base.fill(0)
+        base[g.memory.slot[r.raw[0]]] = 1000.
+        with patch.object(g.memory, 'base_scores', return_value=base):
+            self.assertNotIn(r.raw[0], control_thresholds(g))
+            self.assertNotIn(r.raw[0], g.threshold_history)
 
     def test_step_cap_forces_submit(self):
         """After STEP_CAP controls, a forced submit occurs."""
@@ -117,10 +150,13 @@ class Walkthrough(unittest.TestCase):
         self.assertNotEqual(s['current'], old_current)
         self.assertEqual(r.graph.stats['forced_submits'], 1)
 
-    def test_no_blocked_controls(self):
-        """All controls are always selectable (never blocked)."""
+    def test_prerequisites_do_not_inspect_answers(self):
         r = self.make()
-        self.assertEqual(r.blocked(), set())
+        for name in ('appendConnected','keepFirst','keepLast','backspace','clear','boostOutput'):
+            self.assertIn(CONTROL_ID[name], r.blocked())
+        self.assertNotIn(SUBMIT, r.blocked())
+        r.buffer.extend(b'??')
+        self.assertNotIn(CONTROL_ID['appendConnected'], r.blocked())
 
     def test_accepts(self):
         """Acceptance logic for each stage type."""
@@ -181,12 +217,54 @@ class Walkthrough(unittest.TestCase):
                 r.env.move(SUBMIT, b'x')
         self.assertEqual(s['stage'], 'nonempty')
 
+    def test_verified_control_completion_arms_sandbox(self):
+        from scripts.graph_schedule import Schedule
+        from scripts.graph_stages import CONTROL_STAGES
+        env = self.make().env
+        schedule = Schedule(self.path.parent, env.state)
+        for stage in CONTROL_STAGES:
+            self.assertEqual(env.page, stage)
+            data = {'containsDigit':b'a9','digit':b'9','multibyte':b'zz','NE':b'NE',
+                    'NEX':b'NEX','NEXT':b'NEXT'}.get(stage,b'N')
+            for _ in range(SLOTS_PER_TIER):
+                self.assertIsNone(schedule.left())
+                schedule.tick()
+                self.assertEqual(env.move(SUBMIT,data),'passes')
+        self.assertEqual(env.page,'copy1')
+        self.assertEqual(schedule.left(),10000)
+        schedule.tick()
+        self.assertEqual(schedule.left(),9999)
+
+    def test_digit_progression(self):
+        self.assertEqual(TIERS[4:12], ('byte','letter','containsUpper','upper',
+                                      'A-N','M-Z','containsDigit','digit'))
+        for value in (b'0', b'9', b'a7', b'23'):
+            self.assertTrue(accepts('containsDigit', value, b''))
+            self.assertEqual(accepts('digit', value, b''), len(value)==1)
+        for value in (b'', b'abc', bytes([0]), b'/:'):
+            self.assertFalse(accepts('containsDigit', value, b''))
+        env = self.make('containsDigit').env
+        self.assertTrue(env.read().endswith(b'0 1 2 3 4 5 6 7 8 9'))
+        for _ in range(SLOTS_PER_TIER):
+            env.move(SUBMIT,b'x7')
+        self.assertEqual(env.page,'digit')
+        self.assertEqual(env.state['wins'],0)
+
+    def test_previous_digit_checkpoint_keeps_progress(self):
+        from scripts.graph_stages import curriculum
+        s = dict(stage='digit', wins=9, legacy_ranges=False, curriculum_version=1)
+        env = Factoids(s, self.path)
+        self.assertEqual(curriculum(s).index('digit'),4)
+        self.assertNotIn('containsDigit',curriculum(s))
+        env.move(SUBMIT,b'4')
+        self.assertEqual(env.page,'letter')
+
     def test_ranges(self):
         env = self.make('upper').env
         for stage, first, last, bad, following in [
                 ('upper', b'A', b'Z', b'a', 'A-N'),
                 ('A-N', b'A', b'N', b'O', 'M-Z'),
-                ('M-Z', b'M', b'Z', b'L', 'N')]:
+                ('M-Z', b'M', b'Z', b'L', 'containsDigit')]:
             self.assertEqual(env.page, stage)
             self.assertTrue(accepts(stage, first, b''))
             self.assertTrue(accepts(stage, last, b''))

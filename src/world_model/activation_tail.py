@@ -1,17 +1,88 @@
 """Delayed edge votes with exponential persistence. Transient per reader."""
-from math import exp, isfinite, log
+from math import exp, isfinite, log1p
 import numpy as np
+from .activation_use import reinforce_path
+from .novelty import effective_novelty, observation_value, HOPS, DISCOUNT
 
 
-# Relative tolerance for activation-center matching: source activation
-# must be within ±(center * ACT_TOLERANCE) of the edge's learned center.
-# With decay ~0.985/tick (1.5% per tick), 1% tolerance means one tick
-# of decay naturally breaks the match.
-ACT_TOLERANCE = 0.01
+# See docs/GRAPH_DESIGN.md for units, defaults and the learning boundary.
+MATCH_SIGMA = 0.03
+FORECAST_TOLERANCE = 0.01  # counted trials only, independent of soft votes
+DEFAULT_EXPLORATION = .25
+RECOVERY_FLOOR = .65
+RECOVERY_POWER = 1.0
+NOISE_MIN, NOISE_MAX = 0.01, 1.0
+# Per decision, independent of how many actions are eligible.
+FACTOR_CHANCE = 0.03
+FACTOR_OCTAVES = 4
+UNIFORM_CHANCE = 0.02
+CONTROL_SPIKE_CHANCE = 0.001
+MAX_SPIKE_CHANCE = 0.01
+STREAM_JITTER_FRACTION = 0.05
+INHIBITION_GAIN = .5
+INHIBITION_LEAD_TICKS = 4.0
+MIN_TIMING_HITS = 2
+SUPPORT_RATE = .02
+SUPPORT_FLOOR = .1
+FEATURE_NAMES = ("support", "effective_novelty", "activation", "inhibition", "expected_support")
+
+
+def prediction_uncertainty(votes):
+    """One minus the top-two forward margin. Missing evidence means uncertainty."""
+    if len(votes) < 2:
+        return 1. - float(votes[0]) if len(votes) else 1.
+    second, first = np.partition(votes, -2)[-2:]
+    return 1. - min(1., max(0., float(first - second)))
+
+
+def repetition_pressure(features, eligible, leader):
+    """Share of eligible forward votes for the pre-noise leader, gated by memory."""
+    support, novelty, activation, _ = features[leader, :4]
+    total = sum(float(features[i, 0]) for i, _ in eligible)
+    if total <= 0.:
+        return 0.
+    return max(0., min(1., float(support / total * activation * (1. - novelty))))
+
+
+def timing_match(relative_error):
+    return exp(-0.5 * (relative_error / MATCH_SIGMA) ** 2)
+
+
+SCORE_SCALE = "activation_use_v9"
+
+
+def bound(value):
+    """Map nonnegative evidence to the streaming decision scale."""
+    return value / (1. + value)
+
+
+def factors(features):
+    """Forecast, exploration value, common gate and prior-relative positive spike."""
+    support, novelty, activation, inhibition = np.clip(features[:, :4],0.,1.).T
+    expected = features[:, 4] if features.shape[1] >= 5 else 0.
+    spike = np.maximum(support-expected,0.) / (SUPPORT_FLOOR+support+expected)
+    recovery = RECOVERY_FLOOR + (1.-RECOVERY_FLOOR)*(1.-activation)**RECOVERY_POWER
+    explore = np.sqrt(support) * (.5*spike + .5*novelty)
+    gate = recovery * (1.-INHIBITION_GAIN*inhibition)
+    return support, explore, gate, spike
+
+
+def score_features(features, powers=None, exploration=DEFAULT_EXPLORATION):
+    exploit, explore, gate, _ = factors(features)
+    if powers is not None:
+        exploit, explore, gate = exploit**powers[0], explore**powers[1], gate**powers[2]
+    return ((1.-exploration)*exploit + exploration*explore)*gate
+
+
+def sample_powers(rng, chance=FACTOR_CHANCE):
+    """Log-uniform draws allow equal chances of dampening and amplifying."""
+    return tuple(2. ** rng.uniform(-FACTOR_OCTAVES, FACTOR_OCTAVES)
+                 if rng.random() < chance else 1. for _ in range(3))
 
 
 class ActivationTail:
     def __init__(self, half_life):
+        self.experiment = None
         self.set_half_life(half_life)
         self.clear()
 
@@ -21,39 +92,51 @@ class ActivationTail:
         self.half_life = half_life
         self.decay = 2.0**(-1/half_life) if half_life else 0.
 
+    def support_history(self):
+        saved = self._support_map.copy()
+        saved.update(zip(self.ids, self.expected[:len(self.ids)].tolist()))
+        return saved
+
     def clear(self):
-        prev_avg = getattr(self, '_avg_map', {})
+        self._support_map = self.support_history() if hasattr(self, 'expected') else {}
+        self._sample_tick = None
+        self.trace = []  # strongest confirmed path into each current activation
+        self.last_decision = {}
+        self.content_slots = None
+        self.realized = {}
+        self.expected = np.zeros(512)
+        self.prior = np.zeros(512)
+        self._credit = []
         prev_avg_incoming = getattr(self, '_avg_incoming_map', {})
         prev_freq_map = getattr(self, '_freq_map', {})
         self._base = None
+        self.features = None
         self.slot = {}
         self.ids = []
         self.activation = np.zeros(512)       # direct activation trace, decays
-        self.forward = np.zeros(512)          # edge-count forward potential, fresh each tick
-        self.signal = np.zeros(512)           # legacy: decaying edge signal (dashboard)
+        self.forward = np.zeros(512)          # weighted forward support, fresh each tick
         self.last = np.zeros(512)             # last activation time
-        self.avg_signal = np.zeros(512)       # EMA of signal (dashboard)
         self.cs_incoming = np.zeros(512)      # connection strength (dashboard/trim)
         self.avg_incoming = np.zeros(512)     # EMA of active incoming edge count
         self.fire_freq = np.zeros(512)        # EMA of activation level at fire time
-        self._avg_map = prev_avg
         self._avg_incoming_map = prev_avg_incoming
         self._freq_map = prev_freq_map
         self._delayed = {}  # completion tick -> predicted literal chunks
-        self._pending = {}  # dst -> [(src, lag, edge_ref)] predictions to confirm next tick
+        self._pending = {}  # dst -> forecasts with their pre-observation source paths
 
     def register(self, node, last):
         idx = len(self.ids)
         if idx == len(self.activation):
-            for arr in (self.activation, self.forward, self.signal,
-                        self.last, self.avg_signal, self.cs_incoming,
+            for arr in (self.activation, self.forward, self.expected, self.prior,
+                        self.last, self.cs_incoming,
                         self.avg_incoming, self.fire_freq):
                 arr.resize(2*idx, refcheck=False)
+        self.content_slots = None
         self.ids.append(node)
+        self.trace.append(())
         self.slot[node] = idx
         self.last[idx] = last
-        if node in self._avg_map:
-            self.avg_signal[idx] = self._avg_map[node]
+        self.expected[idx] = self.prior[idx] = self._support_map.get(node, 0.)
         if node in self._avg_incoming_map:
             self.avg_incoming[idx] = self._avg_incoming_map[node]
         if node in self._freq_map:
@@ -62,46 +145,64 @@ class ActivationTail:
 
     def compact(self, graph):
         ids, slot = self.ids, self.slot
-        old_act, old_fwd, old_sig, old_avg, old_cs, old_ai, old_ff = (
-            self.activation, self.forward, self.signal,
-            self.avg_signal, self.cs_incoming, self.avg_incoming,
+        prior, tick = self.prior, self._sample_tick
+        trace, realized = self.trace, self.realized
+        old_act, old_fwd, old_cs, old_ai, old_ff = (
+            self.activation, self.forward,
+            self.cs_incoming, self.avg_incoming,
             self.fire_freq)
         self.clear()
-        for history in (self._avg_map, self._avg_incoming_map, self._freq_map):
+        self._sample_tick = tick
+        self.realized = realized
+        for history in (self._support_map, self._avg_incoming_map, self._freq_map):
             for node in history.keys() - graph.last.keys():
                 del history[node]
         for node in ids:
             if node in graph.last:
                 idx = self.register(node, graph.last[node])
                 old_idx = slot[node]
+                self.prior[idx] = prior[old_idx]
+                self.trace[idx] = trace[old_idx]
                 self.activation[idx] = old_act[old_idx]
                 self.forward[idx] = old_fwd[old_idx]
-                self.signal[idx] = old_sig[old_idx]
-                self.avg_signal[idx] = old_avg[old_idx]
                 self.cs_incoming[idx] = old_cs[old_idx]
                 self.avg_incoming[idx] = old_ai[old_idx]
                 self.fire_freq[idx] = old_ff[old_idx]
 
-    def step(self, graph):
-        """Edge-count forward potential model.
+    def _observe_credit(self, graph, observation):
+        # Hold confirmed non-observation edges for at most four ticks. Only
+        # the first subsequent external byte supplies credit. Expiry decays it.
+        from .potential import reinforce_observation
+        keep = []
+        for tick, hits in self._credit:
+            age = graph.clock - tick
+            if observation is None and age < HOPS:
+                keep.append((tick, hits))
+                continue
+            value = observation * DISCOUNT ** age if observation is not None else 0.
+            for edge in hits:
+                reinforce_observation(edge, value)
+            graph.stats['novelty_delayed' if observation is not None else 'novelty_expired'] += len(hits)
+        self._credit = keep
 
-        1. Confirm predictions: nodes that activated this tick get their
-           pending edges reinforced (cs boost).
-        2. Activation: direct activation from current tick, decays.
-        3. Forward potential: count active incoming edges per destination.
-           An edge is "active" when the source's current activation level
-           is within ±tolerance of the edge's learned activation_center.
-           forward = 1 - exp(-active_count / avg_active_count)
-        """
-        from .potential import ew, _EAC, _EC, _HITS, _TRIALS, reliability
+    def step(self, graph, *, score_next=True, observation=None):
+        """Resolve previous trials and collect soft support for the next tick."""
+        from .potential import prediction_precision, reinforce_observation, _EAC, _EC, _HITS, _TRIALS, _REALIZED
 
-        self._base = None
+        self._base = self.features = None
         self.activation *= self.decay
-        self.signal *= self.decay
         self.cs_incoming *= self.decay
 
         # Resolve forecasts only after observation. Compound literal links
         # predict a start, so wait for the full contiguous byte suffix.
+        if observation is not None:
+            # Strict byte votes were fixed before this observation. They also
+            # exist during unscored feeds. Exclude recalls and focus changes.
+            forecasts = self._pending.get(graph._tick_active[0], ())
+            prior = sum(p[3] for p in forecasts) / (len(forecasts) + 1.)
+            observation = observation_value(observation, prior)
+        self._observe_credit(graph, observation)
+        credit = []
         observed = set(graph._tick_active)
         due = self._delayed.pop(graph.clock, [])
         for dst, predictions in self._pending.items():
@@ -110,21 +211,46 @@ class ActivationTail:
                 self._delayed.setdefault(end, []).append((dst, predictions))
             else:
                 due.append((dst, predictions))
+        # One observation can complete a byte and several literal predictions.
+        # Count all trials but spend the use impulse only once.
+        best, path = 0., ()
+        for n in observed:
+            if n in self.slot:
+                self.trace[self.slot[n]] = ()
         for dst, predictions in due:
+            strength, chain = 0., ()
             hit = graph.tail.endswith(graph.chunks[dst]) if dst in graph.chunks else dst in observed
-            for src, lag, edge in predictions:
+            for src, lag, edge, vote, prior_path in predictions:
                 if graph.rows.get((src, lag), {}).get(dst) is not edge:
                     continue
                 if len(edge) <= _HITS:
                     edge.extend([0] * (_HITS + 1 - len(edge)))
                 edge[_TRIALS] += 1
                 if hit:
+                    if vote > strength:
+                        strength = vote
+                        chain = ((src,lag,dst,edge),) + prior_path[:HOPS-1]
                     edge[_HITS] += 1
                     edge[_EC] += 1.0
+                    if observation is None:
+                        credit.append(edge)
+                    else:
+                        reinforce_observation(edge, observation)
+                        graph.stats['novelty_direct'] += 1
                     if dst in self.slot:
                         self.cs_incoming[self.slot[dst]] += 1.0
                     graph.stats['edges_fired'] += 1
+            if chain and dst in observed:
+                self.trace[self.slot[dst]] = chain
+            if strength > best and (0 <= dst < 256 or dst in graph.chunks):
+                best, path = strength, chain
+        if observation is not None and path:
+            reinforce_path(graph, path, observation)
+            graph.stats['use_impulses'] += 1
         self._pending = {}
+
+        if credit:
+            self._credit.append((graph.clock, credit))
 
         # 2. Direct activation from current tick — set to 1.0 (not cumulative).
         #    Update fire_freq: decaying counter of fires.  Each fire adds 1.0,
@@ -146,15 +272,24 @@ class ActivationTail:
             self.forward.resize(size, refcheck=False)
         self.forward[:size] = 0.
 
-        # 3. Edge-count forward potential.
-        #    For each active source, check outgoing edges (fuzzy lag ±3).
-        #    An edge is "active" when the source's current activation matches
-        #    the edge's learned activation_center within ±ACT_TOLERANCE.
-        #    Count active edges per destination node.
+        experiment = self.experiment
+        if experiment is not None:
+            experiment.begin(graph)
+        # Nearby lags share one vote per source and destination.
         active_counts = {}   # unweighted count for historical baseline
         support = {}
-        new_pending = {}     # dst -> [(src, lag, edge_ref)]
+        counts, realized = {}, {}
+        def pool(dst, vote, edge):
+            if vote <= 1e-10:
+                return
+            support[dst] = support.get(dst, 0.) + vote
+            counts[dst] = counts.get(dst,0) + 1
+            if len(edge)>_REALIZED:
+                realized[dst] = realized.get(dst,0.) + vote * edge[_REALIZED]
+        new_pending = {}
 
+        # graph_run.load upgrades legacy scalar edges to rich lists.
+        slots, rows, broken = self.slot, graph.rows, graph.broken_events
         for source, src_tick in graph._sources.items():
             # Predict tick t+1, including the source just observed at t.
             lag = graph.clock + 1 - src_tick
@@ -165,60 +300,76 @@ class ActivationTail:
                 continue
             src_act = float(self.activation[src_idx])
 
-            # Merge nearby lag rows for fuzzy matching (±LAG_FUZZ).
-            merged = {}  # dst -> (edge, edge_lag)
-            for dl in range(-3, 4):
-                check_lag = lag + dl
-                if check_lag < 1:
-                    continue
-                row = graph.rows.get((source, check_lag))
+            # Keep one winning lag per destination. Avoid allocating a
+            # (record, lag) tuple for every vote at every byte.
+            merged = {}
+            nearby = {}
+            for check_lag in graph.lag_window(lag):
+                row = rows.get((source, check_lag))
                 if not row:
                     continue
+                nearby[check_lag] = row
                 for dst, edge in row.items():
-                    w = ew(edge)
                     prev = merged.get(dst)
-                    if prev is None or w > ew(prev[0]):
-                        merged[dst] = (edge, check_lag)
-            if not merged:
-                continue
+                    if prev is None or edge[0] > nearby[prev][dst][0]:
+                        merged[dst] = check_lag
 
-            for dst, (edge, edge_lag) in merged.items():
-                if dst in graph.broken_events:
+            for dst, edge_lag in merged.items():
+                if dst in broken:
                     continue
-                if dst not in self.slot:
-                    if dst in graph.last:
-                        self.register(dst, graph.last[dst])
-                    else:
+                if dst not in slots:
+                    if dst not in graph.last:
                         continue
-
-                # Check activation-center match.
-                if isinstance(edge, list):
-                    center = edge[_EAC]
-                else:
-                    center = 1.0
-                if center < 1e-6 or abs(src_act - center) > center * ACT_TOLERANCE:
+                    self.register(dst, graph.last[dst])
+                edge = nearby[edge_lag][dst]
+                center = edge[_EAC]
+                if center < 1e-6:
                     continue
-
-                # Edge is active — source activation matches learned center.
+                error = abs(src_act - center) / center
+                # An uninterrupted feed overwrites soft votes on the next
+                # tick. Still open and resolve every strict forecast below.
+                if not score_next and error > FORECAST_TOLERANCE:
+                    continue
+                vote = timing_match(error) * prediction_precision(edge)
+                vote *= 1. - graph.attenuation.get(source, 0.)
+                if score_next:
+                    pool(dst,vote,edge)
+                    if experiment is not None and vote > 1e-10:
+                        experiment.vote(dst, edge, error, vote)
+                # Weak tails influence ranking without turning every nearby
+                # tick into an additional measured miss for this edge.
+                if error > FORECAST_TOLERANCE:
+                    continue
                 active_counts[dst] = active_counts.get(dst, 0) + 1
-                weight = (reliability(edge[_HITS], edge[_TRIALS])
-                          if isinstance(edge, list) and len(edge) > _HITS else 1.)
-                support[dst] = support.get(dst, 0.) + weight
 
                 # Register as pending prediction for next-tick confirmation.
                 if isinstance(edge, list):
                     if dst not in new_pending:
                         new_pending[dst] = []
-                    new_pending[dst].append((source, edge_lag, edge))
-
-                # Legacy signal for dashboard.
-                dst_idx = self.slot[dst]
-                self.signal[dst_idx] += ew(edge) * 0.01
+                    new_pending[dst].append((source, edge_lag, edge, vote, self.trace[src_idx]))
 
         self._pending = new_pending
 
-        # Compute forward potential from active edge counts.
-        # forward = 1 - exp(-active_count / avg_active_count)
+        # A recall can vote at the learned lag but never opens a forecast,
+        # supplies a target, creates an edge or refreshes lifetime counters.
+        if score_next:
+            for source, (strength, tick) in graph.induced.items():
+                strength *= 1. - graph.attenuation.get(source, 0.)
+                lag = graph.clock + 1 - tick
+                for dst, edge in graph.rows.get((source, lag), {}).items():
+                    if dst not in graph.last or dst in broken:
+                        continue
+                    if dst not in slots:
+                        self.register(dst, graph.last[dst])
+                    vote = strength * prediction_precision(edge)
+                    pool(dst,vote,edge)
+                    if experiment is not None:
+                        experiment.vote(dst, edge, 0., vote)
+        self.realized = {n:v/support[n] for n,v in realized.items()}
+        for dst, value in support.items():
+            self.forward[self.slot[dst]] = value / (counts[dst]+1.)
+
+        # Historical count stays available for older checkpoints and diagnostics.
         alpha = 0.02  # EMA rate for avg_incoming
         for dst, count in active_counts.items():
             idx = self.slot[dst]
@@ -231,32 +382,55 @@ class ActivationTail:
                 self.avg_incoming[idx] += alpha * (count - avg)
                 avg = float(self.avg_incoming[idx])
             self._avg_incoming_map[dst] = float(self.avg_incoming[idx])
-            ratio = support[dst] / max(avg, 0.1)
-            self.forward[idx] = 1.0 - exp(-ratio)
 
-        # Update legacy avg_signal for dashboard reporting.
-        sig_alpha = 0.01
-        size = len(self.ids)
-        sig = self.signal[:size]
-        avg = self.avg_signal[:size]
-        mask = sig > 1e-12
-        cold = mask & (avg < 1e-12)
-        avg[cold] = sig[cold]
-        avg[mask] += sig_alpha * (sig[mask] - avg[mask])
-        for i in np.flatnonzero(mask):
-            self._avg_map[self.ids[i]] = float(avg[i])
+    def temporal_inhibition(self, graph, control):
+        """One vote per active source, across all surviving lags to a control."""
+        from .potential import _EW, _EAC, _HITS, edge_weight
+
+        totals = {}
+        future = {}
+        due = set()
+        for src, lag in graph.in_edges.get(control, ()):
+            tick = graph._sources.get(src)
+            if tick is None or src in graph.broken_events or src not in self.slot:
+                continue
+            edge = graph.rows[src, lag][control]
+            totals[src] = totals.get(src, 0.) + edge[_EW]
+            # A source observed now predicts the next tick at lag one.
+            lead = lag - (graph.clock + 1 - tick)
+            center = edge[_EAC]
+            if center < 1e-6:
+                continue
+            activation = float(self.activation[self.slot[src]])
+            error = (activation - center) / center
+            if lag in graph.lag_window(graph.clock + 1 - tick) and abs(error) <= FORECAST_TOLERANCE:
+                # A current prediction takes precedence over a later one.
+                due.add(src)
+                continue
+            if (lead <= 0 or error <= FORECAST_TOLERANCE or
+                    len(edge) <= _HITS or edge[_HITS] < MIN_TIMING_HITS):
+                continue
+            # Only a majority lag can contribute. Retain the strongest
+            # candidate and include all other lags in its denominator.
+            if src not in future or edge[_EW] > future[src][0][_EW]:
+                future[src] = edge, lead, error, activation
+
+        inhibition = squares = 0.
+        for src, (edge, lead, error, activation) in future.items():
+            if src in due:
+                continue
+            consistency = 2. * edge[_EW] / totals[src] - 1.
+            if consistency <= 0.:
+                continue
+            early = 1. - exp(-lead / INHIBITION_LEAD_TICKS)
+            vote = (bound(edge_weight(edge)) * consistency * activation *
+                           early * (1. - timing_match(error)))
+            inhibition += vote
+            squares += vote * vote
+        return squares / inhibition if inhibition else 0.
 
     def base_scores(self, graph, blocked, controls):
-        """Score = fwd * (1 + backward) - activation + inverse_freq.
-
-        Forward: edge-count based, [0,1]. How many incoming edges are active.
-        Backward: pull from downstream unvisited nodes, [0,1].
-        Activation: decaying trace, [0,1]. Penalizes recently-fired nodes.
-        Inverse frequency: 1/(1+fire_freq), [0,1]. Boosts rarely-fired nodes.
-          fire_freq = decaying counter of fires (each fire +1.0, decays 0.99^gap).
-          Frequently-fired nodes accumulate high counters, get low inv_freq.
-        """
-        from .potential import ew
+        """Build pre-decision features. Row indices follow self.ids for this tick."""
         if not blocked and self._base is not None:
             return self._base
 
@@ -270,72 +444,166 @@ class ActivationTail:
         if not size:
             return np.empty(0)
 
-        act = self.activation[:size]
-        fwd = self.forward[:size]
+        # Exactly one update per scored tick. Scoring, threshold evaluation
+        # and factor redraws all see the same prior, including after sleep.
+        update_mean = self._sample_tick != graph.clock
+        if update_mean:
+            self._sample_tick = graph.clock
+            self.prior[:size] = self.expected[:size]
 
-        # Backward pull: each control's outgoing edges to high-recency
-        # (old, unvisited) destinations create pull. The control that gates
-        # the oldest unvisited nodes gets the strongest backward signal.
-        # This is the tie-breaker: when multiple controls have similar
-        # forward potential, pick the one that opens unexplored territory.
-        recency = 1 - np.exp((self.last[:size] - graph.clock) / 128)
-        pull = np.zeros(size)
-
-        recency_map = {}
-        for i in np.flatnonzero(recency > 0.1):
-            recency_map[self.ids[i]] = float(recency[i])
-
-        # Compute backward pull for ALL registered controls, not just
-        # those with forward signal. Check outgoing edges at small lags.
-        # Build per-source index to avoid scanning all rows per control.
-        ctrl_set = set(controls) - set(blocked)
-        for (src, lag), row in graph.rows.items():
-            if src not in ctrl_set or lag < 1 or src not in self.slot:
-                continue
-            total = sum(ew(e) for e in row.values())
-            if total <= 0:
-                continue
-            cidx = self.slot[src]
-            for dst, edge in row.items():
-                r = recency_map.get(dst)
-                if r is not None:
-                    pull[cidx] += (ew(edge) / total) * r / lag ** .5
-
-        # All signals normalized to [0, 1]:
-        #   forward:      already [0, 1] from 1 - exp(-ratio)
-        #   backward:     squashed to [0, 1]
-        #   activation:   already [0, 1] (set to 1.0, decays)
-        #   inverse_freq: 1/(1+fire_freq); rarely-fired nodes ≈ 1, frequent ≈ 0
-        #   noise:        uniform [0.01, 1.0] — exploration, can beat any signal
-        #
-        # Normalize base to [0, 1] by dividing by max, preserving relative
-        # differences. Clamping destroyed forward signal differentiation.
-        backward_raw = pull + 0.01 * recency
-        backward = 1. - np.exp(-backward_raw)
-        inv_freq = 1. / (1. + self.fire_freq[:size])
-        base = fwd * (1. + backward) - act + inv_freq
-        base = np.clip(base, 0., None)  # floor at 0, no ceiling
-        bmax = base.max()
-        if bmax > 0:
-            base /= bmax  # normalize to [0, 1]
+        support = self.forward[:size]
+        # All live nodes share the same feature. Selection still gates
+        # actions to controls and writing to literals.
+        mixed = effective_novelty(graph)
+        novelty = np.fromiter((mixed.get(n, 0.) for n in self.ids), float, count=size)
+        for node, value in self.realized.items():
+            if node in self.slot:
+                j = self.slot[node]
+                novelty[j] += (1.-novelty[j]) * value
+        inhibition = np.zeros(size)
+        for control in controls:
+            idx = self.slot[control]
+            if support[idx] > 0.:
+                inhibition[idx] = self.temporal_inhibition(graph, control)
+        features = np.column_stack((support, novelty, self.activation[:size], inhibition, self.prior[:size]))
+        for node in graph.induced.keys() | graph.attenuation.keys():
+            if node in self.slot:
+                features[self.slot[node], 2] = graph.activity(node)
+        for node, modulation in graph.focus.items():
+            if node in self.slot:
+                j = self.slot[node]
+                value = features[j, 0]
+                features[j, 0] = value + modulation * (1. - value if modulation > 0 and value else value)
+        for control in controls:
+            idx = self.slot[control]
+            trace, load = graph.impulse_state(control)
+            features[idx, 2] = max(trace, features[idx, 2])
+            # A single use already has recovery. Accumulated repeats also
+            # inhibit support, including during deterministic EOF selection.
+            features[idx, 3] += (1.-features[idx, 3]) * bound(max(0., load - 1.))
+        np.clip(features, 0., 1., out=features)
+        base = score_features(features, exploration=graph.exploration)
+        if update_mean:
+            self.expected[:size] += SUPPORT_RATE * (support - self.expected[:size])
+        if self.experiment is not None:
+            base = self.experiment.apply(graph, features, base)
         if not blocked:
+            self.features = features
             self._base = base
         return base
 
-    def candidates(self, graph, blocked, inactive, controls, before=None):
-        from .potential import BASE, STATE_NODES
-        base = self.base_scores(graph, blocked, controls)
-        size = len(base)
-        noise = 0.01 + 0.99 * np.random.random(size)
-        scores = base + noise
+    def _content_slots(self, graph):
+        return np.array([i for i,n in enumerate(self.ids)
+                    if 0 <= n < 256 or n in graph.chunks or
+                    (n in graph.events and n not in graph.broken_events)], dtype=np.intp)
 
-        for n in (*inactive, *blocked):
-            if n in self.slot:
-                scores[self.slot[n]] = 0.
-        if scores.max() <= 0.:
-            return {}
-        # Keep normalization and noise draws unchanged, but only rank actions.
-        above = [i for i, node in enumerate(self.ids) if node < BASE and node not in STATE_NODES and scores[i] > 0.]
-        if before is not None:
-            before.update((self.ids[i], float(base[i])) for i in above)
-        return {self.ids[i]: float(scores[i]) for i in above}
+    def candidates(self, graph, blocked, inactive, controls, before=None, *, thresholds=None, include_content=False):
+        base = self.base_scores(graph, (), controls)
+        excluded = set(inactive).union(blocked)
+        eligible = [(self.slot[n], n) for n in sorted(controls) if n not in excluded]
+        # Sparse impulses can supply initial evidence. Ordinary jitter cannot.
+        unblocked = eligible
+        # With no remaining input and no supported control, bootstrap a first action.
+        supported = [(i,n) for i,n in eligible if self.forward[i] > 0.]
+        if supported or include_content:
+            eligible = supported
+        if self.features is not None:
+            rows = self.features[[i for i,_ in unblocked]]
+            _, explore, gate, spike = factors(rows)
+            self.last_decision = {
+                n: dict(prediction=float(self.forward[i]), prior=float(rows[k,4]),
+                        spike=float(spike[k]), novelty=float(rows[k,1]),
+                        current=float(rows[k,2]), inhibition=float(rows[k,3]),
+                        focused=float(rows[k,0]), explore=float(explore[k]),
+                        gate=float(gate[k]), score=float(base[i]))
+                for k,(i,n) in enumerate(unblocked)}
+        # Keep the deterministic ranking. Only executable candidates set
+        # the scale, so a strong compound cannot wash out action differences.
+        peak = max((base[i] for i, _ in eligible), default=0.)
+        scale = max(1., float(peak))
+        # One experiment across all candidates. Preserve the original peak
+        # so changing a factor does not accidentally turn off ordinary noise.
+        explored = base
+        noise_scale = 2.*graph.exploration
+        if graph.exploration > 0 and eligible:
+            powers = sample_powers(graph.random, FACTOR_CHANCE * noise_scale)
+            if powers != (1., 1., 1.):
+                indices = [i for i, _ in eligible]
+                trial = score_features(self.features[indices], powers, graph.exploration)
+                if self.experiment is not None:
+                    from .scoring_experiment import adjust
+                    trial = adjust(trial, self.experiment.delta[indices])
+                high = float(trial.max())
+                if high > 0:
+                    explored = base.copy()
+                    explored[indices] = trial / high * peak
+        # In a stream, noise affects whether time advances to the next
+        # byte. Large positive offsets on every check can suppress all waits.
+        noise = np.random.random(len(eligible)) if noise_scale else np.zeros(len(eligible))
+        scores = {}
+        for (i, node), draw in zip(eligible, noise):
+            value = float(base[i])
+            if before is not None:
+                before[node] = value
+            if thresholds is None and graph.exploration > 0:
+                offset = scale * (NOISE_MIN + (NOISE_MAX - NOISE_MIN) * float(draw))
+            elif graph.exploration > 0:
+                offset = (2. * float(draw) - 1.) * STREAM_JITTER_FRACTION * thresholds[node]
+            else:
+                offset = 0.
+            scores[node] = float(explored[i]) + noise_scale * offset
+
+        # A control with no history needs a route into the graph even if
+        # the leading control always scores 1. No task or buffer information.
+        available = [n for n in controls if n in scores]
+        if thresholds is None and available and graph.exploration > 0:
+            candidate = graph.random.choice(sorted(available))
+            scores[candidate] += scale * graph.random.random() * 2. * graph.exploration
+        if thresholds is not None and graph.exploration > 0 and unblocked:
+            leader, top = max(unblocked, key=lambda pair: base[pair[0]])
+            pressure = repetition_pressure(self.features, eligible, leader) if peak > 0 else 0.
+            extra = (MAX_SPIKE_CHANCE - CONTROL_SPIKE_CHANCE) * pressure ** 2
+            graph.stats['pressure_checks'] += 1
+            graph.stats['pressure_sum'] += pressure
+            amplitude = None
+            for i, node in unblocked:
+                draw = graph.random.random() / noise_scale
+                if draw >= CONTROL_SPIKE_CHANCE + (extra if node != top else 0.):
+                    continue
+                if amplitude is None:
+                    # Measure ambiguity before novelty, inhibition or noise.
+                    # Content competes only while there is still input.
+                    votes = self.forward[[j for j,_ in unblocked]]
+                    if include_content:
+                        if self.content_slots is None:
+                            self.content_slots = self._content_slots(graph)
+                        votes = np.concatenate((votes, self.forward[self.content_slots]))
+                    uncertainty = prediction_uncertainty(votes)
+                    amplitude = graph.exploration * (1. + uncertainty)
+                if draw >= CONTROL_SPIKE_CHANCE:
+                    graph.stats['adaptive_spikes'] += 1
+                if node not in scores and before is not None:
+                    before[node] = 0.
+                scores[node] = scores.get(node, 0.) + amplitude * graph.random.uniform(1., 2.)
+                graph.stats['control_spikes'] += 1
+        elif thresholds is None and eligible and graph.exploration > 0 and graph.random.random() < UNIFORM_CHANCE * noise_scale:
+            node = graph.random.choice(eligible)[1]
+            scores[node] = max(scores.values()) + scale
+        # Only the strongest passive node can win. Use the same policy scale
+        # as controls, before normalizing the entire field for control spikes.
+        if include_content:
+            if self.content_slots is None:
+                self.content_slots = self._content_slots(graph)
+            if self.content_slots.size:
+                j = self.content_slots[np.argmax(base[self.content_slots])]
+                node = self.ids[j]
+                scores[node] = float(base[j])
+                if before is not None:
+                    before[node] = scores[node]
+        # Keep the exploration winner without flattening all spikes to a tie.
+        peak = max(1., max(scores.values(), default=0.))
+        result = {node:max(0., value)/peak for node,value in scores.items()}
+        for node, detail in self.last_decision.items():
+            detail['explored'] = result.get(node, 0.)
+            detail['threshold'] = thresholds[node] if thresholds is not None else None
+        return result

@@ -195,15 +195,18 @@
 <div class="line">
 <label>Environment <select id="graphMode"><option value="training">Factoid training</option><option value="sandbox">Sandbox</option></select></label>
 <label><input type="checkbox" id="graphContinuous"> Continuous training</label>
+<label title="Test a shared nonlinear scoring correction during this training run. Off uses the fixed equation."><input type="checkbox" id="graphMLP" disabled> Experimental MLP</label><small id="graphMLPStatus" role="status"></small>
 <label>Actions <input type="number" min="1" max="10000000" id="graphBudget" value="10000" style="width:110px"></label>
 <button class="solid" id="graphResume" disabled>Resume graph</button><button id="graphStop" disabled>Stop &amp; save</button>
 </div><details><summary>Graph settings</summary>
 <div class="line" style="margin-top:10px">
+<label title="0 follows learned predictions. 1 favors graph-supported novelty and surprise. Also scales random exploration.">Exploration <input id="graphExploration" type="number" min="0" max="1" step="0.01" value="0.25" style="width:68px"></label>
 <label title="Ticks include input bytes, internal activations and controls. Zero restores the original lag-only scoring.">Activation half-life <input id="graphHalfLife" type="number" min="0" max="4096" step="1" value="16" style="width:70px"> ticks</label>
 <label title="Edge co-occurrence count before forming a compound node.">Form threshold <input id="graphFormThreshold" type="number" min="2" max="100" step="1" value="4" style="width:60px"></label>
 <label title="Percentage of learned nodes trimmed per sleep cycle.">Sleep trim % <input id="graphSleepTrim" type="number" min="0.1" max="20" step="0.1" value="0.5" style="width:65px"></label>
 <label title="Run sleep every N actions.">Sleep every <input id="graphSleepEvery" type="number" min="100" max="100000" step="100" value="1000" style="width:80px"> actions</label>
-<label title="Max incoming edges per node.">Edge cap <input id="graphEdgeCap" type="number" min="64" max="100000" step="64" value="2048" style="width:80px"></label>
+<label title="Incoming edges per non-control node and outgoing edges per source at sleep.">Edge cap <input id="graphEdgeCap" type="number" min="64" max="100000" step="64" value="2048" style="width:80px"></label>
+<label title="Incoming links per control. Defaults to twice the edge cap on initial setup.">Control cap <input id="graphControlCap" type="number" min="64" max="100000" step="1" value="4096" style="width:80px"></label>
 <label title="Randomize tunables on each fresh run to explore different configs."><input type="checkbox" id="graphRandomize"> Randomize on new</label>
 <button id="graphSaveConfig">Save config</button>
 </div></details>
@@ -211,7 +214,7 @@
 <label><input type="checkbox" id="graphAuto" disabled> Auto sandbox</label>
 <label>Every <input id="graphEvery" type="number" min="1" max="10000" value="10" style="width:74px"> thousand training actions</label>
 <label>Sandbox actions <input id="graphDuration" type="number" min="1" max="1000000" value="320" style="width:90px"></label>
-</div><p id="graphSchedule" role="status">Auto sandbox is off by default.</p>
+</div><p id="graphSchedule" role="status">Auto sandbox begins counting after all control tiers are passed.</p>
 <details><summary>Training stage and new graph settings</summary>
 <div class="line" style="margin-top:12px">
 <label>Start at <select id="graphStage"><option value="control">Any control</option></select></label>
@@ -230,15 +233,15 @@
 <div class="graph-scroll"><table><thead><tr><th>Choices in round</th><th>Rounds</th><th>Submits</th><th>Successes</th><th>Success / round</th><th>Success / submit</th></tr></thead><tbody id="graphComparison"></tbody></table></div>
 <details><summary>Recent decisions · before noise → selected</summary><pre id="graphTrace"></pre></details>
 <details><summary>Successful sequences · last five per stage or page</summary>
-<p>Rank is the selected action’s position before noise. Each step shows the resulting stage and buffer, previewed up to 48 bytes.</p>
+<p>Rank is the selected action’s position before noise. Each step shows emitted bytes and the resulting buffer, previewed up to 48 bytes.</p>
 <pre id="graphSuccessTrace"></pre></details>
 </div>
 <div class="panel"><h3>Current observation</h3><pre id="graphObservation" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
 <p id="graphCommands" hidden></p><p id="graphOutput" style="overflow-wrap:anywhere"></p>
 <p id="graphControlSummary"></p>
 <details><summary>Activation stream</summary><pre id="graphActivationLog" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow-y:auto;font-size:12px;line-height:1.4;background:var(--surface);padding:8px;border-radius:6px;border:1px solid var(--border)"></pre></details>
-<details><summary>Control use · this run and lifetime</summary>
-<div style="overflow:auto"><table><thead><tr><th>Group</th><th>Control</th><th>Activation</th><th>Forward</th><th>Fire frequency</th><th>Avg active edges</th><th>CS incoming</th><th>Uses this run</th><th>Matched</th><th>Changed</th><th>Match %</th><th>Lifetime uses</th></tr></thead><tbody id="graphControlList"></tbody></table></div>
+<details><summary>Control scores and use · last decision, this run and lifetime</summary>
+<div style="overflow:auto"><table><thead><tr><th>Group</th><th>Control</th><th>Activation</th><th title="Last decision, before focus and exploration">Forecast</th><th>Prior</th><th>Spike</th><th>Novelty</th><th>Exploit</th><th>Explore</th><th>Gate</th><th>Score</th><th>After noise</th><th>Threshold</th><th title="Cumulative credit from confirmed external predictions">Use mass</th><th title="Evidence that this control is expected later">Inhibition</th><th title="Mean predicted downstream novelty at selection">Avg reach</th><th title="Nodes formed during external reads before the next control, per measured selection">New nodes / use</th><th>Fire frequency</th><th>Avg active edges</th><th>CS incoming</th><th>Uses this run</th><th>Matched</th><th>Changed</th><th>Match %</th><th>Lifetime uses</th></tr></thead><tbody id="graphControlList"></tbody></table></div>
 <p>Matched and changed count measured selections of this control in completed rounds for the selected scope. Uses include both environments.</p></details></div>
 <section class="panel" aria-labelledby="graphRecordsTitle">
 <div class="line"><h3 id="graphRecordsTitle">Graph records</h3><small id="graphRecordsAt"></small></div>
@@ -832,7 +835,7 @@
 
 <script src="world_view.js"></script>
 <script src="workspace.js?v=17"></script>
-<script src="graph_run.js?v=21"></script>
+<script src="graph_run.js?v=33"></script>
 <script src="experience.js?v=3"></script>
 <script>
 // ═══════════════════ TAB SWITCHING ═══════════════════

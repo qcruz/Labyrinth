@@ -2,13 +2,13 @@
 import json
 from pathlib import Path
 from random import Random
+from math import sqrt
 
-from src.world_model.potential import (CONTROLS, SCAN, SUBMIT, BUFFER_EMPTY,
-    BUFFER_NONEMPTY, STAGED_EMPTY, STAGED_NONEMPTY)
+from src.world_model.potential import CONTROLS, ACTIVE_CONTROLS, SUBMIT
 from .graph_controls import BufferControls
 from src.data_generators.replay_labels import answer, media
 
-from scripts.graph_stages import (TIERS, SLOTS_PER_TIER, INSTRUCTIONS, COPY, HIDDEN,
+from scripts.graph_stages import (CONTROL_STAGES, TIERS, SLOTS_PER_TIER, INSTRUCTIONS, COPY, HIDDEN,
                                   CONTAINS, WORDS, accepts, curriculum)
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,6 +34,15 @@ class Factoids:
         seed = state.setdefault('pool_seed', self.rng.getrandbits(53))
         Random(seed).shuffle(self.text_pool)
 
+        # Older checkpoints recorded one seen entry per new frontier question.
+        # A direct jump to a later stage is not proof of control mastery.
+        if 'completed_controls' not in state:
+            from collections import Counter
+            counts = Counter(tier for tier, _ in state.get('seen', ()))
+            state['completed_controls'] = [tier for tier in CONTROL_STAGES
+                if counts[tier] >= SLOTS_PER_TIER and tier != state.get('stage')
+                and state.get('selection', {}).get('training', {}).get('pages', {}).get(
+                    tier, {}).get('success', 0) >= SLOTS_PER_TIER]
         self.passed_ids = set(state.setdefault('passed_ids', []))
         state.setdefault('stage', TIERS[0])
         if state['stage'] not in TIERS:
@@ -99,6 +108,8 @@ class Factoids:
         if s['wins'] >= SLOTS_PER_TIER:
             tiers = curriculum(s)
             tier_idx = tiers.index(s['stage'])
+            if s['stage'] in CONTROL_STAGES and s['stage'] not in s['completed_controls']:
+                s['completed_controls'].append(s['stage'])
             if tier_idx < len(tiers) - 1:
                 s['stage'] = tiers[tier_idx + 1]
                 s['wins'] = 0
@@ -139,10 +150,6 @@ class SandboxReader:
         text = ' '.join(tokens)
         return (text + '\n' + self.nav.menu()).encode()
 
-    def skip(self):
-        # A byte ends the draft. Only an exact offered command changes the page.
-        self.env.step_count += 1
-
     def move(self, control, output):
         self.env.step_count += 1
         if control == SUBMIT:
@@ -155,9 +162,31 @@ class SandboxReader:
 STEP_CAP = 30  # max control steps per question before forced submit
 
 
+# Positive half-life graph workers check for interrupts during external reads.
+THRESHOLD_SIGMAS = 3.0
+
+
+def control_thresholds(graph):
+    """Use prior scores only. Each executable control has its own history."""
+    memory = graph.memory
+    scores = memory.base_scores(graph, (), ACTIVE_CONTROLS)
+    thresholds = {}
+    for node in ACTIVE_CONTROLS:
+        score = float(scores[memory.slot[node]])
+        count, mean, m2 = graph.threshold_history.get(node, (0, 0., 0.))
+        sd = sqrt(max(0., m2 / (count - 1))) if count > 1 else 1.
+        thresholds[node] = min(1.-1e-8, mean + THRESHOLD_SIGMAS * sd)
+        delta = score - mean
+        mean += delta / (count + 1)
+        graph.threshold_history[node] = (count + 1, mean, m2 + delta * (score - mean))
+    return thresholds
+
+
 class Reader(BufferControls):
-    def __init__(self, graph, environment, telemetry=None):
+    def __init__(self, graph, environment, telemetry=None, *, streaming=False):
+        self.streaming = streaming and bool(graph.memory.half_life)
         self.telemetry = telemetry
+        self._discovery = None
         self.decisions = []
         self.graph = graph
         self.env = environment
@@ -170,26 +199,60 @@ class Reader(BufferControls):
         graph.boundary()
         self.observe()
 
-    def state_nodes(self):
-        return (BUFFER_NONEMPTY if self.buffer else BUFFER_EMPTY,
-                STAGED_NONEMPTY if self.staged else STAGED_EMPTY)
-
     def feed(self, data, *, external=False, log=True):
         for index, byte in enumerate(data):
-            state = self.state_nodes() if index == len(data)-1 else ()
-            self.graph.activate(byte, external=external, state=state)
+            self.graph.activate(byte, external=external,
+                                score_next=index == len(data)-1)
             if log:
                 self._log(byte)
 
     def observe(self):
-        self.raw = self.env.read()
+        self._input = self.env.read()
+        self.raw = b'' if self.streaming else self._input
         self.graph.previous_input = None
         self._log('|read|')
         self.buffer.clear()
-        self.options = b' '.join(k.encode() for k in self.env.nav.offered) if hasattr(self.env,'nav') else b''
+        self.options = b''
         self.reset_controls()
-        self.feed(self.raw, external=True)
         self.question_steps = 0
+        self._read_next = self.streaming
+        if not self.streaming:
+            self._reveal_options()
+            self.feed(self.raw, external=True)
+
+    def _reveal_options(self):
+        if hasattr(self.env, 'nav'):
+            self.options = b' '.join(k.encode() for k in self.env.nav.offered)
+
+    def _stream_action(self):
+        """Read as needed and sample a single action, or wait for another byte."""
+        g = self.graph
+        if self._read_next and len(self.raw) < len(self._input):
+            byte = self._input[len(self.raw)]
+            self.raw += bytes([byte])
+            formed = g.stats['formed']
+            g.activate(byte, external=True)
+            if self._discovery is not None:
+                self._discovery[3] += g.stats['formed'] - formed
+            self._log(byte)
+            self._read_next = False
+            if len(self.raw) == len(self._input):
+                self._reveal_options()
+
+        reading = len(self.raw) < len(self._input)
+        blocked = self.blocked()
+        if g.memory.experiment is not None:
+            g.memory.experiment.blocked = blocked
+        chosen = g.select(blocked, thresholds=control_thresholds(g), allow_wait=reading)
+        if chosen is None:
+            self._read_next = True
+            g.stats['observation_waits'] += 1
+            return None
+        if reading:
+            g.stats['interrupt_actions'] += 1
+        # An intervening action breaks adjacency between external bytes.
+        g.previous_input = None
+        return chosen
 
     def _log(self, token):
         self.activation_log.append(token)
@@ -212,9 +275,14 @@ class Reader(BufferControls):
 
     def step(self):
         g = self.graph
+        i = self._stream_action() if self.streaming else g.select(self.blocked())
+        if i is None:
+            return
         if self.telemetry is not None and not self.decisions:
             self.telemetry.start(self.env.page)
-        i = g.select(self.blocked())
+        # Only external input advances this cursor. Scans and buffer writes
+        # may add graph ticks but cannot complete the question.
+        unread = len(self._input) - len(self.raw)
         self.last = g.label(i)
         if self.telemetry is not None and g.before_noise is not None:
             g.stats['paired'] += 1
@@ -222,39 +290,41 @@ class Reader(BufferControls):
         if self.telemetry is not None:
             self.decisions.append((g.before_noise, i))
 
-        # Non-control = wrong answer. Fire it, skip to a seen question.
-        if i not in CONTROLS:
-            g.fire(i)
-            if 0 <= i < 256:
-                self._log(i)
-            g.stats['byte_answers'] += 1
-            self._log(f'{self.env.page} · byte exit · no submission')
-            self.env.skip()
-            self.finish_round('byte')
-            self._next_question('skip')
-            return
+        # Only count external reads after this decision. Internal writes,
+        # rescans and sleep promotions never contribute to the outcome.
+        if self.streaming and self.telemetry is not None:
+            if self._discovery is not None:
+                self.telemetry.discovery(*self._discovery)
+            paths = g.novelty_paths
+            self._discovery = ([self.env.page, i, paths.reachable.get(i, 0.), 0]
+                               if paths is not None else None)
 
         # Control step — execute the program.
         emitted = self.apply(i)
-        # A write or scan ends on its last byte. No extra state ticks.
-        state = () if emitted or (i == SCAN and self.raw) else self.state_nodes()
-        g.fire(i, state=state, recall=self.recall)
-        self._log(CONTROLS[i])
-        self.question_steps += 1
-
-        if i == SCAN:
-            g.focus.clear()
-            self._log('|scan|')
-            self.feed(self.raw)
+        # Draft bytes are induced recall, never observed stream targets.
         if emitted:
-            g.focus.clear()
             self.buffer.extend(emitted)
             g.stats['writes'] += 1
             g.stats['written_bytes'] += len(emitted)
-            self.feed(emitted)
+        g.fire(i, recall=self.recall)
+        self._log(CONTROLS[i])
+        self.question_steps += 1
 
         if self.telemetry is not None:
-            self.telemetry.record(g, i, self.staged, self.buffer)
+            self.telemetry.record(g, i, emitted, self.buffer)
+
+        # Background operations keep their effects but cannot pass a partial question.
+        # Actual submits still take the ordinary path for submission KPIs.
+        page = self.env.page if isinstance(self.env, Factoids) else None
+        if not unread and i != SUBMIT and (page == 'control' or (page == 'write' and emitted)):
+            result = 'tier win' if self.env.state['stage'] == page else 'review pass'
+            transition = self.env.move(i, bytes(self.buffer))
+            self.last_result = f'#{g.stats["actions"]} · {page} · {self.last} · {result}'
+            self._log(self.last_result)
+            g.stats[page + '_passes'] += 1
+            self.finish_round(page + '_pass')
+            self._next_question(transition)
+            return
 
         # Check for submit or step cap.
         force = self.question_steps >= STEP_CAP and i != SUBMIT
@@ -266,13 +336,22 @@ class Reader(BufferControls):
             g.stats['submit_attempts'] += 1
             page = self.env.page
             frontier = self.env.state['stage'] if isinstance(self.env, Factoids) else None
-            transition = self.env.move(SUBMIT, bytes(self.buffer))
-            if transition == 'passes':
-                result = 'tier win' if page == frontier else 'review pass'
-            elif transition == 'commands':
-                result = 'command accepted'
+            if unread:
+                g.stats['early_submits'] += 1
+            if unread and isinstance(self.env, Factoids):
+                # Same failure transition as an incorrect answer, even when
+                # the current tier accepts anything or the step cap fired.
+                self.env.skip()
+                transition = 'skip'
+                result = f'miss · early submission ({len(self.raw)}/{len(self._input)} bytes read)'
             else:
-                result = 'miss'
+                transition = self.env.move(SUBMIT, bytes(self.buffer))
+                if transition == 'passes':
+                    result = 'tier win' if page == frontier else 'review pass'
+                elif transition == 'commands':
+                    result = 'command accepted'
+                else:
+                    result = 'miss'
             preview = self.last_submit + ('…' if len(self.buffer) > 80 else '')
             kind = 'forced submit' if force else 'submit'
             self.last_result = f'#{g.stats["actions"]} · {page} · {kind} {preview} · {result}'

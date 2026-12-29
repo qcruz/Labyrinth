@@ -18,16 +18,25 @@ class SelectionMetrics:
         self.page = page
         self.trace.clear()
 
-    def record(self, graph, action, staged, buffer):
+    def record(self, graph, action, emitted, buffer):
         # Capture post-action state before submit resets the reader.
         self.trace.append(dict(control=graph.label(action), rank=graph.selected_rank,
-                               staged=repr(staged[:48]), buffer=repr(bytes(buffer[:48])),
+                               emitted=repr(emitted[:48]), buffer=repr(bytes(buffer[:48])),
                                length=len(buffer), action=graph.stats['actions']))
+
+    def discovery(self, page, control, reach, new_nodes):
+        """Pair the pre-action estimate with the following external read interval."""
+        for row in (self.data['total'], self.data['pages'].setdefault(page, {})):
+            counts = row.setdefault('controls', {}).setdefault(CONTROLS[control], {})
+            add(counts, 'samples')
+            add(counts, 'reach_sum', float(reach))
+            add(counts, 'external_nodes', new_nodes)
 
     def finish(self, decisions, outcome, forced):
         # Compare whole rounds once. Counting a pass once per action would
         # disproportionately reward long trajectories.
-        success = outcome in ('passes', 'commands')
+        action_pass = outcome in ('control_pass', 'write_pass')
+        success = action_pass or outcome in ('passes', 'commands')
         if success and self.trace:
             history = self.data['successes'].setdefault(self.page, [])
             history.append(dict(forced=forced, steps=list(self.trace)))
@@ -42,7 +51,10 @@ class SelectionMetrics:
             add(row, 'forced', int(forced))
             add(row, group)
             add(row, group + '_success', int(success))
-            if outcome != 'byte':
+            if action_pass:
+                add(row, outcome + 'es')
+                add(row, group + '_' + outcome + 'es')
+            elif outcome != 'byte':
                 add(row, group + '_submits')
             for before, actual in decisions:
                 if before is None:
@@ -98,7 +110,7 @@ def graph_records(g):
     groups = {}
     by_node = {}
     for title, nodes in [('Bytes', range(256)), ('Controls', ACTIVE_CONTROLS),
-                         ('Internal states', STATE_NODES), ('Byte sequences', g.chunks),
+                         ('Legacy states', STATE_NODES.keys() & g.last.keys()), ('Byte sequences', g.chunks),
                          ('Associations', g.events), ('Inactive controls', set(CONTROLS)-set(ACTIVE_CONTROLS))]:
         group = dict(nodes=len(nodes), used=sum(g.use[n] > 0 for n in nodes),
                      incoming=0, outgoing=0, in_strength=0, out_strength=0,

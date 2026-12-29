@@ -1,6 +1,6 @@
 # Summertalk architecture specification
 
-**Session 118 · 26 December 2026** · [Overview](../README.md) · [Graph design](GRAPH_DESIGN.md) · [Session log](../SESSION_LOG.md)
+**Session 121 · 28 December 2026** · [Overview](../README.md) · [Graph design](GRAPH_DESIGN.md) · [Session log](../SESSION_LOG.md)
 
 ## Graph only
 
@@ -8,21 +8,30 @@ The graph stores experience and selects actions directly. The graph worker uses 
 
 ### From observation to action
 
-1. Each observed byte or executed control advances the clock. A node fires at activation 1 and decays exponentially with the configured half-life. The empty or nonempty states of the draft and staging area share an observation tick.
+The positive half-life worker receives one external byte at a time. Controls
+pause incoming bytes. Each control updates the graph before the next decision.
+Training and sandbox share [one winner rule](GRAPH_DESIGN.md#interrupting-external-input).
+While bytes remain, the highest score across live content and eligible controls
+decides whether to read or act. A content win reads the next real byte without
+activating the prediction. At end of input only controls remain eligible.
+The 30-action round cap remains.
+
+1. Each observed byte or executed control advances the clock. A node fires at activation 1 and decays exponentially with the configured half-life. Only the graph and one byte output buffer provide working memory.
 2. The reader recognizes literal sequences and associations between earlier sources and current endpoints. A match can complete a higher association on the same tick. The worker admits up to eight association matches per tick.
-3. With activation memory enabled, incoming links contribute reliability-weighted support when source activation matches the learned center within 1%. Forward support, downstream novelty, recency and firing frequency determine the normalized score. Exploration noise then affects the winner.
-4. Only bytes and the 20 active controls compete. An association can raise the potential of a control through a learned outgoing link. Recognition alone executes nothing.
-5. A submission is evaluated against the current question or page. A failed training attempt can return to a seen question at its original tier. Ten frontier wins advance the tier. Sandbox navigation requires an exact offered command. A raw byte ends a draft without submitting it.
+3. The [forward forecast](GRAPH_DESIGN.md#activation-potential-v2) averages timing and precision votes with one zero prior. The model compares each signal to its earlier mean before updating the mean. These estimates have not been calibrated as probabilities.
+4. One exploration fraction mixes exploitation of the focused forecast with graph-supported novelty and surprise. The default is 0.25. Recovery and inhibition gate the result. The same fraction scales policy noise. Each control tracks its prior mean plus three sample standard deviations for diagnostics and jitter scaling. This threshold cannot veto the winner. Switching score scales resets incompatible support and threshold histories.
+5. Only eligible members of the [38 controls](GRAPH_DESIGN.md#control-execution-and-timing) can execute. Forward support gates ordinary jitter. Sparse spikes can reach any unblocked control and grow as the forward prediction margin narrows. On an external byte, [backward use](GRAPH_DESIGN.md#backward-use) follows the strongest confirmed forecast chain for up to four hops. It influences retention and formation. The optional MLP acts after the fixed policy blend.
+6. Training requires the full external question stream before awarding a pass. Earlier controls can prepare a response. Early submissions, including forced ones, count as misses. A failed training attempt can return to a seen question at its original tier. Ten frontier wins advance the tier. Sandbox navigation requires an exact offered command. Predicted bytes cannot interrupt reading or end a draft.
 
 ### Formation and retention
 
-Bytes, controls and internal state nodes are permanent. All links compete for capacity, even between permanent nodes. Incoming limits apply during observation. Sleep ranks outgoing links per source and learned nodes across the graph.
+Bytes and controls are permanent. All links compete for capacity, even between permanent nodes. Incoming limits apply during observation. Sleep ranks outgoing links per source and learned nodes across the graph.
 
-Repeated observations build directed links. The ±3 tick tolerance merges nearby lag observations for a given pair. Longer lags remain eligible. Adjacent literals can form longer chunks. Other pairs can form timed associations, including associations of associations. The configured repetition threshold, promotion rules and available space constrain growth. Sleep can promote up to 200 candidates.
+Repeated observations build directed links. Lags 1 through 3 remain exact. Longer lags merge within ±3 ticks, excluding the first three. Longer lags remain eligible. Adjacent literals can form longer chunks. Other pairs can form timed associations, including associations of associations. The configured repetition threshold, promotion rules and available space constrain growth. Sleep can promote up to 200 candidates.
 
-A confirmed forecast adds connection strength. Measured hits and trials estimate predictive reliability. For example, 10 hits in 10 trials and 10 hits in 100 trials add the same strength but receive different reliability weights. Literal forecasts wait for the complete suffix. Historical strength is retained separately where misses were never recorded.
+A confirmed forecast adds connection strength. The graph blends linear and squared observation novelty with a small bonus for weak prior byte support. This discovery value feeds realized novelty in selection and scales backward credit from 25% to 100% before hop discounting. Forecast hits remain unweighted. Measured hits and trials estimate predictive reliability. For example, 10 hits in 10 trials and 10 hits in 100 trials add the same strength but receive different reliability weights. Literal forecasts wait for the complete suffix. Historical strength is retained separately where misses were never recorded.
 
-Sleep ranks learned nodes by age-adjusted activity and incident confirmations weighted by outgoing reliability. Edge ranking also favors shorter lags. A constituent can retire independently. Dependent associations become dormant and remain eligible for ordinary trimming. See [retention formulas](GRAPH_DESIGN.md#retention-by-activity-over-the-lifetime-of-a-node-or-edge).
+Sleep ranks learned nodes by backward use relative to observations, predictive reliability and activity. Edge ranking also favors shorter lags. A constituent can retire independently. Dependent associations become dormant and remain eligible for ordinary trimming. See [retention formulas](GRAPH_DESIGN.md#retention-by-activity-over-the-lifetime-of-a-node-or-edge).
 
 ### Evaluation boundary
 

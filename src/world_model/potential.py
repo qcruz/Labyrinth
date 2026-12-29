@@ -1,8 +1,10 @@
 """Graph-only learner. One clock tick per byte, control or internal event."""
 from collections import Counter, defaultdict
-from math import exp, log, sqrt
+from heapq import nsmallest
+import numpy as np
+from math import exp, log, log1p, sqrt
 from random import Random
-from .activation_tail import ActivationTail
+from .activation_tail import ActivationTail, DEFAULT_EXPLORATION
 
 SCAN, SUBMIT, CLEAR, ERASE = range(256, 260)
 # Negative IDs keep all existing checkpoint IDs stable, including chunk 260.
@@ -23,24 +25,42 @@ EXTRA = (
     'histogram', 'equilibrate', 'spread', 'focusSpan',
     'frontHalf', 'backHalf',
     'selectRandom', 'promoteRandom',
+    'moveLeft', 'moveRight', 'storeByte', 'incrementByte',
 )
 CONTROLS.update({-i: name for i, name in enumerate(EXTRA, 5)})
-CONTROL_ID = {v:k for k,v in CONTROLS.items()}
-CONTROL_ID['clearText'] = CLEAR
-
-# Keep old control IDs valid in saved edges and associative compounds.
-CONTROL_GROUPS = {
-    'Broad': ('scan', 'spread', 'gate', 'promoteRandom'),
-    'Sequence': ('focusSpan', 'decompose', 'writeText', 'writeSequence', 'writeTop'),
-    'Byte': ('isolate', 'firstByte', 'lastByte', 'writeByte', 'selectRandom'),
-    'Buffer': ('appendText', 'backspace', 'frontHalf', 'backHalf', 'clear', 'submit'),
+# Append-only registry. Preserve historical IDs for dormant saved edges.
+_LEGACY_GROUPS = {
+    'Stage': ('stageActive', 'stagePotential', 'stageCompound', 'stageActiveCompound',
+              'stageRandom', 'stageNovel', 'stageOldest', 'stageConnected', 'stagePrevious'),
+    'Activation': ('boostActive', 'boostRandom', 'boostOldest', 'boostStaged',
+                   'boostPotential', 'suppressActive', 'suppressStaged', 'dampen', 'sharpen'),
+    'Recall': ('scan', 'shiftOlder', 'shiftNewer', 'narrowBand', 'widenBand'),
+    'Links': ('spreadForward', 'spreadBackward', 'spread', 'converge',
+              'decompose', 'compose', 'isolate'),
+    'Potential': ('boostPeak', 'boostWeak', 'flatten', 'pulseWave', 'shiftPhase', 'cycleWave'),
+    'Tape': ('moveLeft', 'moveRight', 'storeByte', 'incrementByte'),
+    'Output': ('firstByte', 'lastByte', 'clearStage', 'appendText', 'backspace', 'clear', 'submit'),
 }
+CONTROL_ID = {v:k for k,v in CONTROLS.items()}
+# Allocate historical IDs before adding direct writers. Never reinterpret saved edges.
+CONTROL_GROUPS = {
+    'Write': tuple('append'+name[5:] for name in _LEGACY_GROUPS['Stage']),
+    'Activation': tuple(name.replace('Staged','Output') for name in _LEGACY_GROUPS['Activation']),
+    'Recall': ('scan','scanOlder','scanNewer'),
+    'Links': _LEGACY_GROUPS['Links'],
+    'Potential': ('boostPeak','boostWeak','flatten','pulseWave','pulsePairs'),
+    'Output': ('keepFirst','keepLast','backspace','clear','submit'),
+}
+for group in (*_LEGACY_GROUPS.values(), *CONTROL_GROUPS.values()):
+    for name in group:
+        if name not in CONTROL_ID:
+            node = min(CONTROLS) - 1
+            CONTROLS[node] = name
+            CONTROL_ID[name] = node
+CONTROL_ID['clearText'] = CLEAR
 ACTIVE_CONTROLS = tuple(CONTROL_ID[name] for group in CONTROL_GROUPS.values() for name in group)
 INACTIVE_CONTROLS = frozenset(CONTROLS).difference(ACTIVE_CONTROLS)
-WRITERS = frozenset(CONTROL_ID[name] for name in (
-    'writeTop', 'writeSequence', 'appendText', 'writeByte', 'selectRandom',
-    'readActivation', 'readFiltered', 'writePivot', 'query_rank', 'joinText',
-    'joinTop', 'prependText', 'space', 'lineBreak'))
+WRITERS = frozenset(CONTROL_ID[name] for name in CONTROL_GROUPS['Write'])
 # Stable, non-executable observation IDs outside the control registry.
 BUFFER_EMPTY, BUFFER_NONEMPTY, STAGED_EMPTY, STAGED_NONEMPTY = range(-1004, -1000)
 STATE_NODES = {BUFFER_EMPTY: 'bufferEmpty', BUFFER_NONEMPTY: 'bufferNonempty',
@@ -61,29 +81,65 @@ _EA = 3  # edge_activation (current firing level, decays at node activation rate
 _CREATED = 4
 # Optional fields allocated only when a prediction is resolved. Historical
 # confirmations predate tracking and cannot supply a denominator.
-_TRIALS, _HITS = 5, 6
+_TRIALS, _HITS, _REALIZED, _USE = 5, 6, 7, 8
+REALIZED_RATE = .2
 
 
-def reliability(hits, trials):
-    """Neutral at zero trials. A hit and a miss form the prior."""
-    return 2.0 * (hits + 1) / (trials + 2)
+def reinforce_observation(edge, value):
+    if len(edge) == _REALIZED:
+        edge.append(0.)
+    edge[_REALIZED] += REALIZED_RATE * (value - edge[_REALIZED])
 
+
+def edge_weight(edge):
+    """Smoothed precision times logarithmic evidence. Unknown history is neutral."""
+    if not isinstance(edge, list) or len(edge) <= _HITS:
+        return 0.5
+    hits = edge[_HITS]
+    return (hits + 1.) / (edge[_TRIALS] + 2.) * (1. + log1p(hits))
 
 
 RETENTION_SMOOTHING = 128  # graph ticks, including observations and controls
 LEGACY_AGE = 2048  # estimated exposure for checkpoints without creation times
 
 
+def prediction_precision(edge):
+    if len(edge) <= _HITS:
+        return .5
+    return (edge[_HITS]+1.) / (edge[_TRIALS]+2.)
+
+
+def usage_rate(mass, age):
+    # A smoothed rate with a soft knee at one credit per 32 ticks.
+    scaled = mass * 32.
+    return scaled / (scaled + RETENTION_SMOOTHING + max(0, age))
+
+
+def relative_use(mass, opportunities):
+    # Saturate repeated credit, without penalizing a rarely available route for age.
+    return mass / (1. + opportunities + mass)
+
+
+def retention(use, observations, hits, trials, age):
+    # No evidence of reliability until a forecast is actually confirmed.
+    return (.50 * relative_use(use, observations) + .30 * hits / (trials + 2.)
+            + .20 * usage_rate(observations, age))
+
+
 def edge_usefulness(edge, lag, clock):
     """Shared ranking for incoming capacity and outgoing sleep trimming."""
-    if isinstance(edge, list):
-        evidence = edge[_EW] + edge[_EC]
-        if len(edge) > _HITS:
-            evidence *= reliability(edge[_HITS], edge[_TRIALS])
-        created = edge[_CREATED] if len(edge) > _CREATED else 0
-    else:
-        evidence, created = float(edge), 0
-    return evidence / ((RETENTION_SMOOTHING + max(0, clock - created)) * sqrt(lag))
+    if not isinstance(edge, list):
+        return .2 * usage_rate(edge, clock) / sqrt(lag)
+    use = edge[_USE] if len(edge) > _USE else 0.
+    hits, trials = (edge[_HITS],edge[_TRIALS]) if len(edge)>_HITS else (0.,0.)
+    age = clock - (edge[_CREATED] if len(edge)>_CREATED else 0)
+    return retention(use,edge[_EW]+edge[_EC],hits,trials,age) / sqrt(lag)
+
+
+def formation_priority(edge, lag, clock):
+    age = clock-edge[_CREATED]
+    use = relative_use(edge[_USE],edge[_EW]) if len(edge)>_USE else 0.
+    return usage_rate(edge[_EW], age) * prediction_precision(edge) * (1.+use) / (1.+lag)
 
 
 def ew(edge):
@@ -91,46 +147,46 @@ def ew(edge):
     return edge[_EW] if isinstance(edge, list) else float(edge)
 
 
-def _pressure_fn(size, limit):
-    """Re-export capacity.pressure for activation_tail without circular import."""
-    from .capacity import pressure
-    return pressure(size, limit)
-
-
-def _row_total(row):
-    """Sum of weights in a row."""
-    return sum(ew(e) for e in row.values())
-
-
 class PotentialGraph:
     def __init__(self, limit=46000, edge_limit=1200000, edge_cap=2048,
-                 exploration=.5, spontaneous=.15, seed=None, half_life=16,
-                 form_threshold=FORM_THRESHOLD, sleep_trim=0.5):
-        self.limit, self.edge_limit, self.edge_cap = limit, edge_limit, edge_cap
+                 exploration=DEFAULT_EXPLORATION, spontaneous=.15, seed=None, half_life=16,
+                 form_threshold=FORM_THRESHOLD, sleep_trim=0.5, control_cap=None):
+        # Accept legacy edge_limit and spontaneous keywords from older snapshots.
+        self.limit, self.edge_cap = limit, edge_cap
+        self.control_cap = control_cap
         self.max_edges = edge_cap  # per-node incoming edge cap, adjustable
-        self.exploration, self.spontaneous = exploration, spontaneous
+        self.exploration = min(1.,max(0.,exploration))
         self.form_threshold = form_threshold
         self.sleep_trim = sleep_trim
         self.random = Random(seed)
         self.memory = ActivationTail(half_life)
+        # Internal writes cannot age their own actuator. Keep the ordinary
+        # graph clock for edge timing and literal recognition.
+        self.impulse_clock = 0
+        self.impulses = {}
         self.clock = self.links = 0
         self.next_id = BASE
         self.last = dict.fromkeys(range(BASE), 0)
         self.last.update(dict.fromkeys(CONTROLS, 0))
-        self.last.update(dict.fromkeys(STATE_NODES, 0))
         self.created = dict.fromkeys(self.last, 0)
         self.use = Counter()
+        self.activation_use = Counter()
         self.rows = defaultdict(dict)  # (source, lag) -> {dest: [w, center, cs, ea, created]}
         self.in_count = Counter()     # dest -> total incoming edge count
         self.in_edges = defaultdict(set)  # dest -> {(source, lag), ...} reverse index
         self.before_noise = None
         self.selected_rank = None
         self.focus = {}
+        self.induced = {}
+        self.attenuation = {}
         self._sources = {}   # node -> clock tick of last activation
         self._tick_active = []  # nodes activated this tick
         self.chunks = {}  # id -> literal bytes
         self.events = {}  # id -> (source, distance, destination)
         self.stats = Counter()
+        # Per-action [observations, mean, sum of squared deviations].
+        # Separate from transient activation. Shared by both environments.
+        self.threshold_history = {}
         self.born = {}
         self.tail = b''
         self.previous_input = None
@@ -140,6 +196,7 @@ class PotentialGraph:
         self.index()
 
     def index(self):
+        self.novelty_paths = None
         self.literal = {raw: i for i, raw in self.chunks.items()}
         self.pairs = {key: i for i, key in self.events.items()}
         self.by_endpoint = defaultdict(list)
@@ -181,8 +238,11 @@ class PotentialGraph:
         return 1
 
     def boundary(self):
+        self.impulses.clear()
         self.memory.clear()
         self.focus = {}
+        self.induced = {}
+        self.attenuation = {}
         self._sources.clear()
         self._tick_active = []
         self.tail = b''
@@ -199,28 +259,32 @@ class PotentialGraph:
             return f'retired #{i}'
         return repr(bytes([i]) if 0 <= i < 256 else self.chunks[i])
 
-    _LAG_FUZZ = 3  # edges within ±3 lags of an existing edge reinforce it
+    @staticmethod
+    def lag_window(lag):
+        # Short transitions remain distinct on both sides of the boundary.
+        if lag <= 3:
+            return (lag,)
+        return range(max(4, lag - 3), lag + 4)
 
     def connect(self, source, distance, dest):
         """Single observation outside a batched activation."""
         self._observe_edge(source, distance, dest)
         self.trim_incoming(dest)
+        self.novelty_paths = None
+        self.memory._base = self.memory.features = None
 
     def _observe_edge(self, source, distance, dest):
-        if source == dest:
-            return  # no self-edges
+        if distance < 1:
+            raise ValueError("Edges require a positive lag")
         # Get source activation level for the activation_center field.
         src_act = self.memory.decay ** (distance - 1)
         if self.memory.half_life and source in self.memory.slot:
             src_act = float(self.memory.activation[self.memory.slot[source]])
 
-        # Fuzzy dedup: check if source→dest already exists within ±LAG_FUZZ.
+        # Use the same temporal resolution for formation and prediction.
         existing_row = None
         existing_lag = None
-        for dl in range(-self._LAG_FUZZ, self._LAG_FUZZ + 1):
-            check_lag = distance + dl
-            if check_lag < 1:
-                continue
+        for check_lag in self.lag_window(distance):
             row = self.rows.get((source, check_lag))
             if row and dest in row:
                 existing_row = row
@@ -234,10 +298,13 @@ class PotentialGraph:
             alpha = 0.1
             edge[_EAC] += alpha * (max(src_act, 0.01) - edge[_EAC])
             edge[_EA] = 1.0
-            if edge[_EW] == self.form_threshold:
+            # Used pathways get another opportunity when a vacancy opens.
+            if edge[_EW] == self.form_threshold or (len(edge)>_USE and edge[_USE]>0
+                    and edge[_EW]>self.form_threshold and edge[_EW] % self.form_threshold == 0):
                 self._try_form(source, existing_lag, dest)
         else:
-            self.rows[source, distance][dest] = [1.0, max(src_act, 0.01), 0.0, 1.0, self.clock]
+            row = self.rows[source, distance]
+            row[dest] = [1.0, max(src_act, 0.01), 0.0, 1.0, self.clock]
             self.links += 1
             self.in_count[dest] += 1
             self.in_edges[dest].add((source, distance))
@@ -247,7 +314,8 @@ class PotentialGraph:
 
     def trim_incoming(self, dest):
         """Rank all observations for this destination after reinforcement."""
-        if not self.max_edges or self.in_count[dest] <= self.max_edges:
+        limit = self.control_cap if self.control_cap and dest in ACTIVE_CONTROLS else self.max_edges
+        if not limit or self.in_count[dest] <= limit:
             return
         incoming = self.in_edges[dest]
 
@@ -256,9 +324,21 @@ class PotentialGraph:
             edge = self.rows[key][dest]
             return (edge_usefulness(edge, lag, self.clock), -lag, -src)
 
-        excess = len(incoming) - self.max_edges
+        excess = len(incoming) - limit
         rejected = 0
-        for key in sorted(incoming, key=priority)[:excess]:
+        if excess <= 8:
+            discard = nsmallest(excess, incoming, key=priority)
+        else:
+            # Partition on usefulness, resolving only boundary ties by lag and ID.
+            keys = list(incoming)
+            scores = np.fromiter((edge_usefulness(self.rows[k][dest], k[1], self.clock)
+                                  for k in keys), float, count=len(keys))
+            threshold = np.partition(scores, excess-1)[excess-1]
+            discard = [keys[i] for i in np.flatnonzero(scores < threshold)]
+            tied = (keys[i] for i in np.flatnonzero(scores == threshold))
+            discard.extend(nsmallest(excess-len(discard), tied,
+                                     key=lambda k: (-k[1], -k[0])))
+        for key in discard:
             row = self.rows[key]
             edge = row.pop(dest)
             if len(edge) > _CREATED and edge[_CREATED] == self.clock:
@@ -287,7 +367,11 @@ class PotentialGraph:
             raw = head + tail
             if len(raw) <= WIDTH and raw not in self.literal:
                 self.promote(raw, 'active_chunks')
-        elif self.random.random() < 1.0 / distance:
+        else:
+            edge = self.rows[source,distance][dest]
+            use = relative_use(edge[_USE], edge[_EW]) if len(edge)>_USE else 0.
+            if self.random.random() >= (1.+use) / distance:
+                return
             key = (source, distance, dest)
             if key not in self.pairs:
                 self.promote(key, 'active_events')
@@ -318,10 +402,49 @@ class PotentialGraph:
         self.stats['formed'] += 1
         self.stats[source] += 1
 
-    def activate(self, i, external=False, *, state=(), recall=()):
+    def impulse_state(self, node):
+        if node not in self.impulses:
+            return 0., 0.
+        tick, load = self.impulses[node]
+        age = self.impulse_clock - tick
+        return self.memory.decay ** age, load * 2. ** (-age / 4.)
+
+    def activity(self, node):
+        """Effective activation. Observed traces remain untouched by controls."""
+        idx = self.memory.slot.get(node)
+        observed = float(self.memory.activation[idx]) if idx is not None else 0.
+        if not self.memory.half_life and node in self._sources:
+            observed = 1. / (1 + self.clock - self._sources[node])
+        induced = self.induced.get(node, (0., 0))[0]
+        return max(observed, induced) * (1. - self.attenuation.get(node, 0.))
+
+    def _advance_impulses(self, recall):
+        decay = self.memory.decay or .88
+        self.induced = {n:(v*decay, tick) for n,(v,tick) in self.induced.items()
+                        if v*decay > .001 and n in self.last and n not in self.broken_events}
+        self.attenuation = {n:v*.88 for n,v in self.attenuation.items() if v > .02}
+        items = recall.items() if isinstance(recall, dict) else ((n, 1.) for n in recall)
+        for n, strength in items:
+            if n not in self.last or n in self.broken_events or n in CONTROLS or n in STATE_NODES:
+                continue
+            self.attenuation.pop(n, None)
+            self.induced[n] = (min(1., max(self.activity(n), strength)), self.clock)
+            if n not in self.memory.slot:
+                self.memory.register(n, self.last[n])
+
+    def activate(self, i, external=False, *, recall=(), score_next=True):
         self.clock += 1
+        if external or i in CONTROLS:
+            self.impulse_clock += 1
+            if i in CONTROLS:
+                # Integrate repeated use with a four-impulse half-life.
+                _, load = self.impulse_state(i)
+                self.impulses[i] = (self.impulse_clock, load + 1.)
         if self.focus:
             self.focus = {n:w*.88 for n,w in self.focus.items() if abs(w)>.02}
+        self._advance_impulses(recall)
+        self.induced.pop(i, None)
+        self.attenuation.pop(i, None)
         active = [i]
         # The alphabet already exists. Allocate a new adjacent pair once,
         # only within a continuous external observation.
@@ -340,21 +463,29 @@ class PotentialGraph:
                     break
         else:
             self.tail = b''
-        # When a chunk covers the current byte, only the chunk receives
-        # incoming edges — the raw byte still enters _sources as a source.
+        # Keep the immediate transition even when a literal compresses older context.
         has_chunk = len(active) > 1 and active[1] in self.chunks
-        # State is observed at the decision boundary, on the same tick as
-        # the actual action or last byte. It cannot enter the literal tail.
-        active.extend(state)
-        observed = tuple(dict.fromkeys(n for n in recall if 0 <= n < 256 or n in self.chunks))
-        matches = self._match_events((*active, *observed))
+        # Measure the actual byte and recognized literal before updating use
+        # counts. Inferred associations, controls and induced recall are excluded.
+        observation = None
+        if external and 0 <= i < 256 and self.memory.half_life:
+            from .novelty import observation_novelty
+            observation = max(observation_novelty(self, node) for node in active)
+        matches = self._match_events(active)
         active.extend(matches)
         self.stats['event_matches'] += len(matches)
         for dest in active:
             self.last[dest] = self.clock
             self.use[dest] += 1
             if has_chunk and dest == i and i != active[1]:
-                continue  # chunk absorbs inbound edges
+                for src in self._tick_active:
+                    if 0 <= src < 256 and self._sources.get(src) == self.clock - 1:
+                        matched = self._observe_edge(src, 1, dest)
+                        if external:
+                            self.read_pairs.add((src, matched, dest))
+                        self.trim_incoming(dest)
+                        break
+                continue
             # Predict a literal compound at its START. It becomes a source
             # only when its final byte has actually been observed.
             offset = len(self.chunks[dest])-1 if dest in self.chunks else 0
@@ -366,21 +497,12 @@ class PotentialGraph:
                 if external and dest < BASE and matched is not None:
                     self.read_pairs.add((src, matched, dest))
             self.trim_incoming(dest)
-        if state:
-            self.suppress_sources(set(STATE_NODES).difference(state))
-        # Recall reactivates sources without inventing external bytes or
-        # sequential edges between simultaneously recalled constituents.
-        for node in observed:
-            if (0 <= node < 256 or node in self.chunks) and node not in active:
-                self.last[node] = self.clock
-                self.use[node] += 1
-                active.append(node)
         # Update sources with this tick's activations, then prune stale entries.
         for node in active:
             self._sources[node] = self.clock
         self._tick_active = active
         if self.memory.half_life:
-            self.memory.step(self)
+            self.memory.step(self, score_next=score_next, observation=observation)
             # Prune sources whose activation has decayed below 0.1%.
             if self.clock % 64 == 0:
                 cutoff = self.clock - self._source_horizon()
@@ -390,14 +512,6 @@ class PotentialGraph:
             self.stats['external_bytes'] += 1
             if len(active) > 1 and active[1] in self.chunks:
                 self.stats['chunk_hits'] += 1
-
-    def suppress_sources(self, nodes):
-        for node in nodes:
-            self._sources.pop(node, None)
-            idx = self.memory.slot.get(node)
-            if idx is not None:
-                self.memory.activation[idx] = 0.
-        self.memory._base = None
 
     def potentials(self):
         """Read the same noise-free potential used by action selection."""
@@ -410,12 +524,8 @@ class PotentialGraph:
             lag = self.clock + 1 - src_tick
             if lag < 1:
                 continue
-            # Fuzzy lag matching: check ±3.
             merged = {}
-            for dl in range(-3, 4):
-                check_lag = lag + dl
-                if check_lag < 1:
-                    continue
+            for check_lag in self.lag_window(lag):
                 row = self.rows.get((src, check_lag))
                 if row:
                     for dest, edge in row.items():
@@ -440,42 +550,79 @@ class PotentialGraph:
                 avg[node] = prev + alpha * (raw - prev)
                 if avg[node] > 1e-12:
                     scores[node] = raw / avg[node]
+        for source, (strength, tick) in self.induced.items():
+            for dst, edge in self.rows.get((source, self.clock + 1 - tick), {}).items():
+                scores[dst] += strength * edge_weight(edge)
         for node, value in self.focus.items():
             if node in self.last:
                 if value < 0:
                     scores[node] *= max(0., 1+value)
                 else:
                     scores[node] += value
-        return scores
+        return {n:v/(1.+v) for n,v in scores.items()}
 
-    def select(self, blocked=()):
+    def select(self, blocked=(), *, thresholds=None, allow_wait=False):
         before = {}
-        if self.memory.half_life and self._sources:
-            scores = self.memory.candidates(self, blocked, INACTIVE_CONTROLS, ACTIVE_CONTROLS, before)
+        allowed = set(ACTIVE_CONTROLS).difference(blocked)
+        if not allowed:
+            raise ValueError('No eligible graph control')
+        if thresholds is not None or (self.memory.half_life and self._sources):
+            options = dict(thresholds=thresholds,include_content=True) if allow_wait else (
+                dict(thresholds=thresholds) if thresholds is not None else {})
+            scores = self.memory.candidates(self, blocked, INACTIVE_CONTROLS,
+                                            ACTIVE_CONTROLS, before, **options)
         else:
-            scores = self.potentials()
-        # Only actionable nodes: controls and raw bytes (0-255).
-        # Chunks/events contribute to forward potential but are never selected.
-        scores = {i: v for i, v in scores.items() if i < BASE and i not in STATE_NODES}
-        for i in INACTIVE_CONTROLS:
-            scores.pop(i, None)
-        for i in blocked:
-            scores.pop(i, None)
+            scores = {n:v for n,v in self.potentials().items() if n in allowed or
+                      (allow_wait and (0 <= n < 256 or n in self.chunks or
+                                      n in self.events and n not in self.broken_events))}
         if not scores:
-            scores = {self.random.randrange(256): 1.0}
+            if allow_wait:
+                self.before_noise = self.selected_rank = None
+                return None
+            scores = {(self.random.choice(sorted(allowed)) if self.exploration else min(allowed)): 1.0}
 
-        # Tie-breaking only — the graph structure determines the winner.
-        # Exploration noise is already in the scores from candidates().
-        for i in scores:
-            jitter = self.random.random() * 1e-8
-            scores[i] += jitter
-            if before:
-                before[i] += jitter
-        # Shared tie-break, no additional RNG draws. Lag-only has no paired scores.
-        self.before_noise = max(before, key=before.get) if before else None
-        selected = max(scores, key=scores.get)
+        # One winner. Exact ties favor observation while input is available.
+        # Break control ties only, without changing any score or threshold.
+        def winner(values):
+            peak = max(values.values())
+            ties = [n for n,v in values.items() if v == peak]
+            for n in ties:
+                if n not in allowed:
+                    return n
+            if len(ties)>1 and self.exploration:
+                return self.random.choice(sorted(ties))
+            return min(ties)
+
+        selected = winner(scores)
+        if allow_wait and (selected not in allowed or scores[selected] <= 0.):
+            self.before_noise = self.selected_rank = None
+            self.stats['content_wins' if scores[selected]>0 else 'silent_waits'] += 1
+            return None
+        self.before_noise = None
+        if before:
+            self.before_noise = winner(before)
+            if selected not in before:
+                raise ValueError('Selected node missing its pre-exploration score')
+            if before[selected] == max(before.values()) and self.before_noise in allowed:
+                self.before_noise = selected
+        if thresholds is not None:
+            if scores[selected] <= thresholds[selected]:
+                key = 'below_threshold_fires' if allow_wait else 'end_of_input_fallbacks'
+            elif before[selected] <= thresholds[selected]:
+                key = 'noise_assisted_fires'
+            else:
+                key = 'deterministic_fires'
+            self.stats[key] += 1
         self.selected_rank = (1 + sum(v > before[selected] for v in before.values())
                               if before else None)
+        if self.memory.half_life and before and self.memory.last_decision:
+            # Compare the two pre-noise policies over the same eligible actions.
+            detail = self.memory.last_decision
+            best = max(d['focused'] * d['gate'] for d in detail.values())
+            winner = detail.get(self.before_noise)
+            if best > 0 and winner:
+                self.stats['policy_comparisons'] += 1
+                self.stats['policy_changes'] += int(winner['focused'] * winner['gate'] + 1e-8 < best)
         return selected
 
     def recent_literal(self):
@@ -503,18 +650,19 @@ class PotentialGraph:
                     return self.chunks[node]
             return self.recent_literal()
         scores = self.potentials()
-        choices = [n for n in scores if 0 <= n < 256 or n in self.chunks]
+        choices = [n for n in scores if 0 <= n < 256 and scores[n] > 0]
         if control == WRITE_SEQUENCE:
             # The context is already in the graph. Prefer predicted compounds.
-            sequences = [n for n in choices if n in self.chunks and scores[n] > 0]
+            sequences = [n for n in scores if n in self.chunks and scores[n] > 0]
             if sequences:
                 choices = sequences
         if not choices:
-            return self.recent_literal()
+            recent = self.recent_literal()
+            return recent[-1:] if control == WRITE_TOP else recent
         i = max(choices, key=scores.get)
         return self.chunks[i] if i in self.chunks else bytes([i])
 
-    def fire(self, i, *, state=(), recall=()):
+    def fire(self, i, *, recall=()):
         """Internal targets change graph activity only. Reader owns text output."""
         self.stats['actions'] += 1
         if i in self.chunks:
@@ -522,7 +670,7 @@ class PotentialGraph:
             for byte in self.chunks[i]:
                 self.activate(byte)
             return
-        self.activate(i, state=state, recall=recall)
+        self.activate(i, recall=recall)
         if i in CONTROLS:
             self.stats[CONTROLS[i]] += 1
 
@@ -542,8 +690,9 @@ class PotentialGraph:
 
         def node_priority(i):
             age = self.clock - self.created[i]
-            activity = (self.use[i] + strength[i]) / (age + RETENTION_SMOOTHING)
-            return (activity * reliability(hits[i], trials[i]), -age, i)
+            priority = retention(self.activation_use[i], self.use[i]+strength[i],
+                                 hits[i], trials[i], age)
+            return (priority, -age, i)
 
         drop = set(sorted((i for i in self.last if i >= BASE), key=node_priority)[:budget])
         if sleeping:
@@ -552,8 +701,11 @@ class PotentialGraph:
             self.created.pop(i)
             self.avg_potential.pop(i, None)
             self.focus.pop(i, None)
+            self.induced.pop(i, None)
+            self.attenuation.pop(i, None)
             self.last.pop(i)
             self.use.pop(i, None)
+            self.activation_use.pop(i, None)
             self.chunks.pop(i, None)
             self.events.pop(i, None)
             self.born.pop(i, None)
@@ -583,6 +735,7 @@ class PotentialGraph:
                 del self.rows[key]
         self.read_pairs = {p for p in self.read_pairs if p[0] not in drop and p[2] not in drop}
         self.stats['state_migration_removed'] += len(drop)
+        self.novelty_paths = None
         self.memory.compact(self)
 
     def sleep(self):
@@ -644,11 +797,11 @@ class PotentialGraph:
                 if lag == 1 and (0 <= src < 256 or src in self.chunks) and 0 <= dst < 256:
                     raw = (bytes([src]) if 0 <= src < 256 else self.chunks[src]) + bytes([dst])
                     if len(raw) <= WIDTH and raw not in prior_literals:
-                        candidates[raw] = w/len(raw)
+                        candidates[raw] = max(candidates.get(raw,0.), formation_priority(edge, len(raw)-1, self.clock))
                         if (src, lag, dst) in self.read_pairs:
                             observed.add(raw)
                 elif key+(dst,) not in prior_pairs:
-                    candidates[key+(dst,)] = w/(lag+1)
+                    candidates[key+(dst,)] = formation_priority(edge, lag, self.clock)
                     if (src, lag, dst) in self.read_pairs:
                         observed.add((src, lag, dst))
             if kept:
@@ -673,4 +826,5 @@ class PotentialGraph:
             for dst in row:
                 self.in_count[dst] += 1
                 self.in_edges[dst].add(key)
+        self.novelty_paths = None
         self.memory.compact(self)

@@ -1,9 +1,11 @@
-"""Dashboard-owned schedule. A missing or unreadable setting means disabled."""
+"""Dashboard-owned schedule. Enabled after verified control tiers. Invalid settings fail closed."""
 import json
 from pathlib import Path
 import time
 
-DEFAULT = dict(enabled=False, every=10000, duration=320, revision=0)
+from scripts.graph_stages import CONTROL_STAGES, FILL_STAGES, curriculum
+
+DEFAULT = dict(enabled=True, every=10000, duration=320, revision=0)
 
 
 def read(root):
@@ -14,9 +16,11 @@ def read(root):
                 and 1000 <= data['every'] <= 10000000 and data['every'] % 1000 == 0
                 and 1 <= data['duration'] <= 1000000):
             return data
+    except FileNotFoundError:
+        return DEFAULT.copy()
     except (OSError, ValueError):
         pass
-    return DEFAULT.copy()
+    return dict(DEFAULT, enabled=False)
 
 
 def configure(root, params):
@@ -47,11 +51,16 @@ class Schedule:
         if self.state.get('schedule_revision') != self.config['revision']:
             self.state.update(schedule_revision=self.config['revision'], since_sandbox=0)
 
+    def eligible(self):
+        required = set(curriculum(self.state)).intersection(CONTROL_STAGES)
+        return (self.state.get('stage') in FILL_STAGES and
+                required.issubset(self.state.get('completed_controls', ())))
+
     def tick(self):
-        if self.config['enabled']:
+        if self.config['enabled'] and self.eligible():
             self.state['since_sandbox'] = self.state.get('since_sandbox',0)+1
 
     def left(self):
-        if self.config['enabled']:
+        if self.config['enabled'] and self.eligible():
             return max(0, self.config['every']-self.state.get('since_sandbox',0))
         return None

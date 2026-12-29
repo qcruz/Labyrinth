@@ -48,12 +48,29 @@ class Diagnostics(unittest.TestCase):
             g = PotentialGraph()
             g.activate(65)
             g.connect(65, 1, 66)
+            g.activate(65, external=True)
+            g.potentials()
+            g.activate(66, external=True)
+            self.assertGreater(g.rows[65,1][66][7], 0.)
             g.rows[65, 1][66][1] = .12
             m = SelectionMetrics(state := {}, 'training')
             m.start('N')
             m.finish([(SCAN, SUBMIT)], 'passes', False)
+            g.threshold_history[SUBMIT] = (5, .45, .03)
             graph_run.save(g, state)
             restored, data = graph_run.load()
+            self.assertEqual(restored.rows[65,1][66],g.rows[65,1][66])
+            self.assertEqual(restored.memory.support_history(),g.memory.support_history())
+            self.assertEqual(tuple(restored.threshold_history[SUBMIT]), (5, .45, .03))
+            import gzip
+            with gzip.open(graph_run.SAVE, 'rt') as f:
+                old = json.load(f)
+            del old['score_scale']
+            with gzip.open(graph_run.SAVE, 'wt') as f:
+                json.dump(old, f)
+            migrated, _ = graph_run.load()
+            self.assertEqual(migrated.threshold_history, {})
+            self.assertEqual(migrated.rows, restored.rows)
             restored.memory.set_half_life(42)
             restored.boundary()
             self.assertEqual(restored.memory._freq_map, g.memory._freq_map)
@@ -67,7 +84,7 @@ class Diagnostics(unittest.TestCase):
         reader = Reader(g, env, m)
         home = reader.raw
         self.assertIn(b'output newsxz', home)
-        for choice, draft in [(65, b''), (SUBMIT, b'newsxz!'), (SUBMIT, b'newsxz')]:
+        for choice, draft in [(SUBMIT, b''), (SUBMIT, b'newsxz!'), (SUBMIT, b'newsxz')]:
             g.before_noise = choice
             reader.buffer.extend(draft)
             with patch.object(g, 'select', return_value=choice):
