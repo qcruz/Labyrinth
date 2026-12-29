@@ -365,8 +365,30 @@ class ActivationTests(unittest.TestCase):
             for _ in range(delay-1):
                 g.fire(SUBMIT)
             g.activate(67,external=True)
+            g.fire(CLEAR)  # finish any partial read window
             self.assertEqual(edge[_REALIZED] > 0.,delay <= HOPS)
             self.assertEqual(prediction_precision(edge),precision)
+
+    def test_internal_discovery_is_one_average_per_hit(self):
+        from unittest.mock import patch
+        from src.world_model.potential import _REALIZED
+        for delay, values in [(1,[.4]),(1,[.4]*4),(1,[0.,.2,.6,1.]),
+                              (2,[.1,.9]),(3,[.3,.7]),(4,[.5])]:
+            g = self.graph()
+            g.connect(65,1,SCAN)
+            g.activate(65,external=True)
+            g.fire(SCAN)
+            edge = g.rows[65,1][SCAN]
+            for _ in range(delay-1):
+                g.fire(SUBMIT)
+            with patch.object(g.memory,'discovery',side_effect=values):
+                for i in range(len(values)):
+                    g.activate(70+i,external=True)
+            g.fire(CLEAR)
+            expected = .2 * sum(values)/len(values) * .8**delay
+            self.assertAlmostEqual(edge[_REALIZED],expected)
+            g.activate(89,external=True)
+            self.assertAlmostEqual(edge[_REALIZED],expected)
 
     def test_direct_credit_only_when_confirmed(self):
         from src.world_model.potential import _REALIZED

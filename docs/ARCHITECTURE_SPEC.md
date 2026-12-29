@@ -1,6 +1,6 @@
 # Summertalk architecture specification
 
-**Session 121 · 28 December 2026** · [Overview](../README.md) · [Graph design](GRAPH_DESIGN.md) · [Session log](../SESSION_LOG.md)
+**Session 122 · 29 December 2026** · [Overview](../README.md) · [Graph design](GRAPH_DESIGN.md) · [Session log](../SESSION_LOG.md)
 
 ## Graph only
 
@@ -29,7 +29,7 @@ Bytes and controls are permanent. All links compete for capacity, even between p
 
 Repeated observations build directed links. Lags 1 through 3 remain exact. Longer lags merge within ±3 ticks, excluding the first three. Longer lags remain eligible. Adjacent literals can form longer chunks. Other pairs can form timed associations, including associations of associations. The configured repetition threshold, promotion rules and available space constrain growth. Sleep can promote up to 200 candidates.
 
-A confirmed forecast adds connection strength. The graph blends linear and squared observation novelty with a small bonus for weak prior byte support. This discovery value feeds realized novelty in selection and scales backward credit from 25% to 100% before hop discounting. Forecast hits remain unweighted. Measured hits and trials estimate predictive reliability. For example, 10 hits in 10 trials and 10 hits in 100 trials add the same strength but receive different reliability weights. Literal forecasts wait for the complete suffix. Historical strength is retained separately where misses were never recorded.
+A confirmed forecast adds connection strength. The graph averages strict prediction surprise, inverse known literal length and lag-one connection rarity. Internal transitions receive the mean of the first contiguous observations within four ticks, discounted by time to the first byte. This discovery value feeds realized novelty in selection and scales backward credit from 25% to 100% before hop discounting. Forecast hits remain unweighted. Measured hits and trials estimate predictive reliability. For example, 10 hits in 10 trials and 10 hits in 100 trials add the same strength but receive different reliability weights. Literal forecasts wait for the complete suffix. Historical strength is retained separately where misses were never recorded.
 
 Sleep ranks learned nodes by backward use relative to observations, predictive reliability and activity. Edge ranking also favors shorter lags. A constituent can retire independently. Dependent associations become dormant and remain eligible for ordinary trimming. See [retention formulas](GRAPH_DESIGN.md#retention-by-activity-over-the-lifetime-of-a-node-or-edge).
 

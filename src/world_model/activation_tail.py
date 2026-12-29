@@ -50,7 +50,7 @@ def timing_match(relative_error):
     return exp(-0.5 * (relative_error / MATCH_SIGMA) ** 2)
 
 
-SCORE_SCALE = "activation_use_v10"
+SCORE_SCALE = "activation_use_v11"
 
 
 def bound(value):
@@ -177,20 +177,31 @@ class ActivationTail:
                 self.avg_incoming[idx] = old_ai[old_idx]
                 self.fire_freq[idx] = old_ff[old_idx]
 
+    def discovery(self, byte, length, occurrences):
+        # Strict votes exist even on unscored feeds. Recall cannot earn credit.
+        forecasts = self._pending.get(byte, ())
+        support = sum(p[3] for p in forecasts) / (len(forecasts) + 1.)
+        return observation_value(support, length, occurrences)
+
     def _observe_credit(self, graph, observation):
-        # Hold confirmed non-observation edges for at most four ticks. Only
-        # the first subsequent external byte supplies credit. Expiry decays it.
+        """One update per internal hit, from the first contiguous read within four ticks."""
         from .potential import reinforce_observation
         keep = []
-        for tick, hits in self._credit:
+        for tick, hits, total, count in self._credit:
             age = graph.clock - tick
-            if observation is None and age < HOPS:
-                keep.append((tick, hits))
+            if observation is not None:
+                total += observation
+                count += 1
+            if age < HOPS and (observation is not None or count == 0):
+                keep.append((tick, hits, total, count))
                 continue
-            value = observation * DISCOUNT ** age if observation is not None else 0.
+            # Discount time to the first byte only. Equal discoveries earn
+            # identical credit whether one or four bytes arrived.
+            first_delay = age - count + int(observation is not None)
+            value = (total / count) * DISCOUNT ** first_delay if count else 0.
             for edge in hits:
                 reinforce_observation(edge, value)
-            graph.stats['novelty_delayed' if observation is not None else 'novelty_expired'] += len(hits)
+            graph.stats['novelty_delayed' if count else 'novelty_expired'] += len(hits)
         self._credit = keep
 
     def step(self, graph, *, score_next=True, observation=None):
@@ -204,12 +215,6 @@ class ActivationTail:
 
         # Resolve forecasts only after observation. Compound literal links
         # predict a start, so wait for the full contiguous byte suffix.
-        if observation is not None:
-            # Strict byte votes were fixed before this observation. They also
-            # exist during unscored feeds. Exclude recalls and focus changes.
-            forecasts = self._pending.get(graph._tick_active[0], ())
-            prior = sum(p[3] for p in forecasts) / (len(forecasts) + 1.)
-            observation = observation_value(observation, prior)
         self._observe_credit(graph, observation)
         credit = []
         observed = set(graph._tick_active)
@@ -259,7 +264,7 @@ class ActivationTail:
         self._pending = {}
 
         if credit:
-            self._credit.append((graph.clock, credit))
+            self._credit.append((graph.clock, credit, 0., 0))
 
         # 2. Direct activation from current tick — set to 1.0 (not cumulative).
         #    Update fire_freq: decaying counter of fires.  Each fire adds 1.0,

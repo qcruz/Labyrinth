@@ -18,9 +18,13 @@ The later stopped graph held 30,000 nodes and 3,586,696 edges. We recovered the 
 
 Three shuffled passes through 32 new and 32 review bodies updated a private graph in memory. Link rarity fell on all 64 bodies. The full graph had no free slots and sleep was disabled, so matched lengths could not adapt. Equal weighting of surprise, inverse matched length and adjacent link rarity ranked new bodies higher 58.6% of the time in the refreshed sample and fell on 62 of 64 repeated bodies. These are exploratory familiarity results. The test did not measure control learning or curriculum advancement.
 
-### Next observation run
+### V11 implementation and next observation run
 
 Use that three-way average for discovery on external bytes. Compare bounded multi-byte feedback with the previous single observation for realized novelty on internal transitions. Keep hit counting, the scoring ratio, utility and the four-hop strongest path rule independent of question outcomes. Evaluate first-byte and whole-stream separation, repeated behavior, forced submissions and retention across ordinary sleep on a fresh checkpoint. Keep evaluation groups out of the policy.
+
+The v11 worker now measures discovery before pair creation and edge reinforcement. Strongest-path use stays per byte. For internal hits the realized novelty update uses the mean of the first contiguous external observations in the next four ticks, discounted once for delay to the first byte. There is no separate success reward. All 141 graph regression tests passed. The v10 checkpoint loaded and accepted an isolated byte feed in memory.
+
+On the refreshed frozen sample, the three-way average ranked new bodies higher 53.3% of the time from one byte, 52.3% from four, 55.4% from sixteen and 58.6% from the entire body. The first four bytes showed no improvement over the first byte. The bounded window is experimental. Evaluate it in a fresh run before attributing any improvement to it.
 
 ## Session 121 · Last-byte copying and the value of novelty
 

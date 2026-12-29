@@ -13,8 +13,32 @@ import numpy as np
 from scripts import graph_run
 from src.environments.graph_reading import Factoids
 from src.world_model.activation_tail import FORECAST_TOLERANCE, timing_match
-from src.world_model.novelty import NoveltyPaths, observation_novelty, observation_value
+from src.world_model.novelty import (NoveltyPaths, RECENCY_WEIGHT,
+                                     UNFAMILIARITY_WEIGHT, UNCERTAINTY_WEIGHT)
 from src.world_model.potential import SUBMIT, WIDTH, prediction_precision
+
+
+# Preserve the v10 reference formula for the historical comparison.
+SURPRISE_GAIN = .15
+
+
+def observation_value(novelty, support):
+    """Differentiate discovery without rewarding unpredictable familiar input."""
+    n = min(1., max(0., novelty))
+    surprise = 1. - min(1., max(0., support))
+    return .5 * n * (1. + n) + SURPRISE_GAIN * n * (1. - n) * surprise
+
+
+def observation_novelty(graph, node):
+    """Pre-observation local novelty without rebuilding the sparse projection."""
+    paths = graph.novelty_paths
+    idx = paths.index.get(node) if paths is not None else None
+    uncertainty = float(paths.uncertainty[idx]) if idx is not None else 1.
+    uses = graph.use[node]
+    trace = graph.memory.decay ** (graph.clock - graph.last[node]) if uses else 0.
+    return (RECENCY_WEIGHT * (1. - trace)
+            + UNFAMILIARITY_WEIGHT / math.sqrt(1. + uses)
+            + UNCERTAINTY_WEIGHT * uncertainty)
 
 
 def features(g, active, support, link):

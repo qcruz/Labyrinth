@@ -73,20 +73,21 @@ class UseTests(unittest.TestCase):
         self.assertLess(g.activation_use[65], .8)
         self.assertEqual(g.clock, 3)
 
-    def test_novelty_modulates_use_without_changing_hit(self):
-        for novelty in (0., .5, 1.):
+    def test_discovery_modulates_use_without_changing_hit(self):
+        for count in (1, 3, 99):
             g = PotentialGraph()
             g.connect(65,1,66)
-            g.activate(65)
-            with patch('src.world_model.novelty.observation_novelty',return_value=novelty):
-                g.activate(66, external=True)
             edge = g.rows[65,1][66]
+            edge[0] = count
+            g.activate(65,external=True)
+            g.activate(66,external=True)
             self.assertEqual(edge[5:7],[1,1])
-            # One previously untested edge carries 0.5 / (1 + 1) support.
-            value = .5*novelty*(1+novelty) + .15*novelty*(1-novelty)*.75
+            # Cold pair has no pre-existing literal. Edge count is pre-read.
+            value = (.75 + 1 + 1/(1+count)**.5)/3
             self.assertAlmostEqual(edge[7],.2*value)
             self.assertAlmostEqual(edge[_USE],.8*(.25+.75*value))
             self.assertAlmostEqual(g.activation_use[65],edge[_USE])
+            self.assertIn(g.literal[b'AB'], g._tick_active)
 
     def test_surprise_uses_pre_observation_support_even_without_scoring(self):
         def observe(hits, scoring):
@@ -95,21 +96,33 @@ class UseTests(unittest.TestCase):
             edge = g.rows[65,1][66]
             edge.extend([10,hits])
             g.activate(65,score_next=scoring)
-            with patch('src.world_model.novelty.observation_novelty', return_value=.5):
-                g.activate(66,external=True)
+            g.activate(66,external=True)
             self.assertEqual(edge[5:7],[11,hits+1])
             return edge[_USE]
         self.assertGreater(observe(0,True),observe(10,True))
         self.assertEqual(observe(10,True),observe(10,False))
 
-    def test_surprise_only_modulates_intermediate_novelty(self):
+    def test_discovery_is_bounded_and_falls_with_familiarity(self):
         from src.world_model.novelty import observation_value
-        for support in (0.,.5,1.):
-            values = [observation_value(i/100,support) for i in range(101)]
-            self.assertEqual(values[0],0.)
-            self.assertEqual(values[-1],1.)
-            self.assertEqual(values,sorted(values))
-        self.assertAlmostEqual(observation_value(.5,0)-observation_value(.5,1),.0375)
+        self.assertEqual(observation_value(0,1,0),1.)
+        self.assertAlmostEqual(observation_value(1,2,3),1/3)
+        self.assertGreater(observation_value(.1,2,3), observation_value(.9,2,3))
+        self.assertGreater(observation_value(.5,1,3), observation_value(.5,4,3))
+        self.assertGreater(observation_value(.5,2,3), observation_value(.5,2,99))
+
+    def test_actual_predecessor_and_longest_known_literal(self):
+        g = PotentialGraph()
+        g.promote(b'ABC','sleep_chunks')
+        g.connect(SCAN,1,65)
+        g.fire(SCAN)
+        with patch.object(g.memory,'discovery',wraps=g.memory.discovery) as observe:
+            for b in b'ABC':
+                g.activate(b,external=True)
+            self.assertEqual([call.args for call in observe.call_args_list],
+                             [(65,1,1.),(66,1,0.),(67,3,0.)])
+            g.boundary()
+            g.activate(65,external=True)
+            self.assertEqual(observe.call_args.args,(65,1,0.))
 
     def test_literal_preserves_only_immediate_byte_context(self):
         g = PotentialGraph()
@@ -140,16 +153,17 @@ class UseTests(unittest.TestCase):
         execute(g,SUBMIT)
         self.assertFalse(g.activation_use)
         g.activate(66, external=True)
-        self.assertAlmostEqual(g.activation_use[SUBMIT],.8)
-        self.assertAlmostEqual(g.activation_use[SCAN],.64)
-        self.assertAlmostEqual(g.activation_use[65],.512)
+        first = .8*(.25+.75*(.75+1+2**(-.5))/3)
+        self.assertAlmostEqual(g.activation_use[SUBMIT],first)
+        self.assertAlmostEqual(g.activation_use[SCAN],first*.8)
+        self.assertAlmostEqual(g.activation_use[65],first*.8**2)
         self.assertEqual(g.use[65],1)
-        self.assertAlmostEqual(g.rows[65,1][SCAN][_USE],.512)
+        self.assertAlmostEqual(g.rows[65,1][SCAN][_USE],first*.8**2)
         with tempfile.TemporaryDirectory() as folder, patch.object(graph_run,'SAVE',Path(folder)/'graph.json.gz'):
             graph_run.save(g,{})
             h,_=graph_run.load()
             self.assertEqual(h.activation_use,g.activation_use)
-            self.assertAlmostEqual(h.rows[65,1][SCAN][_USE],.512)
+            self.assertAlmostEqual(h.rows[65,1][SCAN][_USE],first*.8**2)
 
     def test_one_winner_all_forecasts_measured(self):
         g=PotentialGraph()
@@ -161,7 +175,9 @@ class UseTests(unittest.TestCase):
         g.activate(67, external=True)
         self.assertEqual(g.rows[66,1][67][5:7],[1,1])
         self.assertEqual(g.rows[65,2][67][5:7],[101,52])
-        self.assertAlmostEqual(g.activation_use[65],.8)
+        support = (52/102 + .5)/3
+        expected = .8*(.25+.75*((1-support)+1+2**(-.5))/3)
+        self.assertAlmostEqual(g.activation_use[65],expected)
         self.assertEqual(g.activation_use[66],0.)
         self.assertEqual(g.stats['use_impulses'],1)
 
@@ -175,7 +191,7 @@ class UseTests(unittest.TestCase):
             g.activate(65,external=True)
             self.assertFalse(g.activation_use)
             g.activate(final,external=True)
-            self.assertAlmostEqual(g.activation_use[SCAN],.8 if final==66 else 0.)
+            self.assertAlmostEqual(g.activation_use[SCAN],.7 if final==66 else 0.)
 
     def test_lagged_hit_uses_original_source_and_skips_replacements(self):
         g=PotentialGraph()
@@ -186,7 +202,7 @@ class UseTests(unittest.TestCase):
         g.rows[65,1][SCAN]=list(g.rows[65,1][SCAN])
         g.activate(66,external=True)
         self.assertEqual(g.activation_use[65],0.)
-        self.assertAlmostEqual(g.activation_use[SCAN],.8)
+        self.assertAlmostEqual(g.activation_use[SCAN],.8*(.25+.75*(.75+1+2**(-.5))/3))
 
     def test_uncertainty_increases_competing_spike(self):
         from src.world_model.activation_tail import prediction_uncertainty

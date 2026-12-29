@@ -2,7 +2,7 @@
 
 [![License MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
-**28 December 2026** · [Session 121](SESSION_LOG.md) · [Architecture](docs/ARCHITECTURE_SPEC.md) · [Graph mechanics](docs/GRAPH_DESIGN.md)
+**29 December 2026** · [Session 122](SESSION_LOG.md) · [Architecture](docs/ARCHITECTURE_SPEC.md) · [Graph mechanics](docs/GRAPH_DESIGN.md)
 
 **Summertalk** is a continual learning experiment. **Labyrinth** provides its environments and dashboard. The current experiment asks whether the same graph can compress a stream of bytes and learn which actions bring useful new observations.
 
@@ -14,7 +14,7 @@ In **Graph settings**, **Exploration** sets the [policy balance](#graph-scoring-
 
 For optional [Experimental MLP](docs/GRAPH_DESIGN.md#experimental-mlp) runs, enable the toggle before starting or resuming training. Leave it unchecked for fixed scoring.
 
-The current worker reports `activation_use_v10`. A confirmed forecast contributes to precision regardless of novelty. The graph gives more backward credit to paths leading to unfamiliar observations, with a small bonus for surprise. It uses no answer labels in that calculation. The **Utility** column measures relative use of active connections and the candidate node. This signal raises exploration scores for supported candidates. For a clean comparison with v9, start a fresh checkpoint. Resuming keeps earlier use totals.
+The current worker reports `activation_use_v11`. A confirmed forecast contributes to precision regardless of novelty. The graph weighs [prediction surprise, compression and connection rarity](docs/reviews/novelty-20985.md) equally when an external byte arrives. It uses no answer labels in that calculation. The **Utility** column measures relative use of active connections and the candidate node. This signal raises exploration scores for supported candidates. For a clean comparison with v10, start a fresh checkpoint. Resuming keeps earlier use totals.
 
 For faster novelty propagation on large graphs, optionally install SciPy with `python3 -m pip install scipy`. The worker falls back to NumPy when SciPy is unavailable.
 
@@ -28,7 +28,7 @@ The next milestone is to demonstrate that learned connections improve navigation
 
 ## Graph scoring equation
 
-Training and sandbox share the `activation_use_v10` scorer. At each decision the graph asks two questions. **Which node does the recent stream predict?** Then **which supported path has led to useful observations?** The same equation scores bytes, compounds and controls. Only a control can perform an action.
+Training and sandbox share the `activation_use_v11` scorer. At each decision the graph asks two questions. **Which node does the recent stream predict?** Then **which supported path has led to useful observations?** The same equation scores bytes, compounds and controls. Only a control can perform an action.
 
 ### The fixed score
 
@@ -113,16 +113,20 @@ U        = sqrt(0.75 × path_use + 0.25 × node_use)
 
 All positive votes count in the denominator, including unused links. With no support, utility is zero. Path use reflects the current context. Node use carries a smaller share of the candidate's history as a source into other contexts. For example, a useful AppendActive control can receive some credit in a new prompt if that prompt already supports it. The graph needs no letter categories.
 
-When an external byte arrives, let `n` be the greater local novelty of the byte and any completed literal, measured before incrementing their counts. Let `p` be the sum of the prior strict byte votes divided by one plus their count.
+When an external byte arrives, the graph measures discovery before adding any edges or creating a new pair. This is the feedback signal for an observed byte. The forward-looking novelty term N above still estimates where to explore.
 
 ```text
-observed_value = 0.5 × n + 0.5 × n² + 0.15 × n × (1 - n) × (1 - p)
+p = sum(strict byte votes) / (1 + count(strict byte votes))
+L = longest previously known literal ending at this byte, in bytes (default 1)
+C = prior lag-one occurrences from the preceding byte or control to this byte (default 0)
+
+observed_value = ((1 - p) + 1/L + 1/sqrt(1 + C)) / 3
 use_credit     = (0.25 + 0.75 × observed_value) × 0.8^hop
 ```
 
-Every confirmed forecast gets a hit. Only the strongest confirmed byte or literal path receives backward use credit. Its edges and source nodes receive credit for up to four hops, starting at hop one. The surprise bonus is at most 0.0375. Correct predictions of familiar bytes retain a credit floor.
+Every confirmed forecast gets a hit. Only the strongest confirmed byte or literal path receives backward use credit. Its edges and source nodes receive credit for up to four hops, starting at hop one. Correct predictions of familiar bytes retain a credit floor.
 
-Confirmed edges move 20% toward the observed value. Internal transitions use the first external observation within four ticks, discounted by 0.8 per elapsed tick. Expired credit moves toward zero. **Use measures contribution to confirmed observations.** A failed submission can still lead to new bytes and earn credit. Question outcomes do not enter the fixed score.
+Confirmed edges move 20% toward the observed value. For a confirmed internal transition, average the first uninterrupted run of external bytes within the next four graph ticks. Discount that mean by 0.8 raised to the delay before the first byte. Update once when reading is interrupted or the window closes. Repeating an equally novel byte earns no extra credit from stream length alone. Expired credit moves toward zero. **Use measures contribution to confirmed observations.** A failed submission can still lead to new bytes and earn credit. Question outcomes do not enter the fixed score.
 
 #### 4. Recovery and inhibition
 

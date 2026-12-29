@@ -1,6 +1,6 @@
 # Graph-Only Model — Design Notes
 
-**Updated 28 December 2026 · activation_use_v10**
+**Updated 29 December 2026 · activation_use_v11**
 
 ## What it is
 
@@ -30,7 +30,7 @@ before the rest of the prompt arrives. The unread suffix is then discarded.
 
 Each active control has its own running count, mean and squared
 deviation sum in threshold_history. The shared training and sandbox graph
-persists these statistics under score scale `activation_use_v10`. Loading an older
+persists these statistics under score scale `activation_use_v11`. Loading an older
 scale retains graph data and progress but starts fresh threshold and support histories. On each
 decision, including after the last byte, compute thresholds from prior history.
 Update the history using only deterministic potentials and Welford's algorithm,
@@ -131,20 +131,25 @@ pre-noise winner with the selected control. Disabled controls show dashes.
 
 Confirmed edges optionally store an eighth value, realized novelty. This
 starts at zero and moves 20% toward the discovery value on each resolved hit.
-For an external byte, N is the greater of the byte and recognized chunk
-local novelty, measured before updating activation and use counts. P uses
-strict forecasts of that byte from the preceding graph tick. It excludes
-induced recall and off-time votes and remains available on unscored feeds.
+For each actual external byte, P uses strict votes from before the observation.
+L is the longest pre-existing literal suffix length, or one. C is the
+lag-one edge occurrence count from the preceding primary activation (byte
+or control) to the observed byte, or zero for a missing edge. The incoming
+byte cannot supply its own evidence. Induced recall never opens a trial.
 
 ```
 P = sum(strict_byte_votes) / (1 + count(strict_byte_votes))
-discovery = 0.5 * N + 0.5 * N² + 0.15 * N * (1 - N) * (1 - P)
+discovery = ((1 - P) + 1/L + 1/sqrt(1 + C)) / 3
 ```
 
-The surprise term contributes at most 0.0375. Predictable novel bytes still
-earn full discovery at N = 1. Familiar noise earns zero at N = 0.
-Confirmed internal transitions receive the first external discovery value within four
-ticks, discounted by 0.8 per elapsed tick. Expired hits move toward zero.
+A direct hit receives this value immediately. Internal hits each receive one
+update from the first consecutive external observations within the following
+four graph ticks. Average those values and multiply by 0.8 raised to the
+delay in ticks to the first observation. For example, observations at ticks
+two and three followed by an internal action at tick four give the two-byte
+mean times 0.64. A window without observations moves realized novelty toward
+zero. This delayed average affects future rankings through realized novelty.
+The strongest confirmed path still earns use per external byte.
 Missed forecasts update precision only. Pending credit is transient and
 cleared at graph boundaries or compaction. Prior learned values persist.
 
@@ -411,8 +416,7 @@ one use impulse to the strongest confirmed forecast of that byte or a
 completed literal. Follow the strongest confirmed predecessor at each
 historical activation for up to four hops. Each edge and its source receive
 `(0.25 + 0.75 * discovery) * 0.8^hop`, starting at hop one.
-Novelty is measured before counting the external byte and any matching
-literal. Use the higher of those values. Forecast hits remain unweighted. A missing or replaced
+Discovery uses the three pre-observation signals above. Forecast hits remain unweighted. A missing or replaced
 edge ends the chain. Firing a control or recalling a byte alone earns no use.
 
 Use influences selection, retention and formation. Reader boundaries and reload clear

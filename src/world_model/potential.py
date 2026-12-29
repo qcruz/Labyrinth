@@ -446,14 +446,6 @@ class PotentialGraph:
         self.induced.pop(i, None)
         self.attenuation.pop(i, None)
         active = [i]
-        # The alphabet already exists. Allocate a new adjacent pair once,
-        # only within a continuous external observation.
-        if external and self.previous_input is not None:
-            pair = bytes((self.previous_input, i))
-            if pair not in self.literal and len(self.last) < self.limit:
-                self.promote(pair, 'input_pairs')
-                self.stats['read_formed'] += 1
-        self.previous_input = i if external else None
         if 0 <= i < 256:
             self.tail = (self.tail + bytes([i]))[-WIDTH:]
             for size in range(len(self.tail), 1, -1):
@@ -463,14 +455,24 @@ class PotentialGraph:
                     break
         else:
             self.tail = b''
-        # Keep the immediate transition even when a literal compresses older context.
-        has_chunk = len(active) > 1 and active[1] in self.chunks
-        # Measure the actual byte and recognized literal before updating use
-        # counts. Inferred associations, controls and induced recall are excluded.
+        # Read the old lag-one count and longest already-known literal before
+        # learning this byte. The predecessor can be a byte or a control.
         observation = None
         if external and 0 <= i < 256 and self.memory.half_life:
-            from .novelty import observation_novelty
-            observation = max(observation_novelty(self, node) for node in active)
+            prev = self._tick_active[0] if self._tick_active else None
+            edge = self.rows.get((prev, 1), {}).get(i)
+            length = len(self.chunks[active[1]]) if len(active) > 1 else 1
+            observation = self.memory.discovery(i, length, edge[_EW] if edge else 0.)
+        # The new pair can activate immediately but cannot predict its own birth.
+        if external and self.previous_input is not None:
+            pair = bytes((self.previous_input, i))
+            if pair not in self.literal and len(self.last) < self.limit:
+                self.promote(pair, 'input_pairs')
+                self.stats['read_formed'] += 1
+                if len(active) == 1:
+                    active.append(self.literal[pair])
+        self.previous_input = i if external else None
+        has_chunk = len(active) > 1 and active[1] in self.chunks
         matches = self._match_events(active)
         active.extend(matches)
         self.stats['event_matches'] += len(matches)

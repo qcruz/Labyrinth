@@ -6,7 +6,6 @@ import numpy as np
 RECENCY_WEIGHT = .325
 UNFAMILIARITY_WEIGHT = .40
 UNCERTAINTY_WEIGHT = .275
-SURPRISE_GAIN = .15
 LAG_TICKS = 128.
 DISCOUNT = .8
 HOPS = 4
@@ -16,23 +15,10 @@ CUBIC_SHARE = .5
 NORMALIZER = sum(DISCOUNT ** h for h in range(1, HOPS + 1))
 
 
-def observation_value(novelty, support):
-    """Differentiate discovery without rewarding unpredictable familiar input."""
-    n = min(1., max(0., novelty))
+def observation_value(support, length, occurrences):
+    """Score an actual byte using graph evidence from before the read."""
     surprise = 1. - min(1., max(0., support))
-    return .5 * n * (1. + n) + SURPRISE_GAIN * n * (1. - n) * surprise
-
-
-def observation_novelty(graph, node):
-    """Pre-observation local novelty without rebuilding the sparse projection."""
-    paths = graph.novelty_paths
-    idx = paths.index.get(node) if paths is not None else None
-    uncertainty = float(paths.uncertainty[idx]) if idx is not None else 1.
-    uses = graph.use[node]
-    trace = graph.memory.decay ** (graph.clock - graph.last[node]) if uses else 0.
-    return (RECENCY_WEIGHT * (1. - trace)
-            + UNFAMILIARITY_WEIGHT / sqrt(1. + uses)
-            + UNCERTAINTY_WEIGHT * uncertainty)
+    return (surprise + 1. / length + 1. / sqrt(1. + occurrences)) / 3.
 
 
 class NoveltyPaths:
