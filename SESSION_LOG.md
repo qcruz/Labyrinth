@@ -2,6 +2,45 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 121 · Last-byte copying and the value of novelty
+
+**28 December 2026 · Graph-only training · Review of activation_use_v8 · Proposed observation run**
+
+### What the agent learned
+
+At action 9,445 the run had passed 107 unique questions and earned 8 of 10 wins on the exact uppercase tier. A separate check of the first 14 instruction formats showed that selecting AppendActive immediately after the last byte, with an empty draft and no interfering controls, produces an acceptable byte in every case. The control reads effective activation. An intervening recall or suppression can change the result.
+
+In a rolling sample of 14 completed streams (seven letter, six uppercase and one containing uppercase), the next action was Submit every time. The agent often drafted earlier in the stream. It also demonstrated a more elaborate solution at action 8,432, extracting D with KeepFirst before submitting. These traces establish capability, not a reliable general procedure.
+
+### What survived in the graph
+
+At saved action 9,405 (graph tick 94,682), the following one-tick edges were present. Hits measure predicted activations, including submissions that fail a question.
+
+| Path | Hits / trials | Backward use | Outgoing retention rank |
+|---|---:|---:|---:|
+| z → Submit | 194 / 249 | 14.45 | 2 |
+| Z → Submit | 21 / 39 | 2.24 | 2 |
+| KeepLast → Submit | 9 / 111 | 3.79 | 2 |
+
+The graph had no surviving one-tick link from z or Z to AppendActive, or from AppendActive to Submit. All 896 incoming slots were occupied for both controls. The snapshot cannot tell us whether the absent links were never learned or were displaced. The lowercase z → Submit edge dates to tick 17,792 and survived multiple sleeps.
+
+### Why the short route can dominate
+
+Both a pass and a miss lead to more text. Submitting immediately can predict that transition reliably. Under v8 a confirmed path received (0.5 + 0.5 × novelty) × 0.8^hop. Familiar transitions earned at least half the maximum at the same depth. Each additional hop reduced credit again. Review text can also be novel, so novelty alone cannot guarantee curriculum progress.
+
+### Moderate experiment
+
+Keep forecast hits, trials and connection strength independent of exploration value. The stronger alternatives discussed were pure squared novelty, multiplying novelty by prediction surprise, and moving the recency, unfamiliarity and uncertainty weights from 45/35/20 to 20/45/35. Start between those settings and the baseline.
+
+- Use 32.5% inverse recency, 40% lifetime unfamiliarity and 27.5% outgoing uncertainty. Candidate recovery still handles immediate recency.
+- Blend linear and squared novelty equally. Give unexpected observations a small bonus proportional to novelty × (1 − novelty) × (1 − prior byte support), scaled by 0.15. Support is graph evidence, not a calibrated probability.
+- Use the resulting bounded value for the existing realized novelty signal in selection. Give confirmed paths a 25% credit floor plus 75% of that value. Keep four hops and the 0.8 discount. Preserve the strongest confirmed path rule.
+- Keep the control set, sampling, exploration ratio and sleep rules unchanged. No answer labels, prompt inspection, external rewards or added model tables.
+
+### What to observe
+
+Compare a fresh run at similar action counts and graph occupancy. Look for final-byte → AppendActive → Submit, correct single-byte drafts, fewer empty submissions, repeated wins across different terminal bytes, and survival of these paths across sleep. Compare random-choice share, review accuracy and actions per second. Watch for attraction to unpredictable text with little reusable structure. These are evaluation questions, not training inputs.
+
 ## Session 120 · Control impulses and working memory
 
 **27 December 2026 · Graph-only training and sandbox · Local implementation `impulse_v2` · Live benchmark pending**
