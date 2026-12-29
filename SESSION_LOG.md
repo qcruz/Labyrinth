@@ -2,6 +2,26 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 122 · Structural novelty and repeated exposure
+
+**29 December 2026 · Graph-only v10 · Action 20,985 · [Experiment and data](docs/reviews/novelty-20985.md)**
+
+### Why test discovery separately?
+
+A successful submission opens a new question. An unsuccessful one can also bring in a long stream of bytes. At action 19,229 the v10 graph scored the first 16 bytes of new and review questions almost identically. A longer credit window alone might just average the same weak signal.
+
+### Frozen comparison
+
+The later stopped graph held 30,000 nodes and 3,586,696 edges. We recovered the original pool indices and repeated the comparison with 17 newly exposed questions replaced. In the refreshed sample of 357 new and 357 review bodies, the chance of ranking a new question above a review was 47.6% for v10, 57.2% for prediction surprise and 57.9% for inverse matched length. An exploratory average of surprise and inverse length reached 59.9%. Their mean scores differed by only 0.0103. The full results include the original groups, matched instructions and bootstrap intervals.
+
+### Repeated exposure
+
+Three shuffled passes through 32 new and 32 review bodies updated a private graph in memory. Link rarity fell on all 64 bodies. The full graph had no free slots and sleep was disabled, so matched lengths could not adapt. Equal weighting of surprise, inverse matched length and adjacent link rarity ranked new bodies higher 58.6% of the time in the refreshed sample and fell on 62 of 64 repeated bodies. These are exploratory familiarity results. The test did not measure control learning or curriculum advancement.
+
+### Next observation run
+
+Use that three-way average for discovery on external bytes. Compare bounded multi-byte feedback with the previous single observation for realized novelty on internal transitions. Keep hit counting, the scoring ratio, utility and the four-hop strongest path rule independent of question outcomes. Evaluate first-byte and whole-stream separation, repeated behavior, forced submissions and retention across ordinary sleep on a fresh checkpoint. Keep evaluation groups out of the policy.
+
 ## Session 121 · Last-byte copying and the value of novelty
 
 **28 December 2026 · Graph-only training · Review of activation_use_v8 · Implemented in activation_use_v9**
