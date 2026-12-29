@@ -317,7 +317,7 @@ const graphRun = (() => {
         for(const value of [title,k,
           fixed(legacy?cd.activation:f?.current),
           fixed(legacy?cd.forward:f?.prediction),fixed(f?.prior),fixed(f?.spike),
-          fixed(f?.novelty),fixed(f?.focused),fixed(f?.explore),fixed(f?.gate),
+          fixed(f?.novelty),fixed(f?.utility),fixed(f?.focused),fixed(f?.explore),fixed(f?.gate),
           fixed(f?.score),fixed(f?.explored),fixed(f?.threshold),fixed(cd.activation_use),
           fixed(legacy?cd.inhibition:f?.inhibition),
           counts.samples?(counts.reach_sum/counts.samples).toFixed(3):'—',

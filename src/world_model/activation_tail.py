@@ -24,7 +24,9 @@ INHIBITION_LEAD_TICKS = 4.0
 MIN_TIMING_HITS = 2
 SUPPORT_RATE = .02
 SUPPORT_FLOOR = .1
-FEATURE_NAMES = ("support", "effective_novelty", "activation", "inhibition", "expected_support")
+EDGE_USE_SHARE = .75
+USE_GAIN = .35
+FEATURE_NAMES = ("support", "effective_novelty", "activation", "inhibition", "expected_support", "utility")
 
 
 def prediction_uncertainty(votes):
@@ -48,7 +50,7 @@ def timing_match(relative_error):
     return exp(-0.5 * (relative_error / MATCH_SIGMA) ** 2)
 
 
-SCORE_SCALE = "activation_use_v9"
+SCORE_SCALE = "activation_use_v10"
 
 
 def bound(value):
@@ -62,7 +64,11 @@ def factors(features):
     expected = features[:, 4] if features.shape[1] >= 5 else 0.
     spike = np.maximum(support-expected,0.) / (SUPPORT_FLOOR+support+expected)
     recovery = RECOVERY_FLOOR + (1.-RECOVERY_FLOOR)*(1.-activation)**RECOVERY_POWER
-    explore = np.sqrt(support) * (.5*spike + .5*novelty)
+    discovery = .5*spike + .5*novelty
+    if features.shape[1] >= 6:
+        # A useful path can raise exploration only within remaining headroom.
+        discovery += USE_GAIN * np.clip(features[:, 5], 0., 1.) * (1. - discovery)
+    explore = np.sqrt(support) * discovery
     gate = recovery * (1.-INHIBITION_GAIN*inhibition)
     return support, explore, gate, spike
 
@@ -104,6 +110,7 @@ class ActivationTail:
         self.last_decision = {}
         self.content_slots = None
         self.realized = {}
+        self.utility = {}  # transient vote-weighted evidence, never checkpointed
         self.expected = np.zeros(512)
         self.prior = np.zeros(512)
         self._credit = []
@@ -146,7 +153,7 @@ class ActivationTail:
     def compact(self, graph):
         ids, slot = self.ids, self.slot
         prior, tick = self.prior, self._sample_tick
-        trace, realized = self.trace, self.realized
+        trace, realized, utility = self.trace, self.realized, self.utility
         old_act, old_fwd, old_cs, old_ai, old_ff = (
             self.activation, self.forward,
             self.cs_incoming, self.avg_incoming,
@@ -154,6 +161,7 @@ class ActivationTail:
         self.clear()
         self._sample_tick = tick
         self.realized = realized
+        self.utility = utility
         for history in (self._support_map, self._avg_incoming_map, self._freq_map):
             for node in history.keys() - graph.last.keys():
                 del history[node]
@@ -187,7 +195,8 @@ class ActivationTail:
 
     def step(self, graph, *, score_next=True, observation=None):
         """Resolve previous trials and collect soft support for the next tick."""
-        from .potential import prediction_precision, reinforce_observation, _EAC, _EC, _HITS, _TRIALS, _REALIZED
+        from .potential import (prediction_precision, reinforce_observation, relative_use,
+                                _EAC, _EC, _EW, _HITS, _TRIALS, _REALIZED, _USE)
 
         self._base = self.features = None
         self.activation *= self.decay
@@ -278,7 +287,7 @@ class ActivationTail:
         # Nearby lags share one vote per source and destination.
         active_counts = {}   # unweighted count for historical baseline
         support = {}
-        counts, realized = {}, {}
+        counts, realized, used = {}, {}, {}
         def pool(dst, vote, edge):
             if vote <= 1e-10:
                 return
@@ -286,6 +295,8 @@ class ActivationTail:
             counts[dst] = counts.get(dst,0) + 1
             if len(edge)>_REALIZED:
                 realized[dst] = realized.get(dst,0.) + vote * edge[_REALIZED]
+            if len(edge) > _USE and edge[_USE]:
+                used[dst] = used.get(dst, 0.) + vote * relative_use(edge[_USE], edge[_EW])
         new_pending = {}
 
         # graph_run.load upgrades legacy scalar edges to rich lists.
@@ -366,8 +377,15 @@ class ActivationTail:
                     if experiment is not None:
                         experiment.vote(dst, edge, 0., vote)
         self.realized = {n:v/support[n] for n,v in realized.items()}
+        self.utility = {}
         for dst, value in support.items():
             self.forward[self.slot[dst]] = value / (counts[dst]+1.)
+            # The destination's own outgoing credit transfers across contexts.
+            mass = graph.activation_use.get(dst, 0.)
+            if mass or dst in used:
+                local = used.get(dst, 0.) / value
+                shared = relative_use(mass, graph.use.get(dst, 0))
+                self.utility[dst] = (EDGE_USE_SHARE*local + (1.-EDGE_USE_SHARE)*shared)**.5
 
         # Historical count stays available for older checkpoints and diagnostics.
         alpha = 0.02  # EMA rate for avg_incoming
@@ -465,7 +483,12 @@ class ActivationTail:
             idx = self.slot[control]
             if support[idx] > 0.:
                 inhibition[idx] = self.temporal_inhibition(graph, control)
-        features = np.column_stack((support, novelty, self.activation[:size], inhibition, self.prior[:size]))
+        utility = np.zeros(size)
+        for node, value in self.utility.items():
+            if node in self.slot:
+                utility[self.slot[node]] = value
+        features = np.column_stack((support, novelty, self.activation[:size], inhibition,
+                                    self.prior[:size], utility))
         for node in graph.induced.keys() | graph.attenuation.keys():
             if node in self.slot:
                 features[self.slot[node], 2] = graph.activity(node)
@@ -512,7 +535,7 @@ class ActivationTail:
             _, explore, gate, spike = factors(rows)
             self.last_decision = {
                 n: dict(prediction=float(self.forward[i]), prior=float(rows[k,4]),
-                        spike=float(spike[k]), novelty=float(rows[k,1]),
+                        spike=float(spike[k]), novelty=float(rows[k,1]), utility=float(rows[k,5]),
                         current=float(rows[k,2]), inhibition=float(rows[k,3]),
                         focused=float(rows[k,0]), explore=float(explore[k]),
                         gate=float(gate[k]), score=float(base[i]))

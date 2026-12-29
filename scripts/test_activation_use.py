@@ -19,6 +19,47 @@ def execute(g, node):
 
 
 class UseTests(unittest.TestCase):
+    def test_path_use_can_change_a_close_choice_without_changing_precision(self):
+        # Same prior and novelty. Only the weaker candidate has confirmed use.
+        x = np.array([[.32,.4,0.,0.,.3,0.],[.30,.4,0.,0.,.3,.5]])
+        old = score_features(x[:,:5], exploration=.5)
+        new = score_features(x, exploration=.5)
+        self.assertGreater(old[0],old[1])
+        self.assertGreater(new[1],new[0])
+        self.assertEqual(old[0],new[0])
+        np.testing.assert_array_equal(score_features(x,exploration=0),x[:,0])
+        x[1,0] = 0.
+        self.assertEqual(score_features(x,exploration=1)[1],0.)
+
+    def test_node_use_transfers_only_to_supported_contexts(self):
+        g = PotentialGraph(exploration=.5)
+        for src in (65,66):
+            g.connect(src,1,SCAN)
+        # Edge use comes from the active source, node use from the same
+        # destination's history as a source across both contexts.
+        g.rows[65,1][SCAN].extend([0,0,0.,2.])
+        g.use[SCAN] = 3
+        g.activation_use[SCAN] = 4.
+        for src, expected in ((65,.5**.5),(66,.125**.5),(67,0.)):
+            g.boundary()
+            g.activate(src)
+            g.potentials()
+            idx = g.memory.slot[SCAN]
+            self.assertAlmostEqual(g.memory.features[idx,5],expected)
+            self.assertAlmostEqual(g.memory.forward[idx],.25 if src!=67 else 0.)
+            g.memory.candidates(g,(),(),ACTIVE_CONTROLS)
+            self.assertAlmostEqual(g.memory.last_decision[SCAN]['utility'],expected)
+
+    def test_use_is_weighted_by_actual_votes_including_unused_paths(self):
+        g = PotentialGraph()
+        g.connect(65,2,SCAN)
+        g.connect(66,1,SCAN)
+        g.rows[65,2][SCAN].extend([0,0,0.,2.])
+        g.activate(65)
+        g.activate(66)
+        self.assertAlmostEqual(g.memory.utility[SCAN],(.75*.5/2)**.5)
+        self.assertAlmostEqual(g.memory.forward[g.memory.slot[SCAN]],1./3)
+
     def test_self_forecast_requires_another_observation(self):
         g = PotentialGraph()
         with self.assertRaises(ValueError):

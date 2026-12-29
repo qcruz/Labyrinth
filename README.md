@@ -10,11 +10,11 @@
 
 Open **Graph only** in the dashboard. Training presents questions of increasing difficulty. Sandbox pages describe the commands available at each step. During input, a winning byte or compound prediction lets the next real byte arrive. Only a winning control executes. Both environments select actions from [38 controls](docs/GRAPH_DESIGN.md#control-execution-and-timing). Writers append graph literals directly to the single output buffer. The graph provides all other working memory. Auto sandbox starts its countdown after all control tiers are complete. The default visit lasts 320 actions every 10,000 training actions, starting at a round boundary. The graph can recognize a sequence involving several controls, but each control still has to win its own decision.
 
-In **Graph settings**, **Exploration** sets the [policy balance](docs/GRAPH_DESIGN.md#activation-potential-v2) from 0 to 1. Start with 0.25 for 25% exploration and 75% exploitation. **Policy changes** measures how often the pre-noise policy chooses a different leader from exploitation alone. **Random choice** measures changes after noise and thresholding. The control table shows the last decision, including forecast, policy inputs and cumulative use credit.
+In **Graph settings**, **Exploration** sets the [policy balance](#graph-scoring-equation) from 0 to 1. Start with 0.25 for 25% exploration and 75% exploitation. **Policy changes** measures how often the pre-noise policy chooses a different leader from exploitation alone. **Random choice** measures changes after exploration noise. The control table shows the last decision, including forecast, policy inputs and cumulative use credit.
 
 For optional [Experimental MLP](docs/GRAPH_DESIGN.md#experimental-mlp) runs, enable the toggle before starting or resuming training. Leave it unchecked for fixed scoring.
 
-The current worker reports `activation_use_v9`. A confirmed forecast contributes to precision regardless of novelty. The graph gives more backward credit to paths leading to unfamiliar observations, with a small bonus for surprise. It uses no answer labels in that calculation. For a clean comparison with v8, start a fresh checkpoint. Resuming keeps earlier use totals.
+The current worker reports `activation_use_v10`. A confirmed forecast contributes to precision regardless of novelty. The graph gives more backward credit to paths leading to unfamiliar observations, with a small bonus for surprise. It uses no answer labels in that calculation. The **Utility** column measures relative use of active connections and the candidate node. This signal raises exploration scores for supported candidates. For a clean comparison with v9, start a fresh checkpoint. Resuming keeps earlier use totals.
 
 For faster novelty propagation on large graphs, optionally install SciPy with `python3 -m pip install scipy`. The worker falls back to NumPy when SciPy is unavailable.
 
@@ -25,6 +25,139 @@ For faster novelty propagation on large graphs, optionally install SciPy with `p
 The graph estimates [reachable novelty](docs/GRAPH_DESIGN.md#reachable-novelty) up to four directed links ahead. Every live node gets a 50/50 blend of its own novelty and the novelty reachable through its edges. Compare downstream-only **Avg reach** with **New nodes / use** in the control table to see whether higher estimates precede more discoveries.
 
 The next milestone is to demonstrate that learned connections improve navigation on unfamiliar sandbox pages. Repeatedly predicting the same page could also improve graph accuracy. [Session 118](SESSION_LOG.md) describes how to distinguish these outcomes.
+
+## Graph scoring equation
+
+Training and sandbox share the `activation_use_v10` scorer. At each decision the graph asks two questions. **Which node does the recent stream predict?** Then **which supported path has led to useful observations?** The same equation scores bytes, compounds and controls. Only a control can perform an action.
+
+### The fixed score
+
+The dashboard shows the inputs to this calculation. **Exploration** sets `r` between 0 and 1, with a default of 0.25. It controls the weight of exploration and the scale of random perturbations. A setting of 0.25 does not mean one in four choices is random.
+
+```text
+spike     = max(0, P - prior) / (0.1 + P + prior)
+discovery = (spike + N) / 2
+exploit   = P
+explore   = sqrt(P) × (discovery + 0.35 × U × (1 - discovery))
+gate      = (1 - 0.35 × A) × (1 - 0.50 × I)
+score     = ((1 - r) × exploit + r × explore) × gate
+```
+
+| Dashboard field | Meaning |
+|---|---|
+| Forecast | Raw forward support from the graph, before focus. This is an evidence score, not a calibrated probability. |
+| Exploit (`P`) | Forecast after temporary focus. Focus can increase or decrease existing support. |
+| Prior | Moving average of raw support before this decision. |
+| Spike | How far focused support rises above the prior. This term is deterministic. |
+| Novelty (`N`) | Unfamiliarity and uncertainty here, novelty reachable downstream, and novelty observed on prior visits. |
+| Utility (`U`) | Relative use of the current incoming paths and the candidate itself. |
+| Activation (`A`) | Current effective activation. Recently active nodes receive less weight. |
+| Inhibition (`I`) | Evidence that a control is due later, combined with repeated firing. |
+| Score | Policy score before random perturbations, including the optional MLP correction when enabled. |
+| After noise | Final normalized decision score. Threshold scales jitter and classifies decisions. It cannot veto the winner. |
+
+At `r = 0`, the policy uses gated forward support alone. At `r = 1`, the exploration term still requires support. Utility fills up to 35% of the gap between discovery and one. It cannot create a deterministic score from zero.
+
+### Worked example
+
+Two controls have the same novelty (0.40), prior (0.30) and gate (1.00). Set exploration to 0.50 and turn off the MLP. These are synthetic inputs from the [scoring regression test](scripts/test_activation_use.py).
+
+| Candidate | P | U | Spike | Explore | Score with U set to zero | Score with U |
+|---|---:|---:|---:|---:|---:|---:|
+| A | 0.32 | 0.00 | 0.0278 | 0.1210 | **0.2205** | 0.2205 |
+| B | 0.30 | 0.50 | 0.0000 | 0.1862 | 0.2048 | **0.2431** |
+
+For B, discovery is 0.20. Utility adds `0.35 × 0.50 × 0.80 = 0.14`. Multiplying 0.34 by `sqrt(0.30)` gives 0.1862. B wins before noise even though A still has the stronger forecast. The example demonstrates a change in ranking. Live training determines whether that improves performance.
+
+### How the graph computes each input
+
+#### 1. Forward support and focus
+
+A source activated at time `t` predicts the next tick at lag `clock + 1 - t`. Lags 1–3 are exact. Longer lags search within three ticks, excluding lags 1–3, and keep the highest-count edge per source and destination.
+
+```text
+precision = (hits + 1) / (trials + 2)
+error     = abs(source_activation - learned_center) / learned_center
+timing    = exp(-0.5 × (error / 0.03)²)
+vote      = timing × precision × (1 - source_attenuation)
+forecast  = sum(positive votes) / (1 + count(positive votes))
+```
+
+The extra denominator unit prevents a single weakly supported link from dominating. Induced recall can add a vote of effective recall strength times precision at its exact lag. Only observed sources within 1% timing error open measured trials. Literal forecasts wait for the full sequence.
+
+Positive focus `f` adds `f × (1 - forecast)` when support exists. Negative focus multiplies support by `1 + f`. After scoring, the graph updates the prior once per scored tick with `0.98 × prior + 0.02 × forecast`.
+
+#### 2. Novelty and downstream reach
+
+```text
+familiarity_gap = 1 / sqrt(1 + lifetime_activations)
+uncertainty     = weighted_mean(1 / sqrt(1 + outgoing_edge_trials))
+local           = 0.325 × (1 - trace) + 0.40 × familiarity_gap + 0.275 × uncertainty
+direct          = (0.40 × familiarity_gap + 0.275 × uncertainty) / 0.675
+mixed           = (direct + reach) / 2
+N               = mixed + (1 - mixed) × realized
+```
+
+The trace decays exponentially with the activation half-life. A never-activated node has zero trace. Direct novelty omits recency because the gate already handles it. Uncertainty defaults to one without outgoing evidence.
+
+[Reach](docs/GRAPH_DESIGN.md#reachable-novelty) looks four hops ahead. Each hop discounts a destination's local novelty plus its previous downstream estimate by `exp(-lag / 128)`. It averages the weighted arithmetic and cubic means, then multiplies by 0.8. Edge weights are precision times `1 + ln(1 + hits)`. Divide the fourth estimate by the sum of the four powers of 0.8 to obtain reach. Realized novelty is the incoming vote-weighted mean of the discovery values learned on those edges.
+
+#### 3. Utility and backward credit
+
+```text
+relative_use(mass, count) = mass / (1 + count + mass)
+path_use = sum(vote × relative_use(edge_use, edge_occurrences)) / sum(vote)
+node_use = relative_use(candidate_use, candidate_activations)
+U        = sqrt(0.75 × path_use + 0.25 × node_use)
+```
+
+All positive votes count in the denominator, including unused links. With no support, utility is zero. Path use reflects the current context. Node use carries a smaller share of the candidate's history as a source into other contexts. For example, a useful AppendActive control can receive some credit in a new prompt if that prompt already supports it. The graph needs no letter categories.
+
+When an external byte arrives, let `n` be the greater local novelty of the byte and any completed literal, measured before incrementing their counts. Let `p` be the sum of the prior strict byte votes divided by one plus their count.
+
+```text
+observed_value = 0.5 × n + 0.5 × n² + 0.15 × n × (1 - n) × (1 - p)
+use_credit     = (0.25 + 0.75 × observed_value) × 0.8^hop
+```
+
+Every confirmed forecast gets a hit. Only the strongest confirmed byte or literal path receives backward use credit. Its edges and source nodes receive credit for up to four hops, starting at hop one. The surprise bonus is at most 0.0375. Correct predictions of familiar bytes retain a credit floor.
+
+Confirmed edges move 20% toward the observed value. Internal transitions use the first external observation within four ticks, discounted by 0.8 per elapsed tick. Expired credit moves toward zero. **Use measures contribution to confirmed observations.** A failed submission can still lead to new bytes and earn credit. Question outcomes do not enter the fixed score.
+
+#### 4. Recovery and inhibition
+
+Effective activation takes the stronger of observed and induced activation, then applies attenuation. A control also retains its own impulse trace. Its firing load increases by one per use and halves every four impulse ticks.
+
+```text
+excess = max(0, load - 1)
+I      = timing_inhibition + (1 - timing_inhibition) × excess / (1 + excess)
+```
+
+[Timing inhibition](docs/GRAPH_DESIGN.md#temporal-inhibition) uses active sources whose reliable majority lag predicts the control later. A prediction due now overrides that source's later evidence. Passive content has zero inhibition.
+
+### From score to action
+
+The optional [experimental MLP](docs/GRAPH_DESIGN.md#experimental-mlp) adjusts the fixed score before noise. With correction `d`, the adjusted score is `score × exp(d) / (1 + score × (exp(d) - 1))`. The default fixed policy skips this step.
+
+For the streaming reader, let `s = 2 × r`. At zero exploration all policy noise is disabled.
+
+1. **Factor variation.** Each of exploit, explore and gate independently has probability `0.03 × s` of receiving a log-uniform exponent from 1/16 to 16. The same draws apply across eligible controls. Restore the original peak after rescoring.
+2. **Jitter.** Each eligible control receives uniform noise within `±0.05 × s × threshold`. The threshold is the prior mean plus three sample standard deviations, capped just below one. Ordinary jitter requires forward support while reading.
+3. **Sparse spikes.** Any unblocked control can receive a pulse, even without support. Repetition increases the chance for alternatives. Ambiguous forecasts increase the pulse size.
+
+```text
+pressure = leader_share_of_focused_support × leader_activation × (1 - leader_novelty)
+leader_chance = s × 0.001
+other_chance  = s × (0.001 + 0.009 × pressure²)
+ambiguity     = 1 - (highest_raw_forecast - second_highest_raw_forecast)
+pulse         = r × (1 + ambiguity) × uniform(1, 2)
+```
+
+Pressure is zero without a supported leader. Ambiguity includes live content only while reading. Missing forecasts count as zero. Floor negative scores at zero and divide by the greater of one and the winning score.
+
+While input remains, the strongest control competes with the strongest passive prediction. A passive win, tie with content or lack of a positive score advances the stream without activating the prediction. At the end of input only controls compete. If none has support, all unblocked controls can compete to bootstrap a choice. Each decision executes at most one control.
+
+See the implementation in [activation_tail.py](src/world_model/activation_tail.py), [novelty.py](src/world_model/novelty.py), [activation_use.py](src/world_model/activation_use.py) and [potential.py](src/world_model/potential.py).
 
 ## Earlier encoded trainer
 

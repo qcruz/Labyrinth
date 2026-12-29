@@ -1,6 +1,6 @@
 # Graph-Only Model — Design Notes
 
-**Updated 28 December 2026 · activation_use_v9**
+**Updated 28 December 2026 · activation_use_v10**
 
 ## What it is
 
@@ -30,7 +30,7 @@ before the rest of the prompt arrives. The unread suffix is then discarded.
 
 Each active control has its own running count, mean and squared
 deviation sum in threshold_history. The shared training and sandbox graph
-persists these statistics under score scale `activation_use_v9`. Loading an older
+persists these statistics under score scale `activation_use_v10`. Loading an older
 scale retains graph data and progress but starts fresh threshold and support histories. On each
 decision, including after the last byte, compute thresholds from prior history.
 Update the history using only deterministic potentials and Welford's algorithm,
@@ -96,15 +96,29 @@ forecast. Read the prior mean once per scored tick before advancing it.
 ```
 spike = max(0, P - prior) / (0.1 + P + prior)
 exploit = P
-explore = sqrt(P) * (spike + N) / 2
+relative_use(mass, count) = mass / (1 + count + mass)
+path_use = sum(vote * relative_use(edge_use, co_occurrences)) / sum(vote)
+node_use = relative_use(destination_use_mass, destination_activations)
+utility = sqrt(0.75 * path_use + 0.25 * node_use)
+discovery = (spike + N) / 2
+explore = sqrt(P) * (discovery + 0.35 * utility * (1 - discovery))
 gate = (1 - 0.35 * A) * (1 - 0.5 * I)
 score = ((1 - ratio) * exploit + ratio * explore) * gate
 next_mean = 0.98 * prior + 0.02 * forecast
 ```
 
+The dashboard **Utility** column shows the value before the 0.35 gain.
+All current positive votes contribute to the denominator, including links
+with no use credit. The shared node term measures how often that candidate
+has helped predict later observations as a source. It can transfer across
+prompts that support the same candidate. With no support, utility is zero.
+There are no byte classes or question labels. The square root gives small
+use rates a measurable effect. The bonus fills at most 35% of the remaining
+discovery range. It changes neither forecast precision nor credit assignment.
+
 The exploration ratio is the primary policy setting. At zero the scorer
-uses gated exploitation alone. At one it favors supported novelty and
-surprise. Neither can create deterministic support from zero. The initial
+uses gated exploitation alone. At one it favors supported novelty, surprise and utility.
+None can create deterministic support from zero. The initial
 0.25 is a test setting. This ratio is a score weight, not a fraction of
 actions chosen randomly. No correctness labels enter this equation.
 
@@ -401,7 +415,7 @@ Novelty is measured before counting the external byte and any matching
 literal. Use the higher of those values. Forecast hits remain unweighted. A missing or replaced
 edge ends the chain. Firing a control or recalling a byte alone earns no use.
 
-Use influences retention and formation. Reader boundaries and reload clear
+Use influences selection, retention and formation. Reader boundaries and reload clear
 transient chains. Resuming retains existing totals, including any credit
 from earlier versions that rewarded control execution directly.
 

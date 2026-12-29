@@ -175,7 +175,7 @@ class ScoringExperiment:
                 groups[2].append(k)
             elif node in graph.events and node not in graph.broken_events:
                 groups[3].append(k)
-            support,novelty,activation,inhib,expected = features[j]
+            support,novelty,activation,inhib,expected = features[j,:5]
             age = max(0,graph.clock - graph.created.get(node,0))
             total,real,strength,precision,best,count,error,sq = self.votes.get(node,(0.,)*8)
             norm = max(1e-12,total)

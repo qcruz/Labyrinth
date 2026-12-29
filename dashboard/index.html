@@ -241,7 +241,7 @@
 <p id="graphControlSummary"></p>
 <details><summary>Activation stream</summary><pre id="graphActivationLog" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow-y:auto;font-size:12px;line-height:1.4;background:var(--surface);padding:8px;border-radius:6px;border:1px solid var(--border)"></pre></details>
 <details><summary>Control scores and use · last decision, this run and lifetime</summary>
-<div style="overflow:auto"><table><thead><tr><th>Group</th><th>Control</th><th>Activation</th><th title="Last decision, before focus and exploration">Forecast</th><th>Prior</th><th>Spike</th><th>Novelty</th><th>Exploit</th><th>Explore</th><th>Gate</th><th>Score</th><th>After noise</th><th>Threshold</th><th title="Cumulative credit from confirmed external predictions">Use mass</th><th title="Evidence that this control is expected later">Inhibition</th><th title="Mean predicted downstream novelty at selection">Avg reach</th><th title="Nodes formed during external reads before the next control, per measured selection">New nodes / use</th><th>Fire frequency</th><th>Avg active edges</th><th>CS incoming</th><th>Uses this run</th><th>Matched</th><th>Changed</th><th>Match %</th><th>Lifetime uses</th></tr></thead><tbody id="graphControlList"></tbody></table></div>
+<div style="overflow:auto"><table><thead><tr><th>Group</th><th>Control</th><th>Activation</th><th title="Last decision, before focus and exploration">Forecast</th><th>Prior</th><th>Spike</th><th>Novelty</th><th title="Relative use from active links (75%) and the destination node (25%) before the exploration gain">Utility</th><th>Exploit</th><th>Explore</th><th>Gate</th><th>Score</th><th>After noise</th><th>Threshold</th><th title="Cumulative credit from confirmed external predictions">Use mass</th><th title="Evidence that this control is expected later">Inhibition</th><th title="Mean predicted downstream novelty at selection">Avg reach</th><th title="Nodes formed during external reads before the next control, per measured selection">New nodes / use</th><th>Fire frequency</th><th>Avg active edges</th><th>CS incoming</th><th>Uses this run</th><th>Matched</th><th>Changed</th><th>Match %</th><th>Lifetime uses</th></tr></thead><tbody id="graphControlList"></tbody></table></div>
 <p>Matched and changed count measured selections of this control in completed rounds for the selected scope. Uses include both environments.</p></details></div>
 <section class="panel" aria-labelledby="graphRecordsTitle">
 <div class="line"><h3 id="graphRecordsTitle">Graph records</h3><small id="graphRecordsAt"></small></div>
@@ -835,7 +835,7 @@
 
 <script src="world_view.js"></script>
 <script src="workspace.js?v=17"></script>
-<script src="graph_run.js?v=33"></script>
+<script src="graph_run.js?v=34"></script>
 <script src="experience.js?v=3"></script>
 <script>
 // ═══════════════════ TAB SWITCHING ═══════════════════
