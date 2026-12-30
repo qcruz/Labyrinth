@@ -1,6 +1,8 @@
 # From guided practice to independent learning
 
-[Roadmap](../ROADMAP.md) · [First five applied sessions](reviews/E3275-autonomy.md) · [Current implementation](ARCHITECTURE_SPEC.md#sandbox-transfer)
+For the active graph see the [cross-environment transfer plan](../ROADMAP.md) and [review criteria](review_template.md). The following experiments concern the earlier encoded trainer.
+
+[Roadmap](../ROADMAP.md) · [First five applied sessions](reviews/E3275-autonomy.md) · [Encoded implementation](ARCHITECTURE_SPEC.md#sandbox-transfer)
 
 **Research question.** Given a measured budget of actions, can Summertalk choose a useful activity, learn from its consequences, and later do something it could not do before? The strongest test is an improvement on a fresh situation after a stretch of sandbox experience with no intervening answer labels. A second test asks whether that improvement survives ordinary training and sleep.
 

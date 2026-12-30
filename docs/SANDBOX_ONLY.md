@@ -1,6 +1,6 @@
 # Sandbox-only learning experiment
 
-**Next major milestone · Session 115 · Protocol updated 21 December 2026**
+**Historical encoded trainer proposal · Session 115 · Protocol updated 21 December 2026**
 
 Can Summertalk improve on unseen questions and retain earlier skills when its only new learning experience comes from the sandbox?
 

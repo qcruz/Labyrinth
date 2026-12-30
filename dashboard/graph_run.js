@@ -45,15 +45,20 @@ const graphRun = (() => {
     refresh();
   };
   let running=false, mlpAvailable=false;
+  let continuousTraining=field('Continuous').checked;
   function settings() {
     const box=field('Continuous');
     box.disabled=field('Mode').value!=='training';
     field('MLP').disabled=running || box.disabled || !mlpAvailable;
     if(box.disabled && !running) field('MLP').checked=false;
-    if(box.disabled) box.checked=false;
+    box.checked=!box.disabled && continuousTraining;
     field('Budget').disabled=box.checked;
   }
-  field('Continuous').onchange=field('Mode').onchange=settings;
+  field('Continuous').onchange=()=>{
+    continuousTraining=field('Continuous').checked;
+    settings();
+  };
+  field('Mode').onchange=settings;
   settings();
   function renderRecords(snapshot) {
     const entries=snapshot?.records||[];

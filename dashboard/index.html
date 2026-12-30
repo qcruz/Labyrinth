@@ -194,7 +194,7 @@
 <div class="panel">
 <div class="line">
 <label>Environment <select id="graphMode"><option value="training">Factoid training</option><option value="sandbox">Sandbox</option></select></label>
-<label><input type="checkbox" id="graphContinuous"> Continuous training</label>
+<label><input type="checkbox" id="graphContinuous" checked> Continuous training</label>
 <label title="Test a shared nonlinear scoring correction during this training run. Off uses the fixed equation."><input type="checkbox" id="graphMLP" disabled> Experimental MLP</label><small id="graphMLPStatus" role="status"></small>
 <label>Actions <input type="number" min="1" max="10000000" id="graphBudget" value="10000" style="width:110px"></label>
 <button class="solid" id="graphResume" disabled>Resume graph</button><button id="graphStop" disabled>Stop &amp; save</button>
@@ -203,7 +203,7 @@
 <label title="0 follows learned predictions. 1 favors graph-supported novelty and surprise. Also scales random exploration.">Exploration <input id="graphExploration" type="number" min="0" max="1" step="0.01" value="0.25" style="width:68px"></label>
 <label title="Ticks include input bytes, internal activations and controls. Zero restores the original lag-only scoring.">Activation half-life <input id="graphHalfLife" type="number" min="0" max="4096" step="1" value="16" style="width:70px"> ticks</label>
 <label title="Edge co-occurrence count before forming a compound node.">Form threshold <input id="graphFormThreshold" type="number" min="2" max="100" step="1" value="4" style="width:60px"></label>
-<label title="Percentage of learned nodes trimmed per sleep cycle.">Sleep trim % <input id="graphSleepTrim" type="number" min="0.1" max="20" step="0.1" value="0.5" style="width:65px"></label>
+<label title="Percentage of learned nodes trimmed per sleep. Outgoing edges use 75% of this rate before capacity limits.">Sleep trim % <input id="graphSleepTrim" type="number" min="0.1" max="20" step="0.1" value="1" style="width:65px"></label>
 <label title="Run sleep every N actions.">Sleep every <input id="graphSleepEvery" type="number" min="100" max="100000" step="100" value="1000" style="width:80px"> actions</label>
 <label title="Incoming edges per non-control node and outgoing edges per source at sleep.">Edge cap <input id="graphEdgeCap" type="number" min="64" max="100000" step="64" value="2048" style="width:80px"></label>
 <label title="Incoming links per control. Defaults to twice the edge cap on initial setup.">Control cap <input id="graphControlCap" type="number" min="64" max="100000" step="1" value="4096" style="width:80px"></label>
@@ -835,7 +835,7 @@
 
 <script src="world_view.js"></script>
 <script src="workspace.js?v=17"></script>
-<script src="graph_run.js?v=34"></script>
+<script src="graph_run.js?v=35"></script>
 <script src="experience.js?v=3"></script>
 <script>
 // ═══════════════════ TAB SWITCHING ═══════════════════

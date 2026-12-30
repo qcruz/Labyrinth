@@ -1,4 +1,26 @@
-# Evaluation Rubric
+# Graph-only progress review
+
+Start with the checkpoint lineage, score version, action range, active settings and completed sleeps. Distinguish saved defaults from the running configuration. Compare equal windows within a tier or environment. Separate frontier wins, review passes, unique IDs, correct submissions / attempts, early and forced submissions, and choices changed by noise. Include any errors or recoveries.
+
+## Five observations to report every time
+
+For each row give a concrete trace or count, a plausible alternative explanation and the next observation that would distinguish them. Use **unobserved** when the evidence is missing. A dashboard total cannot establish a causal link.
+
+| Question | Look for | Check against |
+|---|---|---|
+| Generalization | Same requested role, different bytes, positions or wording | Last-byte copying and answer frequency |
+| Useful paths | Forecast hits, relative use and survival of links preceding later success | Equally frequent links into failures or review loops |
+| Abstraction | Compounds shared across contexts, relation preserved on new pairs | Shared literals, depth alone and reversed roles |
+| Learnable novelty | Later improvement on fresh structured examples after exploration | Matched shuffled inputs, repeat exposure and frozen baseline |
+| Reusable procedures | Independent ordered controls, correct timing and recovery in a changed setting | Forced actions, noise changes and familiar prompts |
+
+Trace one acquisition through later reuse when possible. Record the control, observed bytes, candidate links or compounds, subsequent forecast, output and outcome after sleep. Mark gaps explicitly. Compare next-byte predictions made before observation separately from task accuracy. Report numerator and denominator, including losses on previously successful examples. Label any hand-built comparison as a probe. End with the strongest finding and smallest useful next check.
+
+[Roadmap](../ROADMAP.md) · [Milestones](../MILESTONES.md) · [Scoring](../README.md#graph-scoring-equation)
+
+---
+
+## Historical evaluation rubric for the encoded trainer
 
 Use complete training blocks from one checkpoint lineage. Record the epoch range, active domains, question format and head target version. For `direction_fingerprint_v1`, the immediate objective is sustainable intrinsic feedback from reliable predictions. Measure the effect of sandbox experience separately from long-term training accuracy.
 

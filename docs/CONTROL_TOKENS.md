@@ -1,5 +1,9 @@
 # Control Token Registry
 
+For the active graph, see [the 38 graph controls](GRAPH_DESIGN.md#control-execution-and-timing) and [how to review reusable procedures](review_template.md). A compound can influence selection. Each control must still win separately.
+
+## Earlier encoded trainer
+
 The local incremental trainer configures 59 of 73 defined controls as of 20 December 2026. The [architecture spec](ARCHITECTURE_SPEC.md#tools) describes the local tool paths. The shutter runs during input processing and sleepstate without consuming a control action. Usage figures below are historical snapshots. A configured token may be unavailable on a particular step.
 
 Sparse byte tests run automatically on eligible input. They do not add a control. The [sandbox-only plan](SANDBOX_ONLY.md#does-the-agent-need-a-file-control) describes the gated live sandbox controls `createFile` and `runFile`.

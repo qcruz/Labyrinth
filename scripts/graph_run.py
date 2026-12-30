@@ -146,7 +146,7 @@ def run(cfg):
         g = PotentialGraph(control_cap=cfg.get('control_cap'),limit=cfg['limit'], exploration=cfg['exploration'],
                            half_life=cfg.get('half_life', 16),
                            form_threshold=cfg.get('form_threshold', DEFAULT_FORM_THRESHOLD),
-                           sleep_trim=cfg.get('sleep_trim', 0.5),
+                           sleep_trim=cfg.get('sleep_trim', 1.0),
                            edge_cap=cfg.get('edge_cap', cfg.get('fanout', 2048)))
         state = dict(stage=cfg['stage'], legacy_ranges=False, curriculum_version=2)
     else:
@@ -399,6 +399,8 @@ if __name__ == '__main__':
         try:
             run(json.loads(sys.argv[1]))
         except Exception as exc:
-            publish(dict(status='Error', error=str(exc)))
+            frame = traceback.extract_tb(exc.__traceback__)[-1]
+            location = f'{Path(frame.filename).name}:{frame.lineno}'
+            publish(dict(status='Error', error=f'{type(exc).__name__} at {location}: {exc}'))
             traceback.print_exc()
             sys.exit(1)

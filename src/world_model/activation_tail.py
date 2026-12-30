@@ -417,7 +417,9 @@ class ActivationTail:
             tick = graph._sources.get(src)
             if tick is None or src in graph.broken_events or src not in self.slot:
                 continue
-            edge = graph.rows[src, lag][control]
+            edge = graph.rows.get((src, lag), {}).get(control)
+            if edge is None:
+                continue
             totals[src] = totals.get(src, 0.) + edge[_EW]
             # A source observed now predicts the next tick at lag one.
             lead = lag - (graph.clock + 1 - tick)

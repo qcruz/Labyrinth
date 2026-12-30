@@ -126,6 +126,12 @@ def retention(use, observations, hits, trials, age):
             + .20 * usage_rate(observations, age))
 
 
+def sleep_priority(score, age):
+    """Temporary retention credit measured in graph ticks, independent of sleep count."""
+    development = .05 * 2. ** (-max(0, age) / 8000.)
+    return score + (1. - score) * development
+
+
 def edge_usefulness(edge, lag, clock):
     """Shared ranking for incoming capacity and outgoing sleep trimming."""
     if not isinstance(edge, list):
@@ -150,7 +156,7 @@ def ew(edge):
 class PotentialGraph:
     def __init__(self, limit=46000, edge_limit=1200000, edge_cap=2048,
                  exploration=DEFAULT_EXPLORATION, spontaneous=.15, seed=None, half_life=16,
-                 form_threshold=FORM_THRESHOLD, sleep_trim=0.5, control_cap=None):
+                 form_threshold=FORM_THRESHOLD, sleep_trim=1.0, control_cap=None):
         # Accept legacy edge_limit and spontaneous keywords from older snapshots.
         self.limit, self.edge_cap = limit, edge_cap
         self.control_cap = control_cap
@@ -315,29 +321,25 @@ class PotentialGraph:
     def trim_incoming(self, dest):
         """Rank all observations for this destination after reinforcement."""
         limit = self.control_cap if self.control_cap and dest in ACTIVE_CONTROLS else self.max_edges
-        if not limit or self.in_count[dest] <= limit:
+        if not limit:
             return
-        incoming = self.in_edges[dest]
-
-        def priority(key):
-            src, lag = key
-            edge = self.rows[key][dest]
-            return (edge_usefulness(edge, lag, self.clock), -lag, -src)
-
-        excess = len(incoming) - limit
+        incoming = self.in_edges.get(dest, ())
+        if self.in_count[dest] != len(incoming):
+            incoming = self._repair_incoming(dest)
+        if len(incoming) <= limit:
+            return
+        try:
+            discard = self._rank_discard(dest, incoming, len(incoming) - limit)
+        except KeyError as exc:
+            # Ranking is read-only. Retry once, before removing any real edges.
+            if exc.args != (dest,):
+                raise
+            incoming = self._repair_incoming(dest)
+            if len(incoming) <= limit:
+                return
+            discard = self._rank_discard(dest, incoming, len(incoming) - limit)
+        excess = len(discard)
         rejected = 0
-        if excess <= 8:
-            discard = nsmallest(excess, incoming, key=priority)
-        else:
-            # Partition on usefulness, resolving only boundary ties by lag and ID.
-            keys = list(incoming)
-            scores = np.fromiter((edge_usefulness(self.rows[k][dest], k[1], self.clock)
-                                  for k in keys), float, count=len(keys))
-            threshold = np.partition(scores, excess-1)[excess-1]
-            discard = [keys[i] for i in np.flatnonzero(scores < threshold)]
-            tied = (keys[i] for i in np.flatnonzero(scores == threshold))
-            discard.extend(nsmallest(excess-len(discard), tied,
-                                     key=lambda k: (-k[1], -k[0])))
         for key in discard:
             row = self.rows[key]
             edge = row.pop(dest)
@@ -351,6 +353,38 @@ class PotentialGraph:
         self.in_count[dest] = len(incoming)
         self.stats['edge_rejected'] += rejected
         self.stats['edge_displaced'] += excess - rejected
+
+    def _repair_incoming(self, dest):
+        """Reconstruct a damaged reverse bucket from authoritative forward rows."""
+        live = {key for key, row in self.rows.items() if dest in row}
+        for key in self.in_edges.get(dest, set()) - live:
+            self.read_pairs.discard((*key, dest))
+        self.in_edges[dest] = live
+        self.in_count[dest] = len(live)
+        self.links = sum(map(len, self.rows.values()))
+        self.novelty_paths = None
+        self.stats['incoming_repairs'] += 1
+        return live
+
+    def _rank_discard(self, dest, incoming, excess):
+        def priority(key):
+            src, lag = key
+            edge = self.rows.get(key, {})[dest]
+            return (edge_usefulness(edge, lag, self.clock), -lag, -src)
+
+        if excess <= 8:
+            discard = nsmallest(excess, incoming, key=priority)
+        else:
+            # Partition on usefulness, resolving only boundary ties by lag and ID.
+            keys = list(incoming)
+            scores = np.fromiter((edge_usefulness(self.rows.get(k, {})[dest], k[1], self.clock)
+                                  for k in keys), float, count=len(keys))
+            threshold = np.partition(scores, excess-1)[excess-1]
+            discard = [keys[i] for i in np.flatnonzero(scores < threshold)]
+            tied = (keys[i] for i in np.flatnonzero(scores == threshold))
+            discard.extend(nsmallest(excess-len(discard), tied,
+                                     key=lambda k: (-k[1], -k[0])))
+        return discard
 
     def _try_form(self, source, distance, dest):
         """Form a compound node when an edge crosses the formation threshold.
@@ -694,6 +728,8 @@ class PotentialGraph:
             age = self.clock - self.created[i]
             priority = retention(self.activation_use[i], self.use[i]+strength[i],
                                  hits[i], trials[i], age)
+            if sleeping:
+                priority = sleep_priority(priority, age)
             return (priority, -age, i)
 
         drop = set(sorted((i for i in self.last if i >= BASE), key=node_priority)[:budget])
@@ -748,7 +784,7 @@ class PotentialGraph:
             if source in ('sleep_chunks', 'sleep_events'))
 
         # Batch-decay edge metadata before trimming.
-        self.decay_edges(1000)
+        self.decay_edges(500)
 
         learned = len(self.chunks) + len(self.events)
         prior_pairs, prior_literals = self.pairs, self.literal
@@ -763,9 +799,11 @@ class PotentialGraph:
             for dst, edge in row.items():
                 if dst not in drop:
                     act = edge_usefulness(edge, key[1], self.clock)
+                    if isinstance(edge, list) and len(edge) > _CREATED:
+                        act = sleep_priority(act, self.clock - edge[_CREATED])
                     node_edges[src].append((key, dst, act))
 
-        trim_rate = self.sleep_trim / 100
+        trim_rate = .75 * self.sleep_trim / 100
         to_remove = set()
         for src, edges in node_edges.items():
             # Round the percentage: a single reliable link must not lose
@@ -816,7 +854,7 @@ class PotentialGraph:
         self.stats['edges_trimmed'] += trimmed
         self.stats['retained'] += len(self.born)
         self.born.clear()
-        room = max(0, min(200, self.limit-len(self.last)))
+        room = max(0, min(100, self.limit-len(self.last)))
         for key in sorted(candidates, key=candidates.get, reverse=True)[:room]:
             self.promote(key, 'sleep_chunks' if isinstance(key, bytes) else 'sleep_events')
             if key in observed:

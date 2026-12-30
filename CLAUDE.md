@@ -1,5 +1,9 @@
 # Summertalk — Project Instructions
 
+## Active project · Graph only
+
+For graph-only work start with [the roadmap](ROADMAP.md), [architecture](docs/ARCHITECTURE_SPEC.md) and newest [session](SESSION_LOG.md). The graph stores experience and selects controls. The primary hypothesis is that information acquired through action can improve prediction and transfer across contexts. For each progress review use the five observations in [the review template](docs/review_template.md). Record missing evidence explicitly. Neural trainer KPIs, epoch procedures and the earlier priority queue below apply to their original experiments.
+
 ## Naming Conventions
 - **Labyrinth** — training and evaluation framework and dashboard
 - **Summer** — the World Model (knowledge store)
@@ -106,7 +110,7 @@ PI applies to tasks with a defined chance baseline. For open TextProd, report PI
 
 ## Evaluation Rubric
 
-After every training block, produce a review following `docs/review_template.md`. The rubric defines the standard format and section order. **Always report sections in this order:**
+For the earlier encoded trainer, after every training block, produce a review following `docs/review_template.md`. The rubric defines the standard format and section order. **Always report sections in this order:**
 
 0. **Primary KPI** — Matched sandbox transfer in percentage points, latest, rolling and all-session averages, gains, losses and retention.
 1. **Head Performance** — All 5 heads with trend direction. This is the most important section. If heads aren't learning, nothing else matters.

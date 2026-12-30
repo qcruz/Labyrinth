@@ -2,13 +2,25 @@
 
 [![License MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
-**29 December 2026** · [Session 122](SESSION_LOG.md) · [Architecture](docs/ARCHITECTURE_SPEC.md) · [Graph mechanics](docs/GRAPH_DESIGN.md)
+**29 December 2026** · [Session 123](SESSION_LOG.md) · [Architecture](docs/ARCHITECTURE_SPEC.md) · [Graph mechanics](docs/GRAPH_DESIGN.md)
 
 **Summertalk** is a continual learning experiment. **Labyrinth** provides its environments and dashboard. The current experiment asks whether the same graph can compress a stream of bytes and learn which actions bring useful new observations.
+
+## Research focus
+
+**Can the agent use what it discovers in one situation to make better predictions and decisions in another?** Our hypothesis is that seeking information can create a positive feedback loop. Useful observations build relationships, those relationships improve prediction, and better predictions guide the agent toward further learning.
+
+For example, an agent that outputs the final byte can appear to understand a copying task. Change which symbol is requested and put an unrelated byte at the end. Success across new symbols and wording would give us a reason to investigate whether the graph learned a reusable relationship.
+
+Every [progress review](docs/review_template.md) looks for generalization, useful predictive paths, abstractions that support analogy, exploration that improves later prediction and reusable control sequences. These are open questions. The [roadmap](ROADMAP.md) includes a proposed experiment with different scoring weights in different graph neighborhoods. The current fixed equation uses one global exploration setting.
+
+[Milestones](MILESTONES.md) · [Design and retention](docs/GRAPH_DESIGN.md) · [Session history](SESSION_LOG.md)
 
 ## Graph only
 
 Open **Graph only** in the dashboard. Training presents questions of increasing difficulty. Sandbox pages describe the commands available at each step. During input, a winning byte or compound prediction lets the next real byte arrive. Only a winning control executes. Both environments select actions from [38 controls](docs/GRAPH_DESIGN.md#control-execution-and-timing). Writers append graph literals directly to the single output buffer. The graph provides all other working memory. Auto sandbox starts its countdown after all control tiers are complete. The default visit lasts 320 actions every 10,000 training actions, starting at a round boundary. The graph can recognize a sequence involving several controls, but each control still has to win its own decision.
+
+Continuous training is checked by default. The dashboard starts a worker only when you choose **Start new graph** or **Resume graph**. Default sleep runs every 1,000 actions, trims 1% of learned nodes and targets 0.75% of outgoing edges per source before capacity limits. New relationships receive a temporary [retention bonus](docs/GRAPH_DESIGN.md#development-during-sleep). Saved settings can override defaults.
 
 In **Graph settings**, **Exploration** sets the [policy balance](#graph-scoring-equation) from 0 to 1. Start with 0.25 for 25% exploration and 75% exploitation. **Policy changes** measures how often the pre-noise policy chooses a different leader from exploitation alone. **Random choice** measures changes after exploration noise. The control table shows the last decision, including forecast, policy inputs and cumulative use credit.
 

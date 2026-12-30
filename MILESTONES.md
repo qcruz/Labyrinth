@@ -1,6 +1,22 @@
 # Summertalk — Milestones
 
-## Next major milestone · Sandbox-only learning
+## Graph-only milestones · Session 123
+
+**Next milestone — demonstrate transfer of a relationship across byte identities.** The [roadmap](ROADMAP.md) specifies the first comparison. All five milestones remain open. Use the [review checklist](docs/review_template.md) to record contrary examples as well as successes.
+
+| Capability | Evidence that would support it | What could explain the same result? |
+|---|---|---|
+| Relational prediction | Correct selection on fresh symbols across positions and prompts | Copying the last byte or a frequent answer |
+| Useful path retention | At matched exposure, paths that support future success survive sleep and remain useful | Frequent loops accumulating confirmations |
+| Abstraction and analogy | A shared representation predicts a relation on unfamiliar pairs and responds to role reversal | Common wording or memorized sequences |
+| Productive exploration | Chosen experience improves later held-out prediction over matched alternative exposure | Easy pages, repeated text or novelty from noise |
+| Reusable procedures | Voluntary control sequences solve a changed task after sleep and reload | Forced submission, chance or review of a familiar question |
+
+The eventual test combines all five in autonomous sandbox operation. Record exposure, matched comparisons and uncertainty across independent runs before claiming a capability. The live curriculum remains a way to observe development.
+
+---
+
+## Historical milestones · Encoded trainer and sandbox-only learning
 
 **Status · Planned, Session 115.** Demonstrate that the agent can improve after initialization using only sandbox experience, sparse self-tests and consolidation. The [experiment plan](docs/SANDBOX_ONLY.md) defines the comparison and the [session log](SESSION_LOG.md) records the current mixed-run baseline.
 

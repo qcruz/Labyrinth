@@ -240,8 +240,8 @@ class GraphControls(unittest.TestCase):
         for i in range(1, 200):  # start at 1 to avoid self-edge 0->0
             g.connect(0, 1, i)
         g.sleep()
-        self.assertEqual(g.stats['removed'], 2)
-        # 0.5% of 199 rounds to one edge (the weakest).
+        self.assertEqual(g.stats['removed'], 4)
+        # 0.75% of 199 rounds to one edge (the weakest).
         self.assertEqual(g.stats['edges_trimmed'], 1)
         self.assertEqual(g.links, 198)
         # Verify stale edges get trimmed: weakest edge is removed each cycle.

@@ -1,6 +1,43 @@
 # Summertalk roadmap
 
-## Current priorities · Session 115 · 21 December 2026
+## Current priorities · Session 123 · 29 December 2026
+
+**Can the graph turn information it seeks into knowledge it can use elsewhere?** We expect a feedback loop. A control opens access to observations. The graph compresses them into relationships. Those relationships improve later predictions and guide the next choice of control. A predictable failed submission or an endless stream of surprising bytes can break this loop. Each link needs evidence.
+
+[Current architecture](docs/ARCHITECTURE_SPEC.md) · [Milestones](MILESTONES.md) · [Review checklist](docs/review_template.md) · [Session log](SESSION_LOG.md)
+
+### First experiment · Same relationship, different bytes
+
+Start with the simplest case of transfer. Can the agent submit the requested byte when the byte, its position and the wording change?
+
+1. Compare a familiar instruction with fresh symbols in the same role. Balance target frequencies. Include cases where the last visible byte is a distractor and cases where the same symbol appears in a different role.
+2. Change the wording and layout while holding the relationship fixed. Separate selecting the right byte, keeping the output to one byte and waiting until the prompt ends. Inspect a successful control sequence and a comparable failure.
+3. Look for the same predictive links or compound activity across distinct examples. A useful candidate should follow the role when the symbols swap. Repetition of a literal string only establishes recall.
+4. Test the same relation on an unfamiliar sandbox page. Later, try analogies such as applying a demonstrated ordering change to a new pair. Reverse the mapping on a matched example to expose shortcuts. Recheck after sleep and reload.
+
+These are proposed observations. Use disposable copies for controlled comparisons. Keep probes, labels and evaluation records outside the policy. The owner starts and stops live runs from the dashboard.
+
+### Five questions for every review
+
+- **Generalization.** Does the behavior survive changes in byte identity, position and presentation?
+- **Useful paths.** Do predictive connections that improve later performance persist over equally frequent loops?
+- **Abstraction.** Do compounds link equivalent roles across otherwise different experiences and support analogy?
+- **Learnable novelty.** Does exposure improve subsequent prediction more on unfamiliar structure than on shuffled content?
+- **Procedure.** Does the graph independently reuse an effective sequence of controls in a new setting?
+
+Record the evidence or the missing observation for each. [Review guidance](docs/review_template.md) distinguishes early indications from transfer.
+
+### Following experiments
+
+**Account for the value of new information.** From the same checkpoint compare actively chosen exposure, replay of the same bytes and a frozen reference. Match exposure and action budgets where possible and report both. Compare later held-out predictions, voluntary task success and retention. Replay can demonstrate learning from exposure. To isolate the benefit of choosing what to read, also compare against a matched alternative selection of pages. Keep shuffled inputs as a check on attraction to noise.
+
+**Explore local scoring only after a fixed-score baseline.** A collection of strongly connected nodes may benefit from a different exploration balance. Derive membership from active, reliable graph links so a node can participate in multiple contexts. First vary only the exploration fraction around the global setting. Favor exploitation where relationships are stable, exploration where predictions are improving and return toward the global setting with weak evidence. Compare against the same average global exploration budget. Check for loops, starvation of rare paths and bias toward high-degree nodes. This is a proposal. No region labels or new controller are required by the current design.
+
+**Longer-term milestone.** In sandbox-only operation, can the agent acquire a relationship through its own actions, use it elsewhere and retain it after consolidation? Keep the graph fixed in capacity. Introduce more complex mechanisms only when a specific failure explains why the existing graph cannot represent or use the relationship.
+
+---
+
+## Historical priorities · Encoded trainer · Session 115 · 21 December 2026
 
 Track next-byte accuracy and average composite score together. Keep sampled byte counts visible because sparse outcomes can move the first metric substantially.
 

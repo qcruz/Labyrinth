@@ -1,8 +1,10 @@
 # Labyrinth — Environment Catalog
 
-For the December 2026 local run see [TextProd rotation](ARCHITECTURE_SPEC.md#textprod-question-rotation) and [automated sandbox time](SANDBOX_LEARNING.md#earned-sandbox-time). Earlier environment descriptions below retain their original experiment settings.
+The [graph worker](ARCHITECTURE_SPEC.md#graph-only) shares one action selector across training and sandbox. Automatic visits begin counting once all required control tiers have been passed and regular training is active. The [roadmap](../ROADMAP.md) asks whether a learned relationship transfers between these settings.
 
-## Current focus · Session 114
+For the earlier December 2026 encoded run see [TextProd rotation](ARCHITECTURE_SPEC.md#textprod-question-rotation) and [automated sandbox time](SANDBOX_LEARNING.md#earned-sandbox-time). Earlier environment descriptions below retain their original experiment settings.
+
+## Historical focus · Session 114
 
 The mixed trainer uses uniform active-question sampling and periodic automatic sandbox learning. The [sandbox-only milestone](SANDBOX_ONLY.md) will isolate learning from the sandbox after initialization. Both ordinary reading and deliberate absorption can update the graph. The Writing page stores notes with a session-local edit handle. Live sessions also support [bounded file creation and restricted Python execution](SANDBOX_ONLY.md#does-the-agent-need-a-file-control).
 

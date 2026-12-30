@@ -2,6 +2,30 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 123 · From discovery to reusable knowledge
+
+**29 December 2026 · Graph only · activation_use_v11** · [Roadmap](ROADMAP.md) · [Review template](docs/review_template.md) · [Technical details](docs/GRAPH_DESIGN.md#development-during-sleep)
+
+### Decision
+
+The central hypothesis is that actions can acquire information that improves later prediction, which in turn helps the agent acquire more useful information. Repeated byte sequences are one form of learning. The stronger test is reuse of a relationship across symbols, tasks or environments. Every review now covers generalization, useful paths versus frequent loops, abstraction and analogy, learnable novelty, and independent reuse of control sequences. Mark unobserved capabilities explicitly.
+
+### Evidence and limitations
+
+On the earlier 30,000-node graph at 32,711 actions, A–N had reached 6/10 frontier wins, 454 passes and 153 unique IDs. A nearby saved snapshot contained 29,636 compounds, including 15,164 with no recorded activation and 24,319 with no activation-use credit. All 5,328 most recently allocated IDs were still present. Survival alone gives weak evidence of useful compression.
+
+A separate fresh run reached the letter tier with 55 unique passes at 2,881 actions. One single-letter response arrived after only 141 of 283 input bytes. That illustrates the difference between format and timing. This run still used a 2,000-action interval and 1.5% node trim. Neither snapshot establishes a gain from faster sleep or transfer across tasks.
+
+### Implementation and operations
+
+- A missing incoming reference for node 30854 stopped the earlier worker. The saved graph at 31,493 actions had 4,038,843 consistent links. On a stale reference during ranking the worker now reconstructs the destination’s reverse index from forward links and retries once. The origin of the mismatch remains unresolved.
+- Sleep now gives young structures a declining bonus of up to 5% of remaining retention headroom, with an 8,000-tick half-life. The defaults are 1,000 actions per cycle, 1% learned-node trim, 0.75% outgoing edge trim, 500 decay ticks and at most 100 promotions. Live scoring stays on v11.
+- Continuous training defaults on in the dashboard. Automatic sandbox visits remain gated by completion of the control curriculum, then default to 320 actions every 10,000 eligible training actions. Check the active run settings on review.
+
+### Next observation
+
+Compare the same requested role with new byte identities, different wording and a trailing distractor. Follow a candidate graph path from acquisition to later voluntary reuse and check whether it survives sleep. Region-specific scoring is a future comparison against the global equation. First establish whether the graph represents the relationship. No scoring change or live experiment was made for this planning update.
+
 ## Session 122 · Structural novelty and repeated exposure
 
 **29 December 2026 · Graph-only v10 · Action 20,985 · [Experiment and data](docs/reviews/novelty-20985.md)**
@@ -3270,4 +3294,3 @@ Per-channel diagnostic (TokenMath/Equiv):
 - Investigate TokenMath plateau — may need WM enrichment or architectural change
 
 ---
-

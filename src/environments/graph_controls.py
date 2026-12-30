@@ -18,8 +18,9 @@ def neighbors(g, seeds, backward=False):
     for seed in set(seeds):
         seen = set()
         if backward:
-            edges = ((src, lag, g.rows[src, lag][seed])
-                     for src, lag in g.in_edges.get(seed, ()) if lag <= WINDOW)
+            edges = ((src, lag, edge)
+                     for src, lag in g.in_edges.get(seed, ()) if lag <= WINDOW
+                     if (edge := g.rows.get((src, lag), {}).get(seed)) is not None)
         else:
             edges = ((dst, lag, edge) for lag in range(1, WINDOW+1)
                      for dst, edge in g.rows.get((seed, lag), {}).items())

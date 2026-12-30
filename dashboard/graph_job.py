@@ -34,7 +34,7 @@ def graph_settings(values, existing):
         ('exploration', float, 0, 1, .25),
         ('half_life', int, 0, 4096, 16),
         ('form_threshold', int, 2, 100, 4),
-        ('sleep_trim', float, 0.1, 20, 0.5),
+        ('sleep_trim', float, 0.1, 20, 1.0),
         ('sleep_every', int, 100, 100000, 1000),
         ('edge_cap', int, 64, 100000, existing.get('fanout', 2048)),
     ):

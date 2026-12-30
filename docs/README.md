@@ -1,12 +1,12 @@
 # Summertalk documentation
 
-**Current status** · [Sandbox-only milestone](SANDBOX_ONLY.md) · [Session 115 implementation and prior results](../SESSION_LOG.md) · [Sparse self-tests](ARCHITECTURE_SPEC.md#sparse-next-byte-self-tests) · [Starting examples](experience-pretraining.md) · [Question rotation](ARCHITECTURE_SPEC.md#textprod-question-rotation) · [Sandbox time](SANDBOX_LEARNING.md#earned-sandbox-time)
+**Graph only · Session 123** · [Architecture](ARCHITECTURE_SPEC.md) · [Graph mechanics](GRAPH_DESIGN.md) · [Roadmap](../ROADMAP.md) · [Five review questions](review_template.md) · [Session log](../SESSION_LOG.md)
 
-[Summertalk](../README.md) is the project and model. Labyrinth is its training and evaluation framework and dashboard. Within Summertalk, Summer stores knowledge, Talk selects actions and TextGen generates text.
+[Summertalk](../README.md) is the project and model. Labyrinth is its training and evaluation framework and dashboard. The active graph stores experience and selects controls directly. References to separate Summer, Talk and TextGen components describe earlier experiments.
 
 ## Goals and plans
 
-- [Project principles](../CLAUDE.md#primary-goals) describe the goals and constraints. [Milestones](../MILESTONES.md) define how to measure progress, including whether a fixed action network improves as the world model grows.
+- [Project principles](../CLAUDE.md#primary-goals) describe the goals and constraints. [Milestones](../MILESTONES.md) define how to measure progress, including whether acquired information supports transfer and analogy.
 - [Project roadmap](../ROADMAP.md) is the starting point for current decisions, the next test and recurring reviews. The [earlier priority lists](archive/ROADMAP_S81-S87.md) preserve the Session 81 snapshot and later additions. The [training roadmap](TRAINING_ROADMAP.md) describes difficulty progression as of Session 77.
 - [User design notes](research/user_design_notes_2026-10-27.md) and [architecture review notes](research/architecture_review_notes.md) capture proposals from October 27. Check the [session log](../SESSION_LOG.md) for later decisions. [Deferred ideas](deferred_ideas.md) records proposals set aside.
 

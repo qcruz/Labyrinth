@@ -7,10 +7,28 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from scripts import graph_run
-from src.world_model.potential import PotentialGraph, edge_usefulness, LEGACY_AGE
+from src.world_model.potential import PotentialGraph, edge_usefulness, LEGACY_AGE, sleep_priority
 
 
 class Retention(TestCase):
+    def test_stale_reverse_entries_repaired_before_either_ranking_path(self):
+        for size in (3, 16):
+            g = PotentialGraph(edge_cap=2)
+            for src in range(size):
+                g._observe_edge(src, 1, 80)
+            g._observe_edge(90, 1, 81)
+            g.in_edges[80].update({(90, 1), (91, 1)})
+            g.in_count[80] += 2
+            g.read_pairs.add((90, 1, 80))
+            g.trim_incoming(80)
+            self.assertEqual(g.stats['incoming_repairs'], 1)
+            self.assertEqual(g.in_edges[80], {(0, 1), (1, 1)})
+            self.assertEqual(g.in_count[80], 2)
+            self.assertEqual(g.links, 3)
+            self.assertIn(81, g.rows[90, 1])
+            self.assertNotIn((91, 1), g.rows)
+            self.assertNotIn((90, 1, 80), g.read_pairs)
+
     def test_large_batch_matches_full_ranking_with_ties(self):
         for cap in (1,32,62):
             g = PotentialGraph(edge_cap=cap)
@@ -55,8 +73,14 @@ class Retention(TestCase):
         edge = g.rows[2, 1][65]
         self.assertEqual(edge_usefulness(edge, 1, 2000), 2*edge_usefulness(edge, 4, 2000))
 
+    def test_development_credit_fades_in_graph_ticks(self):
+        self.assertAlmostEqual(sleep_priority(0., 0), .05)
+        self.assertAlmostEqual(sleep_priority(.2, 8000), .22)
+        self.assertAlmostEqual(sleep_priority(0., 16000), .0125)
+        self.assertEqual(sleep_priority(1., 0), 1.)
+
     def test_sleep_uses_rates(self):
-        # 20% of five links trims exactly one, independently of rounding.
+        # 20% node trim gives 15% edge trim, rounding to one of five links.
         g = PotentialGraph(sleep_trim=20)
         g.promote(b'old', 'sleep_chunks')
         old = g.next_id-1

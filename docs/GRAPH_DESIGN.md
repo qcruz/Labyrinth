@@ -451,12 +451,25 @@ trials pool outgoing forecasts. Edge observations count co-occurrences and
 confirmations. The initial smoothing protects twice-observed links against
 immediate replacement by a slightly shorter single observation.
 
+### Development during sleep
+
+Sleep normally runs every 1,000 actions. Age counts graph ticks since creation, including observations and control activations. Use the node retention score above or the edge score after lag adjustment as the base.
+
+```
+development = 0.05 * 2^(-max(0, age) / 8000)
+sleep_priority = base + (1 - base) * development
+```
+
+This adds up to five percentage points at creation, halving every 8,000 ticks. The lowest priorities still compete immediately. Legacy edges without creation metadata receive no age bonus. The bonus affects neither action selection nor incoming replacement.
+
+Each sleep decays edge activation by 500 ticks, removes the lowest ranked learned nodes (default 1%, at least one when available) and trims outgoing links at 75% of the node trim rate (default 0.75%). Removing a node also removes its incident edges. Source capacity can require additional removals. Sleep promotes at most 100 new compounds into available space. Further formation can happen while reading.
+
 ### Edges
 
 Incoming replacement uses partial selection with the same tie rules as
 full ranking. Dashboard graph records refresh every three minutes and at
 run end. The live counters and two-minute checkpoint schedule are independent.
-Incoming replacement and outgoing sleep trimming rank edges by
+Incoming replacement and outgoing sleep trimming share the base score
 `retention / sqrt(lag)`. Control destinations use a separate incoming cap,
 initially twice the general cap in dashboard settings. Sleep promotion ranks
 candidate associations by `rate(occurrences) * precision * (1 + relative_use(activation_use,occurrences)) / (1 + lag)`.
@@ -510,8 +523,7 @@ and byte combinations:
 - 38 active controls across writing, activation, recall, links, potential and output
 - Scoring follows [activation potential v2](#activation-potential-v2)
 - Edge fields: [weight, activation_center, connection_strength, edge_activation, created_tick, optional trials, hits, realized novelty and activation_use]
-- Sleep uses a configurable trim fraction for learned nodes and for edges
-  per source. New edges are subject to an incoming limit per destination.
+- Sleep derives per-source edge trimming from the learned-node trim setting. New edges are subject to an incoming limit per destination.
 - Soft timing width 3%, measured forecast tolerance 1%
 - Firing frequency retained for diagnostics
 - 42% attempt accuracy observed on pool questions (early run)
