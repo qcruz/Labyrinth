@@ -6,16 +6,29 @@
 
 **Summertalk** is a continual learning experiment. **Labyrinth** provides its environments and dashboard. The current experiment asks whether the same graph can compress a stream of bytes and learn which actions bring useful new observations.
 
-[Run the one-file example](#one-file-experiment) · [Full scoring equation](#graph-scoring-equation) · [Worked example](#worked-example)
+**[Download Pocket Graph (.py)](https://github.com/qcruz/Labyrinth/raw/refs/heads/main/examples/pocket_graph.py)** · [How it works](#one-file-experiment) · [Full scoring equation](#graph-scoring-equation) · [Worked example](#worked-example)
 
 ## One-file experiment
 
-Download [pocket_graph.py](examples/pocket_graph.py) and put it beside a few saved Wikipedia articles. Python 3.10+ is sufficient. Run from that folder or pass a folder path. Use a dedicated directory of public material. Traces show short excerpts.
+**[Download pocket_graph.py](https://github.com/qcruz/Labyrinth/raw/refs/heads/main/examples/pocket_graph.py)** · [View source](examples/pocket_graph.py) · Python 3.10+ · No dependencies · Offline
+
+Save the file as `pocket_graph.py`. If your browser displays the source, use **Save As**. Put a few saved Wikipedia pages or plain text files in a directory called `pages` beside the script. From the directory containing the script, run
 
 ```sh
-python3 pocket_graph.py --steps 2000 --trace
-python3 pocket_graph.py ./pages --width 6 --nodes 12000 --explore 0.5 --seed 7
+python3 pocket_graph.py ./pages --steps 2000 --trace
 ```
+
+You can also place the script directly in your article folder and run `python3 pocket_graph.py` there. Use public material because traces display short excerpts. The default run only reads files. To allow note creation, add `--write`.
+
+### Follow one decision
+
+Suppose the graph has seen `rain` several times. Its active contexts include `n`, `in`, `ain` and `rain`. If `rain` was often followed by a space, that sequence votes for a space. If the agent frequently chose **read** after a chunk ended in `rain`, the same sequence also votes for **read**.
+
+A byte prediction lets the agent wait. A winning control changes what it does next. When **read** wins, the agent records that control and takes in up to 128 real bytes. Before learning each byte, it predicts what will arrive. A correct transition earns more credit when the observed byte is surprising or unfamiliar. A random impulse lets the blank graph try its first control.
+
+Watch the trace for the first **fetch** followed by **read**. The final report separates how much of the folder the agent reached from how accurately it predicted the bytes it encountered.
+
+### Local controls
 
 The agent starts with no learned connections. An exploratory impulse can select **search**, which returns a list of local filenames containing the buffer text. **Fetch** selects a random match (or a random file if there are no matches) and reveals its name. **Read** delivers the next 128 bytes of that file. For instance, after fetching `oceans.txt`, two successive reads expose the first 256 bytes. Each byte updates the graph before the next one arrives. The agent chooses again between chunks.
 
@@ -36,7 +49,14 @@ Here n is the sum of retained outgoing counts for one suffix. The unit in the de
 
 The example keeps up to 24 successors per context and drops the bottom fifth of contexts on overflow, ranked by `(credit + largest count)/(4 + n)`. It omits learned lags, recursive event nodes, multi-hop credit, model checkpoints and the dashboard. The experiment asks how far short suffixes and one local update can go.
 
-**Compare runs** on the same folder and seed with `--width 1` and `--width 6`. Compare distinct file positions reached alongside next-byte accuracy. The accuracy denominator includes filenames, listings and rereads. A model can predict one repeated listing very well while discovering little. Page coverage is reported separately and never affects selection.
+**Compare runs** on the same folder and seed. Width counts recent symbols, including controls.
+
+```sh
+python3 pocket_graph.py ./pages --width 1 --nodes 12000 --explore 0.5 --seed 7
+python3 pocket_graph.py ./pages --width 6 --nodes 12000 --explore 0.5 --seed 7
+```
+
+Compare distinct file positions reached alongside next-byte accuracy. The accuracy denominator includes filenames, listings and rereads. A model can predict one repeated listing very well while discovering little. Page coverage is reported separately and never affects selection.
 
 ## Research focus
 
