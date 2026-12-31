@@ -2,6 +2,50 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 125 · A smaller scoring equation
+
+**31 December 2026 · Design proposal · No change to the running policy**
+
+[Full scoring equation](README.md#graph-scoring-equation) · [Pocket Graph](examples/pocket_graph.py) · [Walkthrough](README.md#one-file-experiment)
+
+### Why simplify
+
+The local v14 worker combines prediction, prior-relative surprise, novelty, uncertainty, utility, activation and timing inhibition with several sources of exploration noise. Session 124 describes the published v13 baseline. This proposal asks whether a smaller decision rule can preserve learning while making it easier to tell why a control won.
+
+Pocket Graph provided a useful caution. On two small synthetic pages, 2,000 decisions at seed 7 and exploration 0.5 reached the same 94 distinct file positions at widths 1 and 6. Next-byte accuracy rose from 59.4% to 95.2%. Repeated filenames, listings and page contents contribute to accuracy. Better prediction alone does not establish broader discovery or transfer.
+
+At action 944 in the local v14 run, the agent had reached Submit with zero wins. Of 944 controls, 926 fired during input. Extra predictable-path spikes overtook the previous leader 365 of 376 times. Only seven such spikes occurred in 312 post-input decisions. All seven overtook the leader. These are choices, not task successes. The question is when the model explores and what it learns afterward.
+
+### Proposed policy
+
+For each candidate, use normalized forward support P, historical usefulness V, reachable and local novelty N, and effective activation A. Keep r as the exploration fraction. Start with the existing graph features so the first comparison isolates selection.
+
+```text
+exploit  = P × (1 + V) / 2
+explore  = sqrt(P) × N
+recovery = 1 / (1 + A)
+score    = recovery × ((1 - r) × exploit + r × explore)
+```
+
+Usefulness measures past discovery. Novelty estimates future opportunity. The usefulness floor lets unproven pathways participate. Recovery halves the weight of a fully active node so repetition remains possible. The square root lets weaker supported paths compete for discovery. A candidate with zero support still needs an exploratory impulse.
+
+For the leading predicted continuation, investigate one bounded control impulse driven by
+
+```text
+pressure = 1 - P_leader × N_leader
+```
+
+Pressure rises when the prediction is weak or the predicted continuation offers little novelty. It falls when a strong prediction leads toward new information. Pressure is a signal, not a firing probability. Specify the probability cap and amplitude before testing, preserve zero noise at r = 0 and check cold starts. Forward support is not calibrated confidence. Low support or low measured novelty could keep pressure high across most of a stream.
+
+### Comparison plan
+
+1. Compare the current scorer with the smaller deterministic equation under the same exploration mechanism. Then change only the impulse rule. Keep compound formation, timing, decay, structural credit, sleep settings, controls and question handling fixed.
+2. Use matched starting graphs, seeds and action budgets. Include multiple seeds and report runtime. Keep question labels and benchmark results outside the fixed policy.
+3. Compare next-byte accuracy, compression, unique questions passed, tier wins and progress per action. Separate early submissions, idle misses and deliberate submissions. Report exploration attempts and overtakes per decision during and after input.
+4. Inspect whether useful compound paths survive sleep and predict successful controls on unfamiliar prompts. Check distinct content reached alongside accuracy. Keep the simpler rule only if it preserves useful behavior across runs.
+
+No new policy was enabled or benchmarked in this session.
+
 ## Session 124 · Output memory and the usefulness of predictions
 
 **31 December 2026 · Graph only · activation_use_v13_unified**
