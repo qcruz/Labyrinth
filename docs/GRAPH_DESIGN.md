@@ -1,6 +1,6 @@
 # Graph-Only Model — Design Notes
 
-**Updated 29 December 2026 · activation_use_v11**
+**Updated 31 December 2026 · activation_use_v13**
 
 ## What it is
 
@@ -38,7 +38,7 @@ before the rest of the prompt arrives. The unread suffix is then discarded.
 
 Each active control has its own running count, mean and squared
 deviation sum in threshold_history. The shared training and sandbox graph
-persists these statistics under score scale `activation_use_v11`. Loading an older
+persists these statistics under score scale `activation_use_v13`. Loading an older
 scale retains graph data and progress but starts fresh threshold and support histories. On each
 decision, including after the last byte, compute thresholds from prior history.
 Update the history using only deterministic potentials and Welford's algorithm,
@@ -80,15 +80,18 @@ Lag one stays exact for adjacent composition. Each longer edge learns its mean d
 For each active edge compute the following quantities.
 
 ```
-precision = (hits + 1) / (trials + 2)
+baseline = (destination_activations + 32/294) / (destination_lifetime_ticks + 32)
+precision = (hits + 4 * baseline) / (trials + 4)
+edge_uncertainty = 4 / (trials + 4)
 error = max(0, abs(source_activation - center) / center - (1 - decay ** (2 * lag_sd)))
 match = exp(-0.5 * (error / 0.03)^2)
-vote = match * precision * (1 - attenuation)
-forecast = sum(votes) / (1 + count(votes))
+weight = match * (1 - attenuation)
+forecast = sum(weight * precision) / (1 + sum(weight))
+uncertainty = sum(weight * edge_uncertainty) / (1 + sum(weight))
 ```
 
-An induced source uses its recall strength in place of match. Votes at or below
-1e-10 are ignored. The extra denominator unit shrinks sparse evidence. This
+An induced source uses its recall strength in place of match. Weights at or below
+1e-10 are ignored. The extra denominator unit shrinks sparse evidence. Sleep and prediction share a baseline smoothed with 32 ticks at the uniform rate over 256 bytes and 38 controls. The dashboard reports gain as (weighted mean precision − baseline) / (1 − baseline), before adding the denominator unit. Untested edges have zero gain. A blank indicates no matching evidence. Gain is diagnostic only. This
 forecast ranks next activations. It is not a calibrated probability. Controls
 and literal candidates use the same forward data. Only controls execute.
 
@@ -101,19 +104,23 @@ forecast. Read the prior mean once per scored tick before advancing it.
 
 ```
 spike = max(0, P - prior) / (0.1 + P + prior)
-exploit = P
+exploit = P * (0.25 + 0.75 * (uncertainty + (1 - uncertainty) * utility))
 relative_use(mass, count) = mass / (1 + count + mass)
 path_use = sum(vote * relative_use(edge_use, co_occurrences)) / sum(vote)
 node_use = relative_use(destination_use_mass, destination_activations)
 utility = sqrt(0.75 * path_use + 0.25 * node_use)
 discovery = (spike + N) / 2
-explore = sqrt(P) * (discovery + 0.35 * utility * (1 - discovery))
+explore = sqrt(P + (1 - P) * uncertainty) * (discovery + 0.35 * utility * (1 - discovery))
 gate = (1 - 0.35 * A) * (1 - 0.5 * I)
 score = ((1 - ratio) * exploit + ratio * explore) * gate
 next_mean = 0.98 * prior + 0.02 * forecast
 ```
 
-The dashboard **Utility** column shows the value before the 0.35 gain.
+The dashboard **Utility** column shows the value before either score adjustment.
+At zero uncertainty and zero utility, a mature prediction keeps 25% of focused
+support in exploitation. As uncertainty rises, developing paths retain more
+of their support. At full utility the prediction keeps all of it. This scaling
+leaves the raw next-byte forecast and hit statistics intact.
 All current positive votes contribute to the denominator, including links
 with no use credit. The shared node term measures how often that candidate
 has helped predict later observations as a source. It can transfer across
@@ -129,7 +136,7 @@ None can create deterministic support from zero. The initial
 actions chosen randomly. No correctness labels enter this equation.
 
 The dashboard shows the last decision for eligible controls. Forecast is
-unfocused. Exploit includes focus. Score includes any enabled MLP correction.
+unfocused. Exploit includes focus, utility and uncertainty. Score includes any enabled MLP correction.
 After noise is the score compared with Threshold. Policy changes compares
 pre-noise ranking against gated exploitation on supported decisions. With
 the MLP enabled it also reflects that correction. Random choice compares the
@@ -150,7 +157,7 @@ discovery = ((1 - P) + 1/L + 1/sqrt(1 + C)) / 3
 
 A direct hit receives this value immediately. Internal hits each receive one
 update from the first consecutive external observations within the following
-four graph ticks. Average those values and multiply by 0.8 raised to the
+16 graph ticks. Average those values and multiply by 0.8 raised to the
 delay in ticks to the first observation. For example, observations at ticks
 two and three followed by an internal action at tick four give the two-byte
 mean times 0.64. A window without observations moves realized novelty toward
@@ -235,7 +242,7 @@ source's inhibition. A current match within the ordinary lag window and
 lead = stored_lag - (clock + 1 - last_source_tick)
 consistency = max(0, 2 * bucket_occurrences / total_occurrences - 1)
 early = 1 - exp(-lead / 4)
-weight = precision * (1 + ln(1 + hits))
+weight = ((hits + 1) / (trials + 2)) * (1 + ln(1 + hits))
 vote = weight / (1 + weight) * consistency * source_activation * early * (1 - match)
 inhibition = sum(vote²) / sum(vote) if sum(vote) > 0 else 0
 ```
@@ -329,15 +336,20 @@ successor. Pending edge confirmations use the next actual activation.
 Training and sandbox share 38 controls. The graph holds activation, recall,
 attenuation and focus. The only separate working memory is the output buffer.
 Every writer appends immediately. A writer with no qualifying literal emits
-nothing. Emitted bytes induce recall without creating external observations.
-Every explicit recall records the latest graph tick and originating control on
-the retrieved node. A writer recalls the selected literal and its distinct bytes
-on that same tick. A compound retains spelling, order and repeated bytes.
-Oldest selection and novelty recency use the later of observation and recall.
-Observed time still breaks tied writer scores. An already induced signal decays
-on repeated writes, even when the writer retrieves it again. Explicit boosts
-can refresh it. Recall does not become an observed target, open a trial, create
-a link or earn use credit. The control itself remains an ordinary graph event.
+nothing. A write fires its control first, records retrieval markers and then
+activates each emitted byte in order. Each emission starts a separate prefix.
+The same literal and association mechanisms operate on that prefix. A repeated
+byte gets a new graph tick. External input resumes at its unchanged cursor.
+The reader runs no intermediate control decision inside the write. Each tick
+checks capacity in the dashboard worker. Long writes can therefore increase
+runtime and pressure sleeps. Buffer edits do not replay earlier bytes.
+
+Internal ticks can confirm temporal forecasts. They cannot advance the
+external accuracy denominator, generate direct novelty or award reverse use.
+Later external observations can credit a confirmed path through those ticks.
+Only controls and external observations age the impulse clock. A non-writing
+recall can still vote without creating a temporal event. Access recency uses
+the later of observation and retrieval.
 
 The latest recall marker persists across rounds and checkpoint reloads and
 retires with its node. Older checkpoints start without markers. Active recall
@@ -351,7 +363,7 @@ with no observation or recall retains its full score. A just-accessed literal
 has zero weight and recovers half its score after one activation half-life
 (45 ticks in this experiment). Lag-only mode uses the same 0.88 decay as
 induced recall. If all candidates have zero weight the writer emits nothing.
-Other writers, the control policy and forecast credit remain unchanged.
+All writers use the same emission mechanism.
 
 For a prompt ending in 9, `appendActive` can write 9 and `submit` can send it.
 A genuine zero byte remains a valid literal.
@@ -392,7 +404,7 @@ Repetition remains possible, including deliberate repeated writes. The
 round limit remains the hard stop. Transient traces reset at reader boundaries.
 The impulse adjustments apply to positive half-life graph scoring.
 
-No synthetic staging or buffer observations enter the graph. Historical IDs
+No synthetic staging or buffer-state nodes enter the graph. Historical IDs
 in old checkpoints cannot fire through the reader.
 
 The dashboard retains the last five successful sequences per tier or sandbox
@@ -443,7 +455,7 @@ A hit measures prediction of an activation, even when a submission fails.
 Every matching forecast gets a hit. Each external byte awards at most
 one use impulse to the strongest confirmed forecast of that byte or a
 completed literal. Follow the strongest confirmed predecessor at each
-historical activation for up to four hops. Each edge and its source receive
+historical activation for up to 16 hops. Each edge and its source receive
 `(0.25 + 0.75 * discovery) * 0.8^hop`, starting at hop one.
 Discovery uses the three pre-observation signals above. Forecast hits remain unweighted. A missing or replaced
 edge ends the chain. Firing a control or recalling a byte alone earns no use.
@@ -488,7 +500,7 @@ The dashboard counts the top forward byte before each external byte after the fi
 
 ### Accuracy relative to chance
 
-Sleep estimates the chance of a destination activating on a random tick from its activation count divided by its lifetime in graph ticks. For a link with at least 32 ticks of history and eight resolved forecasts, expected hits equal trials times that rate. Links below expectation go first within the normal outgoing trim budget. Sleep removes a link outright if the deficit exceeds twice the square root of expected hits times one minus the rate, even when the percentage quota rounds to zero. This margin is a heuristic because forecasts may overlap. Base nodes remain permanent.
+Sleep estimates the chance of a destination activating on a random tick from the smoothed activation frequency defined in the forward forecast. For a link with at least 32 ticks of history and eight resolved forecasts, expected hits equal trials times that rate. Links below expectation go first within the normal outgoing trim budget. Sleep removes a link outright if the deficit exceeds twice the square root of expected hits times one minus the rate, even when the percentage quota rounds to zero. This margin is a heuristic because forecasts may overlap. Base nodes remain permanent.
 
 Learned nodes use the sum of expected hits across their outgoing forecasts. Mature nodes with at least eight forecasts and fewer hits than expected rank behind idle nodes for removal and before unproven singletons. They remain subject to the node budget. Young links and nodes still compete under existing capacity, unsupported-link and percentage rules. The accuracy tests use graph observations alone and do not assess task success.
 
@@ -636,3 +648,45 @@ half-life zero, selections are reported as unmeasured.
 Compare similar stages and round lengths. Longer rounds have more chances
 to change. This comparison cannot establish the success rate of a separate
 noise-free run.
+
+### Sleep experiments and prediction use
+
+The graph dashboard shows cumulative counters from the first run with
+these mechanisms. Resuming a checkpoint preserves counts. A new graph starts
+at zero. The ordinary node and edge limits still apply.
+
+* **Adaptive tails.** A node needs two activations and positive path credit.
+  At activation, let H be the configured half-life, I the age in ticks divided
+  by activations, and U the accumulated activation-use credit. The new
+  half-life is H × (1 + 3 × max(0, (I − H)/(I + H)) × U/(1 + U)).
+  This extends the direct trace up to fourfold. Potential is recomputed.
+  Extended counts individual activations. Delayed trials count resolved
+  forecasts made from an extended trace after at least one tick of decay.
+  Some might also have succeeded under the original decay.
+* **Alternative inputs.** Regular sleep can use up to 20 of its 100 promotion
+  slots, limited to one per ten observed live nodes. The shuffled allocation
+  is eight shared confirmed successors, five shared confirmed predecessors,
+  five pairs with both traces at least 0.1 and two random observed pairs.
+  Missing pools leave slots for ordinary compounds. Duplicate pairs and
+  members with two existing alternatives are skipped. Pressure sleep only trims.
+* **Soft merging.** A zero-lag event stores two alternative constituents and
+  its discovery method. Either member activates the event once per tick.
+  At most two of the eight event matches can be alternatives. Both original
+  nodes retain their own evidence. The shared node starts with no predictions,
+  earns its own outgoing confirmations and competes in ordinary sleep.
+  Losing a constituent makes the event dormant. No compound executes actions.
+* **Timing consolidation.** Regular sleep compares surviving variable delays
+  with the same source and destination, within six anchor ticks, each with at
+  least four observations. Both means must lie within one standard deviation
+  of each other using the narrower spread. The absorbed estimate must fit
+  within the retained lookup window at two standard deviations. Exact
+  adjacency and anchors used by temporal compounds are excluded. Counts
+  and path mass sum. Delay moments pool by observation count. Only forecasts
+  resolved after consolidation count toward post-merge results.
+
+Proposals count sampled pairs before duplicate and membership checks.
+Stored equals formed minus removed, including dormant events. Hits and trials
+count outgoing edge forecasts, potentially many per activation. Path credits
+count rewarded path steps. A forecast may contribute to multiple rows.
+These counters measure use and predictive precision. To demonstrate transfer,
+trace a successor learned after one member and predicted after the other.

@@ -2,7 +2,7 @@
 from math import exp, isfinite, log1p
 import numpy as np
 from .activation_use import reinforce_path
-from .novelty import effective_novelty, observation_value, HOPS, DISCOUNT
+from .novelty import effective_novelty, observation_value, DISCOUNT
 
 
 # See docs/GRAPH_DESIGN.md for units, defaults and the learning boundary.
@@ -26,7 +26,7 @@ SUPPORT_RATE = .02
 SUPPORT_FLOOR = .1
 EDGE_USE_SHARE = .75
 USE_GAIN = .35
-FEATURE_NAMES = ("support", "effective_novelty", "activation", "inhibition", "expected_support", "utility")
+FEATURE_NAMES = ("support", "effective_novelty", "activation", "inhibition", "expected_support", "utility", "uncertainty")
 
 
 def prediction_uncertainty(votes):
@@ -50,7 +50,10 @@ def timing_match(relative_error):
     return exp(-0.5 * (relative_error / MATCH_SIGMA) ** 2)
 
 
-SCORE_SCALE = "activation_use_v11"
+SCORE_SCALE = "activation_use_v13"
+# Independent of the four-hop prospective novelty projection.
+CREDIT_WINDOW = 16
+EXPLOIT_FLOOR = .25
 
 
 def bound(value):
@@ -68,9 +71,17 @@ def factors(features):
     if features.shape[1] >= 6:
         # A useful path can raise exploration only within remaining headroom.
         discovery += USE_GAIN * np.clip(features[:, 5], 0., 1.) * (1. - discovery)
-    explore = np.sqrt(support) * discovery
+    uncertainty = np.clip(features[:, 6], 0., 1.) if features.shape[1] >= 7 else 0.
+    explore = np.sqrt(support + (1.-support)*uncertainty) * discovery
     gate = recovery * (1.-INHIBITION_GAIN*inhibition)
-    return support, explore, gate, spike
+    # Uncertain links get a development allowance. Mature predictions
+    # must lead to observed use to retain the full exploitation score.
+    exploit = support
+    if features.shape[1] >= 6:
+        utility = np.clip(features[:, 5], 0., 1.)
+        evidence = uncertainty + (1.-uncertainty)*utility
+        exploit = support * (EXPLOIT_FLOOR + (1.-EXPLOIT_FLOOR)*evidence)
+    return exploit, explore, gate, spike
 
 
 def score_features(features, powers=None, exploration=DEFAULT_EXPLORATION):
@@ -110,6 +121,8 @@ class ActivationTail:
         self.last_decision = {}
         self.content_slots = None
         self.realized = {}
+        self.uncertainty = {}
+        self.improvement = {}
         self.utility = {}  # transient vote-weighted evidence, never checkpointed
         self.expected = np.zeros(512)
         self.prior = np.zeros(512)
@@ -120,6 +133,7 @@ class ActivationTail:
         self.features = None
         self.slot = {}
         self.ids = []
+        self.rates = np.full(512, self.decay)
         self.activation = np.zeros(512)       # direct activation trace, decays
         self.forward = np.zeros(512)          # weighted forward support, fresh each tick
         self.last = np.zeros(512)             # last activation time
@@ -134,7 +148,7 @@ class ActivationTail:
     def register(self, node, last):
         idx = len(self.ids)
         if idx == len(self.activation):
-            for arr in (self.activation, self.forward, self.expected, self.prior,
+            for arr in (self.rates, self.activation, self.forward, self.expected, self.prior,
                         self.last, self.cs_incoming,
                         self.avg_incoming, self.fire_freq):
                 arr.resize(2*idx, refcheck=False)
@@ -142,6 +156,7 @@ class ActivationTail:
         self.ids.append(node)
         self.trace.append(())
         self.slot[node] = idx
+        self.rates[idx] = self.decay
         self.last[idx] = last
         self.expected[idx] = self.prior[idx] = self._support_map.get(node, 0.)
         if node in self._avg_incoming_map:
@@ -151,9 +166,11 @@ class ActivationTail:
         return idx
 
     def compact(self, graph):
+        rates = self.rates
         ids, slot = self.ids, self.slot
         prior, tick = self.prior, self._sample_tick
         trace, realized, utility = self.trace, self.realized, self.utility
+        uncertainty, improvement = self.uncertainty, self.improvement
         old_act, old_fwd, old_cs, old_ai, old_ff = (
             self.activation, self.forward,
             self.cs_incoming, self.avg_incoming,
@@ -162,6 +179,7 @@ class ActivationTail:
         self._sample_tick = tick
         self.realized = realized
         self.utility = utility
+        self.uncertainty, self.improvement = uncertainty, improvement
         for history in (self._support_map, self._avg_incoming_map, self._freq_map):
             for node in history.keys() - graph.last.keys():
                 del history[node]
@@ -171,6 +189,7 @@ class ActivationTail:
                 old_idx = slot[node]
                 self.prior[idx] = prior[old_idx]
                 self.trace[idx] = trace[old_idx]
+                self.rates[idx] = rates[old_idx]
                 self.activation[idx] = old_act[old_idx]
                 self.forward[idx] = old_fwd[old_idx]
                 self.cs_incoming[idx] = old_cs[old_idx]
@@ -180,11 +199,11 @@ class ActivationTail:
     def discovery(self, byte, length, occurrences):
         # Strict votes exist even on unscored feeds. Recall cannot earn credit.
         forecasts = self._pending.get(byte, ())
-        support = sum(p[3] for p in forecasts) / (len(forecasts) + 1.)
+        support = sum(p[3] for p in forecasts) / (sum(p[5] for p in forecasts) + 1.)
         return observation_value(support, length, occurrences)
 
     def _observe_credit(self, graph, observation):
-        """One update per internal hit, from the first contiguous read within four ticks."""
+        """One update per internal hit from the first uninterrupted external read."""
         from .potential import reinforce_observation
         keep = []
         for tick, hits, total, count in self._credit:
@@ -192,7 +211,7 @@ class ActivationTail:
             if observation is not None:
                 total += observation
                 count += 1
-            if age < HOPS and (observation is not None or count == 0):
+            if age < CREDIT_WINDOW and (observation is not None or count == 0):
                 keep.append((tick, hits, total, count))
                 continue
             # Discount time to the first byte only. Equal discoveries earn
@@ -206,11 +225,11 @@ class ActivationTail:
 
     def step(self, graph, *, score_next=True, observation=None):
         """Resolve previous trials and collect soft support for the next tick."""
-        from .potential import (CONTROLS, lag_spread, prediction_precision, reinforce_observation, relative_use,
-                                _EAC, _EC, _EW, _HITS, _TRIALS, _REALIZED, _USE)
+        from .potential import (CONTROLS, lag_spread, prediction_precision, trial_uncertainty, reinforce_observation, relative_use,
+                                _EAC, _EC, _EW, _HITS, _TRIALS, _REALIZED, _USE, _MERGED)
 
         self._base = self.features = None
-        self.activation *= self.decay
+        self.activation *= self.rates
         self.cs_incoming *= self.decay
 
         # Resolve forecasts only after observation. Compound literal links
@@ -234,16 +253,30 @@ class ActivationTail:
         for dst, predictions in due:
             strength, chain = 0., ()
             hit = graph.tail.endswith(graph.chunks[dst]) if dst in graph.chunks else dst in observed
-            for src, lag, edge, vote, prior_path in predictions:
+            for src, lag, edge, vote, prior_path, _, extended in predictions:
                 if graph.rows.get((src, lag), {}).get(dst) is not edge:
                     continue
                 if len(edge) <= _HITS:
                     edge.extend([0] * (_HITS + 1 - len(edge)))
                 edge[_TRIALS] += 1
+                event = graph.events.get(src)
+                if event and len(event) == 4:
+                    prefix = 'or_'+event[3]
+                    graph.stats[prefix+'_trials'] += 1
+                    if hit:
+                        graph.stats[prefix+'_hits'] += 1
+                if extended:
+                    graph.stats['tail_trials'] += 1
+                    if hit:
+                        graph.stats['tail_hits'] += 1
+                if len(edge) > _MERGED and edge[_MERGED]:
+                    graph.stats['timing_trials'] += 1
+                    if hit:
+                        graph.stats['timing_hits'] += 1
                 if hit:
                     if vote > strength:
                         strength = vote
-                        chain = ((src,lag,dst,edge),) + prior_path[:HOPS-1]
+                        chain = ((src,lag,dst,edge),) + prior_path[:CREDIT_WINDOW-1]
                     edge[_HITS] += 1
                     edge[_EC] += 1.0
                     if observation is None:
@@ -279,6 +312,18 @@ class ActivationTail:
             self._freq_map[node] = float(self.fire_freq[idx])
             self.last[idx] = graph.clock
             self.activation[idx] = 1.
+            # Only recurring sources with confirmed path credit get extra time.
+            count = graph.use[node]
+            credit = graph.activation_use[node]
+            factor = 1.
+            if count > 1 and credit > 0 and self.half_life:
+                interval = (graph.clock - graph.created.get(node, 0)) / count
+                rarity = max(0., (interval-self.half_life)/(interval+self.half_life))
+                factor += 3. * rarity * credit/(1.+credit)
+            self.rates[idx] = self.decay ** (1./factor)
+            graph.stats['tail_activations'] += 1
+            if factor > 1.:
+                graph.stats['tail_extended'] += 1
 
         # Resize forward to match current size (computed fresh).
         size = len(self.ids)
@@ -293,11 +338,20 @@ class ActivationTail:
         active_counts = {}   # unweighted count for historical baseline
         support = {}
         counts, realized, used = {}, {}, {}
-        def pool(dst, vote, edge):
-            if vote <= 1e-10:
+        self.uncertainty = {}
+        self.improvement = {}
+        baselines = {}
+        def precision_for(dst, edge):
+            if dst not in baselines:
+                baselines[dst] = graph.chance_rate(dst)
+            return prediction_precision(edge, baselines[dst])
+
+        def pool(dst, vote, edge, match):
+            if match <= 1e-10:
                 return
             support[dst] = support.get(dst, 0.) + vote
-            counts[dst] = counts.get(dst,0) + 1
+            counts[dst] = counts.get(dst,0.) + match
+            self.uncertainty[dst] = self.uncertainty.get(dst,0.) + match*trial_uncertainty(edge)
             if len(edge)>_REALIZED:
                 realized[dst] = realized.get(dst,0.) + vote * edge[_REALIZED]
             if len(edge) > _USE and edge[_USE]:
@@ -315,6 +369,8 @@ class ActivationTail:
             if src_idx is None:
                 continue
             src_act = float(self.activation[src_idx])
+            rate = float(self.rates[src_idx])
+            extended = lag > 1 and rate > self.decay
 
             for dst, (edge_lag, edge) in graph.timed_edges(source, lag).items():
                 if dst in broken:
@@ -328,18 +384,19 @@ class ActivationTail:
                     continue
                 # Account for the activation variation expected from the
                 # measured delay spread, including during strict confirmation.
-                tolerance = 1. - self.decay ** (2*lag_spread(edge))
+                tolerance = 1. - rate ** (2*lag_spread(edge))
                 error = max(0., abs(src_act-center)/center - tolerance)
                 # An uninterrupted feed overwrites soft votes on the next
                 # tick. Still open and resolve every strict forecast below.
                 if not score_next and error > FORECAST_TOLERANCE:
                     continue
-                vote = timing_match(error) * prediction_precision(edge)
-                vote *= 1. - graph.attenuation.get(source, 0.)
+                match = timing_match(error) * (1. - graph.attenuation.get(source, 0.))
+                precision = precision_for(dst, edge)
+                vote = match * precision
                 if score_next:
-                    pool(dst,vote,edge)
+                    pool(dst,vote,edge,match)
                     if experiment is not None and vote > 1e-10:
-                        experiment.vote(dst, edge, error, vote)
+                        experiment.vote(dst, edge, error, vote, precision)
                 # Weak tails influence ranking without turning every nearby
                 # tick into an additional measured miss for this edge.
                 if error > FORECAST_TOLERANCE:
@@ -350,7 +407,7 @@ class ActivationTail:
                 if isinstance(edge, list):
                     if dst not in new_pending:
                         new_pending[dst] = []
-                    new_pending[dst].append((source, edge_lag, edge, vote, self.trace[src_idx]))
+                    new_pending[dst].append((source, edge_lag, edge, vote, self.trace[src_idx], match, extended))
 
         self._pending = new_pending
 
@@ -365,14 +422,21 @@ class ActivationTail:
                         continue
                     if dst not in slots:
                         self.register(dst, graph.last[dst])
-                    vote = strength * prediction_precision(edge)
-                    pool(dst,vote,edge)
+                    precision = precision_for(dst, edge)
+                    vote = strength * precision
+                    pool(dst,vote,edge,strength)
                     if experiment is not None:
-                        experiment.vote(dst, edge, 0., vote)
+                        experiment.vote(dst, edge, 0., vote, precision)
         self.realized = {n:v/support[n] for n,v in realized.items()}
         self.utility = {}
         for dst, value in support.items():
-            self.forward[self.slot[dst]] = value / (counts[dst]+1.)
+            mass_sum = counts[dst]
+            self.forward[self.slot[dst]] = value / (mass_sum+1.)
+            self.uncertainty[dst] /= mass_sum+1.
+            # Compare the weighted edge mean before the null vote, so
+            # untested links have exactly zero improvement over chance.
+            baseline = baselines[dst]
+            self.improvement[dst] = (value/mass_sum-baseline) / max(1e-12,1.-baseline)
             # The destination's own outgoing credit transfers across contexts.
             mass = graph.activation_use.get(dst, 0.)
             if mass or dst in used:
@@ -417,7 +481,7 @@ class ActivationTail:
                 continue
             activation = float(self.activation[self.slot[src]])
             error = (activation - center) / center
-            tolerance = 1. - self.decay ** (2*lag_spread(edge))
+            tolerance = 1. - self.rates[self.slot[src]] ** (2*lag_spread(edge))
             if graph.lag_matches(edge, lag, distance) and abs(error) <= FORECAST_TOLERANCE + tolerance:
                 # A current prediction takes precedence over a later one.
                 due.add(src)
@@ -484,8 +548,12 @@ class ActivationTail:
         for node, value in self.utility.items():
             if node in self.slot:
                 utility[self.slot[node]] = value
+        uncertainty = np.zeros(size)
+        for node, value in self.uncertainty.items():
+            if node in self.slot:
+                uncertainty[self.slot[node]] = value
         features = np.column_stack((support, novelty, self.activation[:size], inhibition,
-                                    self.prior[:size], utility))
+                                    self.prior[:size], utility, uncertainty))
         for node in graph.induced.keys() | graph.attenuation.keys():
             if node in self.slot:
                 features[self.slot[node], 2] = graph.activity(node)
@@ -529,12 +597,14 @@ class ActivationTail:
             eligible = supported
         if self.features is not None:
             rows = self.features[[i for i,_ in unblocked]]
-            _, explore, gate, spike = factors(rows)
+            exploit, explore, gate, spike = factors(rows)
             self.last_decision = {
                 n: dict(prediction=float(self.forward[i]), prior=float(rows[k,4]),
+                        baseline=graph.chance_rate(n), uncertainty=float(rows[k,6]),
+                        improvement=self.improvement.get(n),
                         spike=float(spike[k]), novelty=float(rows[k,1]), utility=float(rows[k,5]),
                         current=float(rows[k,2]), inhibition=float(rows[k,3]),
-                        focused=float(rows[k,0]), explore=float(explore[k]),
+                        focused=float(rows[k,0]), exploit=float(exploit[k]), explore=float(explore[k]),
                         gate=float(gate[k]), score=float(base[i]))
                 for k,(i,n) in enumerate(unblocked)}
         # Keep the deterministic ranking. Only executable candidates set

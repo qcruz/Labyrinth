@@ -183,7 +183,8 @@ def control_thresholds(graph):
 
 
 class Reader(BufferControls):
-    def __init__(self, graph, environment, telemetry=None, *, streaming=False):
+    def __init__(self, graph, environment, telemetry=None, *, streaming=False, capacity_check=None):
+        self.capacity_check = capacity_check
         self.streaming = streaming and bool(graph.memory.half_life)
         self.telemetry = telemetry
         self._discovery = None
@@ -302,12 +303,12 @@ class Reader(BufferControls):
 
         # Control step — execute the program.
         emitted = self.apply(i)
-        # Draft bytes are induced recall, never observed stream targets.
+        # A writer fires once. Its literal then enters the same graph in order.
         if emitted:
             self.buffer.extend(emitted)
             g.stats['writes'] += 1
             g.stats['written_bytes'] += len(emitted)
-        g.fire(i, recall=self.recall)
+        g.fire(i, recall=self.recall, emitted=emitted, capacity_check=self.capacity_check)
         self._log(CONTROLS[i])
         if emitted:
             self._log(f'write #{next(iter(self.recall))} {emitted!r}')

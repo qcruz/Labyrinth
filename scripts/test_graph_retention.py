@@ -38,7 +38,7 @@ class Retention(TestCase):
                 g.connect(source, 1, dst)
             g.rows[source,1][69].extend([10, 4])
         g.clock = 100
-        g.use[69] = 50
+        g.use[69] = 66
         self.assertFalse(g.below_chance(69,g.rows[1,1][69]))
         g.sleep()
         self.assertNotIn(src,g.last)

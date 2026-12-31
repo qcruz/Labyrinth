@@ -228,7 +228,7 @@ def run(cfg):
     session_revision = None
     initial = g.stats.copy()
     metrics = {key: SelectionMetrics(state, key) for key in ('training', 'sandbox')}
-    reader = Reader(g, env, metrics[cfg['mode']], streaming=True)
+    reader = Reader(g, env, metrics[cfg['mode']], streaming=True, capacity_check=check_capacity)
     if cfg['fresh'] and SAVE.exists():
         os.link(SAVE, ROOT/f'archive-{time.time_ns()}.json.gz')
     start = time.monotonic()
@@ -364,7 +364,7 @@ def run(cfg):
                 session_revision = schedule.config['revision']
                 training_reader = reader
                 env = SandboxReader()
-                reader = Reader(g, env, metrics['sandbox'], streaming=True)
+                reader = Reader(g, env, metrics['sandbox'], streaming=True, capacity_check=check_capacity)
                 remaining = schedule.config['duration']
                 state['since_sandbox'] = 0
                 g.stats['sandbox_sessions'] += 1

@@ -86,7 +86,9 @@ def graph_records(g):
         if node in g.events:
             if depth >= 2:
                 return f'event #{node}'
-            a, lag, b = g.events[node]
+            a, lag, b = g.events[node][:3]
+            if lag == 0:
+                return f'({label(a, depth+1)} OR {label(b, depth+1)})'
             return f'({label(a, depth+1)} → {label(b, depth+1)}, +{lag})'
         if node in CONTROLS:
             return CONTROLS[node]

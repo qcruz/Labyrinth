@@ -348,8 +348,8 @@ const graphRun = (() => {
         const legacy=!d.score_scale?.startsWith('activation_use_');
         for(const value of [title,k,
           fixed(legacy?cd.activation:f?.current),
-          fixed(legacy?cd.forward:f?.prediction),fixed(f?.prior),fixed(f?.spike),
-          fixed(f?.novelty),fixed(f?.utility),fixed(f?.focused),fixed(f?.explore),fixed(f?.gate),
+          fixed(legacy?cd.forward:f?.prediction),fixed(f?.baseline),fixed(f?.uncertainty),fixed(f?.improvement),fixed(f?.prior),fixed(f?.spike),
+          fixed(f?.novelty),fixed(f?.utility),fixed(f?.exploit ?? f?.focused),fixed(f?.explore),fixed(f?.gate),
           fixed(f?.score),fixed(f?.explored),fixed(f?.threshold),fixed(cd.activation_use),
           fixed(legacy?cd.inhibition:f?.inhibition),
           counts.samples?(counts.reach_sum/counts.samples).toFixed(3):'—',
@@ -368,8 +368,23 @@ const graphRun = (() => {
     field('Counts').textContent=[['actions',s.actions],['scans',s.scan],['submits',s.submit],
       ['curriculum progress',progress],['seen entries',d.seen],
       ['external bytes',s.external_bytes]].map(([k,v])=>fmt(v)+' '+k).join(' · ');
+    const usage = key => Number(s[key] || 0);
+    const results = key => fmt(usage(key+'_hits'))+' / '+fmt(usage(key+'_trials'));
+    field('Consolidation').textContent = 'Extended tails '+fmt(usage('tail_extended'))+' of '+fmt(usage('tail_activations'))+
+      ' activations · delayed hits / trials '+results('tail')+' · timing merges '+fmt(usage('timing_merged'))+
+      ' of '+fmt(usage('timing_compared'))+' comparisons · post-merge hits / trials '+results('timing');
+    field('Alternatives').replaceChildren(...[['shared_out','Shared prediction'],['shared_in','Shared context'],
+      ['tail','Coactive tails'],['random','Random']].map(([key,label])=>{
+      const prefix = 'or_'+key, count = suffix => usage(prefix+'_'+suffix);
+      const row=document.createElement('tr');
+      for(const value of [label,fmt(count('proposed')),fmt(count('formed')),fmt(count('formed')-count('removed')),
+        fmt(count('active')),results(prefix),fmt(count('credited'))]){
+        row.insertCell().textContent=value;
+      }
+      return row;
+    }));
     field('Growth').textContent=[['sleeps',s.sleeps],['literal compounds',d.chunks],['associations',d.events],
-      ['formed',s.formed],['input pairs',s.input_pairs],['longer input chunks',s.input_chunks],['sleep formations',(s.sleep_chunks||0)+(s.sleep_events||0)],['read-linked',s.read_formed],['retained',s.retained],['nodes removed',s.removed],['allocations avoided',s.edge_allocations_avoided],['formation skips',s.formation_skipped],['unsupported edges removed',s.unsupported_removed],['below-chance edges removed',s.below_chance_removed],['edges trimmed',s.edges_trimmed],['edges lost with nodes',s.incident_edges_removed]].map(([k,v])=>fmt(v)+' '+k).join(' · ');
+      ['formed',s.formed],['output byte ticks',s.output_ticks],['output chunks',s.output_chunks],['input pairs',s.input_pairs],['longer input chunks',s.input_chunks],['sleep formations',(s.sleep_chunks||0)+(s.sleep_events||0)+(s.sleep_or||0)],['read-linked',s.read_formed],['retained',s.retained],['nodes removed',s.removed],['allocations avoided',s.edge_allocations_avoided],['formation skips',s.formation_skipped],['unsupported edges removed',s.unsupported_removed],['below-chance edges removed',s.below_chance_removed],['edges trimmed',s.edges_trimmed],['edges lost with nodes',s.incident_edges_removed]].map(([k,v])=>fmt(v)+' '+k).join(' · ');
   }
   async function refresh() {
     if(pending) return;

@@ -11,7 +11,7 @@ import numpy as np
 from scripts import graph_run as worker
 from src.environments import graph_reading as reading
 from src.world_model import activation_tail as tail
-from src.world_model.potential import ACTIVE_CONTROLS, SUBMIT, prediction_precision
+from src.world_model.potential import ACTIVE_CONTROLS, SUBMIT, prediction_precision, lag_spread
 
 
 def distributed(votes):
@@ -43,7 +43,10 @@ class Origins:
             size = len(g.chunks[endpoints[1]])
             current[endpoints[1]] = frozenset(range(g.clock-size+1, g.clock+1))
         for node in events:
-            src, _, dst = g.events[node]
+            src, lag, dst = g.events[node][:3]
+            if not lag:
+                current[node] = current.get(src, frozenset()) | current.get(dst, frozenset())
+                continue
             current[node] = self.ticks[src] | current[dst]
         self.ticks.update(current)
         return events
@@ -61,12 +64,14 @@ class Origins:
         for src, (_, _, edge) in merged.items():
             if edge[1] >= 1e-6:
                 act = float(g.memory.activation[g.memory.slot[src]])
-                weight = prediction_precision(edge) * (1 - g.attenuation.get(src,0.))
-                yield self.ticks[src], tail.timing_match(abs(act-edge[1])/edge[1])*weight
+                error = max(0.,abs(act-edge[1])/edge[1] - (1.-g.memory.rates[g.memory.slot[src]]**(2*lag_spread(edge))))
+                match = tail.timing_match(error)*(1-g.attenuation.get(src,0.))
+                yield self.ticks[src], match*prediction_precision(edge,g.chance_rate(dst)), match
         for src,(strength,tick) in g.induced.items():
-            edge = g.rows.get((src,g.clock+1-tick),{}).get(dst)
-            if edge is not None:
-                yield frozenset([tick]), strength*(1-g.attenuation.get(src,0.))*prediction_precision(edge)
+            item = g.timed_edges(src,g.clock+1-tick).get(dst)
+            if item is not None:
+                match = strength*(1-g.attenuation.get(src,0.))
+                yield frozenset([tick]), match*prediction_precision(item[1],g.chance_rate(dst)), match
 
 
 def replay(path, mode, count=10, seed=42):
@@ -93,8 +98,9 @@ def replay(path, mode, count=10, seed=42):
                 j = mem.slot[node]
                 if overlap or node == SUBMIT:
                     votes = list(origins.votes(node))
-                    votes = [(t,v) for t,v in votes if v>1e-10]
-                    raw = sum(v for _,v in votes)/(1+len(votes))
+                    mass = sum(m for _,_,m in votes if m>1e-10)
+                    votes = [(t,v) for t,v,m in votes if m>1e-10]
+                    raw = sum(v for _,v in votes)/(1+mass)
                     assert math.isclose(raw,mem.forward[j],abs_tol=1e-8)
                     adjusted = bound(distributed(votes))
                     if node == SUBMIT:

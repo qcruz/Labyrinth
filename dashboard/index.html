@@ -242,7 +242,7 @@
 <p id="graphControlSummary"></p>
 <details><summary>Activation stream</summary><pre id="graphActivationLog" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow-y:auto;font-size:12px;line-height:1.4;background:var(--surface);padding:8px;border-radius:6px;border:1px solid var(--border)"></pre></details>
 <details><summary>Control scores and use · last decision, this run and lifetime</summary>
-<div style="overflow:auto"><table><thead><tr><th>Group</th><th>Control</th><th>Activation</th><th title="Last decision, before focus and exploration">Forecast</th><th>Prior</th><th>Spike</th><th>Novelty</th><th title="Relative use from active links (75%) and the destination node (25%) before the exploration gain">Utility</th><th>Exploit</th><th>Explore</th><th>Gate</th><th>Score</th><th>After noise</th><th>Threshold</th><th title="Cumulative credit from confirmed external predictions">Use mass</th><th title="Evidence that this control is expected later">Inhibition</th><th title="Mean predicted downstream novelty at selection">Avg reach</th><th title="Nodes formed during external reads before the next control, per measured selection">New nodes / use</th><th>Fire frequency</th><th>Avg active edges</th><th>CS incoming</th><th>Uses this run</th><th>Matched</th><th>Changed</th><th>Match %</th><th>Lifetime uses</th></tr></thead><tbody id="graphControlList"></tbody></table></div>
+<div style="overflow:auto"><table><thead><tr><th>Group</th><th>Control</th><th>Activation</th><th title="Last decision, before focus and exploration">Forecast</th><th title="Smoothed activation rate per tick">Baseline</th><th title="Edge uncertainty used in exploration and early exploitation">Uncertainty</th><th title="Fraction of remaining probability above baseline, before the null vote">Gain</th><th>Prior</th><th>Spike</th><th>Novelty</th><th title="Relative use from active links (75%) and the destination node (25%) before scoring">Utility</th><th title="Focused prediction scaled by usefulness and uncertainty">Exploit</th><th>Explore</th><th>Gate</th><th>Score</th><th>After noise</th><th>Threshold</th><th title="Cumulative credit from confirmed external predictions">Use mass</th><th title="Evidence that this control is expected later">Inhibition</th><th title="Mean predicted downstream novelty at selection">Avg reach</th><th title="Nodes formed during external reads before the next control, per measured selection">New nodes / use</th><th>Fire frequency</th><th>Avg active edges</th><th>CS incoming</th><th>Uses this run</th><th>Matched</th><th>Changed</th><th>Match %</th><th>Lifetime uses</th></tr></thead><tbody id="graphControlList"></tbody></table></div>
 <p>Matched and changed count measured selections of this control in completed rounds for the selected scope. Uses include both environments.</p></details></div>
 <section class="panel" aria-labelledby="graphRecordsTitle">
 <div class="line"><h3 id="graphRecordsTitle">Graph records</h3><small id="graphRecordsAt"></small></div>
@@ -270,7 +270,12 @@
 <div class="panel"><h3>Recent activity</h3><p id="graphSaved"></p>
 <div style="overflow:auto"><table><thead><tr><th>End action</th><th>Stage at end</th><th>Half-life</th><th>Threshold</th><th>Node trim %</th><th>Edge trim %</th><th>Sleep every</th><th>Actions</th><th>Random choice</th><th>Successes</th><th>Input pairs</th><th>Sleep formed</th><th>Nodes removed</th><th>Edges trimmed</th></tr></thead><tbody id="graphWindows"></tbody></table></div>
 <p>Up to 10,000 actions per window, newest first. Success means a training pass or an accepted sandbox command. Older windows lack paired measurements.</p></div>
-<div class="panel"><h3>Lifetime activity</h3><p id="graphCounts"></p><p id="graphGrowth"></p><p id="graphHealth"></p><p id="graphForecast"></p>
+<div class="panel"><h3>Lifetime activity</h3><p id="graphCounts"></p><p id="graphGrowth"></p>
+<details><summary>Sleep experiments and prediction use</summary>
+<p id="graphConsolidation"></p>
+<div style="overflow:auto"><table><thead><tr><th>Alternative inputs</th><th>Proposed</th><th>Formed</th><th>Still stored</th><th>Activated</th><th>Hits / trials</th><th>Path credits</th></tr></thead>
+<tbody id="graphAlternatives"></tbody></table></div>
+<small>Lifetime counts. Stored includes dormant compounds. Hits count confirmed outgoing forecasts. Credits count steps on rewarded paths. Categories can overlap.</small></details><p id="graphHealth"></p><p id="graphForecast"></p>
 <p>External bytes include revisited pages and exclude scans. Read-linked counts include new input pairs and sleep promotions supported by external reading. Total formed also includes internal patterns. Retained nodes survived their first subsequent sleep.</p></div>
 </section>
 <main class="tab-panel desk" id="tab-home">
@@ -836,7 +841,7 @@
 
 <script src="world_view.js"></script>
 <script src="workspace.js?v=17"></script>
-<script src="graph_run.js?v=38"></script>
+<script src="graph_run.js?v=40"></script>
 <script src="experience.js?v=3"></script>
 <script>
 // ═══════════════════ TAB SWITCHING ═══════════════════

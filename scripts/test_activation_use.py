@@ -22,12 +22,12 @@ class UseTests(unittest.TestCase):
     def test_path_use_can_change_a_close_choice_without_changing_precision(self):
         # Same prior and novelty. Only the weaker candidate has confirmed use.
         x = np.array([[.32,.4,0.,0.,.3,0.],[.30,.4,0.,0.,.3,.5]])
-        old = score_features(x[:,:5], exploration=.5)
+        old = score_features(np.column_stack((x[:,:5], np.zeros(2))), exploration=.5)
         new = score_features(x, exploration=.5)
         self.assertGreater(old[0],old[1])
         self.assertGreater(new[1],new[0])
         self.assertEqual(old[0],new[0])
-        np.testing.assert_array_equal(score_features(x,exploration=0),x[:,0])
+        np.testing.assert_allclose(score_features(x,exploration=0),[.08,.1875])
         x[1,0] = 0.
         self.assertEqual(score_features(x,exploration=1)[1],0.)
 
@@ -46,7 +46,7 @@ class UseTests(unittest.TestCase):
             g.potentials()
             idx = g.memory.slot[SCAN]
             self.assertAlmostEqual(g.memory.features[idx,5],expected)
-            self.assertAlmostEqual(g.memory.forward[idx],.25 if src!=67 else 0.)
+            self.assertAlmostEqual(g.memory.forward[idx],g.chance_rate(SCAN)/2 if src!=67 else 0.)
             g.memory.candidates(g,(),(),ACTIVE_CONTROLS)
             self.assertAlmostEqual(g.memory.last_decision[SCAN]['utility'],expected)
 
@@ -58,7 +58,7 @@ class UseTests(unittest.TestCase):
         g.activate(65)
         g.activate(66)
         self.assertAlmostEqual(g.memory.utility[SCAN],(.75*.5/2)**.5)
-        self.assertAlmostEqual(g.memory.forward[g.memory.slot[SCAN]],1./3)
+        self.assertAlmostEqual(g.memory.forward[g.memory.slot[SCAN]],2*g.chance_rate(SCAN)/3)
 
     def test_self_forecast_requires_another_observation(self):
         g = PotentialGraph()
@@ -80,10 +80,11 @@ class UseTests(unittest.TestCase):
             edge = g.rows[65,1][66]
             edge[0] = count
             g.activate(65,external=True)
+            prior = g.chance_rate(66)/2
             g.activate(66,external=True)
             self.assertEqual(edge[5:7],[1,1])
             # Cold pair has no pre-existing literal. Edge count is pre-read.
-            value = (.75 + 1 + 1/(1+count)**.5)/3
+            value = (1-prior + 1 + 1/(1+count)**.5)/3
             self.assertAlmostEqual(edge[7],.2*value)
             self.assertAlmostEqual(edge[_USE],.8*(.25+.75*value))
             self.assertAlmostEqual(g.activation_use[65],edge[_USE])
@@ -152,8 +153,9 @@ class UseTests(unittest.TestCase):
         execute(g,SCAN)
         execute(g,SUBMIT)
         self.assertFalse(g.activation_use)
+        prior = g.chance_rate(66)/2
         g.activate(66, external=True)
-        first = .8*(.25+.75*(.75+1+2**(-.5))/3)
+        first = .8*(.25+.75*(1-prior+1+2**(-.5))/3)
         self.assertAlmostEqual(g.activation_use[SUBMIT],first)
         self.assertAlmostEqual(g.activation_use[SCAN],first*.8)
         self.assertAlmostEqual(g.activation_use[65],first*.8**2)
@@ -165,6 +167,18 @@ class UseTests(unittest.TestCase):
             self.assertEqual(h.activation_use,g.activation_use)
             self.assertAlmostEqual(h.rows[65,1][SCAN][_USE],first*.8**2)
 
+    def test_extended_credit_requires_a_confirmed_chain_to_external_data(self):
+        g=PotentialGraph()
+        for n in range(65,85):
+            g.connect(n,1,n+1)
+        for n in range(65,85):
+            g.activate(n)
+        self.assertFalse(g.activation_use)
+        g.activate(85,external=True)
+        self.assertGreater(g.activation_use[69],0)
+        self.assertEqual(g.activation_use[68],0)
+        self.assertAlmostEqual(g.activation_use[69],g.activation_use[84]*.8**15)
+
     def test_one_winner_all_forecasts_measured(self):
         g=PotentialGraph()
         g.connect(65,2,67)
@@ -172,10 +186,11 @@ class UseTests(unittest.TestCase):
         g.rows[65,2][67].extend([100,51])
         g.activate(65, external=True)
         g.activate(66, external=True)
+        prior = g.chance_rate(67)
         g.activate(67, external=True)
         self.assertEqual(g.rows[66,1][67][5:7],[1,1])
         self.assertEqual(g.rows[65,2][67][5:7],[101,52])
-        support = (52/102 + .5)/3
+        support = ((51+4*prior)/104 + prior)/3
         expected = .8*(.25+.75*((1-support)+1+2**(-.5))/3)
         self.assertAlmostEqual(g.activation_use[65],expected)
         self.assertEqual(g.activation_use[66],0.)
@@ -200,9 +215,10 @@ class UseTests(unittest.TestCase):
         g.activate(65)
         execute(g,SCAN)
         g.rows[65,1][SCAN]=list(g.rows[65,1][SCAN])
+        prior = g.chance_rate(66)/2
         g.activate(66,external=True)
         self.assertEqual(g.activation_use[65],0.)
-        self.assertAlmostEqual(g.activation_use[SCAN],.8*(.25+.75*(.75+1+2**(-.5))/3))
+        self.assertAlmostEqual(g.activation_use[SCAN],.8*(.25+.75*(1-prior+1+2**(-.5))/3))
 
     def test_uncertainty_increases_competing_spike(self):
         from src.world_model.activation_tail import prediction_uncertainty
@@ -239,8 +255,8 @@ class UseTests(unittest.TestCase):
     def test_use_changes_retention_and_promotion(self):
         a = [8.,1.,3.,1.,0,5,3,0.,0.]
         b = a[:-1]+[2.]
-        for rank in (edge_usefulness,formation_priority):
-            self.assertGreater(rank(b,2,100),rank(a,2,100))
+        self.assertGreater(edge_usefulness(b,2,100),edge_usefulness(a,2,100))
+        self.assertGreater(formation_priority(b,2,100,.02),formation_priority(a,2,100,.02))
         g = PotentialGraph(edge_cap=1)
         g.connect(65,1,SCAN)
         g.rows[65,1][SCAN]=b

@@ -42,6 +42,44 @@ class ActivationTests(unittest.TestCase):
             self.assertEqual(g.select(blocked, thresholds=thresholds, allow_wait=True), SCAN)
             self.assertEqual(g.stats['pressure_checks'], 1)
 
+    def test_precision_and_uncertainty_are_separate(self):
+        from src.world_model.potential import prediction_precision, trial_uncertainty
+        for trials,hits in ((0,0),(1,1),(8,0),(9,2),(100,90)):
+            e = [1.,1.,0.,1.,0,trials,hits]
+            self.assertAlmostEqual(prediction_precision(e,.02),(hits+.08)/(trials+4))
+            self.assertAlmostEqual(trial_uncertainty(e),4/(trials+4))
+
+    def test_overlap_and_informative_votes(self):
+        g = self.graph()
+        g.clock = 999
+        g.use[SCAN] = 5
+        for i in range(8):
+            g.connect(i,1,SCAN)
+        g.rows[0,1][SCAN].extend([8,0])
+        g.fire(SUBMIT,recall=dict.fromkeys(range(8),1.))
+        m = g.memory
+        b = (5+32/294)/1032
+        self.assertAlmostEqual(g.chance_rate(SCAN),b)
+        self.assertAlmostEqual(m.forward[m.slot[SCAN]], (7*b+b/3)/9)
+        self.assertAlmostEqual(m.uncertainty[SCAN],(7+1/3)/9)
+        self.assertLess(m.improvement[SCAN],0)
+        self.assertFalse(m._pending)
+        g.boundary()
+        self.assertFalse(m.uncertainty)
+        g.rows[0,1][SCAN][6]=3
+        g.activate(0)
+        self.assertGreater(m.improvement[SCAN],0)
+        self.assertAlmostEqual(m.uncertainty[SCAN],1/6)
+
+    def test_uncertainty_protects_developing_paths(self):
+        from src.world_model.activation_tail import score_features
+        import numpy as np
+        rows=np.array([[.02,.6,0.,0.,.02,0.,u] for u in (0.,.8)])
+        np.testing.assert_allclose(score_features(rows,exploration=0),[.005,.017])
+        a,b=score_features(rows,exploration=1)
+        self.assertGreater(b,a)
+        self.assertAlmostEqual(b,.3*(.02+.98*.8)**.5)
+
     def test_sparse_vote_shrinkage(self):
         g = self.graph()
         for src in range(20):
@@ -49,8 +87,8 @@ class ActivationTests(unittest.TestCase):
         g.connect(0, 1, CLEAR)
         g.fire(SUBMIT, recall=dict.fromkeys(range(20),1.))
         m = g.memory
-        self.assertAlmostEqual(m.forward[m.slot[SCAN]], 10/21)
-        self.assertAlmostEqual(m.forward[m.slot[CLEAR]], .25)
+        self.assertAlmostEqual(m.forward[m.slot[SCAN]], 20*g.chance_rate(SCAN)/21)
+        self.assertAlmostEqual(m.forward[m.slot[CLEAR]], g.chance_rate(CLEAR)/2)
 
     def test_stream_scales_are_bounded(self):
         from src.environments.graph_reading import control_thresholds
@@ -182,13 +220,14 @@ class ActivationTests(unittest.TestCase):
         g.activate(69)
         self.assertNotIn(SUBMIT, g.memory._pending)
         vote = g.memory.forward[g.memory.slot[SUBMIT]]
-        self.assertAlmostEqual(vote, .25 * timing_match(1 / g.memory.decay - 1))
+        match = timing_match(1 / g.memory.decay - 1)
+        self.assertAlmostEqual(vote, g.chance_rate(SUBMIT)*match/(1+match))
         self.assertGreater(vote, 0.)
         g.boundary()
         g.rows[65,5][SUBMIT][_EAC] = g.memory.decay ** 4
         for byte in b'ABCDE':
             g.activate(byte)
-        self.assertAlmostEqual(g.memory.forward[g.memory.slot[SUBMIT]], .25)
+        self.assertAlmostEqual(g.memory.forward[g.memory.slot[SUBMIT]], g.chance_rate(SUBMIT)/2)
         self.assertIn(SUBMIT, g.memory._pending)
 
     def test_age_normalized_over_all_lags_and_shared_by_bytes(self):
@@ -369,20 +408,20 @@ class ActivationTests(unittest.TestCase):
 
     def test_observation_credit_and_expiry(self):
         from src.world_model.potential import _REALIZED, prediction_precision
-        from src.world_model.novelty import HOPS
-        for delay in (1,HOPS,HOPS+1):
+        from src.world_model.activation_tail import CREDIT_WINDOW
+        for delay in (1,CREDIT_WINDOW,CREDIT_WINDOW+1):
             g = self.graph()
             g.connect(65,1,SCAN)
             g.activate(65, external=True)
             g.fire(SCAN, recall=(66,))
             edge = g.rows[65,1][SCAN]
-            precision = prediction_precision(edge)
+            precision = prediction_precision(edge, .02)
             for _ in range(delay-1):
                 g.fire(SUBMIT)
             g.activate(67,external=True)
             g.fire(CLEAR)  # finish any partial read window
-            self.assertEqual(edge[_REALIZED] > 0.,delay <= HOPS)
-            self.assertEqual(prediction_precision(edge),precision)
+            self.assertEqual(edge[_REALIZED] > 0.,delay <= CREDIT_WINDOW)
+            self.assertEqual(prediction_precision(edge, .02),precision)
 
     def test_internal_discovery_is_one_average_per_hit(self):
         from unittest.mock import patch

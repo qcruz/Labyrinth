@@ -92,7 +92,10 @@ class NoveltyPaths:
         uses = np.fromiter((graph.use[n] for n in self.ids), dtype=float)
         age = graph.clock - np.fromiter((graph.last_access(n) for n in self.ids), dtype=float)
         # A never-activated node has no recent trace, even if just promoted.
-        trace = np.where(uses > 0, graph.memory.decay ** np.maximum(age, 0.), 0.)
+        rates = np.fromiter((graph.memory.rates[graph.memory.slot[n]]
+                             if n in graph.memory.slot else graph.memory.decay
+                             for n in self.ids), dtype=float)
+        trace = np.where(uses > 0, rates ** np.maximum(age, 0.), 0.)
         # Internal emissions must not make their own writer look rested.
         for node in graph.impulses:
             if node in self.index:
@@ -132,6 +135,8 @@ def retrieval_novelty(graph, node, novelty):
         return novelty
     age = max(0, graph.clock - graph.last_access(node))
     decay = graph.memory.decay or .88  # same fallback as induced recall
+    if graph.memory.half_life and node in graph.memory.slot:
+        decay = graph.memory.rates[graph.memory.slot[node]]
     return novelty * (1. - decay ** age)
 
 

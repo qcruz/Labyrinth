@@ -81,7 +81,7 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(g.stats['actions'],2094)
         self.assertEqual(g.stats['auto_actions'],24)
         self.assertEqual(g.stats['sandbox_completed'],2)
-        self.assertEqual(g.saved_scale, 'activation_use_v11_unified')
+        self.assertEqual(g.saved_scale, 'activation_use_v13_unified')
         self.assertTrue(10 <= state['since_sandbox'] <= 70)
         self.assertEqual([w['counts']['actions'] for w in state['windows']
                           if w['mode']=='sandbox'],[12,12])

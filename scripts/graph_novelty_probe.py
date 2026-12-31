@@ -15,7 +15,7 @@ from src.environments.graph_reading import Factoids
 from src.world_model.activation_tail import FORECAST_TOLERANCE, timing_match
 from src.world_model.novelty import (NoveltyPaths, RECENCY_WEIGHT,
                                      UNFAMILIARITY_WEIGHT, UNCERTAINTY_WEIGHT)
-from src.world_model.potential import SUBMIT, WIDTH, prediction_precision
+from src.world_model.potential import SUBMIT, WIDTH, prediction_precision, lag_spread
 
 
 # Preserve the v10 reference formula for the historical comparison.
@@ -82,7 +82,7 @@ def measure(g, data, learn=False):
         edge = g.rows.get((previous,1),{}).get(b)
         link = 1/math.sqrt(1+edge[0]) if edge else 1.
         if learn:
-            votes = [p[3] for p in g.memory._pending.get(b, ())]
+            votes = [(p[3],p[5]) for p in g.memory._pending.get(b, ())]
         else:
             # Restrict the frozen forecast calculation to the observed byte.
             best = {}
@@ -98,9 +98,11 @@ def measure(g, data, learn=False):
                 if e[1] < 1e-6:
                     continue
                 error = abs(g.memory.decay ** (g.clock-g._sources[src]) / e[1] - 1)
+                error = max(0.,error-(1.-g.memory.decay**(2*lag_spread(e))))
                 if error <= FORECAST_TOLERANCE:
-                    votes.append(timing_match(error)*prediction_precision(e))
-        support = sum(votes)/(1+len(votes))
+                    match = timing_match(error)
+                    votes.append((match*prediction_precision(e,g.chance_rate(b)),match))
+        support = sum(v for v,_ in votes)/(1+sum(m for _,m in votes))
         g.clock += 1
         rows.append(features(g,active,support,link))
         if learn:

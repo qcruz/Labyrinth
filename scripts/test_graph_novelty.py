@@ -107,6 +107,7 @@ class NoveltyTests(unittest.TestCase):
             g.promote(item, 'test')
         old, new, event = range(g.next_id-3, g.next_id)
         g.use[old] = 1000
+        g.clock = 100000  # frequent history, modest per-tick baseline
         for n in (old, new, event):
             g.connect(90, 1, n)
         g.activate(90)

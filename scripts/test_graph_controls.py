@@ -82,7 +82,9 @@ class GraphControls(unittest.TestCase):
         scores = []
         for _ in range(4):
             self.run_controls(r, 'scan')
-            g.memory.forward[g.memory.slot[SCAN]] = 946.
+            g.memory.forward[g.memory.slot[SCAN]] = 1.
+            # Hold the development allowance constant when isolating fatigue.
+            g.memory.uncertainty[SCAN] = 0.
             g.memory._base = None
             with patch('src.world_model.activation_tail.effective_novelty', return_value={}):
                 scores.append(g.potentials()[SCAN])
@@ -93,7 +95,8 @@ class GraphControls(unittest.TestCase):
             r = self.reader(page)
             self.run_controls(r, 'appendActiveCompound','decompose')
             self.assertEqual(r.buffer,r.raw)
-            self.assertEqual(set(r.graph.induced),set(r.raw) | {r.graph.literal[r.raw]})
+            self.assertEqual(set(r.graph.induced),set(r.raw))
+            self.assertIn(r.graph.literal[r.raw],r.graph._sources)
             with patch.object(r.graph.random,'choice',return_value=ord('X')):
                 self.run_controls(r,'clear','appendRandom')
             self.assertEqual(r.buffer,b'X')
@@ -111,12 +114,12 @@ class GraphControls(unittest.TestCase):
         before = g.clock
         self.run_controls(r, 'appendOldest')
         self.assertEqual(r.buffer, b'rol')
-        self.assertEqual(g.clock, before + 1)
-        self.assertEqual(g.last_recall[node], (g.clock, CONTROL_ID['appendOldest']))
-        self.assertEqual(g.last[node], 0)
-        self.assertEqual(g.use[node], 1)
+        self.assertEqual(g.clock, before + 4)
+        self.assertEqual(g.last_recall[node], (before+1, CONTROL_ID['appendOldest']))
+        self.assertEqual(g.last[node], g.clock)
+        self.assertEqual(g.use[node], 2)
         self.assertEqual(g.activation_use[node], 0)
-        self.assertNotIn(node, g._sources)
+        self.assertIn(node, g._sources)
         self.assertIn(f"write #{node} b'rol'", r.activation_log)
         self.assertNotEqual(r._oldest(literals=True), node)
         g.boundary()
@@ -133,7 +136,7 @@ class GraphControls(unittest.TestCase):
              patch('src.world_model.novelty.effective_novelty', return_value=cache)):
             self.run_controls(r, 'appendNovel', 'appendNovel')
             self.assertEqual(r.buffer, b'peaZ')
-            self.assertEqual(g.use[pea], 0)
+            self.assertEqual(g.use[pea], 1)
             self.assertEqual(cache[pea], 1.)
             g.clock = g.last_access(pea) + g.memory.half_life
             self.assertAlmostEqual(retrieval_novelty(g, pea, 1.), .5)
@@ -150,16 +153,59 @@ class GraphControls(unittest.TestCase):
         self.assertEqual(g.use[0], 0)
         self.assertNotIn(0, g._sources)
 
-    def test_emission_is_not_observed(self):
+    def test_emission_is_internal_and_does_not_retroactively_confirm(self):
         r = self.reader()
         g = r.graph
         g.connect(65,1,66)
         g.activate(65, external=True)
+        before = g.stats['external_bytes']
         self.run_controls(r,'appendPotential')
         self.assertEqual(r.buffer,b'B')
         self.assertEqual(g.rows[65,1][66][5:], [1,0])
-        self.assertEqual(g.use[66],0)
+        self.assertEqual(g.use[66],1)
         self.assertEqual(g.activity(66),1.)
+        self.assertIn(66,g.rows[CONTROL_ID['appendPotential'],1])
+        self.assertEqual(g.stats['external_bytes'],before)
+        self.assertEqual(g.stats['output_ticks'],1)
+
+    def test_emitted_sequence_preserves_order_and_only_external_input_earns_credit(self):
+        for page in ('upper','library'):
+            g = PotentialGraph(seed=13)
+            r = Reader(g, Page(page), streaming=True)
+            writer = CONTROL_ID['appendCompound']
+            g.promote(b'ABB', 'sleep_chunks')
+            g.connect(writer,1,65)
+            g.connect(65,1,66)
+            g.connect(66,1,66)
+            with patch.object(r,'_write',return_value=g.literal[b'ABB']):
+                self.run_controls(r,'appendCompound')
+            self.assertEqual(r.raw,b'S')
+            self.assertEqual(r.buffer,b'ABB')
+            self.assertEqual(g.stats['actions'],1)
+            self.assertEqual(g.stats['external_bytes'],1)
+            self.assertEqual(g.stats['output_ticks'],3)
+            self.assertEqual(g.stats['byte_trials'],0)
+            self.assertEqual(g.stats['reverse_mass'],0)
+            self.assertEqual(g.stats['novelty_direct'],0)
+            self.assertEqual(g.use[66],2)
+            self.assertEqual(g.use[g.literal[b'ABB']],1)
+            self.assertEqual(g.rows[writer,1][65][6],1)
+            self.assertEqual(g.rows[66,1][66][6],1)
+            self.assertEqual(g.impulse_clock,2)
+            self.assertIn(b'BB',g.literal)
+            self.run_controls(r,'submit')
+            self.assertIn(SUBMIT,g.rows[66,1])
+
+    def test_different_written_bytes_learn_distinct_submit_paths(self):
+        for b in (68,120):
+            r = self.reader()
+            g = r.graph
+            with patch.object(r,'_write',return_value=b):
+                self.run_controls(r,'appendRandom')
+            self.assertEqual(g.stats['reverse_mass'],0)
+            self.run_controls(r,'submit')
+            self.assertIn(b,g.rows[CONTROL_ID['appendRandom'],1])
+            self.assertIn(SUBMIT,g.rows[b,1])
 
     def test_last_byte_never_reads_context(self):
         r = self.reader()

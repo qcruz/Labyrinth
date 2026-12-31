@@ -137,13 +137,12 @@ class ScoringExperiment:
             self.first = self.tier = None
         self._trial()
 
-    def vote(self, dst, edge, error, weight):
+    def vote(self, dst, edge, error, weight, precision):
         if weight <= 1e-10:
             return
         v = self.votes.get(dst)
         if v is None:
             v = self.votes[dst] = [0.]*8
-        precision = (edge[6]+1)/(edge[5]+2) if len(edge)>6 else .5
         v[0] += weight
         v[1] += weight*(edge[7] if len(edge)>7 else 0.)
         v[2] += weight*edge[2]

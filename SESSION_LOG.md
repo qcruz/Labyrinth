@@ -2,6 +2,47 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 124 · Output memory and the usefulness of predictions
+
+**31 December 2026 · Graph only · activation_use_v13_unified**
+
+[Scoring equation](README.md#graph-scoring-equation) · [Graph design](docs/GRAPH_DESIGN.md) · [Byte trace at action 2,213](docs/reviews/byte-2213.html) · [Output probe](scripts/graph_output_probe.py)
+
+### What we observed
+
+The earlier trace compared live, deferred and v12 decisions. The v12 learner used structural discovery, delayed observation credit, adaptive timing and strict confirmation. The graph also started testing shared representations during sleep. Adaptive activation tails keep infrequent sources with confirmed use active longer. An alternative compound can activate through either constituent. Its outgoing predictions must earn credit independently. Shared successors, shared predecessors, overlapping tails and random pairs compete for the same space. Sleep can pool closely overlapping variable delays and preserves exact adjacency. The dashboard reports proposals, storage, activations, hits and use separately.
+
+At action 11,768 the v12 run had 265 passes, 96 unique questions passed and one win on tier 8, uppercase. External next-byte accuracy rose from 46.7% across the first 10,000 actions to 53.3% in the next 1,768. Random choices rose from 35.5% to 54.7%. The tier mix changed during that comparison. Shared-successor alternatives accounted for 9,131 path credits. There were no timing merges in 58,759 comparisons. Frequent use alone does not demonstrate transfer.
+
+At action 9,360 the agent submitted a single D. At 12,170 it wrote C, continued processing and submitted a longer string. A recurring unsuccessful sequence was suppressActive → appendRandom → appendConnected → submit. The last transition had 108 confirmations in 130 trials in the saved graph at action 12,232. We investigated how a reliable prediction could support an unsuccessful action.
+
+### Controlled checks on the frozen graph at action 12,571
+
+- Under v12, changing the emitted byte from D to x changed 25 forward values through recall. The tested lag-one rows and observed use histories remained identical.
+- In 20 forced repetitions without external bytes, all three control transitions gained predictive strength and realized novelty approached zero. Backward use remained unchanged.
+- In the first four bytes after Submit, mean discovery was 0.643 for 40 review prompts and 0.632 for 40 unseen prompts. New text did not show a clear early advantage.
+
+### Changes in v13
+
+1. A writer fires once and emits its literal as ordered internal byte ticks in the same world model. Repetitions and compound spans can form temporal paths. A write never replays the preceding buffer. It does not advance the question cursor, count as external prediction accuracy, or generate discovery credit. The worker checks space before each emitted byte. Long writes can cost more time and trigger more pressure sleeps.
+2. Confirmed internal transitions can receive realized discovery from the first continuous external read within 16 graph ticks. The strongest confirmed prediction can carry use back 16 edges. Both previously used four. The 0.8 discount remains. Prospective novelty still looks four hops ahead.
+3. Exploitation now multiplies focused support by `0.25 + 0.75 × (Q + (1 − Q) × U)`. Q is timing-weighted uncertainty and U is normalized activation use. The experimental 25% floor preserves a route for mature predictions that have earned little use. The raw forward forecast still measures prediction. The optional MLP remains separate. No question labels enter the scorer.
+
+### Verification and next review
+
+We ran 162 isolated regression tests successfully and checked the dashboard JavaScript syntax. The v13 probe forced the same controls and the same two output bytes for both prompt groups, reset transient state before each trajectory, alternated the order and retained learning within the disposable graph. It sampled prompts from the saved question schedule. The local database and checkpoint are excluded from version control.
+
+| Measurement | 40 reviews | 40 unseen prompts |
+|---|---:|---:|
+| Discovery over bytes 1–4 | 0.638 | 0.625 |
+| Discovery over bytes 5–16 | 0.540 | 0.526 |
+| Mean Submit use gained | 0.894 | 0.525 |
+| Mean total reverse mass gained | 20.02 | 20.66 |
+
+On one repeated prefix, discovery over bytes 5–16 fell from 0.369 to 0.235 by repetition 16. In a separate internal-only phase, 80 actions produced 40 internal ticks, 41,263 edge confirmations, zero external bytes and zero new reverse mass. The graph still learns its own transitions. The new score reduces the influence of mature paths with low use. The probe forced the actions, so it cannot establish whether the agent will choose better ones.
+
+**Open question.** The longer window did not establish a novelty advantage for unseen prompts. On a fresh dashboard run, check whether the agent preserves a correct single byte through Submit, how often extra writes occur, and whether useful control paths transfer across prompts. Compare action throughput, pressure sleeps, external byte accuracy and random choices at equivalent tiers. The existing worker was left untouched. Resuming retains learned graph evidence and resets incompatible scoring histories.
+
 ## Session 123 · From discovery to reusable knowledge
 
 **29 December 2026 · Graph only · activation_use_v11** · [Roadmap](ROADMAP.md) · [Review template](docs/review_template.md) · [Technical details](docs/GRAPH_DESIGN.md#development-during-sleep)

@@ -15,4 +15,7 @@ def reinforce_path(graph, path, value):
             edge.extend([0.] * (_USE+1-len(edge)))
         edge[_USE] += mass
         graph.activation_use[src] += mass
+        event = graph.events.get(src)
+        if event and len(event) == 4:
+            graph.stats['or_'+event[3]+'_credited'] += 1
         graph.stats['reverse_mass'] += mass
