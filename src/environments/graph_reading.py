@@ -229,9 +229,10 @@ class Reader(BufferControls):
         g = self.graph
         if self._read_next and len(self.raw) < len(self._input):
             byte = self._input[len(self.raw)]
-            self.raw += bytes([byte])
             formed = g.stats['formed']
-            g.activate(byte, external=True)
+            prefix = self.raw + bytes([byte])
+            g.activate(byte, external=True, prefix=prefix)
+            self.raw = prefix
             if self._discovery is not None:
                 self._discovery[3] += g.stats['formed'] - formed
             self._log(byte)
@@ -308,6 +309,10 @@ class Reader(BufferControls):
             g.stats['written_bytes'] += len(emitted)
         g.fire(i, recall=self.recall)
         self._log(CONTROLS[i])
+        if emitted:
+            self._log(f'write #{next(iter(self.recall))} {emitted!r}')
+        elif self.recall:
+            self._log('recall ' + ' '.join(f'#{n}' for n in self.recall))
         self.question_steps += 1
 
         if self.telemetry is not None:

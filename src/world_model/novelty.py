@@ -90,7 +90,7 @@ class NoveltyPaths:
             return
         self.updated = graph.clock
         uses = np.fromiter((graph.use[n] for n in self.ids), dtype=float)
-        age = graph.clock - np.fromiter((graph.last[n] for n in self.ids), dtype=float)
+        age = graph.clock - np.fromiter((graph.last_access(n) for n in self.ids), dtype=float)
         # A never-activated node has no recent trace, even if just promoted.
         trace = np.where(uses > 0, graph.memory.decay ** np.maximum(age, 0.), 0.)
         # Internal emissions must not make their own writer look rested.
@@ -125,6 +125,15 @@ def reachable_novelty(graph):
         graph.novelty_paths = paths = NoveltyPaths(graph)
     paths.update(graph)
     return paths.reachable
+
+def retrieval_novelty(graph, node, novelty):
+    """Apply current access recency only to the writer's choice of literal."""
+    if not graph.use[node] and node not in graph.last_recall:
+        return novelty
+    age = max(0, graph.clock - graph.last_access(node))
+    decay = graph.memory.decay or .88  # same fallback as induced recall
+    return novelty * (1. - decay ** age)
+
 
 def effective_novelty(graph):
     """Return the cached scoring blend, keeping reach separate for telemetry."""

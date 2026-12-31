@@ -93,13 +93,62 @@ class GraphControls(unittest.TestCase):
             r = self.reader(page)
             self.run_controls(r, 'appendActiveCompound','decompose')
             self.assertEqual(r.buffer,r.raw)
-            self.assertEqual(set(r.graph.induced),set(r.raw))
+            self.assertEqual(set(r.graph.induced),set(r.raw) | {r.graph.literal[r.raw]})
             with patch.object(r.graph.random,'choice',return_value=ord('X')):
                 self.run_controls(r,'clear','appendRandom')
             self.assertEqual(r.buffer,b'X')
             self.run_controls(r,'submit')
             self.assertEqual(r.env.sent,[b'X'])
             self.assertFalse(r.buffer)
+
+    def test_oldest_writer_rotates_after_compound_recall(self):
+        r = self.reader()
+        g = r.graph
+        g.promote(b'rol', 'sleep_chunks')
+        node = g.literal[b'rol']
+        g.use[node] = 1
+        g.last[node] = 0
+        before = g.clock
+        self.run_controls(r, 'appendOldest')
+        self.assertEqual(r.buffer, b'rol')
+        self.assertEqual(g.clock, before + 1)
+        self.assertEqual(g.last_recall[node], (g.clock, CONTROL_ID['appendOldest']))
+        self.assertEqual(g.last[node], 0)
+        self.assertEqual(g.use[node], 1)
+        self.assertEqual(g.activation_use[node], 0)
+        self.assertNotIn(node, g._sources)
+        self.assertIn(f"write #{node} b'rol'", r.activation_log)
+        self.assertNotEqual(r._oldest(literals=True), node)
+        g.boundary()
+        self.assertNotEqual(r._oldest(literals=True), node)
+
+    def test_novel_writer_uses_live_access_even_with_cached_novelty(self):
+        from src.world_model.novelty import retrieval_novelty
+        r = self.reader()
+        g = r.graph
+        g.promote(b'pea', 'sleep_chunks')
+        pea = g.literal[b'pea']
+        cache = {pea: 1., 90: .4}
+        with (patch.object(g, 'potentials', return_value={pea: 1., 90: .1}),
+             patch('src.world_model.novelty.effective_novelty', return_value=cache)):
+            self.run_controls(r, 'appendNovel', 'appendNovel')
+            self.assertEqual(r.buffer, b'peaZ')
+            self.assertEqual(g.use[pea], 0)
+            self.assertEqual(cache[pea], 1.)
+            g.clock = g.last_access(pea) + g.memory.half_life
+            self.assertAlmostEqual(retrieval_novelty(g, pea, 1.), .5)
+            self.assertEqual(r.apply(CONTROL_ID['appendNovel']), b'pea')
+
+    def test_writer_cannot_sustain_its_own_recall(self):
+        r = self.reader()
+        g = r.graph
+        writer = CONTROL_ID['appendPotential']
+        g.fire(writer, recall={0: 1.})
+        g.fire(writer, recall={0: 1.})
+        self.assertLess(g.induced[0][0], 1.)
+        self.assertEqual(g.last_access(0), g.clock)
+        self.assertEqual(g.use[0], 0)
+        self.assertNotIn(0, g._sources)
 
     def test_emission_is_not_observed(self):
         r = self.reader()
@@ -240,24 +289,23 @@ class GraphControls(unittest.TestCase):
         for i in range(1, 200):  # start at 1 to avoid self-edge 0->0
             g.connect(0, 1, i)
         g.sleep()
-        self.assertEqual(g.stats['removed'], 4)
-        # 0.75% of 199 rounds to one edge (the weakest).
-        self.assertEqual(g.stats['edges_trimmed'], 1)
-        self.assertEqual(g.links, 198)
+        self.assertEqual(g.stats['removed'], 80)
+        self.assertEqual(g.stats['edges_trimmed'], 40)
+        self.assertEqual(g.links, 159)
         # Verify stale edges get trimmed: weakest edge is removed each cycle.
         for i in range(200, 210):
             g.rows[0, 1][i] = [0.01, 0.01, 0.0, 0.0]  # already stale
             g.links += 1
         g.sleep()
-        # Stale edge is the weakest, so it gets trimmed first (1 per cycle).
-        self.assertGreater(g.stats['edges_trimmed'], 1)
+        self.assertEqual(g.stats['edges_trimmed'], 74)
 
     def test_sleep_preserves_controls(self):
         r = self.reader()
         for _ in range(300):
             r.step()
         r.graph.sleep()
-        self.assertTrue(set(CONTROLS).issubset(r.graph.last))
+        self.assertTrue(set(ACTIVE_CONTROLS).issubset(r.graph.last))
+        self.assertTrue(INACTIVE_CONTROLS.isdisjoint(r.graph.last))
         self.assertEqual(r.graph.stats['actions'],300)
 
 

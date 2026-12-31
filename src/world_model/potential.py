@@ -1,6 +1,6 @@
 """Graph-only learner. One clock tick per byte, control or internal event."""
 from collections import Counter, defaultdict
-from heapq import nsmallest
+from heapq import heapify, heappop, nsmallest
 import numpy as np
 from math import exp, log, log1p, sqrt
 from random import Random
@@ -68,6 +68,7 @@ STATE_NODES = {BUFFER_EMPTY: 'bufferEmpty', BUFFER_NONEMPTY: 'bufferNonempty',
 BASE = 260
 WINDOW = 6
 WIDTH = 32
+MAX_LITERAL_BYTES = 48 * 1024 * 1024
 MAX_EVENTS_PER_TICK = 8
 FORM_THRESHOLD = 4  # co-occurrences before compound node forms
 
@@ -83,6 +84,32 @@ _CREATED = 4
 # confirmations predate tracking and cannot supply a denominator.
 _TRIALS, _HITS, _REALIZED, _USE = 5, 6, 7, 8
 REALIZED_RATE = .2
+# The row lag is a stable address. Only variable-delay edges need moments.
+_LAG_MEAN, _LAG_M2 = 9, 10
+MAX_LAG_OFFSET = 6
+
+
+def lag_center(edge, anchor):
+    return edge[_LAG_MEAN] if isinstance(edge, list) and len(edge)>_LAG_M2 else anchor
+
+
+def lag_spread(edge):
+    if not isinstance(edge, list) or len(edge) <= _LAG_M2:
+        return 0.
+    return sqrt(max(0., edge[_LAG_M2] / edge[_EW]))
+
+
+def record_lag(edge, anchor, distance):
+    # Welford update after incrementing the ordinary occurrence count.
+    if len(edge) <= _LAG_M2:
+        if distance == anchor:
+            return
+        edge.extend([0.] * (_LAG_MEAN-len(edge)))
+        edge.extend([float(anchor), 0.])
+    delta = distance - edge[_LAG_MEAN]
+    edge[_LAG_MEAN] += delta / edge[_EW]
+    edge[_LAG_M2] += delta * (distance - edge[_LAG_MEAN])
+
 
 
 def reinforce_observation(edge, value):
@@ -99,6 +126,7 @@ def edge_weight(edge):
     return (hits + 1.) / (edge[_TRIALS] + 2.) * (1. + log1p(hits))
 
 
+DEVELOPMENT_TICKS = 8000
 RETENTION_SMOOTHING = 128  # graph ticks, including observations and controls
 LEGACY_AGE = 2048  # estimated exposure for checkpoints without creation times
 
@@ -122,13 +150,21 @@ def relative_use(mass, opportunities):
 
 def retention(use, observations, hits, trials, age):
     # No evidence of reliability until a forecast is actually confirmed.
-    return (.50 * relative_use(use, observations) + .30 * hits / (trials + 2.)
-            + .20 * usage_rate(observations, age))
+    return (.60 * relative_use(use, observations) + .30 * hits / (trials + 2.)
+            + .10 * usage_rate(observations, age))
+
+
+def unsupported(edge, lag, clock):
+    """Retire only distant singletons with no confirmation or path credit."""
+    return (lag > 3 and isinstance(edge, list) and len(edge) > _CREATED
+            and edge[_EW] == 1 and clock-edge[_CREATED] >= 32 and not edge[_EC]
+            and (len(edge) <= _HITS or not edge[_HITS])
+            and (len(edge) <= _USE or not edge[_USE]))
 
 
 def sleep_priority(score, age):
     """Temporary retention credit measured in graph ticks, independent of sleep count."""
-    development = .05 * 2. ** (-max(0, age) / 8000.)
+    development = .05 * 2. ** (-max(0, age) / DEVELOPMENT_TICKS)
     return score + (1. - score) * development
 
 
@@ -153,17 +189,22 @@ def ew(edge):
     return edge[_EW] if isinstance(edge, list) else float(edge)
 
 
+class CapacityStop(RuntimeError):
+    """A complete observation cannot fit after consolidation."""
+
+
 class PotentialGraph:
-    def __init__(self, limit=46000, edge_limit=1200000, edge_cap=2048,
+    def __init__(self, limit=65536, edge_limit=3000000, edge_cap=3072,
                  exploration=DEFAULT_EXPLORATION, spontaneous=.15, seed=None, half_life=16,
-                 form_threshold=FORM_THRESHOLD, sleep_trim=1.0, control_cap=None):
+                 form_threshold=FORM_THRESHOLD, sleep_trim=20.0, control_cap=None, edge_trim=20.0):
         # Accept legacy edge_limit and spontaneous keywords from older snapshots.
         self.limit, self.edge_cap = limit, edge_cap
-        self.control_cap = control_cap
+        self.control_cap = min(100000, edge_cap*2) if control_cap is None else control_cap
         self.max_edges = edge_cap  # per-node incoming edge cap, adjustable
         self.exploration = min(1.,max(0.,exploration))
         self.form_threshold = form_threshold
         self.sleep_trim = sleep_trim
+        self.edge_trim = edge_trim
         self.random = Random(seed)
         self.memory = ActivationTail(half_life)
         # Internal writes cannot age their own actuator. Keep the ordinary
@@ -172,8 +213,11 @@ class PotentialGraph:
         self.impulses = {}
         self.clock = self.links = 0
         self.next_id = BASE
-        self.last = dict.fromkeys(range(BASE), 0)
-        self.last.update(dict.fromkeys(CONTROLS, 0))
+        # Historical control IDs stay decodable without seeding dormant nodes.
+        self.last = dict.fromkeys(range(256), 0)
+        self.last.update(dict.fromkeys(ACTIVE_CONTROLS, 0))
+        # Separate recency from observed evidence. At most one marker per live node.
+        self.last_recall = {}  # node -> (graph tick, recalling control)
         self.created = dict.fromkeys(self.last, 0)
         self.use = Counter()
         self.activation_use = Counter()
@@ -203,6 +247,7 @@ class PotentialGraph:
 
     def index(self):
         self.novelty_paths = None
+        self.literal_bytes = sum(map(len, self.chunks.values()))
         self.literal = {raw: i for i, raw in self.chunks.items()}
         self.pairs = {key: i for i, key in self.events.items()}
         self.by_endpoint = defaultdict(list)
@@ -229,7 +274,11 @@ class PotentialGraph:
                 # Learned chunk lags refer to the beginning of the sequence.
                 end = self.clock - (len(self.chunks[dst])-1 if dst in self.chunks else 0)
                 for src, lag, node in self.by_endpoint.get(dst, ()):
-                    if node not in seen and self._sources.get(src) == end - lag:
+                    tick = self._sources.get(src)
+                    if node in seen or tick is None:
+                        continue
+                    edge = self.rows.get((src, lag), {}).get(dst)
+                    if self.lag_matches(edge, lag, end-tick):
                         matches.append((lag, node))
                         seen.add(node)
             frontier = [n for _, n in sorted(matches)[:MAX_EVENTS_PER_TICK-len(found)]]
@@ -267,10 +316,34 @@ class PotentialGraph:
 
     @staticmethod
     def lag_window(lag):
-        # Short transitions remain distinct on both sides of the boundary.
-        if lag <= 3:
+        # Candidate lookup only. Adjacency has distinct composition semantics.
+        if lag <= 1:
             return (lag,)
-        return range(max(4, lag - 3), lag + 4)
+        return range(max(2, lag-MAX_LAG_OFFSET), lag+MAX_LAG_OFFSET+1)
+
+    @staticmethod
+    def lag_matches(edge, anchor, distance):
+        if distance <= 1 or anchor == 1:
+            return distance == anchor
+        if abs(distance-anchor) > MAX_LAG_OFFSET:
+            return False
+        if not isinstance(edge, list) or len(edge) <= _LAG_M2:
+            return anchor == distance
+        return abs(distance-edge[_LAG_MEAN]) <= .5 + 2*lag_spread(edge)
+
+    def timed_edges(self, source, distance):
+        """One matching edge per destination for forecasts and induced recall."""
+        best = {}
+        for anchor in self.lag_window(distance):
+            row = self.rows.get((source, anchor))
+            if not row:
+                continue
+            for dst, edge in row.items():
+                if not self.lag_matches(edge, anchor, distance):
+                    continue
+                if dst not in best or ew(edge) > ew(best[dst][1]):
+                    best[dst] = (anchor, edge)
+        return best
 
     def connect(self, source, distance, dest):
         """Single observation outside a batched activation."""
@@ -279,28 +352,51 @@ class PotentialGraph:
         self.novelty_paths = None
         self.memory._base = self.memory.features = None
 
-    def _observe_edge(self, source, distance, dest):
+    def _admit_new(self, source, lag):
+        # Only sample new distant compound links. Never sample reinforcement.
+        if lag <= 3 or source < BASE or not self.memory.half_life:
+            return True
+        slot = self.memory.slot.get(source)
+        level = (float(self.memory.activation[slot]) if slot is not None
+                 else self.memory.decay ** (lag-1))
+        if self.random.random() < level:
+            return True
+        self.stats['formation_skipped'] += 1
+        return False
+
+    def _observe_edge(self, source, distance, dest, *, sample=False):
         if distance < 1:
             raise ValueError("Edges require a positive lag")
+        # Admit small timing variations even before an exact edge has
+        # variance. Distinct delay modes can still form separate edges.
+        existing_lag = None
+        nearest = float('inf')
+        for check_lag in self.lag_window(distance):
+            row = self.rows.get((source, check_lag))
+            if not row or dest not in row:
+                continue
+            candidate = row[dest]
+            delta = abs(distance-lag_center(candidate, check_lag))
+            if delta < nearest and (distance == check_lag or delta <= 1. + 2*lag_spread(candidate)):
+                existing_lag, nearest = check_lag, delta
+                if not delta:
+                    break
+
+        if sample and existing_lag is None and not self._admit_new(source, distance):
+            return None
+        return self._record_edge(source, distance, dest, existing_lag)
+
+    def _record_edge(self, source, distance, dest, existing_lag):
         # Get source activation level for the activation_center field.
         src_act = self.memory.decay ** (distance - 1)
         if self.memory.half_life and source in self.memory.slot:
             src_act = float(self.memory.activation[self.memory.slot[source]])
 
-        # Use the same temporal resolution for formation and prediction.
-        existing_row = None
-        existing_lag = None
-        for check_lag in self.lag_window(distance):
-            row = self.rows.get((source, check_lag))
-            if row and dest in row:
-                existing_row = row
-                existing_lag = check_lag
-                break
-
-        if existing_row is not None:
+        if existing_lag is not None:
             # Reinforce existing edge.
-            edge = existing_row[dest]
+            edge = self.rows[source, existing_lag][dest]
             edge[_EW] += 1.0
+            record_lag(edge, existing_lag, distance)
             alpha = 0.1
             edge[_EAC] += alpha * (max(src_act, 0.01) - edge[_EAC])
             edge[_EA] = 1.0
@@ -317,6 +413,82 @@ class PotentialGraph:
             self.stats['edge_candidates'] += 1
             existing_lag = distance
         return existing_lag
+
+    def _observe_capped(self, dest, ordered, limit, external):
+        """Reinforce matches first, then allocate only surviving new edges.
+
+        All first observations have the same age and evidence. Their priority
+        therefore decreases with lag, then source ID. The first loss rules
+        out every remaining newcomer, even when an older edge was displaced.
+        """
+        incoming = self.in_edges[dest]
+        if (len(incoming) != self.in_count[dest] or
+                any(dest not in self.rows.get(key, ()) for key in incoming)):
+            incoming = self._repair_incoming(dest)
+            if len(incoming) > limit:
+                # Repair can uncover additional live edges. Reinforce them
+                # before returning to the ordinary over-cap ranking path.
+                for src, tick in self._sources.items():
+                    anchor = self._observe_edge(src, self.clock-tick, dest, sample=True)
+                    if external and dest < BASE and anchor is not None:
+                        self.read_pairs.add((src, anchor, dest))
+                self.trim_incoming(dest)
+                return
+        matches = {}
+        for src, anchor in incoming:
+            tick = self._sources.get(src)
+            if tick is None:
+                continue
+            lag = self.clock - tick
+            if (lag == 1) != (anchor == 1) or abs(lag-anchor) > MAX_LAG_OFFSET:
+                continue
+            edge = self.rows[src, anchor][dest]
+            delta = abs(lag-lag_center(edge, anchor))
+            if anchor != lag and delta > 1. + 2*lag_spread(edge):
+                continue
+            if src not in matches or (delta, anchor) < matches[src]:
+                matches[src] = (delta, anchor)
+
+        # Preserve the source iteration order for stochastic compound formation.
+        record_read = external and dest < BASE
+        if matches:
+            for src, tick in self._sources.items():
+                if src in matches:
+                    anchor = matches[src][1]
+                    self._record_edge(src, self.clock-tick, dest, anchor)
+                    if record_read:
+                        self.read_pairs.add((src, anchor, dest))
+
+        vacancies = limit - len(incoming)
+        weakest = [(edge_usefulness(self.rows[key][dest], key[1], self.clock),
+                    -key[1], -key[0]) for key in incoming]
+        heapify(weakest)
+        fresh = retention(0., 1., 0., 0., 0)
+        discard = []
+        admitted = filtered = 0
+        for src, lag in ordered:
+            if src in matches:
+                continue
+            if admitted >= vacancies:
+                if not weakest or (fresh / sqrt(lag), -lag, -src) <= weakest[0]:
+                    break
+            if not self._admit_new(src, lag):
+                filtered += 1
+                continue
+            if admitted >= vacancies:
+                _, neg_lag, neg_src = heappop(weakest)
+                discard.append((-neg_src, -neg_lag))
+            self._record_edge(src, lag, dest, None)
+            if record_read:
+                self.read_pairs.add((src, lag, dest))
+            admitted += 1
+
+        skipped = len(ordered) - len(matches) - admitted - filtered
+        self.stats['edge_candidates'] += skipped
+        self.stats['edge_rejected'] += skipped
+        self.stats['edge_allocations_avoided'] += skipped
+        if discard:
+            self._discard_incoming(dest, incoming, discard)
 
     def trim_incoming(self, dest):
         """Rank all observations for this destination after reinforcement."""
@@ -338,6 +510,9 @@ class PotentialGraph:
             if len(incoming) <= limit:
                 return
             discard = self._rank_discard(dest, incoming, len(incoming) - limit)
+        self._discard_incoming(dest, incoming, discard)
+
+    def _discard_incoming(self, dest, incoming, discard):
         excess = len(discard)
         rejected = 0
         for key in discard:
@@ -421,9 +596,12 @@ class PotentialGraph:
     def promote(self, key, source):
         if len(self.last) >= self.limit:
             return
+        if isinstance(key, bytes) and self.literal_bytes + len(key) > MAX_LITERAL_BYTES:
+            return
         i = self.next_id
         self.next_id += 1
         if isinstance(key, bytes):
+            self.literal_bytes += len(key)
             self.chunks[i] = key
             self.literal[key] = i
         else:
@@ -452,7 +630,12 @@ class PotentialGraph:
         induced = self.induced.get(node, (0., 0))[0]
         return max(observed, induced) * (1. - self.attenuation.get(node, 0.))
 
-    def _advance_impulses(self, recall):
+    def last_access(self, node):
+        marker = self.last_recall.get(node)
+        return max(self.last[node], marker[0]) if marker else self.last[node]
+
+    def _advance_impulses(self, recall, control):
+        writing = CONTROLS.get(control, '').startswith('append')
         decay = self.memory.decay or .88
         self.induced = {n:(v*decay, tick) for n,(v,tick) in self.induced.items()
                         if v*decay > .001 and n in self.last and n not in self.broken_events}
@@ -461,12 +644,51 @@ class PotentialGraph:
         for n, strength in items:
             if n not in self.last or n in self.broken_events or n in CONTROLS or n in STATE_NODES:
                 continue
-            self.attenuation.pop(n, None)
-            self.induced[n] = (min(1., max(self.activity(n), strength)), self.clock)
+            if strength <= 0:
+                continue
+            self.last_recall[n] = (self.clock, control)
+            if writing and n in self.induced:
+                # A copy of an internally active node records access but cannot
+                # keep its own signal alive or undo an explicit suppression.
+                strength = self.induced[n][0]
+            else:
+                self.attenuation.pop(n, None)
+                strength = min(1., max(self.activity(n), strength))
+            self.induced[n] = (strength, self.clock)
             if n not in self.memory.slot:
                 self.memory.register(n, self.last[n])
 
-    def activate(self, i, external=False, *, recall=(), score_next=True):
+    def reserve_literals(self, prefix):
+        """Reserve one complete observation before changing the graph clock."""
+        if len(prefix)-1 > self.limit-sum(n < BASE for n in self.last) or len(prefix) * (len(prefix)+1)//2-1 > MAX_LITERAL_BYTES:
+            raise CapacityStop("input suffixes exceed the graph budget")
+        while True:
+            missing = payload = 0
+            for start in range(len(prefix)-1):
+                if prefix[start:] not in self.literal:
+                    missing += 1
+                    payload += len(prefix)-start
+            if len(self.last)+missing <= self.limit and self.literal_bytes+payload <= MAX_LITERAL_BYTES:
+                return
+            before = len(self.last)
+            self.sleep(pressure=True)
+            self.stats['node_pressure_sleeps'] += 1
+            if len(self.last) >= before:
+                raise CapacityStop("input suffixes exceed the graph budget")
+
+    def activate(self, i, external=False, *, recall=(), score_next=True, prefix=None):
+        if prefix is not None:
+            self.reserve_literals(prefix)
+            if external and len(prefix)>1 and self.memory.half_life:
+                # Read the prior forward vector before observing the new byte.
+                # An unsupported prediction counts as a miss. Ties use byte ID.
+                slots, forward = self.memory.slot, self.memory.forward
+                best = max(range(256), key=lambda b: forward[slots[b]] if b in slots else 0.)
+                self.stats['byte_trials'] += 1
+                self.stats['byte_trial_edges'] += self.links
+                self.stats['byte_trial_nodes'] += len(self.last)
+                if best == i and i in slots and forward[slots[i]] > 0:
+                    self.stats['byte_hits'] += 1
         self.clock += 1
         if external or i in CONTROLS:
             self.impulse_clock += 1
@@ -476,12 +698,12 @@ class PotentialGraph:
                 self.impulses[i] = (self.impulse_clock, load + 1.)
         if self.focus:
             self.focus = {n:w*.88 for n,w in self.focus.items() if abs(w)>.02}
-        self._advance_impulses(recall)
+        self._advance_impulses(recall, i)
         self.induced.pop(i, None)
         self.attenuation.pop(i, None)
         active = [i]
         if 0 <= i < 256:
-            self.tail = (self.tail + bytes([i]))[-WIDTH:]
+            self.tail = prefix if prefix is not None else (self.tail + bytes([i]))[-WIDTH:]
             for size in range(len(self.tail), 1, -1):
                 chunk = self.literal.get(self.tail[-size:])
                 if chunk is not None:
@@ -498,22 +720,43 @@ class PotentialGraph:
             length = len(self.chunks[active[1]]) if len(active) > 1 else 1
             observation = self.memory.discovery(i, length, edge[_EW] if edge else 0.)
         # The new pair can activate immediately but cannot predict its own birth.
-        if external and self.previous_input is not None:
+        if prefix is not None:
+            # Discovery above used only pre-existing matches. Every suffix
+            # now fires once, sharing the ordinary literal ID and edge rows.
+            del active[1:]
+            for start in range(len(prefix)-1):
+                raw = prefix[start:]
+                if raw not in self.literal:
+                    self.promote(raw, 'input_pairs' if len(raw)==2 else 'input_chunks')
+                    self.stats['read_formed'] += 1
+                active.append(self.literal[raw])
+        elif external and self.previous_input is not None:
             pair = bytes((self.previous_input, i))
             if pair not in self.literal and len(self.last) < self.limit:
                 self.promote(pair, 'input_pairs')
                 self.stats['read_formed'] += 1
-                if len(active) == 1:
+                if len(active) == 1 and pair in self.literal:
                     active.append(self.literal[pair])
         self.previous_input = i if external else None
         has_chunk = len(active) > 1 and active[1] in self.chunks
         matches = self._match_events(active)
         active.extend(matches)
         self.stats['event_matches'] += len(matches)
+        ordered = None
         for dest in active:
             self.last[dest] = self.clock
             self.use[dest] += 1
-            if has_chunk and dest == i and i != active[1]:
+            if prefix is not None and dest in self.chunks:
+                # One adjacent predecessor at the literal start. Avoid a
+                # Cartesian product of overlapping suffixes on every byte.
+                width = len(self.chunks[dest])
+                if width < len(prefix):
+                    src = prefix[-width-1]
+                    if self._sources.get(src) == self.clock-width:
+                        self._observe_edge(src, 1, dest)
+                        self.trim_incoming(dest)
+                continue
+            if prefix is None and has_chunk and dest == i and i != active[1]:
                 for src in self._tick_active:
                     if 0 <= src < 256 and self._sources.get(src) == self.clock - 1:
                         matched = self._observe_edge(src, 1, dest)
@@ -525,11 +768,18 @@ class PotentialGraph:
             # Predict a literal compound at its START. It becomes a source
             # only when its final byte has actually been observed.
             offset = len(self.chunks[dest])-1 if dest in self.chunks else 0
+            limit = self.control_cap if self.control_cap and dest in ACTIVE_CONTROLS else self.max_edges
+            if not offset and limit and len(self._sources) > limit and self.in_count[dest] <= limit:
+                if ordered is None:
+                    ordered = sorted(((src, self.clock-tick) for src, tick in self._sources.items()),
+                                     key=lambda pair: (pair[1], pair[0]))
+                self._observe_capped(dest, ordered, limit, external)
+                continue
             for src, src_tick in self._sources.items():
                 lag = self.clock - src_tick - offset
                 if lag < 1:
                     continue
-                matched = self._observe_edge(src, lag, dest)
+                matched = self._observe_edge(src, lag, dest, sample=True)
                 if external and dest < BASE and matched is not None:
                     self.read_pairs.add((src, matched, dest))
             self.trim_incoming(dest)
@@ -560,14 +810,7 @@ class PotentialGraph:
             lag = self.clock + 1 - src_tick
             if lag < 1:
                 continue
-            merged = {}
-            for check_lag in self.lag_window(lag):
-                row = self.rows.get((src, check_lag))
-                if row:
-                    for dest, edge in row.items():
-                        w = ew(edge)
-                        if dest not in merged or w > ew(merged[dest]):
-                            merged[dest] = edge
+            merged = {dst: edge for dst, (_, edge) in self.timed_edges(src, lag).items()}
             if merged:
                 total = sum(ew(e) for e in merged.values())
                 if total > 0:
@@ -710,11 +953,32 @@ class PotentialGraph:
         if i in CONTROLS:
             self.stats[CONTROLS[i]] += 1
 
-    def _drop_nodes(self, budget, *, sleeping=False):
+    def chance_rate(self, dst):
+        """Chance of observing this destination on a random tick of its life."""
+        lifetime = max(1, self.clock - self.created[dst] + int(dst >= BASE))
+        return min(1., self.use[dst] / lifetime)
+
+    def below_chance(self, dst, edge):
+        # A conservative margin prevents a few missed rare events from
+        # triggering automatic deletion. This is a heuristic, not a p-value.
+        if (not isinstance(edge, list) or len(edge) <= _HITS or
+                self.clock-edge[_CREATED] < 32 or edge[_TRIALS] < 8):
+            return False
+        p = self.chance_rate(dst)
+        expected = edge[_TRIALS]*p
+        return expected-edge[_HITS] > 2*sqrt(expected*(1.-p))
+
+    def retention_order(self, *, sleeping=True):
+        """Return weakest first and the subset eligible for early recycling."""
+        connected = set()
         # Score each learned node independently. A surviving parent with a
         # missing constituent goes dormant and competes again at the next sleep.
         strength, hits, trials = Counter(), Counter(), Counter()
+        expected = Counter()
         for (src, _), row in self.rows.items():
+            if row:
+                connected.add(src)
+                connected.update(row)
             for dst, edge in row.items():
                 if not isinstance(edge, list):
                     continue
@@ -723,6 +987,16 @@ class PotentialGraph:
                 if len(edge) > _HITS:
                     hits[src] += edge[_HITS]
                     trials[src] += edge[_TRIALS]
+                    if sleeping and edge[_TRIALS]:
+                        expected[src] += edge[_TRIALS]*self.chance_rate(dst)
+
+        idle = set()
+        if sleeping:
+            referenced = {n for src, _, dst in self.events.values() for n in (src, dst)}
+            idle = {i for i in self.last if i >= BASE
+                    and self.clock - self.created[i] >= DEVELOPMENT_TICKS
+                    and i not in connected and i not in referenced and i not in self.last_recall
+                    and not self.use[i] and not self.activation_use[i]}
 
         def node_priority(i):
             age = self.clock - self.created[i]
@@ -730,13 +1004,26 @@ class PotentialGraph:
                                  hits[i], trials[i], age)
             if sleeping:
                 priority = sleep_priority(priority, age)
-            return (priority, -age, i)
+            # Spend the stricter quota on unproven one-offs first.
+            unproven = (sleeping and age >= 32 and self.use[i] <= 1
+                        and not self.activation_use[i] and not strength[i]
+                        and not hits[i] and i not in self.last_recall)
+            # Pool expected hits over actual outgoing forecasts. Only rank
+            # nodes by this signal, since overlapping forecasts are correlated.
+            weak = sleeping and age >= 32 and trials[i] >= 8 and hits[i] < expected[i]
+            return (i not in idle, not weak, not unproven, priority, -age, i)
 
-        drop = set(sorted((i for i in self.last if i >= BASE), key=node_priority)[:budget])
+        return sorted((i for i in self.last if i >= BASE), key=node_priority), idle
+
+    def _drop_nodes(self, budget, *, sleeping=False):
+        order, idle = self.retention_order(sleeping=sleeping)
+        drop = set(order[:budget])
         if sleeping:
+            self.stats['idle_removed'] += len(drop & idle)
             self.stats['first_sleep_removed'] += len(drop.intersection(self.born))
         for i in drop:
             self.created.pop(i)
+            self.last_recall.pop(i, None)
             self.avg_potential.pop(i, None)
             self.focus.pop(i, None)
             self.induced.pop(i, None)
@@ -776,7 +1063,37 @@ class PotentialGraph:
         self.novelty_paths = None
         self.memory.compact(self)
 
-    def sleep(self):
+    def sleep_edge_cuts(self, drop, edge_trim):
+        """Rank one source at a time. Count cap losses before additional percentage losses."""
+        by_source = defaultdict(list)
+        for key in self.rows:
+            if key[0] not in drop:
+                by_source[key[0]].append(key)
+        for keys in by_source.values():
+            edges = []
+            for key in keys:
+                for dst, edge in self.rows[key].items():
+                    if dst in drop:
+                        continue
+                    if unsupported(edge, key[1], self.clock) or self.below_chance(dst, edge):
+                        # Stream these losses separately to avoid collecting
+                        # millions of temporary deletion records during sleep.
+                        continue
+                    score = edge_usefulness(edge, key[1], self.clock)
+                    if isinstance(edge, list) and len(edge) > _CREATED:
+                        score = sleep_priority(score, self.clock - edge[_CREATED])
+                    weak = (isinstance(edge, list) and len(edge) > _HITS
+                            and self.clock-edge[_CREATED] >= 32 and edge[_TRIALS] >= 8
+                            and edge[_HITS] < edge[_TRIALS]*self.chance_rate(dst))
+                    edges.append((key, dst, score, weak))
+            over = max(0, len(edges) - self.max_edges) if self.max_edges else 0
+            count = max(over, round(len(edges) * (edge_trim / 100)))
+            if count:
+                edges.sort(key=lambda x: (not x[3], x[2], -x[0][1], -x[1]))
+                for index, (key, dst, score, _) in enumerate(edges[:count]):
+                    yield key, dst, index < over, score
+
+    def sleep(self, *, pressure=False):
         """Bounded consolidation. No outcomes, gradients or reward labels."""
         self.stats['sleeps'] += 1
         self.stats['sleep_tested'] += sum(
@@ -790,30 +1107,21 @@ class PotentialGraph:
         prior_pairs, prior_literals = self.pairs, self.literal
         drop = self._drop_nodes(max(1, int(learned * self.sleep_trim / 100)), sleeping=True)
 
-        # Compare outgoing links with the same score used for incoming capacity.
-        node_edges = defaultdict(list)
-        for key, row in self.rows.items():
-            src = key[0]
-            if src in drop:
-                continue
-            for dst, edge in row.items():
-                if dst not in drop:
-                    act = edge_usefulness(edge, key[1], self.clock)
-                    if isinstance(edge, list) and len(edge) > _CREATED:
-                        act = sleep_priority(act, self.clock - edge[_CREATED])
-                    node_edges[src].append((key, dst, act))
-
-        trim_rate = .75 * self.sleep_trim / 100
         to_remove = set()
-        for src, edges in node_edges.items():
-            # Round the percentage: a single reliable link must not lose
-            # 100% of its source's outgoing connections at every sleep.
-            n_pct = round(len(edges) * trim_rate)
-            n_over = max(0, len(edges) - self.max_edges) if self.max_edges else 0
-            n_trim = max(n_pct, n_over)
-            edges.sort(key=lambda x: (x[2], -x[0][1], -x[1]))
-            for key, dst, w in edges[:n_trim]:
-                to_remove.add((key, dst))
+        cap_losses = credited_cap = credited_pct = 0
+        rate = max(35., self.edge_trim) if pressure else self.edge_trim
+        for key, dst, at_cap, _ in self.sleep_edge_cuts(drop, rate):
+            to_remove.add((key, dst))
+            cap_losses += at_cap
+            edge = self.rows[key][dst]
+            if isinstance(edge, list) and len(edge) > _USE and edge[_USE] > 0:
+                if at_cap:
+                    credited_cap += 1
+                else:
+                    credited_pct += 1
+        self.stats['edges_cap_trimmed'] += cap_losses
+        self.stats['credited_cap_trimmed'] += credited_cap
+        self.stats['credited_pct_trimmed'] += credited_pct
 
         candidates = {}
         observed = set()
@@ -829,6 +1137,14 @@ class PotentialGraph:
                 if dst in drop or (key, dst) in to_remove:
                     if (key, dst) in to_remove:
                         trimmed += 1
+                    continue
+                if unsupported(edge, lag, self.clock):
+                    trimmed += 1
+                    self.stats['unsupported_removed'] += 1
+                    continue
+                if self.below_chance(dst, edge):
+                    trimmed += 1
+                    self.stats['below_chance_removed'] += 1
                     continue
                 kept[dst] = edge
                 w = ew(edge)
@@ -854,7 +1170,7 @@ class PotentialGraph:
         self.stats['edges_trimmed'] += trimmed
         self.stats['retained'] += len(self.born)
         self.born.clear()
-        room = max(0, min(100, self.limit-len(self.last)))
+        room = 0 if pressure else max(0, min(100, self.limit-len(self.last)))
         for key in sorted(candidates, key=candidates.get, reverse=True)[:room]:
             self.promote(key, 'sleep_chunks' if isinstance(key, bytes) else 'sleep_events')
             if key in observed:

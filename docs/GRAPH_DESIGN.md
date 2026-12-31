@@ -12,6 +12,14 @@ hierarchy: bytes → bigrams → longer chunks → cross-chunk associations.
 The graph is simultaneously the world model and the action selector. There
 is no separate neural network — selection emerges from activation dynamics.
 
+## Live byte spans
+
+A fresh graph contains 256 byte nodes and 38 active controls. Streaming training and sandbox use the same graph. Each incoming byte completes every contiguous suffix of the observed input. Each distinct multi-byte suffix uses one ordinary literal node. Controls advance the graph clock without entering the observed text. A new input resets the prefix.
+
+Suffixes predict subsequent bytes and controls through the graph's existing lagged edges. A literal can also receive an edge from the byte immediately preceding its start when the timing matches. Complete questions earn retention under the same rule as other compounds.
+
+The dashboard defaults to 65,536 nodes, 3,072 incoming edges per ordinary node and 6,144 per control. All nodes share a 3,000,000 link budget and 48 MiB of literal payload. Pressure sleep frees space without promoting additional candidates. If an observation cannot fit after consolidation, the worker stops before processing that byte. Legacy checkpoints with a separate span store require a fresh graph.
+
 ## Core loop
 
 ```
@@ -68,14 +76,12 @@ The graph stores raw counts and timestamps in their natural units.
 
 ### Forward forecast
 
-The first three lags are exact for both learning and prediction.
-From lag four onward each source contributes through its highest-count
-edge within three ticks, excluding the first three lags. An induced recall can also contribute at its exact lag.
+Lag one stays exact for adjacent composition. Each longer edge learns its mean delay and standard deviation from observations. Predictions match within half a tick plus two standard deviations of the mean, bounded to six ticks either side of the original lag. Distinct delays can form separate edges. Learning admits differences of up to one tick plus two standard deviations and accepts repeats of the original lag. Forecasts and induced recall use the highest-count matching edge. Older edges start at their stored lag with zero spread.
 For each active edge compute the following quantities.
 
 ```
 precision = (hits + 1) / (trials + 2)
-error = abs(source_activation - center) / center
+error = max(0, abs(source_activation - center) / center - (1 - decay ** (2 * lag_sd)))
 match = exp(-0.5 * (error / 0.03)^2)
 vote = match * precision * (1 - attenuation)
 forecast = sum(votes) / (1 + count(votes))
@@ -216,7 +222,7 @@ space opens. These passive measurements cannot establish causation.
 ### Temporal inhibition
 
 Only control candidates receive inhibition. Bytes, compound nodes and controls can all supply it. Look up surviving incoming links
-at all lags, including beyond the ±3-tick window used by forward prediction.
+at all lags, including beyond the learned timing window used by forward prediction.
 A source must still be active. Missing edges and dormant sources are neutral.
 
 For each source and control pair, count occurrences across all surviving
@@ -324,6 +330,29 @@ Training and sandbox share 38 controls. The graph holds activation, recall,
 attenuation and focus. The only separate working memory is the output buffer.
 Every writer appends immediately. A writer with no qualifying literal emits
 nothing. Emitted bytes induce recall without creating external observations.
+Every explicit recall records the latest graph tick and originating control on
+the retrieved node. A writer recalls the selected literal and its distinct bytes
+on that same tick. A compound retains spelling, order and repeated bytes.
+Oldest selection and novelty recency use the later of observation and recall.
+Observed time still breaks tied writer scores. An already induced signal decays
+on repeated writes, even when the writer retrieves it again. Explicit boosts
+can refresh it. Recall does not become an observed target, open a trial, create
+a link or earn use credit. The control itself remains an ordinary graph event.
+
+The latest recall marker persists across rounds and checkpoint reloads and
+retires with its node. Older checkpoints start without markers. Active recall
+strength is transient. The dashboard shows writes and recall IDs in its rolling
+trace. Neither the trace nor an unbounded event history feeds the graph.
+
+When choosing a literal, `appendNovel` multiplies effective novelty by
+`1 - decay ** ticks_since_access`. It reads observation and recall times on
+every choice, even between novelty cache updates. A newly formed literal
+with no observation or recall retains its full score. A just-accessed literal
+has zero weight and recovers half its score after one activation half-life
+(45 ticks in this experiment). Lag-only mode uses the same 0.88 decay as
+induced recall. If all candidates have zero weight the writer emits nothing.
+Other writers, the control policy and forecast credit remain unchanged.
+
 For a prompt ending in 9, `appendActive` can write 9 and `submit` can send it.
 A genuine zero byte remains a valid literal.
 
@@ -331,7 +360,7 @@ A genuine zero byte remains a valid literal.
 |---|---|
 | appendActive, appendRandom, appendPotential | Write the most active, random active or highest supported byte. |
 | appendCompound, appendActiveCompound | Write the highest scoring or most active literal sequence. |
-| appendNovel, appendOldest | Write a novel supported or least recently observed literal. |
+| appendNovel, appendOldest | Write a novel supported or least recently accessed previously activated literal. |
 | appendConnected, appendPrevious | Follow links from output content forward or backward to a literal. |
 | boostActive, boostRandom, boostOldest, boostPotential | Recall content selected by activation, chance, age or potential. |
 | boostOutput, suppressOutput, suppressActive | Refresh or attenuate output content, or suppress the most active content. |
@@ -443,7 +472,7 @@ Use the following shared formula for nodes and edges.
 ```
 rate(x) = 32*x / (32*x + age + 128)
 relative_use(u,x) = u / (1 + x + u)
-retention = 0.50*relative_use(activation_use,observations) + 0.30*hits/(trials+2) + 0.20*rate(observations)
+retention = 0.60*relative_use(activation_use,observations) + 0.30*hits/(trials+2) + 0.10*rate(observations)
 ```
 
 Node observations count activations and incident confirmations. Hits and
@@ -451,9 +480,21 @@ trials pool outgoing forecasts. Edge observations count co-occurrences and
 confirmations. The initial smoothing protects twice-observed links against
 immediate replacement by a slightly shorter single observation.
 
+### Formation and compression review
+
+For a new link from a compound beyond lag three, the live learner samples with probability equal to the source activation. Matching existing edges always reinforce. Short links, base sources and exhaustive literal formation remain unaffected. Before percentage trimming, sleep discards links beyond lag three that are at least 32 ticks old with exactly one occurrence, zero confirmations and no activation-use credit. The ordinary quota applies to the survivors.
+
+The dashboard counts the top forward byte before each external byte after the first in a frame, including the effects of intervening controls. Zero support counts as a miss. Ties favor the lowest byte ID. Efficiency divides accuracy in percentage points by average graph size across those trials, measured in units of 10,000 nodes or one million edges. These measurements never feed the policy. Confirmed edge share is a snapshot, refreshed with graph records.
+
+### Accuracy relative to chance
+
+Sleep estimates the chance of a destination activating on a random tick from its activation count divided by its lifetime in graph ticks. For a link with at least 32 ticks of history and eight resolved forecasts, expected hits equal trials times that rate. Links below expectation go first within the normal outgoing trim budget. Sleep removes a link outright if the deficit exceeds twice the square root of expected hits times one minus the rate, even when the percentage quota rounds to zero. This margin is a heuristic because forecasts may overlap. Base nodes remain permanent.
+
+Learned nodes use the sum of expected hits across their outgoing forecasts. Mature nodes with at least eight forecasts and fewer hits than expected rank behind idle nodes for removal and before unproven singletons. They remain subject to the node budget. Young links and nodes still compete under existing capacity, unsupported-link and percentage rules. The accuracy tests use graph observations alone and do not assess task success.
+
 ### Development during sleep
 
-Sleep normally runs every 1,000 actions. Age counts graph ticks since creation, including observations and control activations. Use the node retention score above or the edge score after lag adjustment as the base.
+Sleep normally runs every 200 actions. Age counts graph ticks since creation, including observations and control activations. Use the node retention score above or the edge score after lag adjustment as the base.
 
 ```
 development = 0.05 * 2^(-max(0, age) / 8000)
@@ -462,7 +503,9 @@ sleep_priority = base + (1 - base) * development
 
 This adds up to five percentage points at creation, halving every 8,000 ticks. The lowest priorities still compete immediately. Legacy edges without creation metadata receive no age bonus. The bonus affects neither action selection nor incoming replacement.
 
-Each sleep decays edge activation by 500 ticks, removes the lowest ranked learned nodes (default 1%, at least one when available) and trims outgoing links at 75% of the node trim rate (default 0.75%). Removing a node also removes its incident edges. Source capacity can require additional removals. Sleep promotes at most 100 new compounds into available space. Further formation can happen while reading.
+Each sleep decays edge activation by 500 ticks. The learned-node budget defaults to 20% (rounded down, at least one when available). First consider nodes at least 8,000 graph ticks old with no activations, recall marker, use credit, incoming or outgoing links, or surviving compound references at the start of sleep. Rank by ordinary sleep priority within each group. Next consider nodes aged at least 32 ticks with at most one activation, no recall, no activation-use credit and no confirmed connections. Fill the remaining quota from other learned nodes. No protected base nodes enter the ranking.
+
+Outgoing trimming defaults independently to 20% per source. Zero disables percentage trimming while leaving the cap intact. Counters separate capacity removals (`edges_cap_trimmed`) from total outgoing cuts (`edges_trimmed`). Subtract capacity cuts, below-chance cuts and unsupported removals to obtain percentage losses. Credited cuts are recorded in `credited_cap_trimmed` and `credited_pct_trimmed`. `idle_removed` counts nodes taken from the first group. Removing a node also removes its incident edges. Source capacity can require additional removals. Sleep promotes at most 100 new compounds into available space. Further formation can happen while reading.
 
 ### Edges
 
@@ -523,7 +566,7 @@ and byte combinations:
 - 38 active controls across writing, activation, recall, links, potential and output
 - Scoring follows [activation potential v2](#activation-potential-v2)
 - Edge fields: [weight, activation_center, connection_strength, edge_activation, created_tick, optional trials, hits, realized novelty and activation_use]
-- Sleep derives per-source edge trimming from the learned-node trim setting. New edges are subject to an incoming limit per destination.
+- Sleep has separate learned-node and per-source edge trim settings. New edges are subject to an incoming limit per destination.
 - Soft timing width 3%, measured forecast tolerance 1%
 - Firing frequency retained for diagnostics
 - 42% attempt accuracy observed on pool questions (early run)

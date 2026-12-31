@@ -17,13 +17,30 @@ from scripts.run_retention import rotate_graph
 from src.environments.graph_reading import Reader, Factoids, SandboxReader
 from scripts.graph_metrics import SelectionMetrics, graph_records
 from src.world_model.activation_tail import SCORE_SCALE, bound
+from src.world_model.potential import CapacityStop
 from src.world_model.potential import (PotentialGraph, CONTROLS, CONTROL_GROUPS, ACTIVE_CONTROLS,
-                                       LEGACY_AGE, FORM_THRESHOLD as DEFAULT_FORM_THRESHOLD)
+                                       LEGACY_AGE, MAX_EVENTS_PER_TICK, FORM_THRESHOLD as DEFAULT_FORM_THRESHOLD)
 
 ROOT = Path(__file__).resolve().parents[1]/'checkpoints'/'graph_only'
 SAVE = ROOT/'graph.json.gz'
 STATUS = ROOT/'status.json'
 STOP = ROOT/'stop'
+
+
+CORE_EDGE_CAP = 3_000_000
+
+
+def check_capacity(g, width=1):
+    # Reserve a byte and control, each with a literal and event matches.
+    cohort = 2 + MAX_EVENTS_PER_TICK
+    def fits():
+        return g.links + 2*cohort*(len(g._sources)+cohort+width)+width <= CORE_EDGE_CAP
+    while not fits():
+        before = g.links
+        g.sleep(pressure=True)
+        g.stats['edge_pressure_sleeps'] += 1
+        if g.links >= before and not fits():
+            raise CapacityStop('graph link budget reached before next tick')
 
 
 def publish(info):
@@ -33,20 +50,20 @@ def publish(info):
 
 
 def scale_for(g):
-    return SCORE_SCALE + ('_mlp2' if g.memory.experiment is not None else '')
+    return SCORE_SCALE + ('_unified' if g.memory.half_life else '') + ('_mlp2' if g.memory.experiment is not None else '')
 
 
 def save(g, state):
     if g.memory.experiment is not None:
         state['mlp_experiment'] = g.memory.experiment.save()
     data = dict(state=state, score_scale=scale_for(g), threshold_history=g.threshold_history, read_pairs=list(g.read_pairs), clock=g.clock, next_id=g.next_id, stats=g.stats,
-                last=g.last, use=g.use, activation_use=g.activation_use, created=g.created, born=g.born, events=g.events,
+                last=g.last, last_recall=g.last_recall, use=g.use, activation_use=g.activation_use, created=g.created, born=g.born, events=g.events,
                 chunks={i: v.hex() for i,v in g.chunks.items()},
                 memory_maps=dict(support=g.memory.support_history(), freq=g.memory._freq_map,
                                  avg_incoming=g.memory._avg_incoming_map),
                 settings=dict(control_cap=g.control_cap,limit=g.limit, edge_cap=g.edge_cap,
                               exploration=g.exploration, half_life=g.memory.half_life,
-                              form_threshold=g.form_threshold, sleep_trim=g.sleep_trim),
+                              form_threshold=g.form_threshold, sleep_trim=g.sleep_trim, edge_trim=g.edge_trim),
 )
     tmp = ROOT/'graph.tmp'
     with gzip.open(tmp, 'wt', compresslevel=1) as f:
@@ -65,21 +82,28 @@ def load():
     with gzip.open(SAVE, 'rt') as f:
         data = json.load(f)
     settings = data['settings']
+    if 'edge_trim' not in settings and 'sleep_trim' in settings:
+        settings['edge_trim'] = .75 * settings['sleep_trim']
     if 'fanout' in settings and 'edge_cap' not in settings:
         settings['edge_cap'] = settings.pop('fanout')
     g = PotentialGraph(**settings)
+    if data.pop('spans', None) is not None:
+        raise ValueError("Legacy two-graph checkpoint preserved. Start a new graph for unified training.")
     g.clock, g.next_id = data['clock'], data['next_id']
     g.stats.update(data['stats'])
     # Raw-score moments cannot be mapped through a nonlinear bound.
     # Keep learned graph data and reset only incompatible threshold statistics.
     g.saved_scale = data.get('score_scale')
-    if g.saved_scale in (SCORE_SCALE, SCORE_SCALE+'_mlp2'):
+    if g.saved_scale in (scale_for(g), scale_for(g)+'_mlp2'):
         g.threshold_history = {int(k): v for k, v in data.get('threshold_history', {}).items()
                                if int(k) in ACTIVE_CONTROLS}
     g.read_pairs = {tuple(row) for row in data['read_pairs']}
     g.activation_use.update({int(i): v for i,v in data.get('activation_use', {}).items()})
     for key in ('last','use','born'):
         getattr(g,key).update({int(i): v for i,v in data[key].items()})
+    g.last_recall = {int(n): (tick, control)
+                     for n, (tick, control) in data.get('last_recall', {}).items()
+                     if int(n) in g.last and control in CONTROLS}
     g.events = {int(i): tuple(v) for i,v in data['events'].items()}
     g.chunks = {int(i): bytes.fromhex(v) for i,v in data['chunks'].items()}
     # Old snapshots have last activation times but no creation times.
@@ -109,7 +133,7 @@ def load():
     g.index()
     # Restore persisted ActivationTail maps (fire frequency, signal averages).
     mm = data.get('memory_maps', {})
-    if mm.get('support') and g.saved_scale in (SCORE_SCALE, SCORE_SCALE+'_mlp2'):
+    if mm.get('support') and g.saved_scale in (scale_for(g), scale_for(g)+'_mlp2'):
         g.memory._support_map = {int(k): v for k, v in mm['support'].items()}
     if mm.get('freq'):
         g.memory._freq_map = {int(k): v for k, v in mm['freq'].items()}
@@ -133,7 +157,7 @@ def load():
 def run(cfg):
     continuous = cfg.get('continuous', False) and cfg['mode']=='training'
     publish(dict(status='Loading', mode=cfg['mode'], continuous=continuous))
-    sleep_every = cfg.get('sleep_every', 1000)
+    sleep_every = cfg.get('sleep_every', 200)
     if cfg['fresh']:
         if cfg.get('randomize'):
             # Randomize tunables so each fresh run explores a different config.
@@ -146,8 +170,8 @@ def run(cfg):
         g = PotentialGraph(control_cap=cfg.get('control_cap'),limit=cfg['limit'], exploration=cfg['exploration'],
                            half_life=cfg.get('half_life', 16),
                            form_threshold=cfg.get('form_threshold', DEFAULT_FORM_THRESHOLD),
-                           sleep_trim=cfg.get('sleep_trim', 1.0),
-                           edge_cap=cfg.get('edge_cap', cfg.get('fanout', 2048)))
+                           sleep_trim=cfg.get('sleep_trim', 20.0), edge_trim=cfg.get('edge_trim', 20.0),
+                           edge_cap=cfg.get('edge_cap', cfg.get('fanout', 3072)))
         state = dict(stage=cfg['stage'], legacy_ranges=False, curriculum_version=2)
     else:
         g, state = load()
@@ -161,6 +185,8 @@ def run(cfg):
             g.form_threshold = cfg['form_threshold']
         if 'sleep_trim' in cfg:
             g.sleep_trim = cfg['sleep_trim']
+        if 'edge_trim' in cfg:
+            g.edge_trim = cfg['edge_trim']
         if 'edge_cap' in cfg:
             g.edge_cap = cfg['edge_cap']
             g.max_edges = cfg['edge_cap']
@@ -179,6 +205,7 @@ def run(cfg):
             state.pop(old_key, None)
         if 'cursor' not in state:
             state['cursor'] = 0
+        g.memory._support_map.clear()
     experiment = None
     if cfg.get('mlp'):
         if cfg['mode'] != 'training' or not g.memory.half_life:
@@ -235,7 +262,7 @@ def run(cfg):
         delta = g.stats - baseline
         return dict(growth_version=2, mode=mode(), end=g.stats['actions'], exploration=g.exploration, stage=state['stage'] if mode()=='training' else env.page,
                     half_life=g.memory.half_life,
-                    form_threshold=g.form_threshold, sleep_trim=g.sleep_trim, sleep_every=sleep_every, edge_cap=g.edge_cap, control_cap=g.control_cap,
+                    form_threshold=g.form_threshold, sleep_trim=g.sleep_trim, edge_trim=g.edge_trim, sleep_every=sleep_every, edge_cap=g.edge_cap, control_cap=g.control_cap,
                     counts=delta)
 
     records = None
@@ -265,7 +292,8 @@ def run(cfg):
                      sandbox_ready=schedule.eligible() if schedule else False,
                      auto_remaining=remaining, next_sandbox=schedule.left() if schedule else None,
                      schedule_revision=schedule.config['revision'] if schedule else None,
-                     nodes=len(g.last), limit=g.limit, edges=g.links,
+                     nodes=len(g.last), limit=g.limit, edges=g.links, edge_limit=CORE_EDGE_CAP,
+
                      chunks=len(g.chunks), events=len(g.events), stats=g.stats,
                      seconds=int(elapsed), run=delta, target=reader.last,
                      buffer=repr(bytes(reader.buffer[-48:])),
@@ -293,7 +321,7 @@ def run(cfg):
                      seen=len(state.get('seen',[])),
                      budget=None if continuous else cfg['actions'],
                      continuous=continuous, saved_at=saved_at,
-                     form_threshold=g.form_threshold, sleep_trim=g.sleep_trim, sleep_every=sleep_every, edge_cap=g.edge_cap,
+                     form_threshold=g.form_threshold, sleep_trim=g.sleep_trim, edge_trim=g.edge_trim, sleep_every=sleep_every, edge_cap=g.edge_cap,
                      windows=windows[-6:],
                      partial=snapshot_window(),
                      edge_health=records['health'], graph_records=records,
@@ -356,7 +384,12 @@ def run(cfg):
             review = reader.env.page != tier
             forced = g.stats['forced_submits']
         prior_actions = g.stats['actions']
-        reader.step()
+        try:
+            check_capacity(g, len(reader.raw)+1 if reader.streaming else 1)
+            reader.step()
+        except CapacityStop as exc:
+            reason = 'Stopped · ' + str(exc)
+            break
         acted = g.stats['actions'] != prior_actions
         if acted and measuring:
             experiment.tick(len(state.get('passed_ids',()))-before_unique,

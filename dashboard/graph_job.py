@@ -34,9 +34,10 @@ def graph_settings(values, existing):
         ('exploration', float, 0, 1, .25),
         ('half_life', int, 0, 4096, 16),
         ('form_threshold', int, 2, 100, 4),
-        ('sleep_trim', float, 0.1, 20, 1.0),
-        ('sleep_every', int, 100, 100000, 1000),
-        ('edge_cap', int, 64, 100000, existing.get('fanout', 2048)),
+        ('sleep_trim', float, 0.1, 20, 20.0),
+        ('edge_trim', float, 0, 20, 20.0),
+        ('sleep_every', int, 100, 100000, 200),
+        ('edge_cap', int, 64, 100000, existing.get('fanout', 3072)),
     ):
         raw = values.get(key, existing.get(key, default))
         if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
@@ -63,6 +64,9 @@ def status():
     cfg = json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
     cfg.setdefault('half_life', info.get('half_life', 16))
     defaults = graph_settings({}, cfg)
+    # A still-running pre-split worker reports only the node percentage.
+    if 'sleep_trim' in info and 'edge_trim' not in info:
+        info['edge_trim'] = .75 * info['sleep_trim']
     for key, value in defaults.items():
         info.setdefault(key, value)
     return dict(info, mlp_available=True, schedule=graph_schedule.read(ROOT), stages={k:INSTRUCTIONS[k] for k in STAGES},

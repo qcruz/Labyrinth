@@ -80,7 +80,7 @@ class SelectionMetrics:
 
 def graph_records(g):
     """One bounded-memory scan of the surviving graph, shared with edge health."""
-    from src.world_model.potential import _EW, _EC, _EA, _CREATED, _TRIALS, _HITS, STATE_NODES, ACTIVE_CONTROLS
+    from src.world_model.potential import _EW, _EC, _EA, _CREATED, _TRIALS, _HITS, STATE_NODES, ACTIVE_CONTROLS, lag_center, lag_spread
 
     def label(node, depth=0):
         if node in g.events:
@@ -111,7 +111,7 @@ def graph_records(g):
     by_node = {}
     for title, nodes in [('Bytes', range(256)), ('Controls', ACTIVE_CONTROLS),
                          ('Legacy states', STATE_NODES.keys() & g.last.keys()), ('Byte sequences', g.chunks),
-                         ('Associations', g.events), ('Inactive controls', set(CONTROLS)-set(ACTIVE_CONTROLS))]:
+                         ('Associations', g.events), ('Inactive controls', (CONTROLS.keys() & g.last.keys()) - set(ACTIVE_CONTROLS))]:
         group = dict(nodes=len(nodes), used=sum(g.use[n] > 0 for n in nodes),
                      incoming=0, outgoing=0, in_strength=0, out_strength=0,
                      hits=0, trials=0, control_hits=0, control_trials=0)
@@ -170,7 +170,7 @@ def graph_records(g):
         src, lag, dst, edge = item
         records.append(dict(title=title, name=f'{label(src)} → {label(dst)}',
                             value=value, unit=unit,
-                            detail=f'#{src} → #{dst} · lag {lag} · age {g.clock-edge[_CREATED]:,} ticks'))
+                            detail=f'#{src} → #{dst} · mean lag {lag_center(edge,lag):.2f} · SD {lag_spread(edge):.2f} · age {g.clock-edge[_CREATED]:,} ticks'))
 
     edge_record('Strongest edge', strongest, max_cs, 'confirmed predictions')
     edge_record('Most frequent edge', common, max_weight, 'co-occurrences')

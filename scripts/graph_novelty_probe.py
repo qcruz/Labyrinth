@@ -88,7 +88,7 @@ def measure(g, data, learn=False):
             best = {}
             for src, lag in g.in_edges.get(b, ()):
                 tick = g._sources.get(src)
-                if tick is None or lag not in g.lag_window(g.clock+1-tick):
+                if tick is None or not g.lag_matches(g.rows[src,lag][b], lag, g.clock+1-tick):
                     continue
                 e = g.rows[src,lag][b]
                 if src not in best or (e[0],-lag) > best[src][:2]:

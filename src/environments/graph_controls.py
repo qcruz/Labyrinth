@@ -77,29 +77,28 @@ class BufferControls:
             ranks = {n:v for n,v in active.items()
                      if (n in g.chunks if name == 'appendActiveCompound' else 0 <= n < 256)}
             if ranks and name == 'appendRandom':
-                return bytes([g.random.choice(sorted(ranks))])
+                return g.random.choice(sorted(ranks))
         elif name == 'appendOldest':
-            n = self._oldest(literals=True)
-            return literal(g,n) if n is not None else b''
+            return self._oldest(literals=True)
         else:
             scores = g.potentials()
             if name == 'appendNovel':
-                from src.world_model.novelty import effective_novelty
+                from src.world_model.novelty import effective_novelty, retrieval_novelty
                 novelty = effective_novelty(g)
-                ranks = {n:novelty.get(n,0.) for n,v in scores.items() if v > 0 and literal(g,n)}
+                ranks = {n:weight for n,v in scores.items() if v > 0 and literal(g,n)
+                         and (weight := retrieval_novelty(g, n, novelty.get(n, 0.))) > 0}
             else:
                 ranks = {n:v for n,v in scores.items() if v > 0 and
                          (n in g.chunks if name == 'appendCompound' else 0 <= n < 256)}
-        if not ranks:
-            return b''
-        # Ties use graph activation time, then stable node ID.
-        return literal(g, max(ranks, key=lambda n:(ranks[n], g.last[n], -n)))
+        # Preserve the selected node even when its spelling repeats bytes.
+        # Only observation breaks score ties. A write cannot make itself win ties.
+        return max(ranks, key=lambda n:(ranks[n], g.last[n], -n), default=None)
 
     def _oldest(self, literals=False):
         g = self.graph
         return min((n for n in g.last if g.use[n] and n not in g.broken_events
                     and (literal(g,n) or (not literals and n in g.events))),
-                   key=g.last.get, default=None)
+                   key=g.last_access, default=None)
 
     def _modulate(self, name):
         g = self.graph
@@ -129,8 +128,11 @@ class BufferControls:
         if i not in ACTIVE_CONTROLS:
             raise ValueError(f'Dormant graph control {name}')
         if name.startswith('append'):
-            value = self._write(name)
-            self.recall = dict.fromkeys(value, 1.)
+            node = self._write(name)
+            if node is None:
+                return b''
+            value = literal(g, node)
+            self.recall = dict.fromkeys((node, *value), 1.)
             return value
         elif name == 'clear':
             self.buffer.clear()

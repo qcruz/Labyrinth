@@ -203,10 +203,11 @@
 <label title="0 follows learned predictions. 1 favors graph-supported novelty and surprise. Also scales random exploration.">Exploration <input id="graphExploration" type="number" min="0" max="1" step="0.01" value="0.25" style="width:68px"></label>
 <label title="Ticks include input bytes, internal activations and controls. Zero restores the original lag-only scoring.">Activation half-life <input id="graphHalfLife" type="number" min="0" max="4096" step="1" value="16" style="width:70px"> ticks</label>
 <label title="Edge co-occurrence count before forming a compound node.">Form threshold <input id="graphFormThreshold" type="number" min="2" max="100" step="1" value="4" style="width:60px"></label>
-<label title="Percentage of learned nodes trimmed per sleep. Outgoing edges use 75% of this rate before capacity limits.">Sleep trim % <input id="graphSleepTrim" type="number" min="0.1" max="20" step="0.1" value="1" style="width:65px"></label>
-<label title="Run sleep every N actions.">Sleep every <input id="graphSleepEvery" type="number" min="100" max="100000" step="100" value="1000" style="width:80px"> actions</label>
-<label title="Incoming edges per non-control node and outgoing edges per source at sleep.">Edge cap <input id="graphEdgeCap" type="number" min="64" max="100000" step="64" value="2048" style="width:80px"></label>
-<label title="Incoming links per control. Defaults to twice the edge cap on initial setup.">Control cap <input id="graphControlCap" type="number" min="64" max="100000" step="1" value="4096" style="width:80px"></label>
+<label title="Percentage of learned nodes recycled per sleep. Mature unused isolated nodes go first.">Node trim % <input id="graphSleepTrim" type="number" min="0.1" max="20" step="0.1" value="20" style="width:65px"></label>
+<label title="Outgoing links per source removed during sleep. The edge cap still applies at zero.">Edge trim % <input id="graphEdgeTrim" type="number" min="0" max="20" step="0.1" value="20" style="width:65px"></label>
+<label title="Run sleep every N actions.">Sleep every <input id="graphSleepEvery" type="number" min="100" max="100000" step="100" value="200" style="width:80px"> actions</label>
+<label title="Incoming edges per non-control node and outgoing edges per source at sleep.">Edge cap <input id="graphEdgeCap" type="number" min="64" max="100000" step="64" value="3072" style="width:80px"></label>
+<label title="Incoming links per control. Defaults to twice the edge cap on initial setup.">Control cap <input id="graphControlCap" type="number" min="64" max="100000" step="1" value="6144" style="width:80px"></label>
 <label title="Randomize tunables on each fresh run to explore different configs."><input type="checkbox" id="graphRandomize"> Randomize on new</label>
 <button id="graphSaveConfig">Save config</button>
 </div></details>
@@ -220,7 +221,7 @@
 <label>Start at <select id="graphStage"><option value="control">Any control</option></select></label>
 <label><input type="checkbox" id="graphChangeStage"> Use selected stage on resume (resets stage wins if changed)</label>
 </div><div class="line" style="margin-top:12px">
-<label>Nodes <input id="graphLimit" type="number" value="46000" style="width:90px"></label>
+<label>Nodes <input id="graphLimit" type="number" min="512" max="100000" value="65536" style="width:90px"></label>
 <button id="graphNew" disabled>Start new graph</button>
 </div><p>Starting fresh archives the previous graph. Ten passes advance each training stage. Continuous training saves every two minutes until Stop &amp; save. Timed runs and sandbox stop within one hour.</p>
 </details>
@@ -267,9 +268,9 @@
 <div class="chart-wrap"><canvas id="graphAPPChart"></canvas></div>
 <p id="graphAPPSummary" style="margin-top:8px"></p></div>
 <div class="panel"><h3>Recent activity</h3><p id="graphSaved"></p>
-<div style="overflow:auto"><table><thead><tr><th>End action</th><th>Stage at end</th><th>Half-life</th><th>Threshold</th><th>Trim %</th><th>Sleep every</th><th>Actions</th><th>Random choice</th><th>Successes</th><th>Input pairs</th><th>Sleep formed</th><th>Nodes removed</th><th>Edges trimmed</th></tr></thead><tbody id="graphWindows"></tbody></table></div>
+<div style="overflow:auto"><table><thead><tr><th>End action</th><th>Stage at end</th><th>Half-life</th><th>Threshold</th><th>Node trim %</th><th>Edge trim %</th><th>Sleep every</th><th>Actions</th><th>Random choice</th><th>Successes</th><th>Input pairs</th><th>Sleep formed</th><th>Nodes removed</th><th>Edges trimmed</th></tr></thead><tbody id="graphWindows"></tbody></table></div>
 <p>Up to 10,000 actions per window, newest first. Success means a training pass or an accepted sandbox command. Older windows lack paired measurements.</p></div>
-<div class="panel"><h3>Lifetime activity</h3><p id="graphCounts"></p><p id="graphGrowth"></p><p id="graphHealth"></p>
+<div class="panel"><h3>Lifetime activity</h3><p id="graphCounts"></p><p id="graphGrowth"></p><p id="graphHealth"></p><p id="graphForecast"></p>
 <p>External bytes include revisited pages and exclude scans. Read-linked counts include new input pairs and sleep promotions supported by external reading. Total formed also includes internal patterns. Retained nodes survived their first subsequent sleep.</p></div>
 </section>
 <main class="tab-panel desk" id="tab-home">
@@ -835,7 +836,7 @@
 
 <script src="world_view.js"></script>
 <script src="workspace.js?v=17"></script>
-<script src="graph_run.js?v=35"></script>
+<script src="graph_run.js?v=38"></script>
 <script src="experience.js?v=3"></script>
 <script>
 // ═══════════════════ TAB SWITCHING ═══════════════════

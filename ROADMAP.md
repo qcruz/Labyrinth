@@ -27,6 +27,10 @@ These are proposed observations. Use disposable copies for controlled comparison
 
 Record the evidence or the missing observation for each. [Review guidance](docs/review_template.md) distinguishes early indications from transfer.
 
+### Formation after the exhaustive baseline
+
+Measure compression before expecting curriculum progress. Compare retained size, reuse and additional next-byte accuracy from longer contexts across several sleep cycles. Check that gains survive new prompts. Next compare exhaustive formation against prioritizing combinations of useful nodes with room for unfamiliar combinations and timed relationships. Keep memory and observation budgets comparable. Do not gate progression on compression.
+
 ### Following experiments
 
 **Account for the value of new information.** From the same checkpoint compare actively chosen exposure, replay of the same bytes and a frozen reference. Match exposure and action budgets where possible and report both. Compare later held-out predictions, voluntary task success and retention. Replay can demonstrate learning from exposure. To isolate the benefit of choosing what to read, also compare against a matched alternative selection of pages. Keep shuffled inputs as a check on attraction to noise.

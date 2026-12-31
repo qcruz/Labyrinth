@@ -53,7 +53,7 @@ class Origins:
         g = self.g
         merged = {}
         for src, lag in g.in_edges.get(dst, ()):
-            if src not in g._sources or lag not in g.lag_window(g.clock+1-g._sources[src]):
+            if src not in g._sources or not g.lag_matches(g.rows[src,lag][dst], lag, g.clock+1-g._sources[src]):
                 continue
             edge = g.rows[src, lag][dst]
             if src not in merged or (edge[0], -lag) > merged[src][:2]:

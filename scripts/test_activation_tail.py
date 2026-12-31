@@ -153,26 +153,41 @@ class ActivationTests(unittest.TestCase):
         self.assertIn(g.select(), ACTIVE_CONTROLS)
         self.assertFalse(g.memory.slot)
 
-    def test_exact_short_lags_are_independent(self):
+    def test_adjacency_stays_exact_as_other_delays_learn(self):
+        from src.world_model.potential import lag_center, lag_spread
         g = self.graph()
         for lag in (4, 3, 2, 1, 5):
             g.connect(65, lag, SUBMIT)
-        self.assertEqual([g.rows[65,i][SUBMIT][0] for i in range(1,5)], [1,1,1,2])
-        for lag, byte in enumerate(b'ABCD',1):
+        self.assertEqual(g.rows[65,1][SUBMIT][0], 1)
+        edge = g.rows[65,4][SUBMIT]
+        self.assertEqual(edge[0], 4)
+        self.assertEqual(lag_center(edge, 4), 3.5)
+        self.assertAlmostEqual(lag_spread(edge), 1.25**.5)
+        for lag, byte in enumerate(b'ABCDE',1):
             g.activate(byte)
-            self.assertEqual([p[1] for p in g.memory._pending[SUBMIT] if p[0]==65], [lag])
+            self.assertEqual([p[1] for p in g.memory._pending[SUBMIT] if p[0]==65],
+                             [1 if lag == 1 else 4])
 
     def test_soft_support_preserves_strict_trials(self):
         from src.world_model.activation_tail import timing_match
+        from src.world_model.potential import _EAC
         g = self.graph()
         g.connect(65, 5, SUBMIT)
         for byte in b'ABCD':
             g.activate(byte)
         self.assertNotIn(SUBMIT, g.memory._pending)
-        vote = g.memory.forward[g.memory.slot[SUBMIT]]
-        self.assertAlmostEqual(vote, (.25) * timing_match(1 / g.memory.decay - 1))
-        self.assertGreater(vote, 0.)
+        self.assertNotIn(SUBMIT, g.timed_edges(65, 4))
+        # At the exact lag a mismatch in activation still gives a soft vote.
+        g.rows[65,5][SUBMIT][_EAC] *= g.memory.decay
         g.activate(69)
+        self.assertNotIn(SUBMIT, g.memory._pending)
+        vote = g.memory.forward[g.memory.slot[SUBMIT]]
+        self.assertAlmostEqual(vote, .25 * timing_match(1 / g.memory.decay - 1))
+        self.assertGreater(vote, 0.)
+        g.boundary()
+        g.rows[65,5][SUBMIT][_EAC] = g.memory.decay ** 4
+        for byte in b'ABCDE':
+            g.activate(byte)
         self.assertAlmostEqual(g.memory.forward[g.memory.slot[SUBMIT]], .25)
         self.assertIn(SUBMIT, g.memory._pending)
 

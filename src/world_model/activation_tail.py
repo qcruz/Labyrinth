@@ -206,7 +206,7 @@ class ActivationTail:
 
     def step(self, graph, *, score_next=True, observation=None):
         """Resolve previous trials and collect soft support for the next tick."""
-        from .potential import (prediction_precision, reinforce_observation, relative_use,
+        from .potential import (CONTROLS, lag_spread, prediction_precision, reinforce_observation, relative_use,
                                 _EAC, _EC, _EW, _HITS, _TRIALS, _REALIZED, _USE)
 
         self._base = self.features = None
@@ -305,7 +305,7 @@ class ActivationTail:
         new_pending = {}
 
         # graph_run.load upgrades legacy scalar edges to rich lists.
-        slots, rows, broken = self.slot, graph.rows, graph.broken_events
+        slots, broken = self.slot, graph.broken_events
         for source, src_tick in graph._sources.items():
             # Predict tick t+1, including the source just observed at t.
             lag = graph.clock + 1 - src_tick
@@ -316,32 +316,20 @@ class ActivationTail:
                 continue
             src_act = float(self.activation[src_idx])
 
-            # Keep one winning lag per destination. Avoid allocating a
-            # (record, lag) tuple for every vote at every byte.
-            merged = {}
-            nearby = {}
-            for check_lag in graph.lag_window(lag):
-                row = rows.get((source, check_lag))
-                if not row:
-                    continue
-                nearby[check_lag] = row
-                for dst, edge in row.items():
-                    prev = merged.get(dst)
-                    if prev is None or edge[0] > nearby[prev][dst][0]:
-                        merged[dst] = check_lag
-
-            for dst, edge_lag in merged.items():
+            for dst, (edge_lag, edge) in graph.timed_edges(source, lag).items():
                 if dst in broken:
                     continue
                 if dst not in slots:
                     if dst not in graph.last:
                         continue
                     self.register(dst, graph.last[dst])
-                edge = nearby[edge_lag][dst]
                 center = edge[_EAC]
                 if center < 1e-6:
                     continue
-                error = abs(src_act - center) / center
+                # Account for the activation variation expected from the
+                # measured delay spread, including during strict confirmation.
+                tolerance = 1. - self.decay ** (2*lag_spread(edge))
+                error = max(0., abs(src_act-center)/center - tolerance)
                 # An uninterrupted feed overwrites soft votes on the next
                 # tick. Still open and resolve every strict forecast below.
                 if not score_next and error > FORECAST_TOLERANCE:
@@ -372,7 +360,7 @@ class ActivationTail:
             for source, (strength, tick) in graph.induced.items():
                 strength *= 1. - graph.attenuation.get(source, 0.)
                 lag = graph.clock + 1 - tick
-                for dst, edge in graph.rows.get((source, lag), {}).items():
+                for dst, (_, edge) in graph.timed_edges(source, lag).items():
                     if dst not in graph.last or dst in broken:
                         continue
                     if dst not in slots:
@@ -408,7 +396,7 @@ class ActivationTail:
 
     def temporal_inhibition(self, graph, control):
         """One vote per active source, across all surviving lags to a control."""
-        from .potential import _EW, _EAC, _HITS, edge_weight
+        from .potential import _EW, _EAC, _HITS, edge_weight, lag_center, lag_spread
 
         totals = {}
         future = {}
@@ -422,13 +410,15 @@ class ActivationTail:
                 continue
             totals[src] = totals.get(src, 0.) + edge[_EW]
             # A source observed now predicts the next tick at lag one.
-            lead = lag - (graph.clock + 1 - tick)
+            distance = graph.clock + 1 - tick
+            lead = lag_center(edge, lag) - distance
             center = edge[_EAC]
             if center < 1e-6:
                 continue
             activation = float(self.activation[self.slot[src]])
             error = (activation - center) / center
-            if lag in graph.lag_window(graph.clock + 1 - tick) and abs(error) <= FORECAST_TOLERANCE:
+            tolerance = 1. - self.decay ** (2*lag_spread(edge))
+            if graph.lag_matches(edge, lag, distance) and abs(error) <= FORECAST_TOLERANCE + tolerance:
                 # A current prediction takes precedence over a later one.
                 due.add(src)
                 continue

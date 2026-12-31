@@ -92,6 +92,29 @@ const graphRun = (() => {
       return row([band,fmt(all),share(all,snapshot.links),fmt(controls),share(controls,snapshot.paths)]);
     }):[]));
   }
+  const tunables=Object.entries({Exploration:'exploration',HalfLife:'half_life',
+    FormThreshold:'form_threshold',SleepTrim:'sleep_trim',EdgeTrim:'edge_trim',
+    SleepEvery:'sleep_every',ControlCap:'control_cap',EdgeCap:'edge_cap'});
+  function syncSettings(saved) {
+    for(const [name,key] of tunables){
+      const input=field(name);
+      if(saved[key]==null) continue;
+      // Refresh untouched fields, preserving edits while the operator types.
+      if(input.dataset.saved===undefined || input.value===input.dataset.saved){
+        if(input.valueAsNumber!==saved[key]) input.value=saved[key];
+      }
+      input.dataset.saved=String(saved[key]);
+    }
+  }
+  function editedSettings() {
+    const edits={};
+    for(const [name,key] of tunables){
+      const input=field(name);
+      if(input.dataset.saved!==undefined && input.value!==input.dataset.saved)
+        edits[key]=input.valueAsNumber;
+    }
+    return edits;
+  }
   function render(d) {
     renderRecords(d.graph_records);
     running=!!d.running;
@@ -108,14 +131,11 @@ const graphRun = (() => {
     const actionPasses=(row,prefix="")=>(row[prefix+"control_passes"]||0)+(row[prefix+"write_passes"]||0);
     const totalPasses = s.passes ?? ((d.submit_correct || 0) + actionPasses(s));
     if(!pending) schedule(d);
-    const settingsValues=d.settings||d;
-    for(const [name,key] of Object.entries({Exploration:'exploration',HalfLife:'half_life',FormThreshold:'form_threshold',
-        SleepTrim:'sleep_trim',SleepEvery:'sleep_every',ControlCap:'control_cap',EdgeCap:'edge_cap'})){
-      const input=field(name);
-      if(!input.dataset.loaded && settingsValues[key]!=null){
-        input.value=settingsValues[key];
-        input.dataset.loaded='1';
-      }
+    syncSettings(d.settings || d);
+    const limit=field('Limit');
+    if(running && d.limit && !limit.dataset.loaded && limit.value===limit.defaultValue){
+      limit.value=Math.max(Number(limit.defaultValue),d.limit);
+      limit.dataset.loaded='1';
     }
     if(d.stages && !field('Stage').dataset.ready) {
       field('Stage').replaceChildren(...Object.entries(d.stages).map(([k,v])=>new Option(v,k)));
@@ -138,7 +158,7 @@ const graphRun = (() => {
     if(d.partial?.counts?.actions) rows.push(d.partial);
     field('Windows').replaceChildren(...rows.reverse().map(w=>{
       const tr=document.createElement('tr'), c=w.counts;
-      for(const value of [fmt(w.end),w.stage,w.half_life||'Off',w.form_threshold??'—',w.sleep_trim??'—',
+      for(const value of [fmt(w.end),w.stage,w.half_life||'Off',w.form_threshold??'—',w.sleep_trim??'—',w.edge_trim??'—',
           w.sleep_every?fmt(w.sleep_every):'—',fmt(c.actions),
           c.paired ? share(c.flips||0,c.paired)+' ('+fmt(c.flips)+' / '+fmt(c.paired)+')' : '—',
           fmt(w.mode==='sandbox'?c.commands:c.passes),fmt(c.input_pairs),
@@ -183,7 +203,8 @@ const graphRun = (() => {
     }
     if(d.half_life!=null) field('Saved').textContent+=' · '+(d.half_life ? d.half_life+' tick half-life' : 'Lag only');
     if(d.form_threshold!=null) field('Saved').textContent+=' · threshold='+d.form_threshold;
-    if(d.sleep_trim!=null) field('Saved').textContent+=' · trim='+d.sleep_trim+'%';
+    if(d.sleep_trim!=null) field('Saved').textContent+=' · node trim='+d.sleep_trim+'%';
+    if(d.edge_trim!=null) field('Saved').textContent+=' · edge trim='+d.edge_trim+'%';
     if(d.sleep_every!=null) field('Saved').textContent+=' · sleep every '+fmt(d.sleep_every);
     const history=field('History'), scope=field('Scope');
     const mode=history.value||d.mode, commands=mode==='sandbox';
@@ -304,6 +325,12 @@ const graphRun = (() => {
       logEl.textContent=text;
       logEl.scrollTop=logEl.scrollHeight;
     }
+    const trials=s.byte_trials||0, hits=s.byte_hits||0;
+    const efficiency=(total,scale)=>total?(100*hits*scale/total).toFixed(2):'—';
+    field('Forecast').textContent=trials?
+      'Next-byte accuracy '+(100*hits/trials).toFixed(2)+'% ('+fmt(hits)+' / '+fmt(trials)+') · '+
+      efficiency(s.byte_trial_nodes,10000)+' points per 10k average nodes · '+
+      efficiency(s.byte_trial_edges,1000000)+' points per million average edges':'';
     const health=d.edge_health;
     if(health) field('Health').textContent=fmt(health.cs_nonzero)+' confirmed edges · '+health.fire_rate+'% of edges · '+fmt(health.ea_live)+' live edges · '+fmt(health.ctrl_edges)+' incoming control edges';
     else if(!s.actions) field('Health').textContent='';
@@ -342,7 +369,7 @@ const graphRun = (() => {
       ['curriculum progress',progress],['seen entries',d.seen],
       ['external bytes',s.external_bytes]].map(([k,v])=>fmt(v)+' '+k).join(' · ');
     field('Growth').textContent=[['sleeps',s.sleeps],['literal compounds',d.chunks],['associations',d.events],
-      ['formed',s.formed],['input pairs',s.input_pairs],['sleep formations',(s.formed||0)-(s.input_pairs||0)],['read-linked',s.read_formed],['retained',s.retained],['nodes removed',s.removed],['edges trimmed',s.edges_trimmed],['edges lost with nodes',s.incident_edges_removed]].map(([k,v])=>fmt(v)+' '+k).join(' · ');
+      ['formed',s.formed],['input pairs',s.input_pairs],['longer input chunks',s.input_chunks],['sleep formations',(s.sleep_chunks||0)+(s.sleep_events||0)],['read-linked',s.read_formed],['retained',s.retained],['nodes removed',s.removed],['allocations avoided',s.edge_allocations_avoided],['formation skips',s.formation_skipped],['unsupported edges removed',s.unsupported_removed],['below-chance edges removed',s.below_chance_removed],['edges trimmed',s.edges_trimmed],['edges lost with nodes',s.incident_edges_removed]].map(([k,v])=>fmt(v)+' '+k).join(' · ');
   }
   async function refresh() {
     if(pending) return;
@@ -359,8 +386,7 @@ const graphRun = (() => {
     try {
       const body={action, mlp:field('Mode').value==='training' && field('MLP').checked, change_stage:field('ChangeStage').checked, continuous:field('Continuous').checked, randomize:field('Randomize').checked, mode:field('Mode').value, stage:field('Stage').value,
         limit:field('Limit').value, actions:field('Budget').value,
-        exploration:field('Exploration').valueAsNumber, half_life:field('HalfLife').valueAsNumber, spontaneous:0,
-        form_threshold:Number(field('FormThreshold').value), sleep_trim:Number(field('SleepTrim').value), sleep_every:Number(field('SleepEvery').value), edge_cap:Number(field('EdgeCap').value), control_cap:field('ControlCap').valueAsNumber};
+        spontaneous:0, ...editedSettings()};
       const res=await fetch('/graph-run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       const reply=await res.json();
       if(!reply.ok) throw Error(reply.error);
@@ -375,8 +401,7 @@ const graphRun = (() => {
     pending=true;
     field('Message').textContent='';
     try {
-      const body={action:'save_config', exploration:field('Exploration').valueAsNumber, half_life:field('HalfLife').valueAsNumber, form_threshold:Number(field('FormThreshold').value),
-        sleep_trim:Number(field('SleepTrim').value), sleep_every:Number(field('SleepEvery').value), edge_cap:Number(field('EdgeCap').value), control_cap:field('ControlCap').valueAsNumber};
+      const body={action:'save_config', ...editedSettings()};
       const reply=await (await fetch('/graph-run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();
       if(!reply.ok) throw Error(reply.error);
       field('Message').textContent='Settings saved for the next start or resume.';

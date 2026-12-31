@@ -2,6 +2,16 @@
 
 Start with the checkpoint lineage, score version, action range, active settings and completed sleeps. Distinguish saved defaults from the running configuration. Compare equal windows within a tier or environment. Separate frontier wins, review passes, unique IDs, correct submissions / attempts, early and forced submissions, and choices changed by noise. Include any errors or recoveries.
 
+## Compression before curriculum gains
+
+Compare literal counts before and after sleep, reuse and confirmed outgoing predictions across comparable data volumes. Distinguish scheduled consolidation from forced capacity cuts. A smaller graph alone is insufficient evidence of compression quality. Check whether predictive accuracy holds on fresh examples as retained size stabilizes.
+
+## Sample the saved graph and preview sleep
+
+Run `python3 -m scripts.graph_sleep_review` from the project root. This loads the saved graph into memory without writing it or running training. Record the saved action count separately from the live counters. The default seed is that count. Use `--seed 4179` for reproducible sampling on the same snapshot, and `--nodes 5 --edges 4` to preview alternative rates. Older checkpoints without an independent edge setting use the previous 75% ratio unless overridden.
+
+Trace three random literals, five random associations and up to two additional credited associations. Check activation, recall, connections, outgoing hits and trials, credit and rank (weakest first). Report the mature unused pool, predicted removals, newly dormant dependents and losses of activated, recalled or credited nodes. Separate edges removed with nodes from capacity losses and incremental percentage losses. Inspect a sample of credited cuts for lag and reliability. This is a snapshot estimate. Later observations may change the ranking before sleep.
+
 ## Five observations to report every time
 
 For each row give a concrete trace or count, a plausible alternative explanation and the next observation that would distinguish them. Use **unobserved** when the evidence is missing. A dashboard total cannot establish a causal link.
@@ -206,3 +216,7 @@ The automatic dashboard snapshot reuses the learning trace. Manual observation s
 - [ ] Per-domain: full table with status for every active domain
 - [ ] Period comparison: current vs previous window
 - [ ] Anomalies flagged: any head degradation, control collapse, accuracy regression
+
+## Reproduce the short compression comparison
+
+Run `python3 -m scripts.graph_compression_review --seed 1019 --count 3` against the same saved graph and question pool for each code version. One sleep precedes alternating previously seen and unseen pool indices. The probe uses the Byte instruction and 45–85 byte frames. Frame boundaries clear transient activity. Learning continues in memory without control actions or saves. Compare correct bytes divided by total trials in each group, elapsed replay time and graph sizes. This measures prediction during reading. Evaluate control timing and submissions separately.

@@ -43,6 +43,15 @@ class WorkerTests(unittest.TestCase):
             return Stub()
         worker.Factoids.side_effect = qualified
 
+    def test_independent_sleep_settings(self):
+        settings = graph_job.status()['settings']
+        self.assertEqual((settings['sleep_trim'], settings['edge_trim']), (20., 20.))
+        graph_job.handle(dict(action='save_config', sleep_trim=4., edge_trim=0.))
+        saved = graph_job.status()['settings']
+        self.assertEqual((saved['sleep_trim'], saved['edge_trim']), (4., 0.))
+        with self.assertRaises(ValueError):
+            graph_job.graph_settings({'edge_trim': -1}, {})
+
     def test_default_armed_but_gated(self):
         self.assertTrue(graph_schedule.read(self.root)['enabled'])
         self.schedule()
@@ -72,6 +81,7 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(g.stats['actions'],2094)
         self.assertEqual(g.stats['auto_actions'],24)
         self.assertEqual(g.stats['sandbox_completed'],2)
+        self.assertEqual(g.saved_scale, 'activation_use_v11_unified')
         self.assertTrue(10 <= state['since_sandbox'] <= 70)
         self.assertEqual([w['counts']['actions'] for w in state['windows']
                           if w['mode']=='sandbox'],[12,12])

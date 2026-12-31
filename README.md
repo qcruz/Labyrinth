@@ -20,13 +20,13 @@ Every [progress review](docs/review_template.md) looks for generalization, usefu
 
 Open **Graph only** in the dashboard. Training presents questions of increasing difficulty. Sandbox pages describe the commands available at each step. During input, a winning byte or compound prediction lets the next real byte arrive. Only a winning control executes. Both environments select actions from [38 controls](docs/GRAPH_DESIGN.md#control-execution-and-timing). Writers append graph literals directly to the single output buffer. The graph provides all other working memory. Auto sandbox starts its countdown after all control tiers are complete. The default visit lasts 320 actions every 10,000 training actions, starting at a round boundary. The graph can recognize a sequence involving several controls, but each control still has to win its own decision.
 
-Continuous training is checked by default. The dashboard starts a worker only when you choose **Start new graph** or **Resume graph**. Default sleep runs every 1,000 actions, trims 1% of learned nodes and targets 0.75% of outgoing edges per source before capacity limits. New relationships receive a temporary [retention bonus](docs/GRAPH_DESIGN.md#development-during-sleep). Saved settings can override defaults.
+Continuous training is checked by default. The dashboard starts a worker only when you choose **Start new graph** or **Resume graph**. Default sleep runs every 200 actions, trims 20% of learned nodes, removes [unsupported distant links](docs/GRAPH_DESIGN.md#formation-and-compression-review) and targets 20% of remaining outgoing edges per source. The dashboard sets these rates independently. Mature disconnected nodes without activity, recall, use credit or dependents go first. The outgoing cap still applies. New relationships receive a temporary [retention bonus](docs/GRAPH_DESIGN.md#development-during-sleep). Saved settings can override defaults.
 
 In **Graph settings**, **Exploration** sets the [policy balance](#graph-scoring-equation) from 0 to 1. Start with 0.25 for 25% exploration and 75% exploitation. **Policy changes** measures how often the pre-noise policy chooses a different leader from exploitation alone. **Random choice** measures changes after exploration noise. The control table shows the last decision, including forecast, policy inputs and cumulative use credit.
 
 For optional [Experimental MLP](docs/GRAPH_DESIGN.md#experimental-mlp) runs, enable the toggle before starting or resuming training. Leave it unchecked for fixed scoring.
 
-The current worker reports `activation_use_v11`. A confirmed forecast contributes to precision regardless of novelty. The graph weighs [prediction surprise, compression and connection rarity](docs/reviews/novelty-20985.md) equally when an external byte arrives. It uses no answer labels in that calculation. The **Utility** column measures relative use of active connections and the candidate node. This signal raises exploration scores for supported candidates. For a clean comparison with v10, start a fresh checkpoint. Resuming keeps earlier use totals.
+The streaming worker reports `activation_use_v11_unified`. It learns all contiguous external byte spans as they arrive, including across intervening controls. [Span timing and memory budgets](docs/GRAPH_DESIGN.md#live-byte-spans) describe how these forecasts contribute to action selection. A confirmed forecast contributes to precision regardless of novelty. The graph weighs [prediction surprise, compression and connection rarity](docs/reviews/novelty-20985.md) equally when an external byte arrives. It uses no answer labels in that calculation. The **Utility** column measures relative use of active connections and the candidate node. This signal raises exploration scores for supported candidates. For a clean comparison with v10, start a fresh checkpoint. Earlier single-graph saves retain use totals. Experimental saves with separate span data require a fresh graph.
 
 For faster novelty propagation on large graphs, optionally install SciPy with `python3 -m pip install scipy`. The worker falls back to NumPy when SciPy is unavailable.
 
@@ -38,9 +38,11 @@ The graph estimates [reachable novelty](docs/GRAPH_DESIGN.md#reachable-novelty) 
 
 The next milestone is to demonstrate that learned connections improve navigation on unfamiliar sandbox pages. Repeatedly predicting the same page could also improve graph accuracy. [Session 118](SESSION_LOG.md) describes how to distinguish these outcomes.
 
+For a read-only preview of the saved graph, run `python3 -m scripts.graph_sleep_review --nodes 5 --edges 4`. It samples nodes and separates losses from node removal, outgoing capacity and percentage trimming. See the [review checklist](docs/review_template.md).
+
 ## Graph scoring equation
 
-Training and sandbox share the `activation_use_v11` scorer. At each decision the graph asks two questions. **Which node does the recent stream predict?** Then **which supported path has led to useful observations?** The same equation scores bytes, compounds and controls. Only a control can perform an action.
+Training and sandbox share the `activation_use_v11` scorer with all streaming compounds stored in the same graph. At each decision the graph asks two questions. **Which node does the recent stream predict?** Then **which supported path has led to useful observations?** The same equation scores bytes, compounds and controls. Only a control can perform an action.
 
 ### The fixed score
 
@@ -85,7 +87,7 @@ For B, discovery is 0.20. Utility adds `0.35 × 0.50 × 0.80 = 0.14`. Multiplyin
 
 #### 1. Forward support and focus
 
-A source activated at time `t` predicts the next tick at lag `clock + 1 - t`. Lags 1–3 are exact. Longer lags search within three ticks, excluding lags 1–3, and keep the highest-count edge per source and destination.
+A source activated at time `t` predicts the next tick at lag `clock + 1 - t`. Lag one stays exact for adjacent composition. Each longer edge learns its mean delay and standard deviation from observations. Predictions match within half a tick plus two standard deviations of the mean, bounded to six ticks either side of the original lag. Distinct delays can form separate edges. The highest-count matching edge contributes once per source and destination.
 
 ```text
 precision = (hits + 1) / (trials + 2)
