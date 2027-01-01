@@ -265,3 +265,37 @@ class Retention(TestCase):
                 g, _ = graph_run.load()
                 self.assertEqual(g.created[node], 9000-LEGACY_AGE)
                 self.assertEqual(g.rows[65, 1][node][4], 9000-LEGACY_AGE)
+
+
+class RetentionProbe(TestCase):
+    def test_overlap_preserves_endpoints_and_path_credit(self):
+        g = PotentialGraph()
+        for raw in (b'23', b'123', b'0123'):
+            g.promote(raw, 'input_chunks')
+            node = g.literal[raw]
+            g.use[node] = 1
+            g.connect(node, 1, 42)
+        short, middle, long = map(g.literal.get, (b'23', b'123', b'0123'))
+        self.assertEqual(g.retention_order()[0], [short, middle, long])
+        self.assertEqual(g.retention_order(experiment='redundancy')[0], [middle, short, long])
+        g.activation_use[middle] = 1
+        self.assertEqual(g.retention_order(experiment='redundancy')[0][-1], middle)
+
+    def test_span_and_trial_grace_are_opt_in(self):
+        g = PotentialGraph()
+        for raw in (bytes(range(100)), b'23'):
+            g.promote(raw, 'input_chunks')
+            g.use[g.literal[raw]] = 1
+        g.clock = 400
+        long, short = g.literal.values()
+        self.assertEqual(g.retention_order()[0], [long, short])
+        self.assertEqual(g.retention_order(experiment='length')[0], [short, long])
+        # Give both nodes the same incident-link youth bonus. Only the
+        # shorter span has already had its two forecast opportunities.
+        g.connect(long, 1, 42)
+        g.connect(short, 1, 42)
+        g.rows[short, 1][42].extend([2, 0])
+        self.assertEqual(g.retention_order()[0], [long, short])
+        self.assertEqual(g.retention_order(experiment='opportunity')[0], [short, long])
+        self.assertEqual(g.retention_order(sleeping=False, experiment='combined'),
+                         g.retention_order(sleeping=False))

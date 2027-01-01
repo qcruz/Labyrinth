@@ -1,6 +1,6 @@
 # Graph-Only Model — Design Notes
 
-**Updated 31 December 2026 · activation_use_v13**
+**Updated 1 January 2027 · activation_use_v17**
 
 ## What it is
 
@@ -14,7 +14,7 @@ is no separate neural network — selection emerges from activation dynamics.
 
 ## Live byte spans
 
-A fresh graph contains 256 byte nodes and 38 active controls. Streaming training and sandbox use the same graph. Each incoming byte completes every contiguous suffix of the observed input. Each distinct multi-byte suffix uses one ordinary literal node. Controls advance the graph clock without entering the observed text. A new input resets the prefix.
+A fresh graph contains 256 byte nodes and 39 active controls. Streaming training and sandbox use the same graph. Each incoming byte completes every contiguous suffix of the observed input. Each distinct multi-byte suffix uses one ordinary literal node. Controls advance the graph clock without entering the observed text. A new input resets the prefix.
 
 Suffixes predict subsequent bytes and controls through the graph's existing lagged edges. A literal can also receive an edge from the byte immediately preceding its start when the timing matches. Complete questions earn retention under the same rule as other compounds.
 
@@ -38,7 +38,7 @@ before the rest of the prompt arrives. The unread suffix is then discarded.
 
 Each active control has its own running count, mean and squared
 deviation sum in threshold_history. The shared training and sandbox graph
-persists these statistics under score scale `activation_use_v13`. Loading an older
+persists these statistics under score scale `activation_use_v17`. Loading an older
 scale retains graph data and progress but starts fresh threshold and support histories. On each
 decision, including after the last byte, compute thresholds from prior history.
 Update the history using only deterministic potentials and Welford's algorithm,
@@ -46,7 +46,7 @@ including on waits. Compare the explored potential against the threshold.
 
 During input, ordinary jitter requires forward evidence. A sparse spike can
 give any unblocked control a competing score, even without learned edges.
-At end of input, if none has support, allow all unblocked controls to bootstrap.
+Only sandbox navigation uses a control-only choice after input ends.
 While input remains, compare the strongest live content score with the
 eligible controls after exploration. Content includes bytes, literal sequences
 and intact associations. Only the maximum content score is needed to decide
@@ -57,8 +57,11 @@ per-byte action cap.
 A content win consumes no action, activates no predicted node and earns no
 backward credit. The reader observes the next actual byte even if the prediction
 was wrong. The normal observation and matching rules apply. Explicit controls
-may induce recall. At end of input the strongest eligible control executes
-because no external observation is available. The 30-action round limit remains.
+may induce recall. Training reserves 37 of 64 actions for post-input processing.
+After 27 actions during a read, remaining bytes stream without interruptions.
+At the end, the same competition continues. Eight consecutive idle decisions
+end the question as a miss. A control resets that count. Idle decisions do
+not insert graph events. Empty inputs miss immediately.
 
 Thresholds still scale jitter and describe control timing. They do not veto
 a winner or promote a runner-up. Each threshold is the prior mean plus three
@@ -80,20 +83,50 @@ Lag one stays exact for adjacent composition. Each longer edge learns its mean d
 For each active edge compute the following quantities.
 
 ```
-baseline = (destination_activations + 32/294) / (destination_lifetime_ticks + 32)
-precision = (hits + 4 * baseline) / (trials + 4)
-edge_uncertainty = 4 / (trials + 4)
+baseline = (destination_activations + 32/295) / (destination_lifetime_ticks + 32)
+precision = (hits + 1) / (trials + 1)
+confidence = (trials + 1) / (trials + 5)
+strength = precision * confidence
+edge_uncertainty = 1 - confidence
 error = max(0, abs(source_activation - center) / center - (1 - decay ** (2 * lag_sd)))
 match = exp(-0.5 * (error / 0.03)^2)
 weight = match * (1 - attenuation)
-forecast = sum(weight * precision) / (1 + sum(weight))
+forecast = sum(weight * strength) / (1 + sum(weight))
 uncertainty = sum(weight * edge_uncertainty) / (1 + sum(weight))
 ```
 
 An induced source uses its recall strength in place of match. Weights at or below
-1e-10 are ignored. The extra denominator unit shrinks sparse evidence. Sleep and prediction share a baseline smoothed with 32 ticks at the uniform rate over 256 bytes and 38 controls. The dashboard reports gain as (weighted mean precision − baseline) / (1 − baseline), before adding the denominator unit. Untested edges have zero gain. A blank indicates no matching evidence. Gain is diagnostic only. This
+1e-10 are ignored. The extra denominator unit shrinks sparse evidence. Sleep and prediction share a baseline smoothed with 32 ticks at the uniform rate over 256 bytes and 39 controls. The dashboard reports gain as (weighted mean strength − baseline) / (1 − baseline), before adding the denominator unit. A first occurrence gives the policy one implicit success. Untested edges therefore start at full precision and 20% confidence. Gain includes this prior. Measured hits and trials exclude it. A blank indicates no matching evidence. Gain is diagnostic only. This
 forecast ranks next activations. It is not a calibrated probability. Controls
 and literal candidates use the same forward data. Only controls execute.
+
+### Repeated decisions on the same activation
+
+The streaming policy multiplies the local saturation draw probability by one minus the maximum byte forecast on a fresh tick. Following a passive wait without a graph activation, it restores the full draw probability and divides the passive bid by one plus the number of waits at this tick. An activation or reader reset restores the full passive bid. The learned forecast stays unchanged. Neither rule examines the input length, task label or requested action.
+
+### Checkpoint scoring settings
+
+Each slider ranges from zero to one. The three experimental sliders default to
+0.5 for fresh dashboard runs. Setting all three to zero restores the v13
+equations. Exploration still sets the main exploration and exploitation balance.
+
+- Discovery usefulness shifts incoming use toward credit per confirmation
+  weighted by the discovery those confirmed edges led to. At full strength
+  only the active incoming paths contribute to utility.
+- Loop pressure gives alternatives an extra chance of a spike when a dominant,
+  well-established control leads to little observed discovery. A control
+  can dominate again after its direct activation has faded. This adjustment
+  uses current predictions and learned edge histories without a loop counter.
+- Novelty reach favors the more novel downstream branches over the existing
+  four hops. It can also increase the appeal of Submit when that action leads
+  to novel input.
+
+The worker writes the actual scores' parameters, graph limits, half-life,
+formation threshold and sleep settings into the checkpoint header. On resume,
+saved settings take precedence over global defaults. Explicit edits override
+saved settings for that run and persist on the next checkpoint save. Earlier
+graphs retain their stored knobs and use dashboard defaults for the new sliders
+and sleep interval. The sandbox schedule remains independent.
 
 ### Relative support and observed novelty
 
@@ -106,9 +139,12 @@ forecast. Read the prior mean once per scored tick before advancing it.
 spike = max(0, P - prior) / (0.1 + P + prior)
 exploit = P * (0.25 + 0.75 * (uncertainty + (1 - uncertainty) * utility))
 relative_use(mass, count) = mass / (1 + count + mass)
-path_use = sum(vote * relative_use(edge_use, co_occurrences)) / sum(vote)
+regular = relative_use(edge_use, co_occurrences)
+confirmed = relative_use(edge_use, hits) * realized_discovery
+path_use = sum(vote * ((1 - discovery_use) * regular + discovery_use * confirmed)) / sum(vote)
+local_share = 0.75 + 0.25 * discovery_use
 node_use = relative_use(destination_use_mass, destination_activations)
-utility = sqrt(0.75 * path_use + 0.25 * node_use)
+utility = sqrt(local_share * path_use + (1 - local_share) * node_use)
 discovery = (spike + N) / 2
 explore = sqrt(P + (1 - P) * uncertainty) * (discovery + 0.35 * utility * (1 - discovery))
 gate = (1 - 0.35 * A) * (1 - 0.5 * I)
@@ -136,10 +172,10 @@ None can create deterministic support from zero. The initial
 actions chosen randomly. No correctness labels enter this equation.
 
 The dashboard shows the last decision for eligible controls. Forecast is
-unfocused. Exploit includes focus, utility and uncertainty. Score includes any enabled MLP correction.
+unfocused. Exploit includes focus, utility and uncertainty. Score shows the MLP bid when enabled.
 After noise is the score compared with Threshold. Policy changes compares
 pre-noise ranking against gated exploitation on supported decisions. With
-the MLP enabled it also reflects that correction. Random choice compares the
+the MLP enabled it also reflects the learned policy. Random choice compares the
 pre-noise winner with the selected control. Disabled controls show dashes.
 
 Confirmed edges optionally store an eighth value, realized novelty. This
@@ -162,7 +198,7 @@ delay in ticks to the first observation. For example, observations at ticks
 two and three followed by an internal action at tick four give the two-byte
 mean times 0.64. A window without observations moves realized novelty toward
 zero. This delayed average affects future rankings through realized novelty.
-The strongest confirmed path still earns use per external byte.
+Confirmed and newly observed paths share one use impulse per external byte.
 Missed forecasts update precision only. Pending credit is transient and
 cleared at graph boundaries or compaction. Prior learned values persist.
 
@@ -192,9 +228,11 @@ future_0 = 0
 x_ij = exp(-lag_ij / 128) * (local(j) + future_(h-1)(j))
 mean = sum_j p_ij * x_ij
 cubic = (sum_j p_ij * x_ij^3)^(1/3)
-future_h(i) = 0.8 * (0.5 * mean + 0.5 * cubic)
+c = (1 + novelty_reach) / 2
+future_h(i) = 0.8 * ((1 - c) * mean + c * cubic)
 reachable_novelty = future_4 / (0.8 + 0.8^2 + 0.8^3 + 0.8^4)
-effective_novelty = 0.5 * direct + 0.5 * reachable_novelty
+mixed = 0.5 * direct + 0.5 * reachable_novelty
+effective_novelty = mixed + novelty_reach * reachable_novelty * (1 - mixed)
 ```
 
 Uncertainty defaults to 1 without outgoing trials. The denominator uses
@@ -203,8 +241,7 @@ Four synchronous sweeps limit cycles and bound the result to [0, 1]. Paths
 can include byte sequences, associations and controls.
 Dormant associations are excluded. The cubic term gives unusual destinations
 more influence in a broad neighborhood. For one destination both means agree.
-The two 50/50 blends are experimental defaults. Set CUBIC_SHARE to zero for
-arithmetic propagation alone. LOCAL_SHARE controls the direct bonus separately.
+The cubic share starts at one half with the novelty reach slider at zero.
 Direct novelty excludes recency because candidate recovery already applies it.
 As downstream destinations, controls use the stronger of impulse and graph recency when computing local
 novelty. Internal writes cannot manufacture freshness by advancing graph time.
@@ -242,7 +279,7 @@ source's inhibition. A current match within the ordinary lag window and
 lead = stored_lag - (clock + 1 - last_source_tick)
 consistency = max(0, 2 * bucket_occurrences / total_occurrences - 1)
 early = 1 - exp(-lead / 4)
-weight = ((hits + 1) / (trials + 2)) * (1 + ln(1 + hits))
+weight = ((hits + 1) / (trials + 5)) * (1 + ln(1 + hits))
 vote = weight / (1 + weight) * consistency * source_activation * early * (1 - match)
 inhibition = sum(vote²) / sum(vote) if sum(vote) > 0 else 0
 ```
@@ -272,14 +309,35 @@ Conditional on the graph, each control can independently spike.
 ```
 pressure = leader_support / total_support * leader_activation * (1 - leader_novelty)
 leader_chance = noise_scale * 0.001
-other_chance = noise_scale * (0.001 + 0.009 * pressure²)
+budget = loop_pressure * leader_forecast * leader_forecast_share * (1 - leader_realized) * (1 - leader_Q)
+other_chance = noise_scale * (0.001 + 0.009 * pressure² + budget / number_of_alternatives)
 uncertainty = 1 - (highest_forward_support - second_highest_forward_support)
 pulse = exploration_ratio * (1 + uncertainty) * uniform(1, 2)
 ```
 
-The margin uses unblocked controls plus live content while reading, and
-controls alone afterward. A missing runner-up has zero support. This measures
-ambiguity, not calibrated error. A pulse changes only the current score.
+The margin includes live content whenever waiting is allowed. A missing
+runner-up has zero support. The margin measures ambiguity. A pulse changes
+only the current score.
+
+After ordinary exploration, each intact source activated on this tick with a
+retained lag-one row supplies pressure p = activity × repeats / (repeats + 4)
+× (1 − reachable novelty). Repeats exclude the first activation. Pressure
+does not require a dominant continuation or a confirmed prediction.
+Overlapping sources share one opportunity at the maximum pressure P.
+
+With probability 0.20 × noise_scale × P, sample one unblocked control below
+the current peak, allowing all unblocked controls if the peak is zero.
+The weight is the p-weighted mean of 1 / sqrt(1 + count) across these
+sources. Count is the retained lag-one occurrence count to that control.
+Missing links count as zero. This lookup neither creates edges nor preserves
+retired counts. Equal weights give uniform exploration. `local_weighted_spikes`
+counts draws with unequal weights. `local_unseen_spikes` counts draws where
+the chosen control had no edge from any contributing source.
+Add exploration_ratio × (1 + P) × uniform(1, 2) before normalization.
+No established control forecast is required. The extra draw uses no cursor,
+question labels or buffer contents. A strict overtake increments
+`predictable_wins`. The reader separately counts post-input attempts
+and overtakes for review. These counters do not affect scoring.
 Divide by the greater of one
 and the explored peak and floor negatives at zero before choosing the winner.
 
@@ -287,43 +345,61 @@ and the explored peak and floor negatives at zero before choosing the winner.
 
 In Graph only, check **Experimental MLP** before starting or resuming a
 positive half-life training run. Off uses the fixed equation. A checked
-run applies the correction to the actual graph, so turning it off later
-does not undo graph changes learned during that run.
+run changes control choices and therefore learned graph data. Switching it
+off preserves those graph changes. For a comparison start a separate fresh graph.
 
-One shared 24 → 32 → 16 → 1 network proposes log-odds adjustments. Its
-inputs are listed in `src/world_model/scoring_experiment.py`. There are
-no question labels in the forward pass. Version 2 subtracts the average
-adjustment separately among supported eligible controls, bytes, literal
-chunks and live associations. Each group scales together if necessary to
-stay within ±2. Unsupported, blocked and singleton candidates receive zero
-adjustment. This cancels a uniform log-odds bias, without guaranteeing
-identical average probabilities after the sigmoid.
-
-Each arm tries one sign of the same random parameter perturbation. An arm
-runs for at least 32 training actions, ends at a question boundary and
-must include a frontier attempt. Tier changes discard unmatched comparisons.
-Automatic sandbox actions do not count toward an arm. Every completed
-training round contributes to the denominator. A frontier win earns 1,
-a review win 0.1, and a forced win half of its usual credit. The same
-weights apply to new unique passes.
+**First layer.** For K candidates, form a K × 36 matrix. Each row describes
+one node. All rows use the same 36 × 32 matrix and 32 biases. There is no
+parameter indexed by node ID. Edges carry context into the node features.
+The two peak inputs summarize competing byte and control forecasts.
+The checkpoint node cap bounds the batch. Rows for inactive content are skipped.
 
 ```
-score = (10 × weighted_unique + weighted_passes) × 32 / training_actions
-        + 100 × weighted_passes / completed_rounds
+H1 = tanh(X  @ W1 + b1)       # K × 32
+H2 = tanh(H1 @ W2 + b2)       # K × 16
+bid = sigmoid(6 × (H2 @ W3 + b3))
 ```
 
-After both arms, update the weights along their shared perturbation direction
-using the score difference. Ties leave weights unchanged. Sequential trials
-have different questions and evolving graph states. Test any candidate fixed
-equation independently before attributing improvement to a learned term.
+There are 1,729 trainable parameters. The ordered feature names are in
+`src/world_model/scoring_experiment.py` and the saved report. They include
+activation, recency, support, inhibition, edge reliability, lag error, novelty,
+uncertainty, relative use, focus, attenuation, exploration and the fixed
+score in scaled log odds. Initialization routes the fixed score through one
+unit of each layer so its ordering provides a starting point. All weights can
+change. No task label, correct answer or tier enters this calculation.
 
-The saved graph includes the network and trial state. Loading version 1
-retains its weights and resets incompatible threshold calibration, samples
-and trial statistics. On experimental saves, `checkpoints/graph_only/scoring_mlp.json`
-records weights, recent windows and, when sufficient samples and updates exist,
-a quadratic fit to centered control corrections. Subtract each term's group
-mean before applying its coefficient. The holdout error measures fit to the
-network on later control sets, not change in question performance.
+V3 scores supported content and every unblocked control directly. Unsupported
+controls can win. The fixed equation's factor redraw is disabled in this
+mode. Streaming jitter, sparse exploration and the passive wait discount
+still apply. Graph byte accuracy always uses the underlying forward forecast.
+
+**Live search.** Each arm uses one sign of the same random perturbation.
+It runs for at least 32 training actions, ends at a question boundary and
+requires a frontier attempt. Reviews consume actions but earn no credit.
+Sandbox actions are excluded. Byte measurements include passive reads.
+For each arm, aggregate the following over frontier attempts.
+
+```
+progress = 100 × frontier wins × 32 / training actions
+accuracy = byte hits / byte trials
+compression = 1 - symbols / external bytes
+efficiency = byte hits / (byte trials + summed nodes / 10000 + summed edges / 1000000)
+score = progress + accuracy + compression + efficiency
+```
+
+Each secondary term ranges from zero to one and is zero without observations.
+The node and edge sums sample graph size at each prediction. Efficiency is
+a size proxy, not wall-clock timing. The score difference compares gains
+between arms. Ties leave weights unchanged. Tier changes discard unmatched
+comparisons. Sequential arms experience different questions and evolving
+graphs, so compare progress across fresh runs before adopting a formula.
+
+The checkpoint saves version 3 weights and optimizer state. V1 and V2 used
+incompatible residual outputs. Enabling V3 on those graphs initializes a
+new scorer. The worker writes `checkpoints/graph_only/scoring_mlp.json`
+with weights, recent windows and a quadratic approximation to the learned
+control bids once sufficient samples and updates exist. Holdout error measures
+agreement with the network on later samples, not training performance.
 
 ## Control execution and timing
 
@@ -333,7 +409,7 @@ successor. Pending edge confirmations use the next actual activation.
 
 ### What each impulse changes
 
-Training and sandbox share 38 controls. The graph holds activation, recall,
+Training and sandbox share 39 controls. The graph holds activation, recall,
 attenuation and focus. The only separate working memory is the output buffer.
 Every writer appends immediately. A writer with no qualifying literal emits
 nothing. A write fires its control first, records retrieval markers and then
@@ -372,16 +448,17 @@ A genuine zero byte remains a valid literal.
 |---|---|
 | appendActive, appendRandom, appendPotential | Write the most active, random active or highest supported byte. |
 | appendCompound, appendActiveCompound | Write the highest scoring or most active literal sequence. |
-| appendNovel, appendOldest | Write a novel supported or least recently accessed previously activated literal. |
+| appendRecent | Write the byte with the newest direct activation. Internal emissions count. Induced recall alone does not. |
+| appendNovel, appendOldest | Write a novel supported literal or the least recently accessed used literal with current activity or positive score. |
 | appendConnected, appendPrevious | Follow links from output content forward or backward to a literal. |
 | boostActive, boostRandom, boostOldest, boostPotential | Recall content selected by activation, chance, age or potential. |
 | boostOutput, suppressOutput, suppressActive | Refresh or attenuate output content, or suppress the most active content. |
 | dampen, sharpen | Attenuate all active content uniformly or in proportion to weakness. |
 | scanOlder, scan, scanNewer | Recall up to 32 nodes in (0, .5], (.5, .8] or (.8, 1]. |
-| spreadForward, spreadBackward, spread, converge | Recall neighbors of output or active content. Convergence requires two distinct output sources. |
+| spreadForward, spreadBackward, spread, converge | Recall content neighbors of output or active content. Connected control bids receive positive focus equal to half the bounded link weight. Convergence requires two distinct output sources. |
 | decompose, compose, isolate | Recall output bytes or known spans, or attenuate competing content. |
-| boostPeak, boostWeak, flatten, pulseWave, pulsePairs | Modulate supported nodes by rank within controls, bytes and literals. Waves alternate individual ranks or pairs. |
-| keepFirst, keepLast, backspace, clear, submit | Retain one endpoint, delete the last byte, clear or send the output. |
+| boostPeak, boostWeak, flatten | Modulate supported nodes by rank within controls, bytes and literals. The old pulseWave and pulsePairs IDs are dormant. |
+| keepFirst, keepLast, backspace, removeFirst, reverse, clear, submit | Retain one endpoint, delete the last or first byte, reverse the bytes, clear or send the output. |
 
 Positive focus moves support toward one. Negative focus scales support down.
 Unsupported nodes stay at zero. Old tape and staging IDs remain reserved for
@@ -453,10 +530,26 @@ A hit measures prediction of an activation, even when a submission fails.
 ### Backward use
 
 Every matching forecast gets a hit. Each external byte awards at most
-one use impulse to the strongest confirmed forecast of that byte or a
-completed literal. Follow the strongest confirmed predecessor at each
-historical activation for up to 16 hops. Each edge and its source receive
-`(0.25 + 0.75 * discovery) * 0.8^hop`, starting at hop one.
+one use impulse. Collect confirmed byte and completed literal forecasts and
+fresh adjacent primitive and compound routes. Use the strongest stored prior
+trace per source. When the same first edge qualifies twice, preserve its
+measured vote and the longer valid trace. Keep up to 16 hops. Group routes
+by primitive versus learned source. Each group competes with its peak weight,
+so redundant suffixes cannot multiply the group budget.
+
+```
+confirmed weight = prediction strength × timing match × (1 - attenuation) × source activation
+fresh-only weight = prediction strength of the observed adjacent edge
+share = group peak / sum of peaks × weight / sum of group weights
+confirmed use = share × (0.05 + 0.95 × discovery²) × 0.8^hop
+fresh-only use = share × discovery² × 0.8^hop
+```
+
+Each edge and its source receive this credit starting at hop one. Count fresh
+routes in `discovery_paths`, paid routes in `use_routes` and external bytes
+with new routes in `discovery_impulses`. First-hop fresh-only credit and the
+withheld floor are recorded in `discovery_credit_mass` and `discovery_credit_withheld`.
+New links receive discovery discounted by delay once per observation.
 Discovery uses the three pre-observation signals above. Forecast hits remain unweighted. A missing or replaced
 edge ends the chain. Firing a control or recalling a byte alone earns no use.
 
@@ -474,25 +567,57 @@ age, whichever is smaller. This estimate is used once and persisted.
 
 ### Nodes
 
-Sleep protects the fixed byte and control nodes. Every
-learned node competes independently, including constituents of other nodes.
-If a constituent retires, any dependent associations become dormant without
-a cascade of deletions. They keep their IDs and compete at future sleeps.
+Sleep protects fixed bytes and controls. It removes already broken associations
+first, then retires the weakest remaining nodes and all associations that depend
+on them, including through either operand of an OR event. Each removal counts
+once toward the quota. Cleanup finishes the last cascade even if it exceeds
+the target. Counters record previously broken nodes (`orphaned_removed`),
+new dependent removals (`cascade_removed`) and excess (`cascade_over_budget`).
+
+A path keeps its assigned share of direct credit. Each credited event shares
+half its credit equally among distinct learned operands. Each level repeats
+this rule, combining shares at common ancestors. Literal bytestring nodes
+are leaves. Fixed bytes and controls get no inherited credit. Inherited credit
+updates node activation usefulness only. It cannot fire controls or add
+prediction hits, observations or edge credit. The graph tracks the number
+of inherited updates in `dependency_credits` and their sum in `dependency_mass`.
+
+
 New nodes cannot reuse retired IDs. Older nodes lose retention ties.
 Use the following shared formula for nodes and edges.
 
 ```
 rate(x) = 32*x / (32*x + age + 128)
 relative_use(u,x) = u / (1 + x + u)
-retention = 0.60*relative_use(activation_use,observations) + 0.30*hits/(trials+2) + 0.10*rate(observations)
+retention = 0.60*relative_use(activation_use,opportunities) + 0.30*hits/(trials+2) + 0.10*rate(observations)
 ```
 
-Node observations count activations and incident confirmations. Hits and
+Node opportunities count activations alone. Node observations also count incident confirmations. Edge opportunities equal edge observations. During sleep, before the age bonus, add the following to node retention.
+
+```
+repeats = max(0, activations - 1)
+expected = sum(outgoing_trials * destination_baseline)
+lift = max(0, hits - expected) / (hits + expected + 4)
+bonus = (1 - retention) * 0.25 * repeats / (repeats + 4) * lift
+```
+
+This gives repeated, reliable predictors up to a quarter of the remaining headroom. Hits and
 trials pool outgoing forecasts. Edge observations count co-occurrences and
 confirmations. The initial smoothing protects twice-observed links against
 immediate replacement by a slightly shorter single observation.
 
 ### Formation and compression review
+
+The three headline measures are next-byte accuracy, compression and curriculum progression.
+Compression divides streamed external bytes by the fewest non-overlapping graph symbols
+needed to represent them. For each new prefix, the reader takes the cheaper of a single
+byte after the prior prefix or one previously available literal after a shorter prefix.
+It checks availability before promoting the current suffixes. Costs reset per input,
+including after an interrupted question. Only cumulative byte and symbol counts persist.
+Output ticks and recalls are excluded. This measures reuse of the graph vocabulary and
+does not include the cost of storing the vocabulary or edges. Earlier runs start counting
+when the updated worker resumes. The measurement has no effect on selection or learning.
+
 
 For a new link from a compound beyond lag three, the live learner samples with probability equal to the source activation. Matching existing edges always reinforce. Short links, base sources and exhaustive literal formation remain unaffected. Before percentage trimming, sleep discards links beyond lag three that are at least 32 ticks old with exactly one occurrence, zero confirmations and no activation-use credit. The ordinary quota applies to the survivors.
 
@@ -515,7 +640,7 @@ sleep_priority = base + (1 - base) * development
 
 This adds up to five percentage points at creation, halving every 8,000 ticks. The lowest priorities still compete immediately. Legacy edges without creation metadata receive no age bonus. The bonus affects neither action selection nor incoming replacement.
 
-Each sleep decays edge activation by 500 ticks. The learned-node budget defaults to 20% (rounded down, at least one when available). First consider nodes at least 8,000 graph ticks old with no activations, recall marker, use credit, incoming or outgoing links, or surviving compound references at the start of sleep. Rank by ordinary sleep priority within each group. Next consider nodes aged at least 32 ticks with at most one activation, no recall, no activation-use credit and no confirmed connections. Fill the remaining quota from other learned nodes. No protected base nodes enter the ranking.
+Each sleep decays edge activation by 500 ticks. The learned-node budget defaults to 10% (rounded down, at least one when available). First consider nodes at least 8,000 graph ticks old with no activations, recall marker, use credit, incoming or outgoing links, or surviving compound references at the start of sleep. Rank by ordinary sleep priority within each group. Next consider nodes aged at least 32 ticks with at most one activation, no recall, no activation-use credit and no confirmed connections. Fill the remaining quota from other learned nodes. No protected base nodes enter the ranking.
 
 Outgoing trimming defaults independently to 20% per source. Zero disables percentage trimming while leaving the cap intact. Counters separate capacity removals (`edges_cap_trimmed`) from total outgoing cuts (`edges_trimmed`). Subtract capacity cuts, below-chance cuts and unsupported removals to obtain percentage losses. Credited cuts are recorded in `credited_cap_trimmed` and `credited_pct_trimmed`. `idle_removed` counts nodes taken from the first group. Removing a node also removes its incident edges. Source capacity can require additional removals. Sleep promotes at most 100 new compounds into available space. Further formation can happen while reading.
 
@@ -527,7 +652,7 @@ run end. The live counters and two-minute checkpoint schedule are independent.
 Incoming replacement and outgoing sleep trimming share the base score
 `retention / sqrt(lag)`. Control destinations use a separate incoming cap,
 initially twice the general cap in dashboard settings. Sleep promotion ranks
-candidate associations by `rate(occurrences) * precision * (1 + relative_use(activation_use,occurrences)) / (1 + lag)`.
+candidate associations by `rate(occurrences) * strength * (1 + relative_use(activation_use,occurrences)) / (1 + lag)`.
 For adjacent literals the denominator is combined length. Used edges can
 retry immediate formation at multiples of the formation threshold.
 Shorter lags win ties, then lower node IDs. Sleep rounds the per-source
@@ -575,7 +700,7 @@ and byte combinations:
 
 ## Current status (Dec 2026)
 
-- 38 active controls across writing, activation, recall, links, potential and output
+- 39 active controls across writing, activation, recall, links, potential and output
 - Scoring follows [activation potential v2](#activation-potential-v2)
 - Edge fields: [weight, activation_center, connection_strength, edge_activation, created_tick, optional trials, hits, realized novelty and activation_use]
 - Sleep has separate learned-node and per-source edge trim settings. New edges are subject to an incoming limit per destination.
@@ -586,23 +711,22 @@ and byte combinations:
 
 ## Reading Graph only
 
-Fresh checkpoints use 24 tiers with ten wins per tier. Review wins do not advance the current tier.
+Fresh checkpoints use 16 tiers with ten wins per tier. Review wins do not advance the current tier.
 
 | Tiers | Goal | Sequence |
 |---|---|---|
 | 1–4 | Control and output | control → submit → write → nonempty |
-| 5–10 | Length and letter selection | byte → letter → containsUpper → upper → A-N → M-Z |
-| 11–14 | Find a character in output, then isolate it | containsDigit → digit → containsN → N |
-| 15–18 | Chain bytes | multibyte → NE → NEX → NEXT |
-| 19–21 | Copy visible answers | copy1 → copy2 → copyAnswer |
-| 22–24 | Predict hidden answers | predict1 → predict2 → answer |
+| 5–6 | Find a letter or digit anywhere | containsLetter → containsDigit |
+| 7–10 | Narrow the allowed uppercase letters | A–N → M–Z → M–O → containsN |
+| 11–14 | Submit exact sequences | N → NE → NEX → NEXT |
+| 15–16 | Copy a visible answer, then predict a hidden answer | copyAnswer → answer |
 
-Both digit prompts end with the same examples. A submission of `x7` passes
-containsDigit. Only one ASCII digit passes digit. These checks run in the
-environment after submission and provide no character labels to the graph.
+The ranges are inclusive. For example, `abc N xyz` passes all three ranges
+and containsN. Exact N requires the single byte `N`. After ten passes at
+the final tier, answer training continues.
 
 Auto sandbox defaults to enabled. Its countdown starts after ten frontier
-wins on each control tier through NEXT on new runs, when copy1 begins. A manual
+wins on each control tier through NEXT on new runs, when copyAnswer begins. A manual
 jump to a later stage does not certify completion. Older saves infer completed
 tiers from seen entries and historical successes. Legacy curricula use their
 original tier list. The existing settings persist across new checkpoints.
@@ -629,13 +753,18 @@ half-life zero, selections are reported as unmeasured.
   any comparison appear separately.
 - Success means an accepted training response or a valid sandbox command.
   Historical byte exits remain in the round count. Success per submit excludes
-  byte exits and non-submit control or write wins. Both include forced submits at
-  the control step limit. Training requires the entire question, including
-  instructions, before any pass. An early submit (including a forced one)
-  counts as a miss and follows the ordinary review path. Earlier controls
-  can prepare the buffer but cannot complete the round. Scans and generated
-  bytes do not advance the input cursor. Sandbox navigation is unchanged.
-  After the last byte, any control completes the first training tier. Only an actual submit counts
+  byte exits, misses without submission and non-submit control or write wins.
+  At the action cap, unfinished rounds end without sending the buffer.
+  A valid training action may complete the round on any observed prefix.
+  Ignore the unread remainder. Scans and emitted bytes never advance the external cursor.
+  Control, Submit, Write and Non-empty show up to one through four context words
+  respectively, capped at 12 characters per allowed word in total, then the instruction.
+  Later tiers retain their existing formats. Misses clear the output buffer and repeat
+  the current prompt. Every fifth consecutive miss, if available, sample a previously
+  passed question from a completed control tier. Retry the review until passed,
+  then restore the saved challenge. Reviews leave tier wins and the pool cursor unchanged.
+  Sandbox navigation and its 30-action budget are unchanged.
+  Any control completes the first training tier. Only an actual submit counts
   toward submission accuracy there. The second tier requires submission.
   The write tier ends when a control actually appends bytes to the buffer.
   Staging alone does not count. The next tier requires a nonempty submission.
@@ -674,7 +803,7 @@ at zero. The ordinary node and edge limits still apply.
   At most two of the eight event matches can be alternatives. Both original
   nodes retain their own evidence. The shared node starts with no predictions,
   earns its own outgoing confirmations and competes in ordinary sleep.
-  Losing a constituent makes the event dormant. No compound executes actions.
+  Losing a constituent retires the event during that sleep. No compound executes actions.
 * **Timing consolidation.** Regular sleep compares surviving variable delays
   with the same source and destination, within six anchor ticks, each with at
   least four observations. Both means must lie within one standard deviation

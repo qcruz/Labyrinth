@@ -1,5 +1,6 @@
 """Local dashboard controls for the isolated graph process."""
 import fcntl
+import gzip
 import json
 import subprocess
 import sys
@@ -32,9 +33,13 @@ def graph_settings(values, existing):
     settings = {}
     for key, cast, lo, hi, default in (
         ('exploration', float, 0, 1, .25),
+        ('discovery_use', float, 0, 1, .5),
+        ('loop_pressure', float, 0, 1, .5),
+        ('novelty_reach', float, 0, 1, .5),
+        ('limit', int, 512, 100000, 65536),
         ('half_life', int, 0, 4096, 16),
         ('form_threshold', int, 2, 100, 4),
-        ('sleep_trim', float, 0.1, 20, 20.0),
+        ('sleep_trim', float, 0.1, 20, 10.0),
         ('edge_trim', float, 0, 20, 20.0),
         ('sleep_every', int, 100, 100000, 200),
         ('edge_cap', int, 64, 100000, existing.get('fanout', 3072)),
@@ -54,6 +59,18 @@ def graph_settings(values, existing):
     return settings
 
 
+def saved_settings():
+    path = ROOT/'graph.json.gz'
+    if not path.exists():
+        return None
+    with gzip.open(path, 'rb') as f:
+        header = f.read(2048)
+    prefix = b'{"settings":'
+    if not header.startswith(prefix):
+        return None  # Older graphs start with rows. Worker restores their own settings.
+    return json.JSONDecoder().raw_decode(header[len(prefix):].decode('ascii'))[0]
+
+
 def status():
     path = ROOT/'status.json'
     info = json.loads(path.read_text()) if path.exists() else dict(status='Ready')
@@ -69,7 +86,9 @@ def status():
         info['edge_trim'] = .75 * info['sleep_trim']
     for key, value in defaults.items():
         info.setdefault(key, value)
-    return dict(info, mlp_available=True, schedule=graph_schedule.read(ROOT), stages={k:INSTRUCTIONS[k] for k in STAGES},
+    saved = saved_settings()
+    current = info.get('active_settings') if running else saved
+    return dict(info, checkpoint_settings=current or saved, mlp_available=True, schedule=graph_schedule.read(ROOT), stages={k:INSTRUCTIONS[k] for k in STAGES},
                 running=running, saved=(ROOT/'graph.json.gz').exists(), settings=defaults)
 
 
@@ -105,20 +124,22 @@ def handle(p):
         raise ValueError('Sandbox sessions are limited to one hour.')
     if not cfg['fresh'] and not (ROOT/'graph.json.gz').is_file():
         raise ValueError('Create a graph first.')
-    for key,cast,lo,hi in [('limit',int,512,100000),('actions',int,1,10000000)]:
-        v = 10000 if cfg['continuous'] and key == 'actions' else cast(p.get(key,''))
-        if not lo <= v <= hi:
-            raise ValueError(f'{key} must be between {lo} and {hi}')
-        cfg[key] = v
+    cfg['actions'] = 10000 if cfg['continuous'] else int(p.get('actions',''))
+    if not 1 <= cfg['actions'] <= 10000000:
+        raise ValueError('actions must be between 1 and 10000000')
     cfg_path = ROOT / 'config.json'
     existing = json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
-    settings = graph_settings(p, existing)
-    cfg.update(settings)
+    saved = None if cfg['fresh'] else saved_settings()
+    settings = graph_settings(p, saved or existing)
+    if cfg['fresh'] or saved:
+        cfg.update(settings)
+    else:
+        # Do not replace legacy checkpoint knobs with global defaults.
+        missing = ('sleep_every', 'discovery_use', 'loop_pressure', 'novelty_reach')
+        cfg.update({k:v for k,v in settings.items() if k in p or k in missing})
     cfg['mlp'] = p.get('mlp') is True
-    if cfg['mlp'] and (cfg['mode'] != 'training' or cfg['half_life'] <= 0):
+    if cfg['mlp'] and (cfg['mode'] != 'training' or settings['half_life'] <= 0):
         raise ValueError('Experimental MLP requires training with positive activation half-life.')
-    existing.update(settings)
-    cfg_path.write_text(json.dumps(existing))
     (ROOT/'stop').unlink(missing_ok=True)
     with (ROOT/'worker.log').open('w') as log:
         process = subprocess.Popen([sys.executable,'-u','-m','scripts.graph_run',json.dumps(cfg)],

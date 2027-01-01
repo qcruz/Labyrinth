@@ -124,7 +124,7 @@
   .weight-table .w-shape { color: var(--muted); font-size: 10px; }
   .weight-table .w-stats { font-variant-numeric: tabular-nums; }
 </style>
-<link rel="stylesheet" href="workspace.css?v=6">
+<link rel="stylesheet" href="workspace.css?v=8">
 <link rel="stylesheet" href="world_view.css">
 </head>
 <body>
@@ -191,61 +191,86 @@
 <div class="fresh"><label id="epochRangeLabel">Chart window <select id="epochRange"></select></label><div class="status" id="statusText">Loading…</div><label><input type="checkbox" id="autoRefresh" checked> Auto refresh · 30s</label></div>
 <section class="tab-panel active desk" id="tab-graph">
 <div style="display:flex;flex-wrap:wrap;align-items:center;gap:16px"><h3 id="graphStatus" style="margin:0">Waiting for graph status</h3><label style="font-size:13px"><input type="checkbox" id="graphAutoRefresh" checked> Auto refresh</label></div>
+<section class="primary-kpis" id="graphProgress" aria-label="Graph performance"></section>
 <div class="panel">
 <div class="line">
 <label>Environment <select id="graphMode"><option value="training">Factoid training</option><option value="sandbox">Sandbox</option></select></label>
 <label><input type="checkbox" id="graphContinuous" checked> Continuous training</label>
-<label title="Test a shared nonlinear scoring correction during this training run. Off uses the fixed equation."><input type="checkbox" id="graphMLP" disabled> Experimental MLP</label><small id="graphMLPStatus" role="status"></small>
+<label title="Score each candidate with a shared 36 → 32 → 16 → 1 network. Optimize frontier wins per 32 actions. Off uses fixed scoring."><input type="checkbox" id="graphMLP" disabled> Experimental MLP</label><small id="graphMLPStatus" role="status"></small>
 <label>Actions <input type="number" min="1" max="10000000" id="graphBudget" value="10000" style="width:110px"></label>
 <button class="solid" id="graphResume" disabled>Resume graph</button><button id="graphStop" disabled>Stop &amp; save</button>
-</div><details><summary>Graph settings</summary>
+</div>
+<details class="graph-policy"><summary>Scoring sliders</summary>
+<div class="graph-sliders">
+<label><span>Exploration <output for="graphExploration" id="graphExplorationValue">25%</output></span>
+<input type="range" min="0" max="1" step="0.01" value="0.25" id="graphExploration">
+<small>Balance predicted actions against exploration and random choices.</small></label>
+<label><span>Discovery usefulness <output for="graphDiscoveryUse" id="graphDiscoveryUseValue">50%</output></span>
+<input type="range" min="0" max="1" step="0.01" value="0.5" id="graphDiscoveryUse">
+<small>Favor connections that earn discovery credit per confirmed prediction.</small></label>
+<label><span>Loop pressure <output for="graphLoopPressure" id="graphLoopPressureValue">50%</output></span>
+<input type="range" min="0" max="1" step="0.01" value="0.5" id="graphLoopPressure">
+<small>Give other controls more chances when a predictable choice leads to little discovery.</small></label>
+<label><span>Novelty reach <output for="graphNoveltyReach" id="graphNoveltyReachValue">50%</output></span>
+<input type="range" min="0" max="1" step="0.01" value="0.5" id="graphNoveltyReach">
+<small>Give more weight to novel destinations up to four connections ahead.</small></label>
+</div>
+<details><summary>Advanced settings · capacity, formation and sleep</summary>
 <div class="line" style="margin-top:10px">
-<label title="0 follows learned predictions. 1 favors graph-supported novelty and surprise. Also scales random exploration.">Exploration <input id="graphExploration" type="number" min="0" max="1" step="0.01" value="0.25" style="width:68px"></label>
+<label>Nodes <input id="graphLimit" type="number" min="512" max="100000" value="65536" style="width:90px"></label>
 <label title="Ticks include input bytes, internal activations and controls. Zero restores the original lag-only scoring.">Activation half-life <input id="graphHalfLife" type="number" min="0" max="4096" step="1" value="16" style="width:70px"> ticks</label>
 <label title="Edge co-occurrence count before forming a compound node.">Form threshold <input id="graphFormThreshold" type="number" min="2" max="100" step="1" value="4" style="width:60px"></label>
-<label title="Percentage of learned nodes recycled per sleep. Mature unused isolated nodes go first.">Node trim % <input id="graphSleepTrim" type="number" min="0.1" max="20" step="0.1" value="20" style="width:65px"></label>
+<label title="Percentage of learned nodes recycled per sleep. Mature unused isolated nodes go first.">Node trim % <input id="graphSleepTrim" type="number" min="0.1" max="20" step="0.1" value="10" style="width:65px"></label>
 <label title="Outgoing links per source removed during sleep. The edge cap still applies at zero.">Edge trim % <input id="graphEdgeTrim" type="number" min="0" max="20" step="0.1" value="20" style="width:65px"></label>
 <label title="Run sleep every N actions.">Sleep every <input id="graphSleepEvery" type="number" min="100" max="100000" step="100" value="200" style="width:80px"> actions</label>
 <label title="Incoming edges per non-control node and outgoing edges per source at sleep.">Edge cap <input id="graphEdgeCap" type="number" min="64" max="100000" step="64" value="3072" style="width:80px"></label>
 <label title="Incoming links per control. Defaults to twice the edge cap on initial setup.">Control cap <input id="graphControlCap" type="number" min="64" max="100000" step="1" value="6144" style="width:80px"></label>
 <label title="Randomize tunables on each fresh run to explore different configs."><input type="checkbox" id="graphRandomize"> Randomize on new</label>
-<button id="graphSaveConfig">Save config</button>
 </div></details>
-<div class="line" style="margin-top:14px">
+<p id="graphSettingsNote"></p>
+<div class="line"><button id="graphRestoreConfig" disabled>Load checkpoint settings</button>
+<button id="graphDefaults">Load defaults</button><button id="graphSaveConfig">Save as defaults</button></div>
+<p>Changes apply on start or resume. Each graph saves its own settings. Saving defaults does not edit the running graph.</p>
+</details>
+<details><summary>Sandbox schedule</summary><div class="line" style="margin-top:14px">
 <label><input type="checkbox" id="graphAuto" disabled> Auto sandbox</label>
 <label>Every <input id="graphEvery" type="number" min="1" max="10000" value="10" style="width:74px"> thousand training actions</label>
 <label>Sandbox actions <input id="graphDuration" type="number" min="1" max="1000000" value="320" style="width:90px"></label>
-</div><p id="graphSchedule" role="status">Auto sandbox begins counting after all control tiers are passed.</p>
+</div><p id="graphSchedule" role="status">Auto sandbox begins counting after all control tiers are passed.</p></details>
 <details><summary>Training stage and new graph settings</summary>
 <div class="line" style="margin-top:12px">
 <label>Start at <select id="graphStage"><option value="control">Any control</option></select></label>
 <label><input type="checkbox" id="graphChangeStage"> Use selected stage on resume (resets stage wins if changed)</label>
 </div><div class="line" style="margin-top:12px">
-<label>Nodes <input id="graphLimit" type="number" min="512" max="100000" value="65536" style="width:90px"></label>
+
 <button id="graphNew" disabled>Start new graph</button>
 </div><p>Starting fresh archives the previous graph. Ten passes advance each training stage. Continuous training saves every two minutes until Stop &amp; save. Timed runs and sandbox stop within one hour.</p>
 </details>
 <p id="graphMessage" role="status"></p></div>
-<section class="primary-kpis" id="graphProgress" aria-label="Training progress"></section>
+<div class="panel"><h3>Current observation</h3><pre id="graphObservation" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+<p id="graphCommands" hidden></p><p id="graphOutput" style="overflow-wrap:anywhere"></p>
+
+<details><summary>Activation stream</summary><pre id="graphActivationLog" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow-y:auto;font-size:12px;line-height:1.4;background:var(--surface);padding:8px;border-radius:6px;border:1px solid var(--border)"></pre></details>
+<details><summary>Control scores and use · last decision, this run and lifetime</summary>
+<div style="overflow:auto"><table><thead><tr><th>Group</th><th>Control</th><th>Activation</th><th title="Last decision, before focus and exploration">Forecast</th><th title="Smoothed activation rate per tick">Baseline</th><th title="Edge uncertainty used in exploration and early exploitation">Uncertainty</th><th title="Fraction of remaining probability above baseline, before the null vote">Gain</th><th>Prior</th><th>Spike</th><th>Novelty</th><th title="Discovery-weighted use of incoming links and the destination node">Utility</th><th title="Focused prediction scaled by usefulness and uncertainty">Exploit</th><th>Explore</th><th>Gate</th><th>Score</th><th>After noise</th><th>Threshold</th><th title="Cumulative credit from confirmed external predictions">Use mass</th><th title="Evidence that this control is expected later">Inhibition</th><th title="Mean predicted downstream novelty at selection">Avg reach</th><th title="Nodes formed during external reads before the next control, per measured selection">New nodes / use</th><th>Fire frequency</th><th>Avg active edges</th><th>CS incoming</th><th>Uses this run</th><th title="No target, unchanged modulation or unchanged buffer. The control still activates.">No effect</th><th>Matched</th><th>Changed</th><th>Match %</th><th>Lifetime uses</th></tr></thead><tbody id="graphControlList"></tbody></table></div>
+<p>Matched and changed count measured selections of this control in completed rounds for the selected scope. Uses include both environments.</p></details></div>
+<details class="panel"><summary>Prediction and compression details</summary>
+<p id="graphForecast"></p><p id="graphCompression"></p>
+<p>Compression counts external bytes per graph symbol. Each input uses the fewest non-overlapping, previously known literals and individual bytes. A new literal cannot compress its own first appearance. This measures sequence reuse, not file size.</p>
+</details>
+<details class="panel"><summary>Progression, choices and outcomes</summary>
+<p id="graphControlSummary"></p>
+<div class="line"><label>History <select id="graphHistory"><option value="">Live environment</option><option value="training">Training</option><option value="sandbox">Sandbox</option></select></label><label>Compare <select id="graphScope"><option value="">All rounds</option></select></label></div>
 <section class="primary-kpis" id="graphKpis"></section>
-<div class="panel">
-<div class="line"><h3>Selection and outcomes</h3><label>History <select id="graphHistory"><option value="">Live environment</option><option value="training">Training</option><option value="sandbox">Sandbox</option></select></label><label>Compare <select id="graphScope"><option value="">All rounds</option></select></label></div>
 <p id="graphSelectionNote"></p>
 <div class="graph-scroll"><table><thead><tr><th>Choices in round</th><th>Rounds</th><th>Submits</th><th>Successes</th><th>Success / round</th><th>Success / submit</th></tr></thead><tbody id="graphComparison"></tbody></table></div>
 <details><summary>Recent decisions · before noise → selected</summary><pre id="graphTrace"></pre></details>
 <details><summary>Successful sequences · last five per stage or page</summary>
 <p>Rank is the selected action’s position before noise. Each step shows emitted bytes and the resulting buffer, previewed up to 48 bytes.</p>
 <pre id="graphSuccessTrace"></pre></details>
-</div>
-<div class="panel"><h3>Current observation</h3><pre id="graphObservation" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
-<p id="graphCommands" hidden></p><p id="graphOutput" style="overflow-wrap:anywhere"></p>
-<p id="graphControlSummary"></p>
-<details><summary>Activation stream</summary><pre id="graphActivationLog" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow-y:auto;font-size:12px;line-height:1.4;background:var(--surface);padding:8px;border-radius:6px;border:1px solid var(--border)"></pre></details>
-<details><summary>Control scores and use · last decision, this run and lifetime</summary>
-<div style="overflow:auto"><table><thead><tr><th>Group</th><th>Control</th><th>Activation</th><th title="Last decision, before focus and exploration">Forecast</th><th title="Smoothed activation rate per tick">Baseline</th><th title="Edge uncertainty used in exploration and early exploitation">Uncertainty</th><th title="Fraction of remaining probability above baseline, before the null vote">Gain</th><th>Prior</th><th>Spike</th><th>Novelty</th><th title="Relative use from active links (75%) and the destination node (25%) before scoring">Utility</th><th title="Focused prediction scaled by usefulness and uncertainty">Exploit</th><th>Explore</th><th>Gate</th><th>Score</th><th>After noise</th><th>Threshold</th><th title="Cumulative credit from confirmed external predictions">Use mass</th><th title="Evidence that this control is expected later">Inhibition</th><th title="Mean predicted downstream novelty at selection">Avg reach</th><th title="Nodes formed during external reads before the next control, per measured selection">New nodes / use</th><th>Fire frequency</th><th>Avg active edges</th><th>CS incoming</th><th>Uses this run</th><th>Matched</th><th>Changed</th><th>Match %</th><th>Lifetime uses</th></tr></thead><tbody id="graphControlList"></tbody></table></div>
-<p>Matched and changed count measured selections of this control in completed rounds for the selected scope. Uses include both environments.</p></details></div>
-<section class="panel" aria-labelledby="graphRecordsTitle">
-<div class="line"><h3 id="graphRecordsTitle">Graph records</h3><small id="graphRecordsAt"></small></div>
+</details>
+<details class="panel"><summary id="graphRecordsTitle">Graph records</summary>
+<div class="line"><small id="graphRecordsAt"></small></div>
 <p id="graphLeaders"></p>
 <details><summary>Node and edge leaders</summary>
 <div class="graph-scroll"><table><thead><tr><th>Record</th><th>Node or path</th><th>Count</th><th>Details</th></tr></thead>
@@ -263,20 +288,20 @@
 <tbody id="graphAges"></tbody></table></div>
 <p>Each control pair connects two control nodes. Ages describe surviving edges at the snapshot. Older checkpoints may have estimated creation times.</p>
 </details>
-</section>
-<div class="panel"><h3>Training · actions per pass</h3>
+</details>
+<details class="panel"><summary>Training history and actions per pass</summary>
 <div class="chart-wrap"><canvas id="graphAPPChart"></canvas></div>
-<p id="graphAPPSummary" style="margin-top:8px"></p></div>
-<div class="panel"><h3>Recent activity</h3><p id="graphSaved"></p>
+<p id="graphAPPSummary" style="margin-top:8px"></p>
+<h3>Recent activity</h3><p id="graphSaved"></p>
 <div style="overflow:auto"><table><thead><tr><th>End action</th><th>Stage at end</th><th>Half-life</th><th>Threshold</th><th>Node trim %</th><th>Edge trim %</th><th>Sleep every</th><th>Actions</th><th>Random choice</th><th>Successes</th><th>Input pairs</th><th>Sleep formed</th><th>Nodes removed</th><th>Edges trimmed</th></tr></thead><tbody id="graphWindows"></tbody></table></div>
-<p>Up to 10,000 actions per window, newest first. Success means a training pass or an accepted sandbox command. Older windows lack paired measurements.</p></div>
-<div class="panel"><h3>Lifetime activity</h3><p id="graphCounts"></p><p id="graphGrowth"></p>
+<p>Up to 10,000 actions per window, newest first. Success means a training pass or an accepted sandbox command. Older windows lack paired measurements.</p></details>
+<details class="panel"><summary>Lifetime activity and sleep</summary><p id="graphCounts"></p><p id="graphGrowth"></p>
 <details><summary>Sleep experiments and prediction use</summary>
 <p id="graphConsolidation"></p>
 <div style="overflow:auto"><table><thead><tr><th>Alternative inputs</th><th>Proposed</th><th>Formed</th><th>Still stored</th><th>Activated</th><th>Hits / trials</th><th>Path credits</th></tr></thead>
 <tbody id="graphAlternatives"></tbody></table></div>
-<small>Lifetime counts. Stored includes dormant compounds. Hits count confirmed outgoing forecasts. Credits count steps on rewarded paths. Categories can overlap.</small></details><p id="graphHealth"></p><p id="graphForecast"></p>
-<p>External bytes include revisited pages and exclude scans. Read-linked counts include new input pairs and sleep promotions supported by external reading. Total formed also includes internal patterns. Retained nodes survived their first subsequent sleep.</p></div>
+<small>Lifetime counts. Stored includes dormant compounds. Hits count confirmed outgoing forecasts. Credits count steps on rewarded paths. Categories can overlap.</small></details><p id="graphHealth"></p>
+<p>External bytes include revisited pages and exclude scans. Read-linked counts include new input pairs and sleep promotions supported by external reading. Total formed also includes internal patterns. Retained nodes survived their first subsequent sleep.</p></details>
 </section>
 <main class="tab-panel desk" id="tab-home">
 <h3>Predicted byte accuracy</h3>
@@ -841,7 +866,7 @@
 
 <script src="world_view.js"></script>
 <script src="workspace.js?v=17"></script>
-<script src="graph_run.js?v=40"></script>
+<script src="graph_run.js?v=47"></script>
 <script src="experience.js?v=3"></script>
 <script>
 // ═══════════════════ TAB SWITCHING ═══════════════════

@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import time
 
-from scripts.graph_stages import CONTROL_STAGES, FILL_STAGES, curriculum
+from scripts.graph_stages import FILL_STAGES, control_tiers
 
 DEFAULT = dict(enabled=True, every=10000, duration=320, revision=0)
 
@@ -52,7 +52,7 @@ class Schedule:
             self.state.update(schedule_revision=self.config['revision'], since_sandbox=0)
 
     def eligible(self):
-        required = set(curriculum(self.state)).intersection(CONTROL_STAGES)
+        required = set(control_tiers(self.state))
         return (self.state.get('stage') in FILL_STAGES and
                 required.issubset(self.state.get('completed_controls', ())))
 

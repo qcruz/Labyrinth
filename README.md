@@ -2,13 +2,39 @@
 
 [![License MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
-**31 December 2026** · [Session history](SESSION_LOG.md) · [Architecture](docs/ARCHITECTURE_SPEC.md) · [Graph mechanics](docs/GRAPH_DESIGN.md)
+**1 January 2027** · [Session history](SESSION_LOG.md) · [Architecture](docs/ARCHITECTURE_SPEC.md) · [Graph mechanics](docs/GRAPH_DESIGN.md)
 
 **Summertalk** is a continual learning experiment. **Labyrinth** provides its environments and dashboard. The current experiment asks whether the same graph can compress a stream of bytes and learn which actions bring useful new observations.
 
-**[Download Pocket Graph (.py)](https://github.com/qcruz/Labyrinth/raw/refs/heads/main/examples/pocket_graph.py)** · [How it works](#one-file-experiment) · [Full scoring equation](#graph-scoring-equation) · [Worked example](#worked-example)
+**[Download Summertalk MLP (.pyz)](https://github.com/qcruz/Labyrinth/raw/refs/heads/main/examples/summertalk_mlp.pyz)** · [Quick start](#quick-start) · [MLP architecture](docs/GRAPH_DESIGN.md#experimental-mlp) · [Graph scoring equation](#graph-scoring-equation)
+
+## Quick start
+
+Download the single Python application above. It runs offline with Python 3.10+ and NumPy. From the download directory, run
+
+```sh
+python3 -m pip install numpy
+python3 summertalk_mlp.pyz
+```
+
+The default run starts a blank graph and trains the shared MLP for 128 actions on built-in arithmetic examples. Watch the tier, wins, next-byte accuracy, compression and optimizer updates. Each comparison needs two windows of at least 32 actions and ends on round boundaries. Short runs can finish without an update.
+
+Each invocation creates a new run folder containing the question pool, `graph.json.gz`, `status.json` and, when enabled, `scoring_mlp.json`. No repository checkout or question database is required. This package runs the training curriculum only. Use the full project for resume, dashboard and sandbox sessions.
+
+**Compare scoring policies** with the same starting seed and action budget. The two policies can take different paths after their first decision.
+
+```sh
+python3 summertalk_mlp.pyz --seed 7 --actions 500 --out learned
+python3 summertalk_mlp.pyz --seed 7 --actions 500 --out fixed --fixed
+```
+
+To make questions from public text, run `python3 summertalk_mlp.pyz ./pages`. The app samples up to 64 KiB per visible text, Markdown, wiki or HTML file, splits words into short groups and holds out the last word as the target. It saves up to 4,096 examples locally. The first tiers teach control use before testing answer prediction.
+
+**How scoring works.** Each candidate supplies 36 features to one shared 32 → 16 → 1 network. The optimizer compares parameter perturbations primarily by frontier wins per 32 actions. Smaller signals measure byte accuracy, compression and predictive efficiency. The graph learns from observations in either mode. [Training entry point](examples/mlp_quickstart.py) · [Rebuild the download](scripts/build_mlp_download.py) with `python3 -m scripts.build_mlp_download`. The archive contains the same graph, reader, controls and optimizer as the dashboard worker. The dashboard keeps MLP scoring opt-in.
 
 ## One-file experiment
+
+Pocket Graph is the earlier minimal file-navigation experiment. For online MLP optimization use the [quick start](#quick-start).
 
 **[Download pocket_graph.py](https://github.com/qcruz/Labyrinth/raw/refs/heads/main/examples/pocket_graph.py)** · [View source](examples/pocket_graph.py) · Python 3.10+ · No dependencies · Offline
 
@@ -70,19 +96,19 @@ Every [progress review](docs/review_template.md) looks for generalization, usefu
 
 ## Graph only
 
-Open **Graph only** in the dashboard. Training presents questions of increasing difficulty. Sandbox pages describe the commands available at each step. During input, a winning byte or compound prediction lets the next real byte arrive. Only a winning control executes. Both environments select actions from [38 controls](docs/GRAPH_DESIGN.md#control-execution-and-timing). Writers append graph literals directly to the single output buffer. Each emitted byte also advances the graph as an internal event. Its connections can learn order and repetition. Only external bytes earn discovery credit or enter next-byte accuracy. The graph provides all other working memory. Auto sandbox starts its countdown after all control tiers are complete. The default visit lasts 320 actions every 10,000 training actions, starting at a round boundary. The graph can recognize a sequence involving several controls, but each control still has to win its own decision.
+Open **Graph only** in the dashboard. Training presents questions of increasing difficulty. Sandbox pages describe the commands available at each step. During input, a winning byte or compound prediction lets the next real byte arrive. Only a winning control executes. Both environments select actions from [39 controls](docs/GRAPH_DESIGN.md#control-execution-and-timing). Writers append graph literals directly to the single output buffer. Each emitted byte also advances the graph as an internal event. Its connections can learn order and repetition. Only external bytes earn discovery credit or enter next-byte accuracy. The graph provides all other working memory. Auto sandbox starts its countdown after all control tiers are complete. The default visit lasts 320 actions every 10,000 training actions, starting at a round boundary. The graph can recognize a sequence involving several controls, but each control still has to win its own decision.
 
-Continuous training is checked by default. The dashboard starts a worker only when you choose **Start new graph** or **Resume graph**. Default sleep runs every 200 actions, trims 20% of learned nodes, removes [unsupported distant links](docs/GRAPH_DESIGN.md#formation-and-compression-review) and targets 20% of remaining outgoing edges per source. The dashboard sets these rates independently. Mature disconnected nodes without activity, recall, use credit or dependents go first. The outgoing cap still applies. New relationships receive a temporary [retention bonus](docs/GRAPH_DESIGN.md#development-during-sleep). Saved settings can override defaults.
+Continuous training is checked by default. The dashboard starts a worker only when you choose **Start new graph** or **Resume graph**. Default sleep runs every 200 actions, trims 10% of learned nodes, removes [unsupported distant links](docs/GRAPH_DESIGN.md#formation-and-compression-review) and targets 20% of remaining outgoing edges per source. The dashboard sets these rates independently. Mature disconnected nodes without activity, recall, use credit or dependents go first. The outgoing cap still applies. New relationships receive a temporary [retention bonus](docs/GRAPH_DESIGN.md#development-during-sleep). Start new graph uses saved defaults. Resume graph uses checkpoint settings. Editing the fields or explicitly loading either settings profile overrides both for the next launch.
 
 In **Graph settings** (v14 **Scoring sliders**), **Exploration** sets the [policy balance](#graph-scoring-equation) from 0 to 1. Start with 0.25 for 25% exploration and 75% exploitation. **Policy changes** measures how often the pre-noise policy chooses a different leader from exploitation alone. **Random choice** measures changes after exploration noise. The control table shows the last decision, including forecast, policy inputs and cumulative use credit.
 
 For optional [Experimental MLP](docs/GRAPH_DESIGN.md#experimental-mlp) runs, enable the toggle before starting or resuming training. Leave it unchecked for fixed scoring.
 
-**Version guide.** The [published session 124 scorer](https://github.com/qcruz/Labyrinth/blob/1857ea3dd7bcd2f4b852961d9bc42f224227d9b2/src/world_model/activation_tail.py) uses v13. The equations below also document the v14 development worker. Check the reported score scale before comparing runs.
+**Version guide.** The current fixed worker uses `activation_use_v17_unified`. The optional shared MLP uses `activation_use_v17_unified_mlp3`. Use a fresh graph for each policy comparison.
 
-**In v14**, **Discovery usefulness**, **Loop pressure** and **Novelty reach** default to 50% on new installations. Zeroing these sliders recovers the v13 mixture weights. The additional exploration draw and changes to the reader still apply. Expand **Advanced settings** for node and edge caps, formation and sleep. Settings take effect when starting or resuming. Each graph includes its active values. **Load defaults** prepares a new configuration and **Load checkpoint settings** discards pending edits. **Save as defaults** changes the separate defaults file.
+**Discovery usefulness**, **Loop pressure** and **Novelty reach** default to 50% on new installations. Zeroing these sliders recovers the v13 mixture weights. The additional exploration draw and changes to the reader still apply. Expand **Advanced settings** for node and edge caps, formation and sleep. Settings take effect when starting or resuming. Each graph includes its active values. **Load defaults** prepares a new configuration and **Load checkpoint settings** discards pending edits. **Save as defaults** changes the separate defaults file.
 
-The streaming worker reports `activation_use_v13_unified` or `activation_use_v14_unified`. It learns all contiguous external byte spans as they arrive, including across intervening controls. [Span timing and memory budgets](docs/GRAPH_DESIGN.md#live-byte-spans) describe how these forecasts contribute to action selection. A confirmed forecast contributes to precision regardless of novelty. The graph weighs [prediction surprise, compression and connection rarity](docs/reviews/novelty-20985.md) equally when an external byte arrives. It uses no answer labels in that calculation. The **Utility** column measures relative use of active connections and the candidate node. This signal influences both exploration and exploitation. For a clean comparison with v13, start a fresh checkpoint. Earlier single-graph saves retain use totals. Experimental saves with separate span data require a fresh graph.
+The streaming worker reports `activation_use_v17_unified`. It learns all contiguous external byte spans as they arrive, including across intervening controls. [Span timing and memory budgets](docs/GRAPH_DESIGN.md#live-byte-spans) describe how these forecasts contribute to action selection. A confirmed forecast contributes to precision regardless of novelty. The graph weighs [prediction surprise, compression and connection rarity](docs/reviews/novelty-20985.md) equally when an external byte arrives. It uses no answer labels in that calculation. The **Utility** column measures relative use of active connections and the candidate node. This signal influences both exploration and exploitation. For a clean comparison with v13, start a fresh checkpoint. Earlier single-graph saves retain use totals. Experimental saves with separate span data require a fresh graph.
 
 For faster novelty propagation on large graphs, optionally install SciPy with `python3 -m pip install scipy`. The worker falls back to NumPy when SciPy is unavailable.
 
@@ -97,6 +123,10 @@ The next milestone is to demonstrate that learned connections improve navigation
 For a read-only preview of the saved graph, run `python3 -m scripts.graph_sleep_review --nodes 5 --edges 4`. It samples nodes and separates losses from node removal, outgoing capacity and percentage trimming. See the [review checklist](docs/review_template.md).
 
 ## Graph scoring equation
+
+**v17 controls.** `appendRecent` writes the last directly activated byte, including the model’s own emissions. `removeFirst` and `reverse` edit the output buffer. `appendOldest` selects active or supported literals. Link operations can focus a connected control without firing it. The two alternating rank pulses are retired. The dashboard’s No effect count covers empty retrievals, unchanged edits, empty recalls and unchanged modulation. The control itself still activates.
+
+**v17 scoring.** Each new edge starts with one implicit success and 20% confidence. A new edge therefore casts a 20% vote before timing and pooling. After ten hits in ten trials it casts a 73% vote. Measured accuracy excludes the implicit success. Resuming preserves graph counts and resets incompatible score histories. Sleep gives repeated above-chance predictors a [bounded retention bonus](docs/GRAPH_DESIGN.md#nodes).
 
 Training and sandbox share a scorer with all streaming compounds stored in the same graph. At each decision the graph asks two questions. **Which node does the recent stream predict?** Then **which supported path has led to useful observations?** The same equation scores bytes, compounds and controls. Only a control can perform an action.
 
@@ -121,14 +151,14 @@ score     = ((1 - r) × exploit + r × explore) × gate
 | Exploit | Focused forecast P scaled by utility and uncertainty. Focus can increase or decrease existing support. |
 | Baseline | Destination activation frequency smoothed with 32 ticks at the uniform base-symbol rate. |
 | Uncertainty (Q) | Remaining uncertainty in matched edges. This gives developing links an allowance in exploitation and raises exploration. |
-| Gain | Weighted mean edge precision above baseline divided by the remaining headroom. Blank when no edges contribute. |
+| Gain | Weighted mean evidence-adjusted prediction strength above baseline divided by the remaining headroom. Blank when no edges contribute. |
 | Prior | Moving average of raw support before this decision. |
 | Spike | How far focused support rises above the prior. This term is deterministic. |
 | Novelty (`N`) | Unfamiliarity and uncertainty here, novelty reachable downstream, and novelty observed on prior visits. |
 | Utility (`U`) | Relative use of the current incoming paths and the candidate itself. |
 | Activation (`A`) | Current effective activation. Recently active nodes receive less weight. |
 | Inhibition (`I`) | Evidence that a control is due later, combined with repeated firing. |
-| Score | Policy score before random perturbations, including the optional MLP correction when enabled. |
+| Score | Policy score before random perturbations, from the shared network when enabled. |
 | After noise | Final normalized decision score. Threshold scales jitter and classifies decisions. It cannot veto the winner. |
 
 At `r = 0`, the policy uses gated, utility-weighted support. At `r = 1`, the exploration term still requires support. Utility fills up to 35% of the gap between discovery and one. It cannot create a deterministic score from zero.
@@ -151,17 +181,19 @@ For B, discovery is 0.20. Utility adds `0.35 × 0.50 × 0.80 = 0.14`. Multiplyin
 A source activated at time `t` predicts the next tick at lag `clock + 1 - t`. Lag one stays exact for adjacent composition. Each longer edge learns its mean delay and standard deviation from observations. Predictions match within half a tick plus two standard deviations of the mean, bounded to six ticks either side of the original lag. Distinct delays can form separate edges. The highest-count matching edge contributes once per source and destination.
 
 ```text
-baseline = (min(destination_activations, destination_lifetime_ticks) + 32/294) / (destination_lifetime_ticks + 32)
-precision = (hits + 4 * baseline) / (trials + 4)
-edge_uncertainty = 4 / (trials + 4)
+baseline = (min(destination_activations, destination_lifetime_ticks) + 32/295) / (destination_lifetime_ticks + 32)
+precision = (hits + 1) / (trials + 1)
+confidence = (trials + 1) / (trials + 5)
+strength = precision × confidence
+edge_uncertainty = 1 - confidence
 error     = max(0, abs(source_activation - learned_center) / learned_center - (1 - decay ** (2 * lag_sd)))
 match     = exp(-0.5 × (error / 0.03)²)
 weight    = match × (1 - source_attenuation)
-forecast  = sum(weight × precision) / (1 + sum(weight))
+forecast  = sum(weight × strength) / (1 + sum(weight))
 Q         = sum(weight × edge_uncertainty) / (1 + sum(weight))
 ```
 
-A hit means the destination appeared when forecast. A trial is a resolved forecast. The 32 baseline observations and four prior trials stabilize young edges. The 294 possible base symbols comprise 256 bytes and 38 controls. One vote is weight times precision. The extra denominator unit prevents a single weakly supported link from dominating. Induced recall can add a vote of effective recall strength times precision within its learned delay range. Only observed sources within 1% timing error open measured trials. Literal forecasts wait for the full sequence.
+A hit means the destination appeared when forecast. A trial is a resolved forecast. The baseline smooths destination frequency over 32 ticks. Four units of uncertainty temper young edges. The 295 possible base symbols comprise 256 bytes and 39 controls. One vote is weight times strength. The extra denominator unit prevents a single weakly supported link from dominating. Induced recall can add a vote of effective recall strength times edge strength within its learned delay range. Only observed sources within 1% timing error open measured trials. Literal forecasts wait for the full sequence.
 
 Positive focus `f` adds `f × (1 - forecast)` when support exists. Negative focus multiplies support by `1 + f`. After scoring, the graph updates the prior once per scored tick with `0.98 × prior + 0.02 × forecast`.
 
@@ -190,7 +222,7 @@ trace = decay^(ticks since last activation or recall)
 
 A rare pattern with confirmed credit stays available longer. A never-activated node has zero trace. Direct novelty omits recency because the gate already handles it. Uncertainty defaults to one without outgoing evidence.
 
-[Reach](docs/GRAPH_DESIGN.md#reachable-novelty) looks four hops ahead. Each hop discounts a destination's local novelty plus its previous downstream estimate by `exp(-lag / 128)`. It blends the weighted arithmetic and cubic means with cubic share (1 + novelty_reach) / 2, then multiplies by 0.8. The projection uses `(hits + 1)/(trials + 2) × (1 + ln(1 + hits))` for edge weight. Both means divide by the sum of weights before lag discounting. An isolated node has zero reach. Divide the fourth estimate by the sum of the four powers of 0.8 to obtain reach. Realized novelty is the incoming vote-weighted mean of the discovery values learned on those edges.
+[Reach](docs/GRAPH_DESIGN.md#reachable-novelty) looks four hops ahead. Each hop discounts a destination's local novelty plus its previous downstream estimate by `exp(-lag / 128)`. It blends the weighted arithmetic and cubic means with cubic share (1 + novelty_reach) / 2, then multiplies by 0.8. The projection uses `(hits + 1)/(trials + 5) × (1 + ln(1 + hits))` for edge weight. Both means divide by the sum of weights before lag discounting. An isolated node has zero reach. Divide the fourth estimate by the sum of the four powers of 0.8 to obtain reach. Realized novelty is the incoming vote-weighted mean of the discovery values learned on those edges.
 
 #### 3. Utility and backward credit
 
@@ -214,10 +246,11 @@ L = longest previously known literal ending at this byte, in bytes (default 1)
 C = prior lag-one occurrences from the preceding byte or control to this byte (default 0)
 
 observed_value = ((1 - p) + 1/L + 1/sqrt(1 + C)) / 3
-use_credit     = (0.25 + 0.75 × observed_value) × 0.8^hop
+confirmed_use  = share × (0.05 + 0.95 × observed_value²) × 0.8^hop
+fresh_only_use = share × observed_value² × 0.8^hop
 ```
 
-Every confirmed forecast gets a hit. Only the strongest confirmed byte or literal path receives backward use credit. Its edges and source nodes receive credit for up to 16 hops, starting at hop one. Correct predictions of familiar bytes retain a credit floor. In v14, each credited event also shares half its credit equally among distinct learned constituents, repeating at each level. This raises node utility without creating extra edge hits. Sleep removes dependent events when a constituent retires.
+Every confirmed forecast gets a hit. [Backward use](docs/GRAPH_DESIGN.md#backward-use) splits one budget across primitive and compound sources in proportion to each group’s strongest contribution. Within each group, individual routes share that amount in proportion to their contributions. A confirmed route uses its prediction strength times timing match, attenuation factor and source activation. A new adjacent route uses its initial prediction strength. Each route’s edges and source nodes receive credit for up to 16 hops, starting at hop one. Correct predictions of familiar bytes retain a credit floor. In v14, each credited event also shares half its credit equally among distinct learned constituents, repeating at each level. This raises node utility without creating extra edge hits. Sleep removes dependent events when a constituent retires.
 
 Confirmed edges move 20% toward the observed value. For a confirmed internal transition, average the first uninterrupted run of external bytes within the next 16 graph ticks. Discount that mean by 0.8 raised to the delay before the first byte. Update once when reading is interrupted or the window closes. Repeating an equally novel byte earns no extra credit from stream length alone. Expired credit moves toward zero. **Use measures contribution to confirmed observations.** A failed submission can still lead to new bytes and earn credit. Question outcomes do not enter the fixed score.
 
@@ -245,11 +278,11 @@ Here edge_weight uses the same smoothed evidence as the novelty projection. For 
 
 ### From score to action
 
-The optional [experimental MLP](docs/GRAPH_DESIGN.md#experimental-mlp) adjusts the fixed score before noise. With correction `d`, the adjusted score is `score × exp(d) / (1 + score × (exp(d) - 1))`. The default fixed policy skips this step.
+The optional [experimental MLP](docs/GRAPH_DESIGN.md#experimental-mlp) scores one row per candidate. All rows use the same 36 → 32 → 16 → 1 network. Graph edges supply context through the features. The fixed score is one input. The network sets the pre-noise score directly. Enable **Experimental MLP** before starting a fresh graph for a comparison with fixed scoring. The two modes use separate calibration histories.
 
 For the streaming reader, let `s = 2 × r`. At zero exploration all policy noise is disabled.
 
-1. **Factor variation.** Each of exploit, explore and gate independently has probability `0.03 × s` of receiving a log-uniform exponent from 1/16 to 16. The same draws apply across eligible controls. Restore the original peak after rescoring.
+1. **Factor variation (fixed policy only).** Each of exploit, explore and gate independently has probability `0.03 × s` of receiving a log-uniform exponent from 1/16 to 16. The same draws apply across eligible controls. Restore the original peak after rescoring.
 2. **Jitter.** Each eligible control receives uniform noise within `±0.05 × s × threshold`. The threshold is the prior mean plus three sample standard deviations, capped at 1 − 10⁻⁸. Before two samples the standard deviation defaults to one. Ordinary jitter requires forward support while reading.
 3. **Sparse spikes.** Any unblocked control can receive a pulse, even without support. Repetition increases the chance for alternatives. Ambiguous forecasts increase the pulse size.
 
@@ -264,20 +297,27 @@ pulse         = r × (1 + ambiguity) × uniform(1, 2)
 
 Control repetition pressure is zero without a supported control leader. Ambiguity includes passive content whenever the reader allows waiting, including after the last training byte. Missing forecasts count as zero.
 
-**Additional v14 draw — predictable paths.** Each currently active byte, event, literal or control can supply pressure through its confirmed adjacent predictions. The strongest source sets one shared chance of trying a different control, including one without an existing edge.
+**Additional v14 development draw — local saturation.** A familiar source can invite exploration even when several different continuations are equally likely. Each intact source active this tick with a retained adjacent edge contributes once. The maximum keeps overlapping suffixes from multiplying the chance of a draw.
 
 ```text
-repeats = max(0, activations - 1)
-pressure_new = max over current sources of
-    activity × (leading hits / leading trials) × repeats / (repeats + 4)
-    × (leading hits / total adjacent hits) × (1 - reachable novelty)
-extra chance = 0.20 × s × pressure_new
-extra pulse  = r × (1 + pressure_new) × uniform(1, 2)
+repeats_i = max(0, activations_i - 1)
+pressure_i = activity_i × repeats_i / (repeats_i + 4) × (1 - reachable_novelty_i)
+pressure_new = max_i pressure_i
+continuation = strongest forward byte forecast on a fresh streaming decision, otherwise 0
+extra chance = 0.20 × s × pressure_new × (1 - continuation)
+weight(c) = sum_i(pressure_i / sqrt(1 + occurrences_i→c)) / sum_i(pressure_i)
+extra pulse = r × (1 + pressure_new) × uniform(1, 2)
 ```
 
-The leading edge has the most confirmed next-step hits. A source without confirmed hits contributes zero. The extra pulse goes to one randomly chosen unblocked control below the current peak. If the field is silent any unblocked control can compete. Floor negative scores at zero and divide by the greater of one and the winning score. The dashboard counts strict overtakes separately from attempts.
+With positive pressure, a successful draw samples one unblocked control below the current peak in proportion to its weight. A silent field allows all unblocked controls. Occurrences count lag-one transitions from that source, including unsuccessful attempts. An absent edge counts as zero, even if sleep removed it. With one source, an unseen control is four times as likely to be sampled as a control observed 15 times. No global action count enters this draw. The pulse still has to beat the other candidates. Floor negative scores at zero and divide by the greater of one and the winning score.
 
-While input remains, the strongest control competes with the strongest passive prediction. A passive win, tie with content or lack of a positive score advances the stream without activating the prediction. In v13 only controls compete at input end and the 30-action cap submits automatically. In v14 training, passive candidates remain eligible at input end. The reader reserves three of 30 controls for processing after the last byte. At that point three consecutive idle decisions end the question as a miss. Each executed control resets the idle count. In v14 reaching the action cap discards the buffer as a miss. Each decision executes at most one control.
+After k passive waits at the same graph tick, the passive bid is divided by 1 + k. The first bid retains full strength. A new activation or reader boundary restores it. The underlying forecast and the other exploration draws remain unchanged.
+
+While input remains, the strongest control competes with the strongest passive prediction. A passive win, tie with content or lack of a positive score advances the stream without activating the prediction. A valid action can finish the round at any point. Only bytes actually read enter the graph. A question answered early may never form a full prompt node.
+
+The first four tiers show up to one, two, three and four context words respectively, followed by the instruction. Later tiers keep their existing prompts. A miss repeats the question with an empty output buffer. Every fifth consecutive miss can trigger a random review from a completed control tier. Passing the review restores the pending question without consuming another example or adding a tier win. Ten frontier wins still advance a tier.
+
+Training allows 64 controls, with at most 27 before the last byte. Eight consecutive idle decisions after input or an exhausted budget end an unfinished round as a miss. No automatic submission occurs. Sandbox limits remain unchanged.
 
 See the implementation in [activation_tail.py](src/world_model/activation_tail.py), [novelty.py](src/world_model/novelty.py), [activation_use.py](src/world_model/activation_use.py) and [potential.py](src/world_model/potential.py).
 

@@ -1,6 +1,5 @@
 """Internal graph impulses shared by training and sandbox. No prompt access."""
 from collections import Counter
-from math import cos, pi
 from src.world_model.potential import (CONTROL_ID as ID, CONTROLS, ACTIVE_CONTROLS,
                                        WINDOW, edge_weight)
 
@@ -25,7 +24,7 @@ def neighbors(g, seeds, backward=False):
             edges = ((dst, lag, edge) for lag in range(1, WINDOW+1)
                      for dst, edge in g.rows.get((seed, lag), {}).items())
         for node, lag, edge in edges:
-            if literal(g, node) or (node in g.events and node not in g.broken_events):
+            if node in ACTIVE_CONTROLS or literal(g, node) or (node in g.events and node not in g.broken_events):
                 strength = edge_weight(edge)
                 weights[node] += strength / (1. + strength) / lag
                 seen.add(node)
@@ -47,9 +46,9 @@ class BufferControls:
             blocked.update(('appendConnected','appendPrevious','boostOutput','suppressOutput',
                             'spreadForward','spreadBackward','decompose','compose','isolate'))
         if len(self.buffer) < 2:
-            blocked.update(('keepFirst','keepLast','compose','converge'))
+            blocked.update(('keepFirst','keepLast','removeFirst','reverse','compose','converge'))
         elif len(set(self.buffer)) < 2:
-            blocked.add('converge')
+            blocked.update(('converge','reverse'))
         if not self.graph.chunks:
             blocked.update(('appendCompound','appendActiveCompound'))
         return {ID[n] for n in blocked}
@@ -69,6 +68,9 @@ class BufferControls:
 
     def _write(self, name):
         g = self.graph
+        if name == 'appendRecent':
+            # Direct graph activations include emitted bytes, never induced recall.
+            return max((b for b in range(256) if g.use[b]), key=g.last.get, default=None)
         if name in ('appendConnected', 'appendPrevious'):
             votes, _ = neighbors(g, self._seeds(), name == 'appendPrevious')
             ranks = {n:v for n,v in votes.items() if literal(g,n)}
@@ -96,8 +98,13 @@ class BufferControls:
 
     def _oldest(self, literals=False):
         g = self.graph
+        if literals:
+            # Exclude stale history outside the live activation and forecast.
+            candidates = self._active().keys() | {n for n, v in g.potentials().items() if v > 0}
+            return min((n for n in candidates if g.use[n] and literal(g, n)),
+                       key=lambda n: (g.last_access(n), n), default=None)
         return min((n for n in g.last if g.use[n] and n not in g.broken_events
-                    and (literal(g,n) or (not literals and n in g.events))),
+                    and (literal(g,n) or n in g.events)),
                    key=g.last_access, default=None)
 
     def _modulate(self, name):
@@ -105,20 +112,21 @@ class BufferControls:
         scores = g.potentials()
         # Rank within each population so control modulation survives a dense
         # literal vocabulary. A bounded gain never creates evidence from zero.
+        changed = False
         for population in (ACTIVE_CONTROLS, range(256), g.chunks):
             ranked = sorted((n for n in population if scores.get(n,0.) > 0),
                             key=lambda n:(-scores[n], n))[:CAP]
             for rank, n in enumerate(ranked):
                 position = rank / max(1, len(ranked)-1)
-                if name in ('pulseWave','pulsePairs'):
-                    gain = .5 * cos(pi * (rank if name == 'pulseWave' else rank//2))
-                elif name == 'flatten':
+                if name == 'flatten':
                     gain = position - .5
                 elif name == 'boostPeak':
                     gain = .5 * (1-position)
                 else:
                     gain = .5 * position
+                changed |= g.focus.get(n, 0.) != gain
                 g.focus[n] = gain
+        return changed
 
     def apply(self, i):
         """Compute one pre-action impulse. Writers append graph literals directly to the sole output buffer."""
@@ -127,28 +135,38 @@ class BufferControls:
         self.recall = {}
         if i not in ACTIVE_CONTROLS:
             raise ValueError(f'Dormant graph control {name}')
+        def no_effect():
+            g.stats['no_effect_' + name] += 1
+            return b''
+
         if name.startswith('append'):
             node = self._write(name)
             if node is None:
-                return b''
+                return no_effect()
             value = literal(g, node)
             self.recall = dict.fromkeys((node, *value), 1.)
             return value
-        elif name == 'clear':
-            self.buffer.clear()
-        elif name == 'backspace':
-            del self.buffer[-1:]
-        elif name == 'keepFirst':
-            del self.buffer[1:]
-        elif name == 'keepLast':
-            del self.buffer[:-1]
-        elif name in ('pulseWave','pulsePairs','boostPeak','boostWeak','flatten'):
-            self._modulate(name)
-        elif name == 'submit':
-            pass
-        else:
-            self._activate(name)
-        return b''
+        if name == 'submit':
+            return b''
+        if name in ('boostPeak','boostWeak','flatten'):
+            return b'' if self._modulate(name) else no_effect()
+        if name in ('clear','backspace','keepFirst','keepLast','removeFirst','reverse'):
+            before = bytes(self.buffer)
+            if name == 'clear':
+                self.buffer.clear()
+            elif name == 'backspace':
+                del self.buffer[-1:]
+            elif name == 'keepFirst':
+                del self.buffer[1:]
+            elif name == 'keepLast':
+                del self.buffer[:-1]
+            elif name == 'removeFirst':
+                del self.buffer[:1]
+            else:
+                self.buffer.reverse()
+            return b'' if self.buffer != before else no_effect()
+        changed = self._activate(name)
+        return b'' if changed or self.recall else no_effect()
 
     def _activate(self, name):
         g, active = self.graph, self._active()
@@ -172,8 +190,18 @@ class BufferControls:
             votes, counts = neighbors(g, seeds, name == 'spreadBackward')
             if name == 'converge':
                 votes = Counter({n:v for n,v in votes.items() if counts[n] >= 2})
+            # Control links influence supported bids, never recall or execute.
+            changed = False
+            for ctrl in ACTIVE_CONTROLS:
+                strength = votes.pop(ctrl, 0.)
+                if strength:
+                    gain = .5 * strength
+                    changed |= g.focus.get(ctrl, 0.) != gain
+                    g.focus[ctrl] = gain
+                    g.stats['linked_control_focus'] += 1
             top = votes.most_common(8)
             self.recall = {n:v/top[0][1] for n,v in top}
+            return changed
         elif name in BANDS:
             lo, hi = BANDS[name]
             band = ((n,v) for n,v in active.items() if lo < v <= hi)
@@ -188,9 +216,13 @@ class BufferControls:
                 targets = active.keys() - seeds
             else:
                 targets = active
+            changed = False
             for n in targets:
-                g.attenuation[n] = (1.-active[n] if name == 'sharpen' else
-                                    .5 if name == 'dampen' else 1.)
+                amount = (1.-active[n] if name == 'sharpen' else
+                          .5 if name == 'dampen' else 1.)
+                changed |= g.attenuation.get(n, 0.) != amount
+                g.attenuation[n] = amount
+            return changed
         else:
             pick = None
             if name == 'boostOldest':

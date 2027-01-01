@@ -1,5 +1,4 @@
 """Standalone graph experiment. No access to the neural checkpoint or optimizer."""
-import fcntl
 import gzip
 import json
 import os
@@ -14,9 +13,9 @@ import random as stdlib_random
 from scripts.graph_schedule import Schedule
 from scripts.graph_stages import PREVIOUS_TIERS, SLOTS_PER_TIER, curriculum
 from scripts.run_retention import rotate_graph
-from src.environments.graph_reading import Reader, Factoids, SandboxReader
+from src.environments.graph_reading import Reader, Factoids, SandboxReader, END_RESERVE
 from scripts.graph_metrics import SelectionMetrics, graph_records
-from src.world_model.activation_tail import SCORE_SCALE, bound
+from src.world_model.activation_tail import SCORE_SCALE, SCORING_SLIDERS, bound
 from src.world_model.potential import CapacityStop
 from src.world_model.potential import (PotentialGraph, CONTROLS, CONTROL_GROUPS, ACTIVE_CONTROLS,
                                        LEGACY_AGE, MAX_EVENTS_PER_TICK, FORM_THRESHOLD as DEFAULT_FORM_THRESHOLD)
@@ -34,7 +33,10 @@ def check_capacity(g, width=1):
     # Reserve a byte and control, each with a literal and event matches.
     cohort = 2 + MAX_EVENTS_PER_TICK
     def fits():
-        return g.links + 2*cohort*(len(g._sources)+cohort+width)+width <= CORE_EDGE_CAP
+        # Contiguous events add sources for the second tick, without
+        # receiving a Cartesian product of incoming connections.
+        extra = len(g._tick_active)
+        return g.links + 2*cohort*(len(g._sources)+cohort+width+extra)+width <= CORE_EDGE_CAP
     while not fits():
         before = g.links
         g.sleep(pressure=True)
@@ -50,7 +52,15 @@ def publish(info):
 
 
 def scale_for(g):
-    return SCORE_SCALE + ('_unified' if g.memory.half_life else '') + ('_mlp2' if g.memory.experiment is not None else '')
+    return SCORE_SCALE + ('_unified' if g.memory.half_life else '') + ('_mlp3' if g.memory.experiment is not None else '')
+
+
+def checkpoint_settings(g):
+    return dict(limit=g.limit, control_cap=g.control_cap, edge_cap=g.edge_cap,
+                exploration=g.exploration, half_life=g.memory.half_life,
+                form_threshold=g.form_threshold, sleep_trim=g.sleep_trim,
+                edge_trim=g.edge_trim, sleep_every=g.sleep_every,
+                **{key: getattr(g,key) for key in SCORING_SLIDERS})
 
 
 def save(g, state):
@@ -60,15 +70,12 @@ def save(g, state):
                 last=g.last, last_recall=g.last_recall, use=g.use, activation_use=g.activation_use, created=g.created, born=g.born, events=g.events,
                 chunks={i: v.hex() for i,v in g.chunks.items()},
                 memory_maps=dict(support=g.memory.support_history(), freq=g.memory._freq_map,
-                                 avg_incoming=g.memory._avg_incoming_map),
-                settings=dict(control_cap=g.control_cap,limit=g.limit, edge_cap=g.edge_cap,
-                              exploration=g.exploration, half_life=g.memory.half_life,
-                              form_threshold=g.form_threshold, sleep_trim=g.sleep_trim, edge_trim=g.edge_trim),
-)
+                                 avg_incoming=g.memory._avg_incoming_map))
     tmp = ROOT/'graph.tmp'
     with gzip.open(tmp, 'wt', compresslevel=1) as f:
         # Stream one adjacency row at a time instead of duplicating all edges.
-        f.write('{"rows":[')
+        # Put the actual settings first for a bounded dashboard read.
+        f.write('{"settings":' + json.dumps(checkpoint_settings(g)) + ',"rows":[')
         for index, ((a, d), row) in enumerate(g.rows.items()):
             if index:
                 f.write(',')
@@ -94,7 +101,7 @@ def load():
     # Raw-score moments cannot be mapped through a nonlinear bound.
     # Keep learned graph data and reset only incompatible threshold statistics.
     g.saved_scale = data.get('score_scale')
-    if g.saved_scale in (scale_for(g), scale_for(g)+'_mlp2'):
+    if g.saved_scale in (scale_for(g), scale_for(g)+'_mlp3'):
         g.threshold_history = {int(k): v for k, v in data.get('threshold_history', {}).items()
                                if int(k) in ACTIVE_CONTROLS}
     g.read_pairs = {tuple(row) for row in data['read_pairs']}
@@ -133,7 +140,7 @@ def load():
     g.index()
     # Restore persisted ActivationTail maps (fire frequency, signal averages).
     mm = data.get('memory_maps', {})
-    if mm.get('support') and g.saved_scale in (scale_for(g), scale_for(g)+'_mlp2'):
+    if mm.get('support') and g.saved_scale in (scale_for(g), scale_for(g)+'_mlp3'):
         g.memory._support_map = {int(k): v for k, v in mm['support'].items()}
     if mm.get('freq'):
         g.memory._freq_map = {int(k): v for k, v in mm['freq'].items()}
@@ -154,7 +161,7 @@ def load():
     return g, data['state']
 
 
-def run(cfg):
+def run(cfg, *, question_path=None, auto_sandbox=True, progress=None):
     continuous = cfg.get('continuous', False) and cfg['mode']=='training'
     publish(dict(status='Loading', mode=cfg['mode'], continuous=continuous))
     sleep_every = cfg.get('sleep_every', 200)
@@ -170,13 +177,18 @@ def run(cfg):
         g = PotentialGraph(control_cap=cfg.get('control_cap'),limit=cfg['limit'], exploration=cfg['exploration'],
                            half_life=cfg.get('half_life', 16),
                            form_threshold=cfg.get('form_threshold', DEFAULT_FORM_THRESHOLD),
-                           sleep_trim=cfg.get('sleep_trim', 20.0), edge_trim=cfg.get('edge_trim', 20.0),
+                           sleep_trim=cfg.get('sleep_trim', 10.0), edge_trim=cfg.get('edge_trim', 20.0),
                            edge_cap=cfg.get('edge_cap', cfg.get('fanout', 3072)))
-        state = dict(stage=cfg['stage'], legacy_ranges=False, curriculum_version=2)
+        state = dict(stage=cfg['stage'], legacy_ranges=False, curriculum_version=3)
     else:
         g, state = load()
         state.setdefault('curriculum_version', 1)
         state.setdefault('legacy_ranges', state['stage'] in PREVIOUS_TIERS[PREVIOUS_TIERS.index('N'):])
+        sleep_every = cfg.get('sleep_every', g.sleep_every)
+        if 'limit' in cfg:
+            if cfg['limit'] < len(g.last):
+                raise ValueError('Node limit is below the current graph size')
+            g.limit = cfg['limit']
         ratio = cfg.get('exploration',g.exploration)
         if ratio != g.exploration:
             g.threshold_history.clear()
@@ -199,29 +211,48 @@ def run(cfg):
         if 'half_life' in cfg:
             g.memory.set_half_life(cfg['half_life'])
         if cfg.get('change_stage') and cfg['mode']=='training' and cfg['stage'] != state['stage']:
-            state.update(stage=cfg['stage'], wins=0, current=None, legacy_ranges=False, curriculum_version=2)
+            state.update(stage=cfg['stage'], wins=0, current=None, legacy_ranges=False, curriculum_version=3)
         # Migrate old slot-based state to simple format.
         for old_key in ('slots', 'passed', 'retry', 'text_cursor'):
             state.pop(old_key, None)
         if 'cursor' not in state:
             state['cursor'] = 0
         g.memory._support_map.clear()
+    g.sleep_every = sleep_every
+    changed = False
+    for key in SCORING_SLIDERS:
+        value = cfg.get(key, .5 if cfg['fresh'] else getattr(g,key))
+        if not 0 <= value <= 1:
+            raise ValueError(f'{key} must be between 0 and 1')
+        if value != getattr(g,key):
+            changed = True
+            setattr(g,key,value)
     experiment = None
     if cfg.get('mlp'):
         if cfg['mode'] != 'training' or not g.memory.half_life:
             raise ValueError('Experimental MLP requires training with positive activation half-life.')
-        from src.world_model.scoring_experiment import ScoringExperiment
+        from src.world_model.scoring_experiment import ScoringExperiment, METRICS
         experiment = ScoringExperiment(state.get('mlp_experiment'))
         g.memory.experiment = experiment
-    if not cfg['fresh'] and (g.saved_scale != scale_for(g) or cfg.get('change_stage')):
+    if not cfg['fresh'] and (changed or g.saved_scale != scale_for(g) or cfg.get('change_stage')):
         g.threshold_history.clear()
         if experiment is not None:
             # Never pair measurements across an intervening fixed-score run.
             experiment.reset_pair()
     tiers = curriculum(state)
     state.setdefault('unique_baseline', g.stats['submit_correct'])
-    env = Factoids(state) if cfg['mode']=='training' else SandboxReader()
-    schedule = Schedule(ROOT, state) if cfg['mode']=='training' else None
+    if cfg['mode']=='training':
+        if cfg.get('seed') is not None:
+            import numpy as np
+            g.random.seed(cfg['seed'])
+            np.random.seed(cfg['seed'])
+            state.setdefault('pool_seed', cfg['seed'])
+        env = Factoids(state) if question_path is None else Factoids(state, question_path)
+        if cfg.get('seed') is not None:
+            env.rng.seed(cfg['seed'])
+    else:
+        env = SandboxReader()
+    schedule = Schedule(ROOT, state) if auto_sandbox and cfg['mode']=='training' else None
     training_reader = None
     remaining = 0
     session_start = None
@@ -263,7 +294,7 @@ def run(cfg):
         return dict(growth_version=2, mode=mode(), end=g.stats['actions'], exploration=g.exploration, stage=state['stage'] if mode()=='training' else env.page,
                     half_life=g.memory.half_life,
                     form_threshold=g.form_threshold, sleep_trim=g.sleep_trim, edge_trim=g.edge_trim, sleep_every=sleep_every, edge_cap=g.edge_cap, control_cap=g.control_cap,
-                    counts=delta)
+                    settings=checkpoint_settings(g), counts=delta)
 
     records = None
     refresh_records_at = 0.
@@ -286,7 +317,8 @@ def run(cfg):
         elapsed = time.monotonic()-start
         delta = g.stats-initial
         nav = getattr(env, "nav", None)
-        publish(dict(status=status, mode=mode(), page=env.page,
+        info = dict(status=status, mode=mode(), page=env.page,
+                     active_settings=checkpoint_settings(g),
                      score_scale=scale_for(g) if g.memory.half_life else "lag_only",
                      mlp=experiment.status() if experiment is not None else None,
                      sandbox_ready=schedule.eligible() if schedule else False,
@@ -331,8 +363,13 @@ def run(cfg):
                      attempt_accuracy=round(g.stats['submit_correct'] / max(1, g.stats['submit_attempts']), 4),
                      submit_attempts=g.stats['submit_attempts'], submit_correct=g.stats['submit_correct'],
                      forced_submits=g.stats['forced_submits'], byte_answers=g.stats['byte_answers'],
-                     step_cap=30,
-                     activation_log=reader.activation_log[-2000:]))
+                     step_cap=reader.step_cap, end_reserve=END_RESERVE if mode()=='training' else 0,
+                     idle_limit=reader.idle_limit, miss_streak=state.get('miss_streak',0),
+                     no_submit_misses=g.stats['no_submit_misses'],
+                     activation_log=reader.activation_log[-2000:])
+        publish(info)
+        if progress is not None:
+            progress(info)
     last_save, saved_at = checkpoint()
     rotate_graph(ROOT)
     report('Running')
@@ -382,7 +419,7 @@ def run(cfg):
             before_unique = len(state.get('passed_ids',()))
             tier = state['stage']
             review = reader.env.page != tier
-            forced = g.stats['forced_submits']
+            prior_metrics = [g.stats[key] for key in METRICS]
         prior_actions = g.stats['actions']
         try:
             check_capacity(g, len(reader.raw)+1 if reader.streaming else 1)
@@ -391,12 +428,13 @@ def run(cfg):
             reason = 'Stopped · ' + str(exc)
             break
         acted = g.stats['actions'] != prior_actions
-        if acted and measuring:
+        if measuring:
             experiment.tick(len(state.get('passed_ids',()))-before_unique,
                             totals.get('success',0)-before_passes,
                             totals.get('rounds',0)-before_rounds,
                             tier=tier, review=review,
-                            forced=g.stats['forced_submits'] > forced,
+                            acted=acted,
+                            measurements=[g.stats[k]-v for k,v in zip(METRICS,prior_metrics)],
                             advanced=state['stage'] != tier)
         if acted and training_reader is not None:
             remaining -= 1
@@ -424,6 +462,7 @@ def run(cfg):
 
 
 if __name__ == '__main__':
+    import fcntl
     ROOT.mkdir(parents=True, exist_ok=True)
     with (ROOT/'lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX|fcntl.LOCK_NB)

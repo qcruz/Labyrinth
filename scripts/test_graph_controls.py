@@ -33,6 +33,33 @@ class GraphControls(unittest.TestCase):
             for _ in names:
                 r.step()
 
+    def test_stream_compression_counts_only_preexisting_spans(self):
+        g = PotentialGraph(seed=4)
+        page = Page('upper')
+        page.read = lambda: b'ABCD'
+        r = Reader(g, page, streaming=True)
+        def frame():
+            with patch.object(g,'select',return_value=None):
+                for _ in range(4):
+                    r.step()
+        frame()
+        self.assertEqual((g.stats['compression_bytes'],g.stats['compression_symbols']),(4,4))
+        g.fire(CONTROL_ID['appendCompound'],emitted=b'ABCD')
+        self.assertEqual((g.stats['compression_bytes'],g.stats['compression_symbols']),(4,4))
+        r.observe()
+        frame()
+        self.assertEqual((g.stats['compression_bytes'],g.stats['compression_symbols']),(8,5))
+
+    def test_compression_handles_overlap_and_missing_subspans(self):
+        g = PotentialGraph()
+        g.promote(b'AB','test')
+        g.promote(b'BCD','test')
+        costs = [0]
+        for n,byte in enumerate(b'ABCD',1):
+            g.activate(byte,external=True,prefix=b'ABCD'[:n],symbol_costs=costs)
+        self.assertEqual(costs,[0,1,1,2,2])
+        self.assertEqual(g.stats['compression_symbols'],2)
+
     def test_scan_is_one_recall_even_for_long_input(self):
         r = self.reader()
         r.raw = b'AB' * 72
@@ -111,6 +138,8 @@ class GraphControls(unittest.TestCase):
         node = g.literal[b'rol']
         g.use[node] = 1
         g.last[node] = 0
+        self.assertNotEqual(r._write('appendOldest'), node)
+        g.induced[node] = (.5, g.clock)
         before = g.clock
         self.run_controls(r, 'appendOldest')
         self.assertEqual(r.buffer, b'rol')
@@ -139,7 +168,8 @@ class GraphControls(unittest.TestCase):
             self.assertEqual(g.use[pea], 1)
             self.assertEqual(cache[pea], 1.)
             g.clock = g.last_access(pea) + g.memory.half_life
-            self.assertAlmostEqual(retrieval_novelty(g, pea, 1.), .5)
+            rate = g.memory.rates[g.memory.slot[pea]]
+            self.assertAlmostEqual(retrieval_novelty(g, pea, 1.), 1.-rate**g.memory.half_life)
             self.assertEqual(r.apply(CONTROL_ID['appendNovel']), b'pea')
 
     def test_writer_cannot_sustain_its_own_recall(self):
@@ -200,9 +230,10 @@ class GraphControls(unittest.TestCase):
         for b in (68,120):
             r = self.reader()
             g = r.graph
+            prior_mass = g.stats['reverse_mass']
             with patch.object(r,'_write',return_value=b):
                 self.run_controls(r,'appendRandom')
-            self.assertEqual(g.stats['reverse_mass'],0)
+            self.assertEqual(g.stats['reverse_mass'],prior_mass)
             self.run_controls(r,'submit')
             self.assertIn(b,g.rows[CONTROL_ID['appendRandom'],1])
             self.assertIn(SUBMIT,g.rows[b,1])
@@ -215,20 +246,38 @@ class GraphControls(unittest.TestCase):
         for n in ('writeText','writeByte','writeTop','focusSpan','selectRandom'):
             self.assertIn(CONTROL_ID[n],INACTIVE_CONTROLS)
 
-    def test_competing_pulses_change_ranking_without_changing_edges(self):
+    def test_link_focus_does_not_execute_or_recall_controls(self):
         r = self.reader()
         g = r.graph
-        g.boundary()
-        g.connect(65,1,66)
-        g.connect(65,1,67)
-        g.activate(65)
-        pulse = CONTROL_ID['pulseWave']
-        r.apply(pulse)
-        self.assertEqual((g.focus[66],g.focus[67]),(.5,-.5))
-        g.memory._base = None
-        scores = g.potentials()
-        self.assertGreater(scores[66], scores[67])
-        self.assertEqual(g.rows[65,1][66],g.rows[65,1][67])
+        r.buffer.extend(b'A')
+        g.connect(65,1,SUBMIT)
+        before = g.use[SUBMIT]
+        self.run_controls(r, 'spreadForward')
+        self.assertGreater(g.focus[SUBMIT], 0)
+        self.assertNotIn(SUBMIT, g.induced)
+        self.assertEqual(g.use[SUBMIT], before)
+        self.assertFalse(r.env.sent)
+        self.assertEqual(r.buffer, b'A')
+
+    def test_recent_and_binary_edits(self):
+        r = self.reader()
+        g = r.graph
+        g.activate(0, external=True)
+        g.induced[65] = (1., g.clock)
+        g.attenuation[0] = 1.
+        self.assertEqual(r.apply(CONTROL_ID['appendRecent']), b'\x00')
+        r.buffer.extend(b'\xffA\x00')
+        self.run_controls(r, 'reverse', 'removeFirst')
+        self.assertEqual(r.buffer, b'A\xff')
+        self.run_controls(r, 'removeFirst')
+        for name in ('removeFirst','reverse'):
+            self.assertIn(CONTROL_ID[name], r.blocked())
+
+    def test_empty_retrieval_is_counted(self):
+        r = self.reader()
+        r.graph.boundary()
+        self.assertEqual(r.apply(CONTROL_ID['appendActive']), b'')
+        self.assertEqual(r.graph.stats['no_effect_appendActive'], 1)
 
     def test_binary(self):
         r = self.reader()
@@ -322,11 +371,10 @@ class GraphControls(unittest.TestCase):
         self.run_controls(r,'scanNewer')
         self.assertTrue(g.induced)
         self.assertLessEqual(len(g.induced),32)
-        with patch.object(g,'potentials',return_value={65:1.,66:.9,67:.8,68:.7}):
-            r.apply(CONTROL_ID['pulsePairs'])
-        self.assertAlmostEqual(g.focus[65],g.focus[66])
-        self.assertGreater(g.focus[65],0.)
-        self.assertAlmostEqual(g.focus[67],-g.focus[65])
+        for name in ('pulsePairs','pulseWave'):
+            self.assertIn(CONTROL_ID[name], INACTIVE_CONTROLS)
+            with self.assertRaises(ValueError):
+                r.apply(CONTROL_ID[name])
 
     def test_sleep_trim_rates(self):
         g = PotentialGraph()
@@ -335,7 +383,7 @@ class GraphControls(unittest.TestCase):
         for i in range(1, 200):  # start at 1 to avoid self-edge 0->0
             g.connect(0, 1, i)
         g.sleep()
-        self.assertEqual(g.stats['removed'], 80)
+        self.assertEqual(g.stats['removed'], 40)
         self.assertEqual(g.stats['edges_trimmed'], 40)
         self.assertEqual(g.links, 159)
         # Verify stale edges get trimmed: weakest edge is removed each cycle.
@@ -393,7 +441,7 @@ class IntegratedControls(unittest.TestCase):
         g.activate(65)
         self.step('spread')
         self.assertEqual(g.activity(66), 1.)
-        self.assertAlmostEqual(g.activity(67), 4/7)
+        self.assertAlmostEqual(g.activity(67), 7/13)
         old = g._sources[65]
         with patch.object(g.random, 'choice', return_value=65):
             self.step('boostRandom')

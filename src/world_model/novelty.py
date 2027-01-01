@@ -31,41 +31,75 @@ class NoveltyPaths:
         self.updated = None
         self.ids = [n for n in graph.last if n not in graph.broken_events]
         self.index = {n: i for i, n in enumerate(self.ids)}
-        size = len(self.ids)
-        # Bound refresh work on dense graphs. During startup every tick is exact.
+        # Periodically refresh evidence on existing links. Topology changes
+        # replace affected columns before the next projection at any size.
         self.edge_interval = min(512, 1 + graph.links // 4096)
         self.value_interval = min(16, 1 + graph.links // 65536)
-        src, dst, weight, cubic = array('i'), array('i'), array('d'), array('d')
-        mass, uncertainty = [0.] * size, [0.] * size
+        src, dst, distance = array('i'), array('i'), array('d')
+        evidence, uncertain = array('d'), array('d')
         for (node, lag), row in graph.rows.items():
-            i = self.index.get(node)
-            if i is None or lag < 1:
+            if node not in self.index or lag < 1:
                 continue
-            distance = exp(-lag / LAG_TICKS)
             for target, edge in row.items():
-                j = self.index.get(target)
-                if j is None:
+                if target not in self.index:
                     continue
                 w = edge_weight(edge)
                 trials = edge[_TRIALS] if isinstance(edge, list) and len(edge) > _TRIALS else 0
-                mass[i] += w
-                uncertainty[i] += w / sqrt(1. + trials)
-                src.append(i)
-                dst.append(j)
-                weight.append(w * distance)
-                # Cube the lag discount along with the signal, never the
-                # probability. A lone distant route must keep its penalty.
-                cubic.append(w * distance ** 3)
-        self.src = np.asarray(src)
-        self.dst = np.asarray(dst)
-        self.weight = np.asarray(weight)
-        # Undiscounted denominator preserves the lag penalty on a sole edge.
-        denominator = np.asarray(mass)[self.src]
-        self.weight /= denominator
-        self.cubic_weight = np.asarray(cubic) / denominator
-        self.uncertainty = np.divide(uncertainty, mass, out=np.ones(size),
-                                     where=np.asarray(mass) > 0)
+                src.append(self.index[node])
+                dst.append(self.index[target])
+                evidence.append(w)
+                uncertain.append(w / sqrt(1. + trials))
+                distance.append(exp(-lag / LAG_TICKS))
+        self.src, self.dst = np.asarray(src), np.asarray(dst)
+        self.evidence, self.uncertain = np.asarray(evidence), np.asarray(uncertain)
+        self.distance = np.asarray(distance)
+        self.changed = set()
         self.reachable = {}
+        self._normalize()
+
+    def _refresh(self, graph):
+        """Replace changed projection columns from the graph's reverse index."""
+        from .potential import edge_weight, _TRIALS
+        for node in range(self.next_id, graph.next_id):
+            if node in graph.last and node not in graph.broken_events:
+                self.index[node] = len(self.ids)
+                self.ids.append(node)
+        self.next_id = graph.next_id
+        dirty = np.zeros(len(self.ids), dtype=bool)
+        src, dst = array('i'), array('i')
+        evidence, uncertain, distance = array('d'), array('d'), array('d')
+        for target in self.changed:
+            if target not in self.index:
+                continue
+            j = self.index[target]
+            dirty[j] = True
+            for node, lag in graph.in_edges.get(target, ()):
+                if node not in self.index or lag < 1:
+                    continue
+                edge = graph.rows[node, lag][target]
+                w = edge_weight(edge)
+                trials = edge[_TRIALS] if isinstance(edge, list) and len(edge) > _TRIALS else 0
+                src.append(self.index[node])
+                dst.append(j)
+                evidence.append(w)
+                uncertain.append(w / sqrt(1. + trials))
+                distance.append(exp(-lag / LAG_TICKS))
+        keep = ~dirty[self.dst]
+        for name, fresh in (('src', src), ('dst', dst), ('evidence', evidence),
+                            ('uncertain', uncertain), ('distance', distance)):
+            setattr(self, name, np.concatenate((getattr(self, name)[keep], np.asarray(fresh))))
+        self.changed.clear()
+        self.updated = None
+        self._normalize()
+
+    def _normalize(self):
+        size = len(self.ids)
+        mass = np.bincount(self.src, weights=self.evidence, minlength=size)
+        uncertain = np.bincount(self.src, weights=self.uncertain, minlength=size)
+        self.uncertainty = np.divide(uncertain, mass, out=np.ones(size), where=mass > 0)
+        share = self.evidence / mass[self.src]
+        self.weight = share * self.distance
+        self.cubic_weight = share * self.distance ** 3
         # Reuse a compressed adjacency for repeated sweeps on large graphs.
         # NumPy remains sufficient for smaller runs and installations without SciPy.
         self.linear = self.cubic = None
@@ -77,7 +111,7 @@ class NoveltyPaths:
             shape = (size, size)
             self.linear = csr_matrix((self.weight, (self.src, self.dst)), shape=shape)
             self.cubic = csr_matrix((self.cubic_weight, (self.src, self.dst)), shape=shape)
-            del self.weight, self.cubic_weight, self.dst
+            del self.weight, self.cubic_weight
 
     def project(self, values, cubic=False):
         if self.linear is not None:
@@ -86,6 +120,8 @@ class NoveltyPaths:
         return np.bincount(self.src, weights=weights * values[self.dst], minlength=len(self.ids))
 
     def update(self, graph):
+        if self.changed:
+            self._refresh(graph)
         if self.updated is not None and graph.clock - self.updated < self.value_interval:
             return
         self.updated = graph.clock
@@ -114,11 +150,14 @@ class NoveltyPaths:
             mean = self.project(values)
             if CUBIC_SHARE and self.src.size:
                 moment = self.project(values ** 3, cubic=True)
-                mean += CUBIC_SHARE * (np.cbrt(moment) - mean)
+                # Emphasize the more novel branches of existing paths.
+                cubic_share = CUBIC_SHARE + graph.novelty_reach * (1.-CUBIC_SHARE)
+                mean += cubic_share * (np.cbrt(moment) - mean)
             future = DISCOUNT * mean
         reach = np.clip(future / NORMALIZER, 0., 1.)
         self.reachable = dict(zip(self.ids, reach.tolist()))
         mixed = LOCAL_SHARE * direct + (1. - LOCAL_SHARE) * reach
+        mixed += graph.novelty_reach * reach * (1.-mixed)
         self.effective = dict(zip(self.ids, mixed.tolist()))
 
 

@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import numpy as np
 from scripts import graph_run
+from src.world_model.activation_use import use_budget, reinforce_observed
 from dashboard.graph_job import graph_settings
 from src.world_model.activation_tail import score_features
 from src.world_model.potential import (PotentialGraph, ACTIVE_CONTROLS, SCAN, SUBMIT,
@@ -19,6 +20,65 @@ def execute(g, node):
 
 
 class UseTests(unittest.TestCase):
+    def test_exact_byte_credits_full_and_shared_routes(self):
+        from src.world_model.potential import CONTROL_ID
+        g = PotentialGraph()
+        text = b'one\nN'
+        for i, byte in enumerate(text, 1):
+            g.activate(byte, external=True, prefix=text[:i])
+        writer = CONTROL_ID['appendRecent']
+        g.fire(writer, emitted=b'N')
+        g.fire(SUBMIT)
+        routes = []
+        for literal in (text, b'\nN'):
+            n = g.literal[literal]
+            route = [n]
+            for dst in (writer, 78, SUBMIT):
+                n = g.pairs[n,1,dst]
+                route.append(n)
+            routes.extend(route)
+        before = g.activation_use.copy()
+        g.activate(90, external=True, prefix=b'Z')
+        for node in routes:
+            self.assertGreater(g.activation_use[node], before[node])
+
+    def test_duplicate_and_overlapping_routes_do_not_inflate_budget(self):
+        g = PotentialGraph()
+        paths = []
+        for src in (65, b'XY', b'XYZ'):
+            if isinstance(src, bytes):
+                g.promote(src, 'sleep_chunks')
+                src = g.literal[src]
+            g.connect(src, 1, 90)
+            paths.append((.2, ((src,1,90,g.rows[src,1][90]),)))
+        reinforce_observed(g, (), 90, paths + paths[:1], .5, 16)
+        self.assertEqual(g.stats['use_routes'], 3)
+        mass = .8 * (.05 + .95 * .5**2)
+        self.assertAlmostEqual(g.stats['reverse_mass'], mass)
+        self.assertAlmostEqual(g.activation_use[65], mass / 2)
+        self.assertAlmostEqual(g.activation_use[g.literal[b'XY']], mass / 4)
+
+    def test_first_external_byte_credits_new_control_chain_once(self):
+        from src.world_model.potential import prediction_precision
+        g = PotentialGraph()
+        g.activate(65, external=True, prefix=b'A')
+        g.activate(66, external=True, prefix=b'AB')
+        question = g.literal[b'AB']
+        g.fire(SCAN)
+        g.fire(SUBMIT)
+        first = g.pairs[question,1,SCAN]
+        terminal = g.pairs[first,1,SUBMIT]
+        self.assertEqual(g.activation_use[terminal], 0)
+        g.activate(67, external=True, prefix=b'C')
+        for src, dst in ((SUBMIT,67),(SCAN,SUBMIT),(terminal,67),
+                         (first,SUBMIT),(question,SCAN)):
+            edge = g.rows[src,1][dst]
+            self.assertEqual(prediction_precision(edge), 1.)
+            self.assertEqual(edge[5:7], [0,0])
+            self.assertGreater(edge[_USE], 0)
+        self.assertEqual(g.stats['byte_hits'], 0)
+        self.assertEqual(g.stats['discovery_impulses'], 2)
+
     def test_path_use_can_change_a_close_choice_without_changing_precision(self):
         # Same prior and novelty. Only the weaker candidate has confirmed use.
         x = np.array([[.32,.4,0.,0.,.3,0.],[.30,.4,0.,0.,.3,.5]])
@@ -46,7 +106,7 @@ class UseTests(unittest.TestCase):
             g.potentials()
             idx = g.memory.slot[SCAN]
             self.assertAlmostEqual(g.memory.features[idx,5],expected)
-            self.assertAlmostEqual(g.memory.forward[idx],g.chance_rate(SCAN)/2 if src!=67 else 0.)
+            self.assertAlmostEqual(g.memory.forward[idx],0.1 if src!=67 else 0.)
             g.memory.candidates(g,(),(),ACTIVE_CONTROLS)
             self.assertAlmostEqual(g.memory.last_decision[SCAN]['utility'],expected)
 
@@ -58,7 +118,7 @@ class UseTests(unittest.TestCase):
         g.activate(65)
         g.activate(66)
         self.assertAlmostEqual(g.memory.utility[SCAN],(.75*.5/2)**.5)
-        self.assertAlmostEqual(g.memory.forward[g.memory.slot[SCAN]],2*g.chance_rate(SCAN)/3)
+        self.assertAlmostEqual(g.memory.forward[g.memory.slot[SCAN]],.4/3)
 
     def test_self_forecast_requires_another_observation(self):
         g = PotentialGraph()
@@ -67,10 +127,12 @@ class UseTests(unittest.TestCase):
         for _ in range(2):
             g.activate(65, external=True)
         self.assertIn(65, g.rows[65,1])
-        self.assertFalse(g.activation_use)
+        birth = g.activation_use[65]
+        self.assertGreater(birth, 0)
+        self.assertEqual(g.rows[65,1][65][5:7], [0,0])
         g.activate(65, external=True)
-        self.assertGreater(g.activation_use[65], .2)
-        self.assertLess(g.activation_use[65], .8)
+        self.assertGreater(g.activation_use[65], birth)
+        self.assertEqual(g.rows[65,1][65][5:7], [1,1])
         self.assertEqual(g.clock, 3)
 
     def test_discovery_modulates_use_without_changing_hit(self):
@@ -80,13 +142,13 @@ class UseTests(unittest.TestCase):
             edge = g.rows[65,1][66]
             edge[0] = count
             g.activate(65,external=True)
-            prior = g.chance_rate(66)/2
+            prior = .1
             g.activate(66,external=True)
             self.assertEqual(edge[5:7],[1,1])
             # Cold pair has no pre-existing literal. Edge count is pre-read.
             value = (1-prior + 1 + 1/(1+count)**.5)/3
             self.assertAlmostEqual(edge[7],.2*value)
-            self.assertAlmostEqual(edge[_USE],.8*(.25+.75*value))
+            self.assertAlmostEqual(edge[_USE],.8*use_budget(value))
             self.assertAlmostEqual(g.activation_use[65],edge[_USE])
             self.assertIn(g.literal[b'AB'], g._tick_active)
 
@@ -153,9 +215,11 @@ class UseTests(unittest.TestCase):
         execute(g,SCAN)
         execute(g,SUBMIT)
         self.assertFalse(g.activation_use)
-        prior = g.chance_rate(66)/2
-        g.activate(66, external=True)
-        first = .8*(.25+.75*(1-prior+1+2**(-.5))/3)
+        prior = .1
+        # Isolate confirmed forecast history from fresh adjacent discoveries.
+        with patch('src.world_model.activation_use.discovery_paths', return_value=[]):
+            g.activate(66, external=True)
+        first = .8*use_budget((1-prior+1+2**(-.5))/3)
         self.assertAlmostEqual(g.activation_use[SUBMIT],first)
         self.assertAlmostEqual(g.activation_use[SCAN],first*.8)
         self.assertAlmostEqual(g.activation_use[65],first*.8**2)
@@ -179,22 +243,24 @@ class UseTests(unittest.TestCase):
         self.assertEqual(g.activation_use[68],0)
         self.assertAlmostEqual(g.activation_use[69],g.activation_use[84]*.8**15)
 
-    def test_one_winner_all_forecasts_measured(self):
+    def test_overlapping_forecasts_share_one_budget(self):
         g=PotentialGraph()
         g.connect(65,2,67)
         g.connect(66,1,67)
         g.rows[65,2][67].extend([100,51])
         g.activate(65, external=True)
         g.activate(66, external=True)
-        prior = g.chance_rate(67)
+        initial = g.activation_use[65]
         g.activate(67, external=True)
         self.assertEqual(g.rows[66,1][67][5:7],[1,1])
         self.assertEqual(g.rows[65,2][67][5:7],[101,52])
-        support = ((51+4*prior)/104 + prior)/3
-        expected = .8*(.25+.75*((1-support)+1+2**(-.5))/3)
-        self.assertAlmostEqual(g.activation_use[65],expected)
-        self.assertEqual(g.activation_use[66],0.)
-        self.assertEqual(g.stats['use_impulses'],1)
+        support = (52/105 + .2)/3
+        expected = .8*use_budget(((1-support)+1+2**(-.5))/3)
+        left, right = g.activation_use[65]-initial, g.activation_use[66]
+        self.assertGreater(left,right)
+        self.assertGreater(right,0.)
+        self.assertAlmostEqual(left+right,expected)
+        self.assertEqual(g.stats['use_impulses'],2)
 
     def test_delayed_literal_gets_credit_only_on_completion(self):
         for final in (66,67):
@@ -204,9 +270,11 @@ class UseTests(unittest.TestCase):
             g.connect(SCAN,1,chunk)
             g.fire(SCAN)
             g.activate(65,external=True)
-            self.assertFalse(g.activation_use)
-            g.activate(final,external=True)
-            self.assertAlmostEqual(g.activation_use[SCAN],.7 if final==66 else 0.)
+            first = g.activation_use[SCAN]
+            self.assertGreater(first, 0)
+            with patch('src.world_model.activation_use.discovery_paths', return_value=[]):
+                g.activate(final,external=True)
+            self.assertAlmostEqual(g.activation_use[SCAN]-first,.8*use_budget(5/6) if final==66 else 0.)
 
     def test_lagged_hit_uses_original_source_and_skips_replacements(self):
         g=PotentialGraph()
@@ -215,10 +283,12 @@ class UseTests(unittest.TestCase):
         g.activate(65)
         execute(g,SCAN)
         g.rows[65,1][SCAN]=list(g.rows[65,1][SCAN])
-        prior = g.chance_rate(66)/2
-        g.activate(66,external=True)
+        prior = .1
+        # Isolate confirmed forecast history from fresh adjacent discoveries.
+        with patch('src.world_model.activation_use.discovery_paths', return_value=[]):
+            g.activate(66, external=True)
         self.assertEqual(g.activation_use[65],0.)
-        self.assertAlmostEqual(g.activation_use[SCAN],.8*(.25+.75*(1-prior+1+2**(-.5))/3))
+        self.assertAlmostEqual(g.activation_use[SCAN],.8*use_budget((1-prior+1+2**(-.5))/3))
 
     def test_uncertainty_increases_competing_spike(self):
         from src.world_model.activation_tail import prediction_uncertainty

@@ -50,7 +50,7 @@ class Associations(unittest.TestCase):
         self.assertEqual(g.stats['actions'], 2)
         self.assertEqual((g.stats['scan'],g.stats['clear']), (1,1))
 
-    def test_retire_constituent_independently_and_reload(self):
+    def test_retire_constituent_cascades_before_reload(self):
         g = PotentialGraph()
         child = promote(g, b'AB')
         parent = promote(g, (child, 1, CLEAR))
@@ -58,22 +58,40 @@ class Associations(unittest.TestCase):
         g.use[parent] = g.use[outer] = 40
         g.sleep()
         self.assertNotIn(child, g.last)
-        self.assertEqual(g.broken_events, {parent, outer})
-        self.assertEqual(graph_records(g)['dormant'], 2)
+        self.assertTrue({parent, outer}.isdisjoint(g.last))
+        self.assertEqual(g.stats['cascade_removed'], 2)
+        self.assertEqual(graph_records(g)['dormant'], 0)
         with tempfile.TemporaryDirectory() as tmp, patch.multiple(
                 graph_run, ROOT=Path(tmp), SAVE=Path(tmp)/'copy.gz'):
             graph_run.save(g, {})
             restored, _ = graph_run.load()
-        self.assertEqual(restored.broken_events, {parent, outer})
+        self.assertFalse(restored.broken_events)
         self.assertNotEqual(promote(restored, b'AB'), child)
         restored.activate(65)
         restored.activate(66)
         restored.fire(CLEAR)
         self.assertNotIn(parent, restored._tick_active)
         restored.sleep()
-        self.assertEqual(len(restored.broken_events), 2)
-        restored.sleep()
-        self.assertLess(len(restored.broken_events), 2)
+        self.assertFalse(restored.broken_events)
+
+    def test_shared_operands_receive_bounded_structural_credit(self):
+        from src.world_model.activation_use import reinforce_path
+        g = PotentialGraph()
+        literal = promote(g, b'AB')
+        left = promote(g, (literal, 1, CLEAR))
+        right = promote(g, (SCAN, 1, literal))
+        top = promote(g, (left, 1, right))
+        g.connect(top, 1, 65)
+        edge = g.rows[top, 1][65]
+        reinforce_path(g, [(top, 1, 65, edge)], 1.)
+        direct = g.activation_use[top]
+        self.assertGreater(direct, 0)
+        for node in (left, right, literal):
+            self.assertAlmostEqual(g.activation_use[node], direct / 4)
+            self.assertEqual(g.use[node], 0)
+        self.assertEqual(g.activation_use[SCAN], 0)
+        self.assertEqual(g.activation_use[CLEAR], 0)
+        self.assertAlmostEqual(g.stats['dependency_mass'], .75 * direct)
 
     def test_edge_reliability_and_node_ranking(self):
         g = PotentialGraph()

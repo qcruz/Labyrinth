@@ -1,6 +1,8 @@
 # Summertalk — Milestones
 
-## Graph-only milestones · Session 123
+## Graph-only milestones · Session 126
+
+The [v3 optimizer](docs/GRAPH_DESIGN.md#experimental-mlp) and [standalone comparison](README.md#quick-start) are available for testing. A completed optimizer update alone does not establish transfer.
 
 **Next milestone — demonstrate transfer of a relationship across byte identities.** The [roadmap](ROADMAP.md) specifies the first comparison. All five milestones remain open. Use the [review checklist](docs/review_template.md) to record contrary examples as well as successes.
 

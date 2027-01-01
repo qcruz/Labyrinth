@@ -7,6 +7,20 @@ class ActivationTests(unittest.TestCase):
     def graph(self, half_life=16):
         return PotentialGraph(half_life=half_life, exploration=0, spontaneous=0, seed=3)
 
+    def test_wait_discount_expires_on_progress_and_boundary(self):
+        g = self.graph()
+        m = g.memory
+        self.assertEqual(m.wait_factor(g.clock), 1.)
+        m.record_wait(g.clock)
+        self.assertEqual(m.wait_factor(g.clock), .5)
+        m.record_wait(g.clock)
+        self.assertAlmostEqual(m.wait_factor(g.clock), 1/3)
+        g.activate(65)
+        self.assertEqual(m.wait_factor(g.clock), 1.)
+        m.record_wait(g.clock)
+        g.boundary()
+        self.assertEqual(m.wait_factor(g.clock), 1.)
+
     def test_repetition_pressure(self):
         import numpy as np
         from src.world_model.activation_tail import repetition_pressure
@@ -43,11 +57,12 @@ class ActivationTests(unittest.TestCase):
             self.assertEqual(g.stats['pressure_checks'], 1)
 
     def test_precision_and_uncertainty_are_separate(self):
-        from src.world_model.potential import prediction_precision, trial_uncertainty
+        from src.world_model.potential import prediction_precision, prediction_strength, trial_uncertainty
         for trials,hits in ((0,0),(1,1),(8,0),(9,2),(100,90)):
             e = [1.,1.,0.,1.,0,trials,hits]
-            self.assertAlmostEqual(prediction_precision(e,.02),(hits+.08)/(trials+4))
-            self.assertAlmostEqual(trial_uncertainty(e),4/(trials+4))
+            self.assertAlmostEqual(prediction_precision(e,.02),(hits+1)/(trials+1))
+            self.assertAlmostEqual(trial_uncertainty(e),4/(trials+5))
+            self.assertAlmostEqual(prediction_strength(e),(hits+1)/(trials+5))
 
     def test_overlap_and_informative_votes(self):
         g = self.graph()
@@ -58,18 +73,18 @@ class ActivationTests(unittest.TestCase):
         g.rows[0,1][SCAN].extend([8,0])
         g.fire(SUBMIT,recall=dict.fromkeys(range(8),1.))
         m = g.memory
-        b = (5+32/294)/1032
+        b = (5+32/(256+len(ACTIVE_CONTROLS)))/1032
         self.assertAlmostEqual(g.chance_rate(SCAN),b)
-        self.assertAlmostEqual(m.forward[m.slot[SCAN]], (7*b+b/3)/9)
-        self.assertAlmostEqual(m.uncertainty[SCAN],(7+1/3)/9)
-        self.assertLess(m.improvement[SCAN],0)
+        self.assertAlmostEqual(m.forward[m.slot[SCAN]], (7*.2+1/13)/9)
+        self.assertAlmostEqual(m.uncertainty[SCAN],(7*.8+4/13)/9)
+        self.assertGreater(m.improvement[SCAN],0)
         self.assertFalse(m._pending)
         g.boundary()
         self.assertFalse(m.uncertainty)
         g.rows[0,1][SCAN][6]=3
         g.activate(0)
         self.assertGreater(m.improvement[SCAN],0)
-        self.assertAlmostEqual(m.uncertainty[SCAN],1/6)
+        self.assertAlmostEqual(m.uncertainty[SCAN],2/13)
 
     def test_uncertainty_protects_developing_paths(self):
         from src.world_model.activation_tail import score_features
@@ -87,8 +102,8 @@ class ActivationTests(unittest.TestCase):
         g.connect(0, 1, CLEAR)
         g.fire(SUBMIT, recall=dict.fromkeys(range(20),1.))
         m = g.memory
-        self.assertAlmostEqual(m.forward[m.slot[SCAN]], 20*g.chance_rate(SCAN)/21)
-        self.assertAlmostEqual(m.forward[m.slot[CLEAR]], g.chance_rate(CLEAR)/2)
+        self.assertAlmostEqual(m.forward[m.slot[SCAN]], 4/21)
+        self.assertAlmostEqual(m.forward[m.slot[CLEAR]], .1)
 
     def test_stream_scales_are_bounded(self):
         from src.environments.graph_reading import control_thresholds
@@ -221,13 +236,13 @@ class ActivationTests(unittest.TestCase):
         self.assertNotIn(SUBMIT, g.memory._pending)
         vote = g.memory.forward[g.memory.slot[SUBMIT]]
         match = timing_match(1 / g.memory.decay - 1)
-        self.assertAlmostEqual(vote, g.chance_rate(SUBMIT)*match/(1+match))
+        self.assertAlmostEqual(vote, .2*match/(1+match))
         self.assertGreater(vote, 0.)
         g.boundary()
         g.rows[65,5][SUBMIT][_EAC] = g.memory.decay ** 4
         for byte in b'ABCDE':
             g.activate(byte)
-        self.assertAlmostEqual(g.memory.forward[g.memory.slot[SUBMIT]], g.chance_rate(SUBMIT)/2)
+        self.assertAlmostEqual(g.memory.forward[g.memory.slot[SUBMIT]], .1)
         self.assertIn(SUBMIT, g.memory._pending)
 
     def test_age_normalized_over_all_lags_and_shared_by_bytes(self):
@@ -253,7 +268,7 @@ class ActivationTests(unittest.TestCase):
         import numpy as np
         from src.world_model.activation_tail import score_features, RECOVERY_FLOOR
         from src.world_model.potential import edge_weight
-        self.assertEqual(edge_weight([1,1,0,1,0]), .5)
+        self.assertEqual(edge_weight([1,1,0,1,0]), .2)
         self.assertLess(edge_weight([1,1,0,1,0,10,0]), .5)
         self.assertGreater(edge_weight([1,1,0,1,0,100,50]), .5)
         old, recent, unsupported = score_features(np.array([[2,0,0,0],[2,0,1,0],[0,1,0,0]]))
@@ -484,6 +499,7 @@ class ActivationTests(unittest.TestCase):
         limits[SCAN] = .9
         with patch.object(m,'base_scores',return_value=base):
             for n in (66,chunk,event):
+                m.wait_tick = None  # independent first decision for each content type
                 base[m.slot[n]] = .8
                 self.assertIsNone(g.select({CLEAR},thresholds=limits,allow_wait=True))
                 self.assertEqual(g.use[n],0)
@@ -510,7 +526,10 @@ class ActivationTests(unittest.TestCase):
         self.assertEqual(reader.raw,b'A')
         self.assertEqual(g.stats['content_wins'],1)
         self.assertEqual(g.stats['actions'],0)
-        reader.step()
+        # Isolate observation from a writer selected after Z.
+        from unittest.mock import patch
+        with patch.object(g, 'select', return_value=None):
+            reader.step()
         self.assertEqual(reader.raw,b'AZ')
         self.assertEqual(g.use[90],1)
         self.assertEqual(g.use[66],0)

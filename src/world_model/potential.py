@@ -57,6 +57,14 @@ for group in (*_LEGACY_GROUPS.values(), *CONTROL_GROUPS.values()):
             node = min(CONTROLS) - 1
             CONTROLS[node] = name
             CONTROL_ID[name] = node
+# Freeze the original registry above before retiring or appending operations.
+CONTROL_GROUPS['Potential'] = ('boostPeak', 'boostWeak', 'flatten')
+CONTROL_GROUPS['Write'] += ('appendRecent',)
+CONTROL_GROUPS['Output'] += ('removeFirst', 'reverse')
+for name in ('appendRecent', 'removeFirst', 'reverse'):
+    node = min(CONTROLS) - 1
+    CONTROL_ID[name] = node
+    CONTROLS[node] = name
 CONTROL_ID['clearText'] = CLEAR
 ACTIVE_CONTROLS = tuple(CONTROL_ID[name] for group in CONTROL_GROUPS.values() for name in group)
 INACTIVE_CONTROLS = frozenset(CONTROLS).difference(ACTIVE_CONTROLS)
@@ -119,11 +127,9 @@ def reinforce_observation(edge, value):
 
 
 def edge_weight(edge):
-    """Smoothed precision times logarithmic evidence. Unknown history is neutral."""
-    if not isinstance(edge, list) or len(edge) <= _HITS:
-        return 0.5
-    hits = edge[_HITS]
-    return (hits + 1.) / (edge[_TRIALS] + 2.) * (1. + log1p(hits))
+    """Evidence-weighted prediction, with extra weight only for measured hits."""
+    hits = edge[_HITS] if isinstance(edge, list) and len(edge) > _HITS else 0.
+    return prediction_strength(edge) * (1. + log1p(hits))
 
 
 DEVELOPMENT_TICKS = 8000
@@ -136,14 +142,23 @@ BASELINE_TICKS = 32.
 BASELINE_RATE = 1. / (256 + len(ACTIVE_CONTROLS))
 
 
-def prediction_precision(edge, baseline):
-    if len(edge) <= _HITS:
-        return baseline
-    return (edge[_HITS]+PRIOR_TRIALS*baseline) / (edge[_TRIALS]+PRIOR_TRIALS)
+def prediction_precision(edge, baseline=None):
+    """One observed occurrence is the prior. Never add it to measured trials."""
+    if not isinstance(edge, list) or len(edge) <= _HITS:
+        return 1.
+    return (edge[_HITS] + 1.) / (edge[_TRIALS] + 1.)
 
 
 def trial_uncertainty(edge):
-    return PRIOR_TRIALS / (PRIOR_TRIALS + edge[_TRIALS]) if len(edge)>_HITS else 1.
+    trials = edge[_TRIALS] if isinstance(edge, list) and len(edge) > _HITS else 0
+    return PRIOR_TRIALS / (PRIOR_TRIALS + trials + 1.)
+
+
+def prediction_strength(edge):
+    """Precision times confidence, simplified to one division per vote."""
+    if not isinstance(edge, list) or len(edge) <= _HITS:
+        return 1. / (1. + PRIOR_TRIALS)
+    return (edge[_HITS] + 1.) / (edge[_TRIALS] + 1. + PRIOR_TRIALS)
 
 
 def usage_rate(mass, age):
@@ -157,9 +172,11 @@ def relative_use(mass, opportunities):
     return mass / (1. + opportunities + mass)
 
 
-def retention(use, observations, hits, trials, age):
+def retention(use, observations, hits, trials, age, *, opportunities=None):
     # No evidence of reliability until a forecast is actually confirmed.
-    return (.60 * relative_use(use, observations) + .30 * hits / (trials + 2.)
+    if opportunities is None:
+        opportunities = observations
+    return (.60 * relative_use(use, opportunities) + .30 * hits / (trials + 2.)
             + .10 * usage_rate(observations, age))
 
 
@@ -190,7 +207,7 @@ def edge_usefulness(edge, lag, clock):
 def formation_priority(edge, lag, clock, baseline):
     age = clock-edge[_CREATED]
     use = relative_use(edge[_USE],edge[_EW]) if len(edge)>_USE else 0.
-    return usage_rate(edge[_EW], age) * prediction_precision(edge, baseline) * (1.+use) / (1.+lag)
+    return usage_rate(edge[_EW], age) * prediction_strength(edge) * (1.+use) / (1.+lag)
 
 
 def ew(edge):
@@ -205,12 +222,19 @@ class CapacityStop(RuntimeError):
 class PotentialGraph:
     def __init__(self, limit=65536, edge_limit=3000000, edge_cap=3072,
                  exploration=DEFAULT_EXPLORATION, spontaneous=.15, seed=None, half_life=16,
-                 form_threshold=FORM_THRESHOLD, sleep_trim=20.0, control_cap=None, edge_trim=20.0):
+                 form_threshold=FORM_THRESHOLD, sleep_trim=10.0, control_cap=None, edge_trim=20.0,
+                 discovery_use=0., loop_pressure=0., novelty_reach=0., sleep_every=200):
         # Accept legacy edge_limit and spontaneous keywords from older snapshots.
         self.limit, self.edge_cap = limit, edge_cap
         self.control_cap = min(100000, edge_cap*2) if control_cap is None else control_cap
         self.max_edges = edge_cap  # per-node incoming edge cap, adjustable
         self.exploration = min(1.,max(0.,exploration))
+        self.sleep_every = sleep_every
+        for name, value in dict(discovery_use=discovery_use, loop_pressure=loop_pressure,
+                                novelty_reach=novelty_reach).items():
+            if not 0 <= value <= 1:
+                raise ValueError(f'{name} must be between 0 and 1')
+            setattr(self, name, value)
         self.form_threshold = form_threshold
         self.sleep_trim = sleep_trim
         self.edge_trim = edge_trim
@@ -428,6 +452,8 @@ class PotentialGraph:
             self.links += 1
             self.in_count[dest] += 1
             self.in_edges[dest].add((source, distance))
+            if self.novelty_paths is not None:
+                self.novelty_paths.changed.add(dest)
             self.stats['edge_candidates'] += 1
             existing_lag = distance
         return existing_lag
@@ -532,6 +558,8 @@ class PotentialGraph:
 
     def _discard_incoming(self, dest, incoming, discard):
         excess = len(discard)
+        if self.novelty_paths is not None:
+            self.novelty_paths.changed.add(dest)
         rejected = 0
         for key in discard:
             row = self.rows[key]
@@ -676,9 +704,12 @@ class PotentialGraph:
             if n not in self.memory.slot:
                 self.memory.register(n, self.last[n])
 
-    def reserve_literals(self, prefix):
+    def reserve_literals(self, prefix, target=None, external=False):
         """Reserve one complete observation before changing the graph clock."""
-        if len(prefix)-1 > self.limit-sum(n < BASE for n in self.last) or len(prefix) * (len(prefix)+1)//2-1 > MAX_LITERAL_BYTES:
+        width = len(prefix)
+        if (width * (width + 1)//2 - 1 > MAX_LITERAL_BYTES or
+                (width > self.limit - len(self.last) and
+                 width - 1 > self.limit - sum(n < BASE for n in self.last))):
             raise CapacityStop("input suffixes exceed the graph budget")
         while True:
             missing = payload = 0
@@ -686,17 +717,58 @@ class PotentialGraph:
                 if prefix[start:] not in self.literal:
                     missing += 1
                     payload += len(prefix)-start
+            sources = tuple(self._adjacent_sources(target, external)) if target is not None else ()
+            missing += sum((src, 1, target) not in self.pairs for src in sources)
             if len(self.last)+missing <= self.limit and self.literal_bytes+payload <= MAX_LITERAL_BYTES:
-                return
+                return sources
             before = len(self.last)
             self.sleep(pressure=True)
             self.stats['node_pressure_sleeps'] += 1
             if len(self.last) >= before:
-                raise CapacityStop("input suffixes exceed the graph budget")
+                raise CapacityStop("observation and adjacent events exceed the graph budget")
 
-    def activate(self, i, external=False, *, recall=(), score_next=True, prefix=None):
+    def _adjacent_sources(self, target, external):
+        """Extend actual impulses and their emissions without replaying controls.
+
+        A control follows every literal ending on the previous tick. Extend
+        these left-associated events through subsequent controls and writes,
+        including the transition back to input. Literal input handles its own
+        suffixes. Never continue a prior stream indefinitely across reads.
+        """
+        if not self._tick_active:
+            return
+        control = target in CONTROLS
+        previous = self._tick_active[0]
+        if not control and previous not in CONTROLS and external and self.previous_input is not None:
+            return
+        for src in self._tick_active:
+            if self._sources.get(src) != self.clock:
+                continue
+            if src in self.events:
+                _, lag, end = self.events[src][:3]
+                if lag != 1 or end != previous:
+                    continue
+            elif not control and src not in CONTROLS:
+                continue
+            yield src
+
+    def _adjacent_events(self, sources, target):
+        result = []
+        for src in sources:
+            key = (src, 1, target)
+            node = self.pairs.get(key)
+            if node is None:
+                self.promote(key, 'active_events')
+                node = self.pairs[key]
+                self.stats['adjacent_formed'] += 1
+            else:
+                self.stats['adjacent_reused'] += 1
+            result.append(node)
+        return result
+
+    def activate(self, i, external=False, *, recall=(), score_next=True, prefix=None, symbol_costs=None):
+        sources = self.reserve_literals(prefix or b'', i, external)
         if prefix is not None:
-            self.reserve_literals(prefix)
             if external and len(prefix)>1 and self.memory.half_life:
                 # Read the prior forward vector before observing the new byte.
                 # An unsupported prediction counts as a miss. Ties use byte ID.
@@ -742,6 +814,9 @@ class PotentialGraph:
             # Discovery above used only pre-existing matches. Every suffix
             # now fires once, sharing the ordinary literal ID and edge rows.
             del active[1:]
+            measure = external and symbol_costs is not None
+            if measure:
+                symbols = symbol_costs[-1] + 1
             for start in range(len(prefix)-1):
                 raw = prefix[start:]
                 if raw not in self.literal:
@@ -750,19 +825,33 @@ class PotentialGraph:
                         self.stats['read_formed'] += 1
                     else:
                         self.promote(raw, 'output_chunks')
+                elif measure:
+                    # Only existing suffixes qualify. This also works when
+                    # sleep has removed intermediate, shorter literals.
+                    symbols = min(symbols, symbol_costs[start] + 1)
                 active.append(self.literal[raw])
+            if measure:
+                # A longer match can replace several earlier symbols.
+                self.stats['compression_bytes'] += 1
+                self.stats['compression_symbols'] += symbols - symbol_costs[-1]
+                symbol_costs.append(symbols)
         elif external and self.previous_input is not None:
             pair = bytes((self.previous_input, i))
-            if pair not in self.literal and len(self.last) < self.limit:
+            if pair not in self.literal and len(self.last) + len(sources) < self.limit:
                 self.promote(pair, 'input_pairs')
                 self.stats['read_formed'] += 1
                 if len(active) == 1 and pair in self.literal:
                     active.append(self.literal[pair])
+        adjacent = self._adjacent_events(sources, i)
         self.previous_input = i if external else None
         has_chunk = len(active) > 1 and active[1] in self.chunks
         matches = self._match_events(active)
-        active.extend(matches)
-        self.stats['event_matches'] += len(matches)
+        # Recognize every contiguous event even beyond the associative
+        # match budget. Its defining edge is already observed at target i.
+        contiguous = set(adjacent)
+        active.extend(adjacent)
+        active.extend(n for n in matches if n not in contiguous)
+        self.stats['event_matches'] += len(set(matches) | contiguous)
         ordered = None
         for dest in active:
             self.last[dest] = self.clock
@@ -770,6 +859,10 @@ class PotentialGraph:
             event = self.events.get(dest)
             if event and len(event) == 4:
                 self.stats['or_'+event[3]+'_active'] += 1
+            if dest in contiguous:
+                # Like literal suffixes these become sources immediately.
+                # Avoid the cross product of all overlapping destinations.
+                continue
             if prefix is not None and dest in self.chunks:
                 # One adjacent predecessor at the literal start. Avoid a
                 # Cartesian product of overlapping suffixes on every byte.
@@ -810,9 +903,11 @@ class PotentialGraph:
         # Update sources with this tick's activations, then prune stale entries.
         for node in active:
             self._sources[node] = self.clock
+        previous = self._tick_active
         self._tick_active = active
         if self.memory.half_life:
-            self.memory.step(self, score_next=score_next, observation=observation)
+            self.memory.step(self, score_next=score_next, observation=observation,
+                             previous=previous)
             # Prune sources whose activation has decayed below 0.1%.
             if self.clock % 64 == 0:
                 self._sources = {n: t for n, t in self._sources.items()
@@ -899,7 +994,12 @@ class PotentialGraph:
         if allow_wait and (selected not in allowed or scores[selected] <= 0.):
             self.before_noise = self.selected_rank = None
             self.stats['content_wins' if scores[selected]>0 else 'silent_waits'] += 1
+            if self.memory.half_life:
+                self.memory.record_wait(self.clock)
             return None
+        if allow_wait and self.memory.wait_tick == self.clock:
+            self.stats['retry_controls'] += 1
+            self.stats['retry_submits'] += int(selected == SUBMIT)
         self.before_noise = None
         if before:
             self.before_noise = winner(before)
@@ -1005,13 +1105,13 @@ class PotentialGraph:
         expected = edge[_TRIALS]*p
         return expected-edge[_HITS] > 2*sqrt(expected*(1.-p))
 
-    def retention_order(self, *, sleeping=True):
+    def retention_order(self, *, sleeping=True, experiment="baseline"):
         """Return weakest first and the subset eligible for early recycling."""
         connected = set()
-        # Score each learned node independently. A surviving parent with a
-        # missing constituent goes dormant and competes again at the next sleep.
+        # Rank individual nodes before charging dependent removals to the quota.
         strength, hits, trials = Counter(), Counter(), Counter()
         expected = Counter()
+        youngest = {}
         for (src, _), row in self.rows.items():
             if row:
                 connected.add(src)
@@ -1019,6 +1119,13 @@ class PotentialGraph:
             for dst, edge in row.items():
                 if not isinstance(edge, list):
                     continue
+                if len(edge) > _CREATED and edge[_CREATED] > self.clock - DEVELOPMENT_TICKS:
+                    # One temporary allowance per endpoint, independent of fanout.
+                    born = edge[_CREATED]
+                    if born > youngest.get(src, -1):
+                        youngest[src] = born
+                    if born > youngest.get(dst, -1):
+                        youngest[dst] = born
                 strength[src] += edge[_EC]
                 strength[dst] += edge[_EC]
                 if len(edge) > _HITS:
@@ -1035,12 +1142,49 @@ class PotentialGraph:
                     and i not in connected and i not in referenced and i not in self.last_recall
                     and not self.use[i] and not self.activation_use[i]}
 
+        # Optional sleep study. Ordinary workers leave all three switches off.
+        length = sleeping and experiment in ('length', 'combined')
+        opportunity = sleeping and experiment in ('opportunity', 'combined')
+        redundant = set()
+        if sleeping and experiment in ('redundancy', 'combined'):
+            # Co-ending nested spans with the same sole adjacent successor.
+            # Preserve both endpoints of each family and any independent evidence.
+            families = defaultdict(list)
+            for i, raw in self.chunks.items():
+                row = self.rows.get((i,1))
+                if not row or len(row) != 1 or not self.use[i]:
+                    continue
+                dst = next(iter(row))
+                families[self.last[i], dst].append(i)
+            for group in families.values():
+                if len(group) < 3:
+                    continue
+                group.sort(key=lambda i: len(self.chunks[i]))
+                longest = self.chunks[group[-1]]
+                for i in group[1:-1]:
+                    if self.activation_use[i] or not longest.endswith(self.chunks[i]):
+                        continue
+                    edge = next(iter(self.rows[i,1].values()))
+                    immediate = edge[_HITS] if isinstance(edge,list) and len(edge)>_HITS else 0
+                    if hits[i] <= immediate:
+                        redundant.add(i)
+
         def node_priority(i):
             age = self.clock - self.created[i]
             priority = retention(self.activation_use[i], self.use[i]+strength[i],
-                                 hits[i], trials[i], age)
+                                 hits[i], trials[i], age, opportunities=self.use[i])
+            width = len(self.chunks.get(i,b'')) if length else 0
+            scale = 1. + 3. * width / (width + 64.)
             if sleeping:
-                priority = sleep_priority(priority, age)
+                # Give repeated above-chance forecasts a bounded retention boost.
+                repeats = max(0, self.use[i] - 1)
+                maturity = repeats / (repeats + PRIOR_TRIALS)
+                lift = max(0., hits[i] - expected[i]) / (hits[i] + expected[i] + PRIOR_TRIALS)
+                priority += (1. - priority) * .25 * maturity * lift
+                priority = sleep_priority(priority, age / scale)
+                if opportunity and self.use[i] and self.use[i] <= 2 and i not in self.broken_events:
+                    # Finite grace decays even when the pattern never recurs.
+                    priority += (1.-priority)*.025*2.**(-age/DEVELOPMENT_TICKS)/(1.+trials[i])
             # Spend the stricter quota on unproven one-offs first.
             unproven = (sleeping and age >= 32 and self.use[i] <= 1
                         and not self.activation_use[i] and not strength[i]
@@ -1048,13 +1192,60 @@ class PotentialGraph:
             # Pool expected hits over actual outgoing forecasts. Only rank
             # nodes by this signal, since overlapping forecasts are correlated.
             weak = sleeping and age >= 32 and trials[i] >= 8 and hits[i] < expected[i]
-            return (i not in idle, not weak, not unproven, priority, -age, i)
+            if opportunity and self.use[i] and trials[i] < 2 and age < DEVELOPMENT_TICKS:
+                unproven = False
+            # Current activity and new incident links buy development time,
+            # never prediction hits. Protection ends as the trace and link age.
+            if i not in self.broken_events:
+                activity = min(1., max(0., self.activity(i)))
+                youth = 1. - (self.clock - youngest[i])/DEVELOPMENT_TICKS if i in youngest else 0.
+                if activity or youth:
+                    idle.discard(i)
+                    priority += (1.-priority) * (.35*activity + .05*youth)
+                    if activity >= .5 or youth >= .5:
+                        unproven = False
+                    if activity >= .5:
+                        weak = False
+            return (i not in idle, not weak, i not in redundant, not unproven, priority, -age, i)
 
         return sorted((i for i in self.last if i >= BASE), key=node_priority), idle
 
     def _drop_nodes(self, budget, *, sleeping=False):
-        order, idle = self.retention_order(sleeping=sleeping)
-        drop = set(order[:budget])
+        # index() already marks transitive failures in older checkpoints.
+        drop = set(self.broken_events)
+        idle = set()
+        orphaned = len(drop)
+        cascaded = 0
+        if len(drop) < budget:
+            order, idle = self.retention_order(sleeping=sleeping)
+            # Temporary reverse lookup for this trim only. Both operands
+            # must exist even for OR events. A shared descendant costs one slot.
+            dependents = defaultdict(list)
+            for node, event in self.events.items():
+                if node in drop:
+                    continue
+                for child in event[:3:2]:
+                    if child >= BASE:
+                        dependents[child].append(node)
+            for root in order:
+                if len(drop) >= budget:
+                    break
+                if root in drop:
+                    continue
+                drop.add(root)
+                pending = [root]
+                # Finish the last cascade even if it exceeds the target.
+                while pending:
+                    for parent in dependents.get(pending.pop(), ()):
+                        if parent not in drop:
+                            drop.add(parent)
+                            pending.append(parent)
+                            cascaded += 1
+                            if self.activation_use[parent] > 0:
+                                self.stats['credited_cascade_losses'] += 1
+        self.stats['orphaned_removed'] += orphaned
+        self.stats['cascade_removed'] += cascaded
+        self.stats['cascade_over_budget'] += max(0, len(drop) - budget)
         if sleeping:
             self.stats['idle_removed'] += len(drop & idle)
             self.stats['first_sleep_removed'] += len(drop.intersection(self.born))

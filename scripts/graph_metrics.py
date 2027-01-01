@@ -41,7 +41,7 @@ class SelectionMetrics:
             history = self.data['successes'].setdefault(self.page, [])
             history.append(dict(forced=forced, steps=list(self.trace)))
             del history[:-5]
-        paired = all(a is not None for a, b in decisions)
+        paired = bool(decisions) and all(a is not None for a, b in decisions)
         changed = sum(a != b for a, b in decisions if a is not None)
         group = ('changed' if changed else 'same') if paired else 'unpaired'
         for row in (self.data['total'], self.data['pages'].setdefault(self.page, {})):
@@ -54,6 +54,8 @@ class SelectionMetrics:
             if action_pass:
                 add(row, outcome + 'es')
                 add(row, group + '_' + outcome + 'es')
+            elif outcome == 'no_submit':
+                add(row, 'no_submit')
             elif outcome != 'byte':
                 add(row, group + '_submits')
             for before, actual in decisions:

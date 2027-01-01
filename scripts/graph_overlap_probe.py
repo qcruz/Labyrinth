@@ -11,7 +11,7 @@ import numpy as np
 from scripts import graph_run as worker
 from src.environments import graph_reading as reading
 from src.world_model import activation_tail as tail
-from src.world_model.potential import ACTIVE_CONTROLS, SUBMIT, prediction_precision, lag_spread
+from src.world_model.potential import ACTIVE_CONTROLS, SUBMIT, prediction_strength, lag_spread
 
 
 def distributed(votes):
@@ -66,12 +66,12 @@ class Origins:
                 act = float(g.memory.activation[g.memory.slot[src]])
                 error = max(0.,abs(act-edge[1])/edge[1] - (1.-g.memory.rates[g.memory.slot[src]]**(2*lag_spread(edge))))
                 match = tail.timing_match(error)*(1-g.attenuation.get(src,0.))
-                yield self.ticks[src], match*prediction_precision(edge,g.chance_rate(dst)), match
+                yield self.ticks[src], match*prediction_strength(edge), match
         for src,(strength,tick) in g.induced.items():
             item = g.timed_edges(src,g.clock+1-tick).get(dst)
             if item is not None:
                 match = strength*(1-g.attenuation.get(src,0.))
-                yield frozenset([tick]), match*prediction_precision(item[1],g.chance_rate(dst)), match
+                yield frozenset([tick]), match*prediction_strength(item[1]), match
 
 
 def replay(path, mode, count=10, seed=42):
@@ -124,13 +124,13 @@ def replay(path, mode, count=10, seed=42):
             total = len(r._input)
             first = g.stats.copy()
             votes_at_submit.clear()
-            while g.stats['submit_attempts']==first['submit_attempts']:
+            while all(g.stats[k] == first[k] for k in ('submit_attempts', 'no_submit_misses', 'control_passes', 'write_passes')):
                 r.step()
             delta = g.stats-first
             result = dict(q=question[1], size=total, read=delta['external_bytes'],
                           actions=delta['actions'], early=delta['early_submits'],
-                          forced=delta['forced_submits'], passed=delta['submit_correct'],
-                          digit=int(len(r.last_submit)==4 and r.last_submit[2].isdigit()),
+                          no_submit=delta['no_submit_misses'], passed=delta['submit_correct'],
+                          digit=int(len(r.last_submit or '')==4 and r.last_submit[2].isdigit()),
                           output=r.last_submit, support=sum(v[0] for v in votes_at_submit),
                           pooled=sum(v[1] for v in votes_at_submit))
             print(json.dumps(result),flush=True)

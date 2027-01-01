@@ -2,6 +2,24 @@
 
 Reverse chronological — newest first. Sessions 1-50 archived in `docs/session_archive.md`.
 
+## Session 126 · Shared MLP scoring and graph training
+
+**1 January 2027** · [Quick download](README.md#quick-start) · [Scoring and optimizer](docs/GRAPH_DESIGN.md#experimental-mlp)
+
+### What changed
+
+- V17 shares backward credit across confirmed and newly observed routes. The primitive and compound groups compete by peak evidence, then split their budgets by contribution. Familiar confirmed paths retain a 5% floor. Fresh-only credit scales with squared discovery.
+- The graph now offers 39 controls. Recent-byte retrieval and two buffer edits replace alternating rank pulses. Connected controls can receive focus and must win selection to execute.
+- Training accepts valid partial-stream actions. Misses repeat the challenge, with a mastered review available every fifth miss. The first four tiers have shorter prompts. A round allows 64 controls and eight idle decisions after input. Default node and edge trimming are 10% and 20%.
+- The optional v3 MLP assigns scores directly with 1,729 shared parameters. It receives 36 features per node. Mirrored perturbations compare frontier progress plus bounded accuracy, compression and size-efficiency terms. Review passes earn no direct credit.
+- The standalone Python archive enables MLP training by default. The fixed scorer remains the dashboard default. Rebuild the archive after changing worker modules.
+
+### Evidence and open questions
+
+A controlled Exact N replay showed positive backward use on both the full prompt and the shared instruction after an explicitly selected write and submit. This verifies credit delivery only. In an early MLP run at 1,514 actions, 48 unique questions had passed, with 1,747 correct byte forecasts in 2,991 trials and 3,079 bytes represented by 598 symbols. The preceding fixed run had 45 unique passes by 680 actions. These runs differ in length and trajectory. Neither establishes a policy advantage.
+
+Next compare matched seeds and budgets, inspect action cost on precision tasks and test transfer to different target positions. Do not change sleep policy during the initial comparison.
+
 ## Session 125 · A smaller scoring equation
 
 **31 December 2026 · Design proposal · No change to the running policy**

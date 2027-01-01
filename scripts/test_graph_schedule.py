@@ -39,18 +39,33 @@ class WorkerTests(unittest.TestCase):
 
     def qualify(self):
         def qualified(state):
-            state.update(stage='copy1',completed_controls=list(CONTROL_STAGES))
+            state.update(stage='copyAnswer',completed_controls=list(CONTROL_STAGES))
             return Stub()
         worker.Factoids.side_effect = qualified
 
     def test_independent_sleep_settings(self):
         settings = graph_job.status()['settings']
-        self.assertEqual((settings['sleep_trim'], settings['edge_trim']), (20., 20.))
+        self.assertEqual((settings['sleep_trim'], settings['edge_trim']), (10., 20.))
         graph_job.handle(dict(action='save_config', sleep_trim=4., edge_trim=0.))
         saved = graph_job.status()['settings']
         self.assertEqual((saved['sleep_trim'], saved['edge_trim']), (4., 0.))
         with self.assertRaises(ValueError):
             graph_job.graph_settings({'edge_trim': -1}, {})
+
+    def test_worker_round_trip_settings(self):
+        cfg = dict(self.cfg,actions=3,sleep_every=300,loop_pressure=.75,
+                   discovery_use=.3,novelty_reach=.2,limit=1000)
+        worker.run(cfg)
+        graph_job.handle(dict(action='save_config',loop_pressure=.1,sleep_every=900))
+        worker.run(dict(fresh=False,mode='training',actions=2))
+        expected = worker.checkpoint_settings(worker.load()[0])
+        for k in ('sleep_every','loop_pressure','discovery_use','novelty_reach','limit'):
+            self.assertEqual(expected[k],cfg[k])
+        self.assertEqual(graph_job.status()['checkpoint_settings'], expected)
+        worker.run(dict(fresh=False,mode='training',actions=2,loop_pressure=0.,limit=1200))
+        g,_=worker.load()
+        self.assertEqual((g.loop_pressure,g.limit,g.sleep_every),(0.,1200,300))
+        self.assertEqual(graph_job.status()['settings']['loop_pressure'],.1)
 
     def test_default_armed_but_gated(self):
         self.assertTrue(graph_schedule.read(self.root)['enabled'])
@@ -81,7 +96,7 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(g.stats['actions'],2094)
         self.assertEqual(g.stats['auto_actions'],24)
         self.assertEqual(g.stats['sandbox_completed'],2)
-        self.assertEqual(g.saved_scale, 'activation_use_v13_unified')
+        self.assertEqual(g.saved_scale, 'activation_use_v17_unified')
         self.assertTrue(10 <= state['since_sandbox'] <= 70)
         self.assertEqual([w['counts']['actions'] for w in state['windows']
                           if w['mode']=='sandbox'],[12,12])

@@ -1,10 +1,14 @@
 # Summertalk roadmap
 
-## Current priorities · Session 123 · 29 December 2026
+## Current priorities · Session 126 · 1 January 2027
 
 **Can the graph turn information it seeks into knowledge it can use elsewhere?** We expect a feedback loop. A control opens access to observations. The graph compresses them into relationships. Those relationships improve later predictions and guide the next choice of control. A predictable failed submission or an endless stream of surprising bytes can break this loop. Each link needs evidence.
 
 [Current architecture](docs/ARCHITECTURE_SPEC.md) · [Milestones](MILESTONES.md) · [Review checklist](docs/review_template.md) · [Session log](SESSION_LOG.md)
+
+### Current comparison · Fixed graph scoring and MLP v3
+
+Compare fresh runs with the same pool seed, settings and action budget using the [MLP download](README.md#quick-start). Track frontier wins per 32 actions, correct predictions, compression, graph size and the share of decisions changed by exploration. Separate review passes from new progress. Inspect which controls survive changes in the target byte and prompt order before attributing transfer to a learned score. Keep sleep settings fixed for this comparison.
 
 ### First experiment · Same relationship, different bytes
 

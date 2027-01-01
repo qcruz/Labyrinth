@@ -9,18 +9,21 @@ import numpy as np
 from dashboard import graph_job
 from scripts import graph_run as worker
 from src.world_model.scoring_experiment import (
-    ScoringExperiment, WINDOW, NAMES, PARAMS, adjust, network, performance, centered, VERSION)
+    ScoringExperiment, WINDOW, NAMES, PARAMS, network, performance, VERSION, fixed_logit)
 from src.world_model.potential import PotentialGraph, SCAN, SUBMIT
 
 
 class ExperimentTests(unittest.TestCase):
-    def test_identity_bounds_update_resume(self):
+    def test_shared_wiring_bounds_update_resume(self):
         e = ScoringExperiment()
-        self.assertEqual((len(NAMES),PARAMS),(24,1345))
-        x = np.random.default_rng(1).random((256,24))
-        self.assertTrue((network(x,e.theta)==0).all())
-        np.testing.assert_allclose(adjust(np.array([0.,1.]),np.array([2.,-2.])),[0.,1.])
-        self.assertAlmostEqual(performance(5,30,75),120.)
+        self.assertEqual((len(NAMES),PARAMS),(36,1729))
+        x = np.random.default_rng(1).random((256,36))
+        scores = network(x,e.trial)
+        self.assertTrue(((scores>0)&(scores<1)).all())
+        np.testing.assert_allclose(network(x[::-1],e.trial),scores[::-1])
+        np.testing.assert_allclose(network(x[:2],e.trial),scores[:2])
+        x[:3,-1] = fixed_logit(np.array([0.,.5,1.]))
+        self.assertTrue(np.all(np.diff(network(x[:3],e.theta))>0))
         initial = e.theta.copy()
         positive = e.trial.copy()
         for k in range(WINDOW):
@@ -31,7 +34,7 @@ class ExperimentTests(unittest.TestCase):
             e.tick(0,0,(k+1)%8==0)
         self.assertEqual((e.pairs,e.updates),(1,1))
         self.assertGreater((e.theta-initial)@(positive-initial),0)
-        e.samples.extend(x.reshape(16,16,24).tolist())
+        e.samples.extend(x.reshape(16,16,36).tolist())
         self.assertTrue(e.report()['approximation']['terms'])
         json.dumps(e.report(),allow_nan=False)
 
@@ -48,29 +51,31 @@ class ExperimentTests(unittest.TestCase):
         g.boundary()
         self.assertIs(g.memory.experiment,e)
 
-    def test_centering_eligible_only(self):
-        np.testing.assert_allclose(centered(np.array([-1.,-1.])),0)
-        x = centered(np.array([-2.,2.,2.,2.]))
-        self.assertAlmostEqual(x.mean(),0)
-        self.assertLessEqual(abs(x).max(),2.)
-        g = PotentialGraph(seed=10)
+    def test_unseen_control_eligible_but_blocked_control_excluded(self):
+        g = PotentialGraph(seed=10,exploration=0)
         e = g.memory.experiment = ScoringExperiment()
-        for n in [66,67,SCAN,SUBMIT]:
-            g.connect(65,1,n)
-        g.use[67] = 99
-        g.use[SCAN] = 99
         e.blocked = {SUBMIT}
         g.activate(65,external=True)
-        g.potentials()
-        values = lambda nodes: np.array([e.delta[g.memory.slot[n]] for n in nodes])
-        np.testing.assert_allclose(values([SCAN,SUBMIT]),0)
-        self.assertAlmostEqual(values([66,67]).sum(),0)
-        self.assertGreater(abs(values([66])[0]),0)
-        e.blocked = set()
-        g.memory._base = None
-        g.potentials()
-        self.assertAlmostEqual(values([SCAN,SUBMIT]).sum(),0)
-        self.assertGreater(abs(values([SCAN])[0]),0)
+        scores = g.potentials()
+        self.assertEqual(scores[SUBMIT],0.)
+        self.assertGreater(scores[SCAN],0.)
+        self.assertEqual(g.memory.forward[g.memory.slot[SCAN]],0.)
+        from src.world_model.potential import ACTIVE_CONTROLS
+        self.assertEqual(g.select(set(ACTIVE_CONTROLS)-{SCAN},allow_wait=True), SCAN)
+
+    def test_priority_and_passive_steps(self):
+        metrics = dict(actions=32,byte_trials=10,byte_hits=9,compression_bytes=20,
+                       compression_symbols=4,byte_trial_nodes=100000,byte_trial_edges=10000000)
+        result = performance(metrics)
+        self.assertAlmostEqual(result['score'], .9+.8+.3)
+        self.assertEqual(performance(dict(actions=32,frontier_wins=1))['score'],100.)
+        e = ScoringExperiment()
+        e.tick(0,0,0,acted=False,measurements=[1,1,2,1,100,500])
+        self.assertEqual(e.counts['actions'],0)
+        self.assertEqual(e.counts['byte_hits'],1)
+        e.tick(1,1,1,review=True,measurements=[1,1,2,1,100,500])
+        self.assertEqual(e.counts['byte_hits'],1)
+        self.assertEqual(e.counts['frontier_wins'],0)
 
     def test_credit_and_round_boundaries(self):
         def trial(review=False,forced=False):
@@ -82,8 +87,9 @@ class ExperimentTests(unittest.TestCase):
             e.tick(0,0,1,tier='digit')
             self.assertEqual(e.history[-1]['actions'], WINDOW+1)
             return e.first
-        self.assertAlmostEqual(trial(True), .1*trial())
-        self.assertAlmostEqual(trial(forced=True), .5*trial())
+        self.assertGreater(trial(), 0)
+        self.assertEqual(trial(True), 0)
+        self.assertEqual(trial(forced=True), 0)
 
     def test_no_comparison_across_tiers_or_reviews_only(self):
         e = ScoringExperiment()
@@ -97,9 +103,9 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(e.pairs,0)
         self.assertEqual(e.first,0.)
 
-    def test_v1_migration_preserves_learning_only(self):
+    def test_legacy_residual_resets(self):
         e = ScoringExperiment()
-        old = dict(e.save(),version='shared_mlp_v1',first=10.,counts=[13,4,5,6],
+        old = dict(e.save(),version='shared_mlp_v2',weights=[1.]*1345,first=10.,counts=[13,4,5,6],
                    samples=[[0.]*24],pairs=9,updates=7)
         m = ScoringExperiment(old)
         np.testing.assert_equal(m.theta,e.theta)
@@ -111,7 +117,7 @@ class ExperimentTests(unittest.TestCase):
     def test_dashboard_flag(self):
         with tempfile.TemporaryDirectory() as d, patch.object(graph_job,'ROOT',Path(d)), \
                 patch.object(graph_job,'process',None),patch.object(graph_job.subprocess,'Popen') as launch:
-            req = dict(action='new', stage='digit', mode='training', limit=512,
+            req = dict(action='new', stage='containsDigit', mode='training', limit=512,
                        actions=32, half_life=16, exploration=.5, spontaneous=0)
             graph_job.handle(req)
             self.assertFalse(json.loads(launch.call_args.args[0][-1])['mlp'])
@@ -139,7 +145,10 @@ class ExperimentTests(unittest.TestCase):
                 saved = json.loads((root/'scoring_mlp.json').read_text())
                 self.assertEqual(saved['version'],VERSION)
                 self.assertTrue(saved['history'])
-                worker.run(dict(cfg,fresh=False,actions=126))
+                # Each arm closes at a round boundary. Allow four complete
+                # arms even when each crosses the minimum by almost 64 actions.
+                from src.environments.graph_reading import STEP_CAP
+                worker.run(dict(cfg,fresh=False,actions=4*(WINDOW+STEP_CAP)))
                 _,state = worker.load()
                 self.assertGreaterEqual(state['mlp_experiment']['pairs'],2)
                 self.assertEqual(json.loads(worker.STATUS.read_text())['mlp']['pairs'],state['mlp_experiment']['pairs'])

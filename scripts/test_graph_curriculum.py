@@ -70,6 +70,45 @@ class Walkthrough(unittest.TestCase):
         self.assertEqual(r.env.state['wins'], 1)
         self.assertEqual(r.graph.stats['submit_attempts'], 1)
 
+    def test_stream_accepts_valid_actions_before_last_byte(self):
+        for stage, action in [('control', 'scan'), ('write', 'appendActive'),
+                              ('submit', 'submit'), ('nonempty', 'submit'), ('answer', 'submit')]:
+            with self.subTest(stage=stage):
+                r = self.make(stage)
+                r.streaming = True
+                r.observe()
+                if stage in ('nonempty','answer'):
+                    r.buffer.extend(b'126')
+                self.steps(r, action)
+                self.assertEqual(r.env.state['wins'], 1)
+                self.assertEqual(r.graph.stats['training_early_passes'], int(action == 'submit'))
+
+    def test_early_wrong_submission_repeats_without_reading_remainder(self):
+        r = self.make('answer')
+        r.streaming = True
+        r.observe()
+        before = r.graph.stats['external_bytes']
+        prompt = r._input
+        r.buffer.extend(b'12')
+        self.steps(r, 'submit')
+        self.assertEqual(r.graph.stats['external_bytes'] - before, 1)
+        self.assertEqual(r.env.state['wins'], 0)
+        self.assertEqual(r._input, prompt)
+        self.assertFalse(r.buffer)
+        self.assertEqual(r.graph.stats['training_early_attempts'], 1)
+
+    def test_early_context_and_budgets(self):
+        for stage, prefix in zip(TIERS, [b'what', b'what is', b'what is 14', b'what is 14 times']):
+            r = self.make(stage)
+            self.assertEqual(r._input.splitlines()[0], prefix)
+            self.assertEqual((r.step_cap, r.idle_limit), (64, 8))
+        self.assertTrue(self.make('copyAnswer')._input.endswith(b'what is 14 times 9 126'))
+        class Page:
+            def read(self):
+                return b'page'
+        sandbox = Reader(PotentialGraph(seed=2), Page())
+        self.assertEqual((sandbox.step_cap, sandbox.idle_limit), (30, 3))
+
     def test_tier_init(self):
         env = self.make().env
         self.assertEqual(env.page, 'control')
@@ -82,11 +121,11 @@ class Walkthrough(unittest.TestCase):
         self.assertEqual(r.env.state['current'], ['control', 1])
         self.assertEqual(r.env.state['wins'], 1)
 
-    def test_wrong_answer_returns_to_seen(self):
+    def test_wrong_answer_repeats_current(self):
         r = self.make('NEXT')
         r.env.move(SUBMIT, b'NEXT')
         self.steps(r, 'submit')
-        self.assertEqual(r.env.state['current'], ['NEXT', 0])
+        self.assertEqual(r.env.state['current'], ['NEXT', 1])
         # A JSON round trip turns tuple entries into lists.
         restored = Factoids(json.loads(json.dumps(r.env.state)), self.path)
         restored.skip()
@@ -116,11 +155,22 @@ class Walkthrough(unittest.TestCase):
         env = self.make().env
         for _ in range(SLOTS_PER_TIER):
             env.move(SUBMIT, b'x')
+        challenge = env.state['current'][:]
+        cursor = env.state['cursor']
+        for _ in range(4):
+            env.skip()
+            self.assertEqual(env.state['current'], challenge)
+        env.skip()
+        self.assertEqual(env.page, 'control')
+        env = Factoids(json.loads(json.dumps(env.state)), self.path)
         env.skip()
         self.assertEqual(env.page, 'control')
         self.assertEqual(env.move(SUBMIT, b'x'), 'passes')
         self.assertEqual(env.state['wins'], 0)
         self.assertEqual(env.page, 'submit')
+        self.assertEqual(env.state['current'], challenge)
+        self.assertEqual(env.state['cursor'], cursor)
+        self.assertEqual(len(env.state['seen']), 11)
 
     def test_byte_prediction_cannot_interrupt_reading(self):
         from src.environments.graph_reading import control_thresholds
@@ -134,21 +184,49 @@ class Walkthrough(unittest.TestCase):
             self.assertNotIn(r.raw[0], control_thresholds(g))
             self.assertNotIn(r.raw[0], g.threshold_history)
 
-    def test_step_cap_forces_submit(self):
-        """After STEP_CAP controls, a forced submit occurs."""
+    def test_step_cap_discards_even_a_correct_buffer(self):
         from src.environments.graph_reading import STEP_CAP
         r = self.make(stage='N')
         r.env.move(SUBMIT, b'N')
         r.observe()
         s = r.env.state
         old_current = s['current']
-        # Fire STEP_CAP controls (scan is harmless).
+        r.buffer.extend(b'N')
+        wins = s['wins']
         for _ in range(STEP_CAP):
             with patch.object(r.graph, 'select', return_value=CONTROL_ID['scan']):
                 r.step()
-        # Should have forced a submit and moved on.
-        self.assertNotEqual(s['current'], old_current)
-        self.assertEqual(r.graph.stats['forced_submits'], 1)
+        self.assertEqual(s['current'], old_current)
+        self.assertEqual(s['wins'], wins)
+        self.assertEqual(r.graph.stats['no_submit_misses'], 1)
+        self.assertEqual(r.graph.stats['submit_attempts'], 0)
+        self.assertFalse(r.buffer)
+
+    def test_post_input_idle_resets_on_control(self):
+        from src.environments.graph_reading import IDLE_LIMIT
+        r = self.make(stage='N')
+        r.streaming = True
+        r.buffer.extend(b'N')
+        with patch.object(r.graph, 'select', side_effect=(
+                [None]*(IDLE_LIMIT-1) + [CONTROL_ID['dampen']] +
+                [None]*(IDLE_LIMIT-1) + [SUBMIT])):
+            for _ in range(2*IDLE_LIMIT):
+                r.step()
+        self.assertEqual(r.graph.stats['submit_correct'], 1)
+        self.assertEqual(r.graph.stats['no_submit_misses'], 0)
+
+    def test_idle_miss_without_a_selection(self):
+        from scripts.graph_metrics import SelectionMetrics
+        from src.environments.graph_reading import IDLE_LIMIT
+        r = self.make(stage='N')
+        r.streaming = True
+        r.telemetry = SelectionMetrics({}, 'training')
+        with patch.object(r.graph, 'select', return_value=None):
+            for _ in range(IDLE_LIMIT):
+                r.step()
+        row = r.telemetry.data['pages']['N']
+        self.assertEqual((row['rounds'], row['no_submit']), (1, 1))
+        self.assertEqual(r.graph.stats['submit_attempts'], 0)
 
     def test_prerequisites_do_not_inspect_answers(self):
         r = self.make()
@@ -224,20 +302,33 @@ class Walkthrough(unittest.TestCase):
         schedule = Schedule(self.path.parent, env.state)
         for stage in CONTROL_STAGES:
             self.assertEqual(env.page, stage)
-            data = {'containsDigit':b'a9','digit':b'9','multibyte':b'zz','NE':b'NE',
+            data = {'containsDigit':b'a9','NE':b'NE',
                     'NEX':b'NEX','NEXT':b'NEXT'}.get(stage,b'N')
             for _ in range(SLOTS_PER_TIER):
                 self.assertIsNone(schedule.left())
                 schedule.tick()
                 self.assertEqual(env.move(SUBMIT,data),'passes')
-        self.assertEqual(env.page,'copy1')
+        self.assertEqual(env.page,'copyAnswer')
         self.assertEqual(schedule.left(),10000)
         schedule.tick()
         self.assertEqual(schedule.left(),9999)
 
+    def test_ten_wins_per_skill(self):
+        self.assertEqual(TIERS, ('control','submit','write','nonempty',
+            'containsLetter','containsDigit','A-N','M-Z','M-O','containsN',
+            'N','NE','NEX','NEXT','copyAnswer','answer'))
+        env = self.make().env
+        for stage in TIERS:
+            data = {'containsDigit':b'x7', 'copyAnswer':b'126', 'answer':b'126',
+                    'NE':b'NE','NEX':b'NEX','NEXT':b'NEXT'}.get(stage,b'N')
+            for win in range(10):
+                self.assertEqual((env.page,env.state['wins']), (stage,win))
+                self.assertEqual(env.move(SUBMIT,data),'passes')
+        self.assertEqual((env.page,env.state['wins']), ('answer',10))
+        self.assertTrue(accepts('containsLetter',b'1z2',b''))
+        self.assertFalse(accepts('containsLetter',b'123',b''))
+
     def test_digit_progression(self):
-        self.assertEqual(TIERS[4:12], ('byte','letter','containsUpper','upper',
-                                      'A-N','M-Z','containsDigit','digit'))
         for value in (b'0', b'9', b'a7', b'23'):
             self.assertTrue(accepts('containsDigit', value, b''))
             self.assertEqual(accepts('digit', value, b''), len(value)==1)
@@ -247,7 +338,7 @@ class Walkthrough(unittest.TestCase):
         self.assertTrue(env.read().endswith(b'0 1 2 3 4 5 6 7 8 9'))
         for _ in range(SLOTS_PER_TIER):
             env.move(SUBMIT,b'x7')
-        self.assertEqual(env.page,'digit')
+        self.assertEqual(env.page,'A-N')
         self.assertEqual(env.state['wins'],0)
 
     def test_previous_digit_checkpoint_keeps_progress(self):
@@ -260,18 +351,19 @@ class Walkthrough(unittest.TestCase):
         self.assertEqual(env.page,'letter')
 
     def test_ranges(self):
-        env = self.make('upper').env
+        env = self.make('A-N').env
         for stage, first, last, bad, following in [
-                ('upper', b'A', b'Z', b'a', 'A-N'),
                 ('A-N', b'A', b'N', b'O', 'M-Z'),
-                ('M-Z', b'M', b'Z', b'L', 'containsDigit')]:
+                ('M-Z', b'M', b'Z', b'L', 'M-O'),
+                ('M-O', b'M', b'O', b'P', 'containsN')]:
             self.assertEqual(env.page, stage)
             self.assertTrue(accepts(stage, first, b''))
             self.assertTrue(accepts(stage, last, b''))
-            for invalid in (b'', bad, b'n', b'NN', b'N '):
+            self.assertTrue(accepts(stage, b'abc ' + first + b' xyz', b''))
+            for invalid in (b'', bad, b'n', b'abc ' + bad):
                 self.assertFalse(accepts(stage, invalid, b''))
             for _ in range(SLOTS_PER_TIER):
-                self.assertEqual(env.move(SUBMIT, b'N'), 'passes')
+                self.assertEqual(env.move(SUBMIT, b'abc N xyz'), 'passes')
             self.assertEqual(env.page, following)
 
     def test_exact_n_and_review_results(self):

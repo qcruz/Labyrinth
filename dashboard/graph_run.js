@@ -22,7 +22,7 @@ const graphRun = (() => {
     if(cfg.enabled) {
       if(d.auto_remaining && d.running) note=fmt(d.auto_remaining)+' sandbox actions remaining';
       else if(d.sandbox_ready===false && d.mode==='training')
-        note='Armed · countdown begins after all control tiers are passed (copy1 onward)';
+        note='Armed · countdown begins after all control tiers are passed';
       else if(d.running && d.mode==='training' && d.schedule_revision===revision && d.next_sandbox!=null)
         note=d.next_sandbox===0?'Sandbox due after this round':fmt(d.next_sandbox)+' training actions until sandbox';
       else note='Enabled for the next updated training worker';
@@ -92,28 +92,42 @@ const graphRun = (() => {
       return row([band,fmt(all),share(all,snapshot.links),fmt(controls),share(controls,snapshot.paths)]);
     }):[]));
   }
-  const tunables=Object.entries({Exploration:'exploration',HalfLife:'half_life',
+  const sliders={Exploration:'exploration',DiscoveryUse:'discovery_use',
+    LoopPressure:'loop_pressure',NoveltyReach:'novelty_reach'};
+  const tunables=Object.entries({...sliders,Limit:'limit',HalfLife:'half_life',
     FormThreshold:'form_threshold',SleepTrim:'sleep_trim',EdgeTrim:'edge_trim',
     SleepEvery:'sleep_every',ControlCap:'control_cap',EdgeCap:'edge_cap'});
-  function syncSettings(saved) {
+  let defaults={}, checkpoint=null, editing=false;
+  function updateSlider(name) {
+    if(name in sliders) field(name+'Value').textContent=Math.round(field(name).valueAsNumber*100)+'%';
+  }
+  function displaySettings(values,dirty=false){
+    editing=dirty;
     for(const [name,key] of tunables){
-      const input=field(name);
-      if(saved[key]==null) continue;
-      // Refresh untouched fields, preserving edits while the operator types.
-      if(input.dataset.saved===undefined || input.value===input.dataset.saved){
-        if(input.valueAsNumber!==saved[key]) input.value=saved[key];
-      }
-      input.dataset.saved=String(saved[key]);
+      if(values[key]!=null) field(name).value=values[key];
+      updateSlider(name);
     }
   }
   function editedSettings() {
-    const edits={};
-    for(const [name,key] of tunables){
-      const input=field(name);
-      if(input.dataset.saved!==undefined && input.value!==input.dataset.saved)
-        edits[key]=input.valueAsNumber;
-    }
-    return edits;
+    return Object.fromEntries(tunables.map(([name,key])=>[key,field(name).valueAsNumber]));
+  }
+  function settingsNote(){
+    field('SettingsNote').textContent=editing?'Custom settings for the next start or resume':
+      checkpoint?'Showing checkpoint settings for Resume. Start new graph uses saved defaults unless you edit these fields.':'Showing defaults for a new graph';
+  }
+  for(const [name] of tunables) field(name).oninput=()=>{
+    editing=true;
+    updateSlider(name);
+    settingsNote();
+  };
+  field('RestoreConfig').onclick=()=>{if(checkpoint) displaySettings(checkpoint,true); settingsNote();};
+  field('Defaults').onclick=()=>{displaySettings(defaults,!!checkpoint); settingsNote();};
+  function syncSettings(d) {
+    defaults=d.settings||{};
+    checkpoint=d.checkpoint_settings||null;
+    field('RestoreConfig').disabled=!checkpoint;
+    if(!editing) displaySettings(checkpoint||defaults);
+    settingsNote();
   }
   function render(d) {
     renderRecords(d.graph_records);
@@ -123,20 +137,15 @@ const graphRun = (() => {
     settings();
     const mScore=d.mlp;
     field('MLPStatus').textContent=!mlpAvailable?'Restart dashboard for MLP':
-      mScore ? (running?'':'Last run · ')+fmt(mScore.updates)+' updates · '+mScore.arm+
-        ' '+fmt(mScore.actions)+(mScore.version==='shared_mlp_v2'?
+      mScore ? (running?'':'Last run · ')+(mScore.version==='shared_mlp_v3'?'36 → 32 → 16 → 1 · ':'')+fmt(mScore.updates)+' updates · '+mScore.arm+
+        ' '+fmt(mScore.actions)+(mScore.version==='shared_mlp_v3'?
         ' actions · '+fmt(mScore.window)+' minimum':'/'+fmt(mScore.window))+(mScore.last?' · score '+mScore.last.score.toFixed(1):'') : '';
     const s = d.stats || {}, r = d.run || {};
     // All training passes, including reviews and non-submit control wins.
     const actionPasses=(row,prefix="")=>(row[prefix+"control_passes"]||0)+(row[prefix+"write_passes"]||0);
     const totalPasses = s.passes ?? ((d.submit_correct || 0) + actionPasses(s));
     if(!pending) schedule(d);
-    syncSettings(d.settings || d);
-    const limit=field('Limit');
-    if(running && d.limit && !limit.dataset.loaded && limit.value===limit.defaultValue){
-      limit.value=Math.max(Number(limit.defaultValue),d.limit);
-      limit.dataset.loaded='1';
-    }
+    syncSettings(d);
     if(d.stages && !field('Stage').dataset.ready) {
       field('Stage').replaceChildren(...Object.entries(d.stages).map(([k,v])=>new Option(v,k)));
       field('Stage').dataset.ready='1';
@@ -146,8 +155,9 @@ const graphRun = (() => {
     field('Stop').disabled = !d.running;
     const sandbox=d.mode==='sandbox';
     field('Status').textContent=[d.status,d.mode,
-      sandbox ? d.page : d.stage && d.stage+' · '+fmt(d.wins)+'/10',
+      sandbox && d.page,
       d.reviewing && 'Review · '+d.page,
+      !sandbox && !d.reviewing && d.miss_streak>0 && 'Retry '+fmt(d.miss_streak),
       d.continuous ? fmt(r.actions)+' actions · continuous' :
         d.budget && fmt((r.actions||0)-(r.auto_actions||0))+' / '+fmt(d.budget)+' actions'
     ].filter(Boolean).join(' · ');
@@ -222,7 +232,7 @@ const graphRun = (() => {
     }
     scope.onchange=()=>render(d);
     const m=(scope.value?t?.pages?.[scope.value]:t?.total)||{};
-    const submits=(m.rounds||0)-(m.bytes||0)-actionPasses(m);
+    const submits=(m.rounds||0)-(m.bytes||0)-(m.no_submit||0)-actionPasses(m);
     const cards=t?[
       [commands?'Commands / round':'Passes / round',share(m.success,m.rounds)],
       ['Random choice',share(m.flips,m.paired)],
@@ -235,7 +245,7 @@ const graphRun = (() => {
       ['Nodes',fmt(d.nodes)+' / '+fmt(d.limit)],['Edges',fmt(d.edges)]
     ];
     field('SelectionNote').textContent=t
-      ? 'Completed '+mode+' rounds since tracking began · '+fmt(m.flips)+' of '+fmt(m.paired)+' choices changed by noise · '+fmt(m.forced)+' forced submits.'+(m.bytes?' Historical byte exits: '+fmt(m.bytes)+'.':'')
+      ? 'Completed '+mode+' rounds since tracking began · '+fmt(m.flips)+' of '+fmt(m.paired)+' choices changed by noise · '+fmt(m.no_submit)+' missed without submitting.'+(m.bytes?' Historical byte exits: '+fmt(m.bytes)+'.':'')
       : 'Paired tracking starts on the next updated worker. Earlier runs have no comparison data.';
     const groupsToShow=[['same','All matched'],['changed','At least one changed'],['unpaired','Unmeasured']];
     field('Comparison').replaceChildren(...groupsToShow.filter(([k])=>k!=='unpaired'||m[k]).map(([k,title])=>{
@@ -264,14 +274,22 @@ const graphRun = (() => {
     const stages=Object.keys(d.stages||{}), tier=d.tier??(stages.indexOf(d.stage)+1);
     const needed=d.wins_needed??10, total=d.tiers??stages.length;
     const progress=d.progress??d.unique;
-    const training=[
-      ['Questions passed',fmt(totalPasses),'Includes repeat passes'],
-      ['Unique passed',d.unique_passed==null?'—':fmt(d.unique_passed),
-       d.unique_passed==null?'Tracking starts on resume':d.unique_baseline?
-         'Tracked since pass '+fmt(d.unique_baseline):'Distinct question IDs'],
-      ['Tier progression',tier?tier+' / '+total:'—',
-       d.stage?d.stage+' · '+fmt(d.wins)+' / '+needed+' wins · '+fmt(progress)+' / '+(total*needed)+' overall':'Awaiting training']
+    const trials=s.byte_trials||0, hits=s.byte_hits||0;
+    const bytes=s.compression_bytes||0, symbols=s.compression_symbols||0;
+    const stageName={containsLetter:'Contains a letter',containsDigit:'Contains a digit',
+      containsN:'Contains N',copyAnswer:'Copy answer',answer:'Predict answer',
+      nonempty:'Nonempty output',control:'Any control',submit:'Submit',write:'Write'}[d.stage]||d.stage;
+    const primary=[
+      ['Prediction accuracy',share(hits,trials),trials?fmt(hits)+' of '+fmt(trials)+' next bytes correct':'Waiting for predictions'],
+      ['Compression',symbols?(bytes/symbols).toFixed(2)+'×':'—',
+       symbols?'External bytes per graph symbol':s.external_bytes?'Tracking starts on worker restart':'Waiting for input'],
+      ['Progression',tier?'Tier '+tier+' / '+total:'—',
+       d.stage?stageName+' · '+fmt(d.wins)+' / '+needed+' wins':'Awaiting training']
     ];
+    field('Compression').textContent=symbols?fmt(bytes)+' external bytes represented by '+fmt(symbols)+' symbols since tracking began.':'';
+    cards.unshift(['Questions passed',fmt(totalPasses),'Includes repeat passes'],
+      ['Unique passed',d.unique_passed==null?'—':fmt(d.unique_passed),'Distinct question IDs'],
+      ['Overall progress',progress==null?'—':fmt(progress)+' / '+fmt(total*needed),'Tier wins']);
     function drawCards(id, items) {
       field(id).replaceChildren(...items.map(([label,value,note])=>{
       const card=document.createElement('article');
@@ -288,7 +306,7 @@ const graphRun = (() => {
       return card;
       }));
     }
-    drawCards('Progress',training);
+    drawCards('Progress',primary);
     if(d.adaptive_thresholds){
       const fires = [
         ['Deterministic crossings', r.deterministic_fires||0, 'Cleared before noise'],
@@ -301,13 +319,30 @@ const graphRun = (() => {
         cards.push([label,share(count,total),fmt(count)+' of '+fmt(total)+' actions this run · '+note]);
       }
     }
+    if(r.predictable_checks){
+      cards.push(['Saturation spikes',share(r.predictable_wins||0,r.predictable_spikes||0),
+        fmt(r.predictable_wins||0)+' of '+fmt(r.predictable_spikes||0)+' extra spikes changed the winner this run · '+
+        fmt(r.post_input_spike_wins||0)+' after input ended · '+fmt(r.local_unseen_spikes||0)+' spikes on locally unseen controls']);
+    }
+    if(r.training_early_attempts){
+      cards.push(['Mid-stream submit accuracy',share(r.training_early_passes||0,r.training_early_attempts),
+        fmt(r.training_early_passes||0)+' accepted out of '+fmt(r.training_early_attempts)+' training submissions before the last byte this run']);
+    }
+    if(r.passive_retries){
+      cards.push(['Controls after waiting',share(r.retry_controls||0,r.passive_retries),
+        fmt(r.retry_controls||0)+' controls in '+fmt(r.passive_retries)+' repeated decisions · '+fmt(r.retry_submits||0)+' submits this run']);
+    }
+    if(r.cascade_removed && r.credited_cascade_losses!=null){
+      cards.push(['Credited cascade losses',share(r.credited_cascade_losses||0,r.cascade_removed),
+        fmt(r.credited_cascade_losses||0)+' dependent nodes with credit out of '+fmt(r.cascade_removed)+' removed this run']);
+    }
     drawCards('Kpis',cards);
     field('Observation').textContent=d.prompt || 'No observation yet';
     const readProgress=d.streaming
-      ? 'Read '+fmt(d.bytes_read)+' / '+fmt(d.input_size)+' bytes · '+fmt(s.interrupt_actions)+' actions during input · '+fmt(s.early_submits)+' early submits · '
+      ? 'Read '+fmt(d.bytes_read)+' / '+fmt(d.input_size)+' bytes · '
       : '';
     const waits=d.single_winner ? fmt(r.content_wins)+' content wins · '+fmt(r.silent_waits)+' no-signal waits this run · ' : '';
-    field('Output').textContent=readProgress+waits+'Target '+(d.target||'—')+' · Buffer '+(d.buffer||'—')+' · Last result '+(d.last_result||d.last_submit||'—');
+    field('Output').textContent=readProgress+'Target '+(d.target||'—')+' · Buffer '+(d.buffer||'—')+' · Last result '+(d.last_result||d.last_submit||'—');
     const log=d.activation_log||[];
     const logEl=field('ActivationLog');
     if(logEl && log.length) {
@@ -325,7 +360,6 @@ const graphRun = (() => {
       logEl.textContent=text;
       logEl.scrollTop=logEl.scrollHeight;
     }
-    const trials=s.byte_trials||0, hits=s.byte_hits||0;
     const efficiency=(total,scale)=>total?(100*hits*scale/total).toFixed(2):'—';
     field('Forecast').textContent=trials?
       'Next-byte accuracy '+(100*hits/trials).toFixed(2)+'% ('+fmt(hits)+' / '+fmt(trials)+') · '+
@@ -335,8 +369,8 @@ const graphRun = (() => {
     if(health) field('Health').textContent=fmt(health.cs_nonzero)+' confirmed edges · '+health.fire_rate+'% of edges · '+fmt(health.ea_live)+' live edges · '+fmt(health.ctrl_edges)+' incoming control edges';
     else if(!s.actions) field('Health').textContent='';
     const groups=d.control_groups || {Controls:d.controls || []};
-    field('ControlSummary').textContent=(d.score_scale?.startsWith('activation_use_') ?
-      'Explore '+Math.round(100*d.exploration)+'% / exploit '+Math.round(100*(1-d.exploration))+'% · Policy changes '+share(r.policy_changes||0,r.policy_comparisons||0)+' · ' : '')+'Checkpoint · '+fmt(s.actions)+' actions · '+fmt(totalPasses)+' training passes · '+fmt(s.commands)+' sandbox commands · '+fmt(s.interrupt_actions)+' controls during input · '+fmt(d.forced_submits)+' forced submits';
+    field('ControlSummary').textContent=waits+fmt(s.early_submits)+' early submits · '+(d.score_scale?.startsWith('activation_use_') ?
+      'Explore '+Math.round(100*d.exploration)+'% / exploit '+Math.round(100*(1-d.exploration))+'% · Policy changes '+share(r.policy_changes||0,r.policy_comparisons||0)+' · ' : '')+'Checkpoint · '+fmt(s.actions)+' actions · '+fmt(totalPasses)+' training passes · '+fmt(s.commands)+' sandbox commands · '+fmt(s.interrupt_actions)+' controls during input · '+fmt(s.no_submit_misses)+' missed without submitting';
     const detail=d.control_detail||{};
     field('ControlList').replaceChildren(...Object.entries(groups).flatMap(([title,names])=>
       names.map(k=>{
@@ -357,7 +391,7 @@ const graphRun = (() => {
           cd.frequency!=null?cd.frequency.toFixed(2):'—',
           cd.avg_incoming!=null?cd.avg_incoming.toFixed(2):'—',
           cd.cs_incoming!=null?cd.cs_incoming.toFixed(2):'—',
-          fmt(uses),...split,fmt(s[k])]){
+          fmt(uses),fmt(r['no_effect_'+k]||0),...split,fmt(s[k])]){
           const td=document.createElement('td');
           td.textContent=value;
           tr.append(td);
@@ -400,12 +434,15 @@ const graphRun = (() => {
     field('Message').textContent='';
     try {
       const body={action, mlp:field('Mode').value==='training' && field('MLP').checked, change_stage:field('ChangeStage').checked, continuous:field('Continuous').checked, randomize:field('Randomize').checked, mode:field('Mode').value, stage:field('Stage').value,
-        limit:field('Limit').value, actions:field('Budget').value,
-        spontaneous:0, ...editedSettings()};
+        actions:field('Budget').value,
+        spontaneous:0, ...(editing ? editedSettings() : action==='new' ? defaults : {})};
       const res=await fetch('/graph-run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       const reply=await res.json();
       if(!reply.ok) throw Error(reply.error);
-      if(action!=='stop') field('ChangeStage').checked=false;
+      if(action!=='stop'){
+        field('ChangeStage').checked=false;
+        editing=false;
+      }
     } catch(e) { field('Message').textContent=e.message; }
     finally { pending=false; }
     refresh();
@@ -419,7 +456,8 @@ const graphRun = (() => {
       const body={action:'save_config', ...editedSettings()};
       const reply=await (await fetch('/graph-run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();
       if(!reply.ok) throw Error(reply.error);
-      field('Message').textContent='Settings saved for the next start or resume.';
+      defaults=editedSettings();
+      field('Message').textContent='Defaults saved.';
     } catch(e) { field('Message').textContent=e.message; }
     finally {pending=false;}
   };
